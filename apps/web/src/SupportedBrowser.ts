@@ -8,7 +8,6 @@ Please see LICENSE files in the repository root for full details.
 
 import { logger } from "matrix-js-sdk/src/logger";
 import browserlist from "browserslist";
-import PopOutIcon from "@vector-im/compound-design-tokens/assets/web/icons/pop-out";
 import memoizeOne from "memoize-one";
 
 import { DeviceType, parseUserAgent } from "./utils/device/parseUserAgent";
@@ -23,13 +22,6 @@ const TOAST_KEY = "unsupportedbrowser";
 const SUPPORTED_DEVICE_TYPES = [DeviceType.Web, DeviceType.Desktop];
 const SUPPORTED_BROWSER_QUERY =
     "last 2 Chrome versions, last 2 Firefox versions, last 2 Safari versions, last 2 Edge versions";
-const LEARN_MORE_URL = "https://github.com/element-hq/element-web#supported-environments";
-
-function onLearnMoreClick(): void {
-    onDismissClick();
-    window.open(LEARN_MORE_URL, "_blank", "noopener,noreferrer");
-}
-
 function onDismissClick(): void {
     localStorage.setItem(LOCAL_STORAGE_KEY, String(true));
     ToastStore.sharedInstance().dismissToast(TOAST_KEY);
@@ -105,10 +97,8 @@ export function checkBrowserSupport(): void {
         key: TOAST_KEY,
         title: _t("unsupported_browser|title", { brand }),
         props: {
+            // Upstream offered "Learn more" here, linking to Element's support policy. Aether has no such page.
             description: _t("unsupported_browser|description", { brand }),
-            secondaryLabel: _t("action|learn_more"),
-            SecondaryIcon: PopOutIcon,
-            onSecondaryClick: onLearnMoreClick,
             primaryLabel: _t("action|dismiss"),
             onPrimaryClick: onDismissClick,
         },

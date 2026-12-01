@@ -4,13 +4,13 @@ exports[`AutoDiscoveryUtils > authComponentStateForError > should return expecte
 {
   "serverDeadError": <div>
     <strong>
-      Your Element is misconfigured
+      Your Aether is misconfigured
     </strong>
     <div>
       <span>
-        Ask your Element admin to check 
+        Ask your Aether admin to check 
         <a
-          href="https://github.com/vector-im/element-web/blob/master/docs/config.md"
+          href="https://github.com/chopin014/Aether/blob/main/docs/config.md"
           rel="noreferrer noopener"
           target="_blank"
         >

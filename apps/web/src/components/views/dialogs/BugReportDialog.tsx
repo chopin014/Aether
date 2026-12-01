@@ -302,7 +302,7 @@ export default class BugReportDialog extends React.Component<BugReportDialogProp
                                 label={_t("bug_reporting|github_issue")}
                                 onChange={this.onIssueUrlChange}
                                 value={this.state.issueUrl}
-                                placeholder="https://github.com/vector-im/element-web/issues/..."
+                                placeholder="https://github.com/chopin014/Aether/issues/..."
                                 ref={this.issueRef}
                             />
                             <Field

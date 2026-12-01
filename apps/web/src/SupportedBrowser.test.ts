@@ -108,7 +108,8 @@ describe("SupportedBrowser", () => {
         expect(toastSpy).toHaveBeenCalledWith(
             expect.objectContaining({
                 component: GenericToast,
-                title: "Element does not support this browser",
+                title: "Aether does not support this browser",
+                props: expect.not.objectContaining({ secondaryLabel: expect.anything() }),
             }),
         );
 
