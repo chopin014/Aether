@@ -12,7 +12,7 @@ import { AutoDiscovery, AutoDiscoveryAction, type ClientConfig } from "matrix-js
 import { logger } from "matrix-js-sdk/src/logger";
 import fetchMock from "@fetch-mock/vitest";
 
-import AutoDiscoveryUtils from "./AutoDiscoveryUtils";
+import AutoDiscoveryUtils, { AUTH_METADATA_TIMEOUT_MS } from "./AutoDiscoveryUtils";
 
 describe("AutoDiscoveryUtils", () => {
     beforeEach(() => {
@@ -317,6 +317,24 @@ describe("AutoDiscoveryUtils", () => {
                     "Your homeserver is too old",
                 );
             } finally {
+                metadata.resolve({});
+            }
+        });
+
+        it("goes on without sign-in metadata that never arrives", async () => {
+            fetchMock.get(`${homeserver}/_matrix/client/versions`, { versions: ["v1.13"] });
+            const metadata = Promise.withResolvers<object>();
+            fetchMock.get(`${homeserver}/_matrix/client/v1/auth_metadata`, () => metadata.promise);
+            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+            try {
+                const validating = AutoDiscoveryUtils.validateServerConfigWithStaticUrls(homeserver);
+                await vi.advanceTimersByTimeAsync(AUTH_METADATA_TIMEOUT_MS);
+                const config = await validating;
+                expect(config.hsUrl).toBe(homeserver);
+                expect(config.delegatedAuthentication).toBeUndefined();
+                expect(config.warning).toBeInstanceOf(Error);
+            } finally {
+                vi.useRealTimers();
                 metadata.resolve({});
             }
         });

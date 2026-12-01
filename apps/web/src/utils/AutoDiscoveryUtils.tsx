@@ -64,6 +64,9 @@ const mapAutoDiscoveryErrorTranslation = (err: AutoDiscoveryError): TranslationK
     }
 };
 
+/** How long finding out how a homeserver signs users in may take before the app goes on without it. */
+export const AUTH_METADATA_TIMEOUT_MS = 10_000;
+
 // oxlint-disable-next-line typescript/no-extraneous-class
 export default class AutoDiscoveryUtils {
     /**
@@ -338,14 +341,25 @@ export default class AutoDiscoveryUtils {
     private static async discoverAuthentication(
         homeserverUrl: string,
     ): Promise<{ metadata?: ValidatedAuthMetadata; error?: Error }> {
+        let timer: ReturnType<typeof setTimeout> | undefined;
         try {
             const tempClient = new MatrixClient({ baseUrl: homeserverUrl });
-            return { metadata: await tempClient.getAuthMetadata() };
+            // The app waits for this before it starts, even with a saved session; a connection that hangs instead of
+            // failing must not keep it from starting.
+            const timedOut = new Promise<never>((_, reject) => {
+                timer = setTimeout(
+                    () => reject(new Error("The homeserver took too long to describe its sign-in")),
+                    AUTH_METADATA_TIMEOUT_MS,
+                );
+            });
+            return { metadata: await Promise.race([tempClient.getAuthMetadata(), timedOut]) };
         } catch (error) {
             if (error instanceof MatrixError && error.httpStatus === 404 && error.errcode === "M_UNRECOGNIZED") {
                 return {};
             }
             return { error: error as Error };
+        } finally {
+            clearTimeout(timer);
         }
     }
 }
