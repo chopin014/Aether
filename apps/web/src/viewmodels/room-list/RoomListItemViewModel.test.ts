@@ -11,6 +11,7 @@ import EventEmitter from "node:events";
 import { vi, describe, it, expect, beforeEach, afterEach, type Mock } from "vitest";
 import {
     type MatrixClient,
+    ClientEvent,
     MatrixEvent,
     MatrixEventEvent,
     EventType,
@@ -1135,6 +1136,26 @@ describe("RoomListItemViewModel", () => {
             expect(viewModel.getSnapshot().isDm).toBe(true);
             // DM rooms should not show copy room link option
             expect(viewModel.getSnapshot().canCopyRoomLink).toBe(false);
+        });
+
+        it("becomes a DM row once the server confirms a new room is a DM", async () => {
+            const getValue = vi.mocked(SettingsStore.getValue).getMockImplementation()!;
+            vi.mocked(SettingsStore.getValue).mockImplementation((setting, ...args) =>
+                setting === "feature_desktop_shell" ? true : getValue(setting, ...args),
+            );
+            const dmRoomMap = DMRoomMap.shared();
+            vi.spyOn(dmRoomMap, "getUserIdForRoomId").mockReturnValue(undefined);
+            viewModel = new RoomListItemViewModel({ room, client: matrixClient });
+            // Until then it reads as a group conversation, with a member count.
+            expect(viewModel.getSnapshot()).toMatchObject({ isDm: false, memberCount: 0 });
+
+            vi.spyOn(dmRoomMap, "getUserIdForRoomId").mockReturnValue("@friend:server");
+            matrixClient.emit(
+                ClientEvent.AccountData,
+                new MatrixEvent({ type: EventType.Direct, content: { "@friend:server": [room.roomId] } }),
+            );
+
+            expect(viewModel.getSnapshot()).toMatchObject({ isDm: true, memberCount: undefined });
         });
 
         it("should detect non-DM rooms", async () => {
