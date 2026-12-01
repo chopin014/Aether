@@ -977,6 +977,9 @@ export class ElementCall extends Call {
         // The room's rule (e.g. video rooms never skip the lobby) wins over what the caller asked for.
         const effectiveSkipLobby = skipLobby ?? opts.skipLobby;
         if (typeof effectiveSkipLobby === "boolean") config.skipLobby = effectiveSkipLobby;
+        // Conversation calls join without a lobby, as Element Call's intents for them do. Saying so here makes every
+        // way in (the header, the timeline's Join, answering) a join that Aether follows and rings from.
+        if (ElementCall.ringsFromHost(client, roomId)) config.skipLobby = true;
         // Element Web's intents use the same string values as Element Call's UserIntent.
         return { intent: intent as string as UserIntent | undefined, config };
     }
@@ -1268,9 +1271,12 @@ export class ElementCall extends Call {
         return this.ringer?.absent ?? ElementCall.NOBODY;
     }
 
-    /** Who has a membership but no media connection, while this device's media connection is up. */
-    public reportWaitingForMedia(userIds: ReadonlySet<string>): void {
-        this.ringer?.reportWaitingForMedia(userIds);
+    /**
+     * Who has a membership but no media connection, and who has one, while this device's media connection is up; null
+     * while it is not (see DmCallRinger.reportWaitingForMedia).
+     */
+    public reportWaitingForMedia(waiting: ReadonlySet<string> | null, withMedia?: ReadonlySet<string>): void {
+        this.ringer?.reportWaitingForMedia(waiting, withMedia);
     }
 
     /** The ringing, or who is absent from the call, changed (see DmCallRinger). */
@@ -1332,9 +1338,14 @@ export class ElementCall extends Call {
         const stillWanted = (): boolean => this.joinRequested && !this.destroyed;
         afterNextPaint(() => {
             if (!stillWanted()) return;
-            joinElementCallEarly(this.client, this.roomId, { intent, config, stillWanted }).catch((error) =>
-                logger.warn("Could not join the call session early", error),
-            );
+            // A leftover membership being removed shares our membership's state key: the join is sent after it, so
+            // the removal cannot land on top of it.
+            void (this.ownLeftoverRemoval ?? Promise.resolve())
+                .then(() => {
+                    if (!stillWanted()) return;
+                    return joinElementCallEarly(this.client, this.roomId, { intent, config, stillWanted });
+                })
+                .catch((error) => logger.warn("Could not join the call session early", error));
         });
     }
 
@@ -1564,6 +1575,8 @@ export class ElementCall extends Call {
     };
 
     private ownLeftoverTimer?: number;
+    /** The removal of a leftover membership of this device, while it is being sent. */
+    private ownLeftoverRemoval?: Promise<void>;
 
     /** Whether this device is in the call, joining it or leaving it. */
     private get inCallHere(): boolean {
@@ -1590,7 +1603,12 @@ export class ElementCall extends Call {
             this.ownLeftoverTimer = undefined;
             if (this.destroyed || this.inCallHere || !this.hasOwnDeviceMembership()) return;
             logger.info(`Removing this device's leftover call membership in ${this.roomId}`);
-            this.clean().catch((error) => logger.warn("Could not remove a leftover call membership", error));
+            const removal = this.clean()
+                .catch((error) => logger.warn("Could not remove a leftover call membership", error))
+                .finally(() => {
+                    if (this.ownLeftoverRemoval === removal) this.ownLeftoverRemoval = undefined;
+                });
+            this.ownLeftoverRemoval = removal;
         }, OWN_LEFTOVER_GRACE_MS);
     }
 

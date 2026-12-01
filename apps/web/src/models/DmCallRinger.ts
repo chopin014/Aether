@@ -44,6 +44,9 @@ export const DM_ABSENT_AFTER_OLD_MS = 2_000;
 /** A membership this old, without media, is likely left over. */
 export const DM_OLD_MEMBERSHIP_MS = 15_000;
 
+/** How many rings' declines are kept, see `DmCallRinger.onEvent`. */
+const MAX_KEPT_DECLINES = 20;
+
 /** Ring notifications are sticky (MSC4354) a little longer than they ring: see `MatrixRTCSession`. */
 const STICKY_MARGIN_MS = 20_000;
 
@@ -87,10 +90,12 @@ export class DmCallRinger extends TypedEventEmitter<DmCallRingerEvent, EventMap>
     /** Whether a ring is due as soon as our membership for this join is known. */
     private ringDue = false;
     private ringing = false;
-    /** The ring notifications sent during this join, by event ID. */
-    private readonly sent = new Set<string>();
-    /** Who declined the latest ring. */
-    private readonly declinedBy = new Set<string>();
+    /** Counts ring attempts, and is moved on when the user leaves: a send that finishes for an old one is void. */
+    private attempt = 0;
+    /** The event ID of the ring going on now, once it is sent. Only a decline of this ring stops it. */
+    private currentRing?: string;
+    /** Recent declines by ring event ID, kept for a ring whose send has not finished when its decline arrives. */
+    private readonly declines = new Map<string, Set<string>>();
     /** The callees of the latest ring: the people who were not in the call when it was sent. */
     private callees = new Set<string>();
     private timer?: ReturnType<typeof setTimeout>;
@@ -102,6 +107,10 @@ export class DmCallRinger extends TypedEventEmitter<DmCallRingerEvent, EventMap>
     private absentTimer?: ReturnType<typeof setTimeout>;
     /** Whether this join has rung people found absent, so it does that once. */
     private rangAbsent = false;
+    /** Whether someone else seemed to be in the call when the user joined, so nobody was rung. */
+    private othersAtStart = false;
+    /** The people seen with a media connection during this join: they really took part. */
+    private readonly confirmed = new Set<string>();
 
     public constructor(
         private readonly client: MatrixClient,
@@ -152,10 +161,18 @@ export class DmCallRinger extends TypedEventEmitter<DmCallRingerEvent, EventMap>
     }
 
     /**
-     * Who in the call has a membership but no media connection, as the call engine sees it while this device's
-     * media connection is up.
+     * Who in the call has a membership but no media connection, and who has one, as the call engine sees it while
+     * this device's media connection is up. Null while ours is not: nobody's media can be seen then, so nobody is
+     * counted as missing it, and the wait starts over once ours is back.
      */
-    public reportWaitingForMedia(waiting: ReadonlySet<string>): void {
+    public reportWaitingForMedia(waiting: ReadonlySet<string> | null, withMedia: ReadonlySet<string> = new Set()): void {
+        if (waiting === null) {
+            this.waitingSince.clear();
+            clearTimeout(this.absentTimer);
+            this.absentTimer = undefined;
+            return;
+        }
+        for (const userId of withMedia) this.confirmed.add(userId);
         const now = Date.now();
         for (const userId of this.waitingSince.keys()) {
             if (!waiting.has(userId)) this.waitingSince.delete(userId);
@@ -205,12 +222,13 @@ export class DmCallRinger extends TypedEventEmitter<DmCallRingerEvent, EventMap>
         if (this.active) return;
         this.active = true;
         this.intent = intent;
-        this.sent.clear();
-        this.declinedBy.clear();
+        this.currentRing = undefined;
         this.rangAbsent = false;
+        this.confirmed.clear();
         const ownDevice = this.ownMemberships();
         this.earlierOwnEvents = new Set(ownDevice.map((m) => m.eventId).filter((id): id is string => !!id));
-        if (this.othersInCall().size > 0 || this.otherMembers.length === 0) {
+        this.othersAtStart = this.othersInCall().size > 0;
+        if (this.othersAtStart || this.otherMembers.length === 0) {
             this.setState(null);
             return;
         }
@@ -227,7 +245,6 @@ export class DmCallRinger extends TypedEventEmitter<DmCallRingerEvent, EventMap>
         if (!this.active) return;
         const others = this.othersInCall();
         if (this.otherMembers.every((userId) => others.has(userId))) return;
-        this.declinedBy.clear();
         this.ringDue = true;
         this.setState("ringing");
         this.sendIfReady();
@@ -237,6 +254,8 @@ export class DmCallRinger extends TypedEventEmitter<DmCallRingerEvent, EventMap>
     public stop(): void {
         if (!this.active) return;
         this.active = false;
+        this.attempt++;
+        this.currentRing = undefined;
         this.ringDue = false;
         this.ringing = false;
         clearTimeout(this.timer);
@@ -296,6 +315,14 @@ export class DmCallRinger extends TypedEventEmitter<DmCallRingerEvent, EventMap>
             this.setState(null);
             return;
         }
+        // Someone seemed to be here when the user joined, but left before ever being heard: their membership was most
+        // likely left over (their app has since come back and removed it). Ring them, as for someone absent.
+        const heard = this.otherMembers.some((userId) => this.confirmed.has(userId));
+        if (others.size === 0 && this.othersAtStart && !heard && !this.rangAbsent && !this.ringing && !this.ringDue) {
+            this.rangAbsent = true;
+            this.ringAgain();
+            return;
+        }
         this.sendIfReady();
     };
 
@@ -305,13 +332,14 @@ export class DmCallRinger extends TypedEventEmitter<DmCallRingerEvent, EventMap>
         if (!membershipEventId) return;
         this.ringDue = false;
         this.ringing = true;
+        this.currentRing = undefined;
         this.callees = new Set(this.otherMembers);
         clearTimeout(this.timer);
         this.timer = setTimeout(this.onTimeout, DM_RING_LIFETIME_MS);
-        void this.send(membershipEventId);
+        void this.send(membershipEventId, ++this.attempt);
     }
 
-    private async send(membershipEventId: string): Promise<void> {
+    private async send(membershipEventId: string, attempt: number): Promise<void> {
         const slot = this.session.slotDescription;
         const slotId = `${slot.application}#${slot.id}`;
         const content: IRTCNotificationContent = {
@@ -325,6 +353,7 @@ export class DmCallRinger extends TypedEventEmitter<DmCallRingerEvent, EventMap>
             "m.call.intent": this.intent,
         };
         this.sending = true;
+        const current = (): boolean => this.active && this.attempt === attempt;
         try {
             let response;
             try {
@@ -337,13 +366,22 @@ export class DmCallRinger extends TypedEventEmitter<DmCallRingerEvent, EventMap>
                 );
             } catch (error) {
                 if (!(error instanceof UnsupportedStickyEventsEndpointError)) throw error;
+                if (!current()) return;
                 response = await this.client.sendEvent(this.room.roomId, EventType.RTCNotification, content);
             }
-            this.sent.add(response.event_id);
+            if (!current()) {
+                // The user hung up while the ring was on its way: take it back, so it stops ringing at once.
+                this.client
+                    .redactEvent(this.room.roomId, response.event_id)
+                    .catch((error) => logger.warn("Could not take back a ring sent after hanging up", error));
+                return;
+            }
+            this.currentRing = response.event_id;
+            this.checkDeclined();
         } catch (error) {
             logger.warn("Could not ring the other people in the call", error);
             // Nobody hears a ring that was not sent; the user can ring again.
-            if (this.ringing) {
+            if (this.ringing && current()) {
                 this.ringing = false;
                 clearTimeout(this.timer);
                 this.timer = undefined;
@@ -363,20 +401,32 @@ export class DmCallRinger extends TypedEventEmitter<DmCallRingerEvent, EventMap>
         this.setState("timeout");
     };
 
-    /** Declines arrive encrypted in most conversations, so they are looked at once decrypted too. */
+    /**
+     * Declines arrive encrypted in most conversations, so they are looked at once decrypted too. They are kept for a
+     * while, as one can arrive before the send of the ring it declines has finished here.
+     */
     private readonly onEvent = (event: MatrixEvent): void => {
-        if (!this.ringing || event.getRoomId() !== this.room.roomId) return;
+        if (!this.active || event.getRoomId() !== this.room.roomId) return;
         if (event.getType() !== EventType.RTCDecline) return;
         const relation = event.getRelation();
         const sender = event.getSender();
         if (relation?.rel_type !== RelationType.Reference || !relation.event_id || !sender) return;
-        if (!this.sent.has(relation.event_id) || !this.callees.has(sender)) return;
-        this.declinedBy.add(sender);
-        if ([...this.callees].every((userId) => this.declinedBy.has(userId))) {
-            this.ringing = false;
-            clearTimeout(this.timer);
-            this.timer = undefined;
-            this.setState("decline");
-        }
+        if (sender === this.client.getUserId()) return;
+        const senders = this.declines.get(relation.event_id) ?? new Set<string>();
+        senders.add(sender);
+        this.declines.set(relation.event_id, senders);
+        while (this.declines.size > MAX_KEPT_DECLINES) this.declines.delete(this.declines.keys().next().value!);
+        this.checkDeclined();
     };
+
+    /** Whether everyone the current ring is for has declined it. */
+    private checkDeclined(): void {
+        if (!this.ringing || !this.currentRing) return;
+        const declinedBy = this.declines.get(this.currentRing);
+        if (!declinedBy || ![...this.callees].every((userId) => declinedBy.has(userId))) return;
+        this.ringing = false;
+        clearTimeout(this.timer);
+        this.timer = undefined;
+        this.setState("decline");
+    }
 }

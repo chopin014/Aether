@@ -1236,7 +1236,7 @@ describe("ElementCall with the React component embedding", () => {
         return () => vi.mocked(SettingsStore.getValue).mockImplementation(getValue);
     }
 
-    it("sends the membership of a join that skips the lobby at once, while the user still wants the call", () => {
+    it("sends the membership of a join that skips the lobby at once, while the user still wants the call", async () => {
         enabledSettings.add("feature_desktop_shell");
         const restore = withRealComponent();
         try {
@@ -1246,6 +1246,7 @@ describe("ElementCall with the React component embedding", () => {
             // Once the join is on screen.
             expect(joinElementCallEarly).not.toHaveBeenCalled();
             vi.advanceTimersByTime(AFTER_PAINT_DEADLINE_MS);
+            await vi.waitFor(() => expect(joinElementCallEarly).toHaveBeenCalled());
             expect(joinElementCallEarly).toHaveBeenCalledExactlyOnceWith(client, room.roomId, {
                 intent: call.componentOptions.intent,
                 config: call.componentOptions.config,
@@ -1332,12 +1333,13 @@ describe("ElementCall with the React component embedding", () => {
         const dm = vi.spyOn(DMRoomMap.shared(), "getUserIdForRoomId").mockReturnValue("@bob:example.org");
         try {
             const { config } = call.getCallOptions();
+            // Every way into the call, such as the timeline's Join that says nothing about the lobby, skips it.
+            call.widgetGenerationParameters = {};
             expect(config).toMatchObject({ waitForCallPickup: false, autoLeaveWhenOthersLeft: false });
+            expect(call.getCallOptions().config.skipLobby).toBe(true);
             expect("sendNotificationType" in config && config.sendNotificationType === undefined).toBe(true);
 
             expect(call.outgoingRing).toBeUndefined();
-            const ring = vi.fn();
-            call.on(CallEvent.OutgoingRing, ring);
             call.setJoinRequested(true);
             // Nobody else is in this room, so there is nobody to ring, but the call follows its ringing.
             expect(call.outgoingRing).toBeNull();
@@ -1346,7 +1348,6 @@ describe("ElementCall with the React component embedding", () => {
             call.ringAgain();
             call.setJoinRequested(false);
             expect(call.outgoingRing).toBeNull();
-            call.off(CallEvent.OutgoingRing, ring);
         } finally {
             dm.mockRestore();
             restore();

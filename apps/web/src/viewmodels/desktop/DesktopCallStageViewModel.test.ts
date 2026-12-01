@@ -418,17 +418,17 @@ describe("DesktopCallStageViewModel", () => {
                 bridge: createBridge({ participants: [me, ghost] as AetherParticipantMediaItem[] }),
             });
             vm.setBridge(createBridge({ participants: [me, ghost] as AetherParticipantMediaItem[] }));
-            expect(call.reportWaitingForMedia).toHaveBeenLastCalledWith(new Set(["@bob:example.org"]));
+            expect(call.reportWaitingForMedia).toHaveBeenLastCalledWith(new Set(["@bob:example.org"]), new Set());
 
             call.absentUsers = new Set(["@bob:example.org"]);
             call.emit(CallEvent.OutgoingRing, null);
             expect(vm.getSnapshot().participants.map((p) => p.userId)).toEqual(["@me:example.org"]);
             expect(vm.getSnapshot().callees).toMatchObject([{ userId: "@bob:example.org", ringing: false }]);
 
-            // Nothing is reported while this device's own media is not connected.
+            // While this device's own media is not connected, nothing can be told.
             call.reportWaitingForMedia.mockClear();
             vm.setBridge(createBridge({ connected: false, participants: [me, ghost] as AetherParticipantMediaItem[] }));
-            expect(call.reportWaitingForMedia).not.toHaveBeenCalled();
+            expect(call.reportWaitingForMedia).toHaveBeenLastCalledWith(null);
             vm.dispose();
         });
 
@@ -441,7 +441,7 @@ describe("DesktopCallStageViewModel", () => {
             });
             vm.setBridge(createBridge({ participants: [me, ghost, bob] as AetherParticipantMediaItem[] }));
             expect(vm.getSnapshot().participants.map((p) => p.id)).toEqual(["p-me", "p-bob-2"]);
-            expect(call.reportWaitingForMedia).toHaveBeenLastCalledWith(new Set());
+            expect(call.reportWaitingForMedia).toHaveBeenLastCalledWith(new Set(), new Set(["@bob:example.org"]));
             vm.dispose();
         });
     });

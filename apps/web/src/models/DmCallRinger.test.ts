@@ -66,6 +66,7 @@ describe("DmCallRinger", () => {
             new UnsupportedStickyEventsEndpointError("unsupported", "sendStickyEvent"),
         );
         ringId = 0;
+        vi.mocked(client.redactEvent).mockResolvedValue({ event_id: "$redaction" });
         vi.mocked(client.sendEvent).mockImplementation(async () => ({ event_id: `$ring${++ringId}` }));
         room = new Room("!dm:example.org", client, me());
         room.currentState.setStateEvents([
@@ -210,6 +211,79 @@ describe("DmCallRinger", () => {
         expect(ringer.absent).toEqual(new Set([OTHER]));
         ringer.stop();
         expect(ringer.absent.size).toBe(0);
+    });
+
+    it("rings someone whose membership disappears before they were ever heard", async () => {
+        const leftover = membership(OTHER, "DEAD", "$dead");
+        session.memberships = [leftover];
+        ringer.start("audio");
+        expect(ringer.state).toBeNull();
+        setMemberships([leftover, membership(me(), "HERE", "$join")]);
+        // Their app came back and removed it: nobody was rung yet, so ring now.
+        setMemberships([membership(me(), "HERE", "$join")]);
+        expect(ringer.state).toBe("ringing");
+        await vi.waitFor(() => expect(sentRings()).toHaveLength(1));
+    });
+
+    it("does not ring again on its own when someone who was heard leaves", () => {
+        session.memberships = [membership(OTHER, "THERE", "$there")];
+        ringer.start("audio");
+        setMemberships([membership(OTHER, "THERE", "$there"), membership(me(), "HERE", "$join")]);
+        ringer.reportWaitingForMedia(new Set(), new Set([OTHER]));
+        setMemberships([membership(me(), "HERE", "$join")]);
+        expect(ringer.state).toBeNull();
+        expect(sentRings()).toHaveLength(0);
+    });
+
+    it("takes back a ring whose send finished after the user hung up", async () => {
+        let finish!: (value: { event_id: string }) => void;
+        vi.mocked(client.sendEvent).mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+        ringer.start("audio");
+        setMemberships([membership(me(), "HERE", "$join")]);
+        await vi.waitFor(() => expect(sentRings()).toHaveLength(1));
+        ringer.stop();
+        finish({ event_id: "$late" });
+        await vi.waitFor(() => expect(client.redactEvent).toHaveBeenCalledWith(room.roomId, "$late"));
+    });
+
+    it("stops only for a decline of the current ring, including one that arrived before its send finished", async () => {
+        ringer.start("audio");
+        setMemberships([membership(me(), "HERE", "$join")]);
+        await vi.waitFor(() => expect(sentRings()).toHaveLength(1));
+        vi.advanceTimersByTime(DM_RING_LIFETIME_MS);
+        ringer.ringAgain();
+        await vi.waitFor(() => expect(sentRings()).toHaveLength(2));
+        // A late decline of the first ring does not stop the second.
+        client.emit(MatrixEventEvent.Decrypted, decline(OTHER, "$ring1"));
+        expect(ringer.state).toBe("ringing");
+
+        // The third ring is declined before its send finishes here.
+        let finish!: (value: { event_id: string }) => void;
+        vi.mocked(client.sendEvent).mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+        vi.advanceTimersByTime(DM_RING_LIFETIME_MS);
+        ringer.ringAgain();
+        await vi.waitFor(() => expect(sentRings()).toHaveLength(3));
+        client.emit(MatrixEventEvent.Decrypted, decline(OTHER, "$early"));
+        expect(ringer.state).toBe("ringing");
+        finish({ event_id: "$early" });
+        await vi.waitFor(() => expect(ringer.state).toBe("decline"));
+    });
+
+    it("does not count anyone as missing media while this device's own media is down", () => {
+        const leftover = membership(OTHER, "DEAD", "$dead", Date.now() - DM_OLD_MEMBERSHIP_MS);
+        session.memberships = [leftover];
+        ringer.start("audio");
+        ringer.reportWaitingForMedia(new Set([OTHER]));
+        vi.advanceTimersByTime(DM_ABSENT_AFTER_OLD_MS - 500);
+        ringer.reportWaitingForMedia(null);
+        vi.advanceTimersByTime(DM_ABSENT_AFTER_OLD_MS);
+        expect(ringer.absent.size).toBe(0);
+        // Back up: the wait starts over.
+        ringer.reportWaitingForMedia(new Set([OTHER]));
+        vi.advanceTimersByTime(DM_ABSENT_AFTER_OLD_MS - 1);
+        expect(ringer.absent.size).toBe(0);
+        vi.advanceTimersByTime(1);
+        expect(ringer.absent).toEqual(new Set([OTHER]));
     });
 
     it("reports a ring that could not be sent as unanswered, so the user can ring again", async () => {

@@ -576,19 +576,23 @@ export class DesktopCallStageViewModel
     };
 
     /**
-     * Tells the call who has a membership but no media connection while ours is up: someone whose every tile waits
-     * for media. It decides from that who is really in a conversation call.
+     * Tells the call who has a membership but no media connection, and who has one, while ours is up: someone whose
+     * every tile waits for media has none. It decides from that who is really in a conversation call. While our own
+     * media is down nothing can be told, and the call is told so.
      */
     private reportWaitingForMedia(state: AetherCallPresentationBridge["state"]): void {
-        if (!state.connected || state.reconnecting || state.phase !== "in_call") return;
+        if (!state.connected || state.reconnecting || state.phase !== "in_call") {
+            this.props.call.reportWaitingForMedia(null);
+            return;
+        }
         const waiting = new Map<string, boolean>();
         for (const participant of state.participants) {
             if (participant.local) continue;
             waiting.set(participant.userId, (waiting.get(participant.userId) ?? true) && participant.waitingForMedia);
         }
-        this.props.call.reportWaitingForMedia(
-            new Set([...waiting].filter(([, isWaiting]) => isWaiting).map(([userId]) => userId)),
-        );
+        const users = (isWaiting: boolean): Set<string> =>
+            new Set([...waiting].filter(([, w]) => w === isWaiting).map(([userId]) => userId));
+        this.props.call.reportWaitingForMedia(users(true), users(false));
     }
 
     /** What the stage shows for the current engine state, see {@link presentedState}. */
