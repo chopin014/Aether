@@ -768,6 +768,20 @@ export default class Notifier extends TypedEventEmitter<keyof EmittedEvents, Emi
             return;
         }
 
+        // The caller may have hung up before this ring was read, as when catching up after being offline: their
+        // membership has since been left. A renewal of it, which keeps them in the call, still rings.
+        const stateKey = callMembership.getStateKey();
+        const current =
+            stateKey !== undefined ? room.currentState.getStateEvents(EventType.GroupCallMemberPrefix, stateKey) : null;
+        if (
+            current &&
+            current.getId() !== referencedMembershipEventId &&
+            Object.keys(current.getContent()).length === 0
+        ) {
+            logger.info(`Not ringing for a call in ${roomId} that the caller has already left`);
+            return;
+        }
+
         // If we cannot determine the key, we'll accept it but assume it's empty string.
         // This means if you have malformed notifications or call memberships your notifications
         // will overwrite, but the solution to that is to use well-formed events.

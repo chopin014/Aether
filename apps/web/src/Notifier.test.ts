@@ -1101,6 +1101,41 @@ describe("Notifier", () => {
             expect(ToastStore.sharedInstance().addOrReplaceToast).toHaveBeenCalledTimes(1);
         });
 
+        it("does not ring for a call the caller left before the ring was read, but rings once they renewed it", async () => {
+            const stateKey = "_@alice:foo_DEVICE_m.call";
+            vi.mocked(testRoom.findEventById).mockImplementation((eventId) =>
+                eventId === "$memberEventId"
+                    ? mkEvent({
+                          event: true,
+                          id: "$memberEventId",
+                          user: "@alice:foo",
+                          type: EventType.GroupCallMemberPrefix,
+                          skey: stateKey,
+                          content: { call_id: callId, application: "m.call" },
+                      })
+                    : undefined,
+            );
+            const current = (content: IContent): void =>
+                testRoom.currentState.setStateEvents([
+                    mkEvent({
+                        event: true,
+                        user: "@alice:foo",
+                        room: roomId,
+                        type: EventType.GroupCallMemberPrefix,
+                        skey: stateKey,
+                        content,
+                    }),
+                ]);
+            current({});
+            emitCallNotificationEvent();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(ToastStore.sharedInstance().addOrReplaceToast).not.toHaveBeenCalled();
+
+            current({ call_id: callId, application: "m.call" });
+            emitCallNotificationEvent();
+            await waitFor(() => expect(ToastStore.sharedInstance().addOrReplaceToast).toHaveBeenCalledTimes(1));
+        });
+
         it("shows the desktop shell's incoming call popup instead of a toast", () => {
             const add = vi.spyOn(IncomingCallStore.instance, "add").mockImplementation(() => {});
             vi.spyOn(SettingsStore, "getValue").mockImplementation((key, ...params) =>
