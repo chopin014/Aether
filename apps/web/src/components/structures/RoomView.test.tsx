@@ -23,6 +23,7 @@ import React, { createRef, type RefObject, type ReactElement } from "react";
 import {
     EventTimeline,
     EventType,
+    MsgType,
     type IEvent,
     JoinRule,
     RoomType,
@@ -1557,10 +1558,13 @@ describe("RoomView", () => {
             });
         });
 
-        it("in state CREATING should match the snapshot", async () => {
+        it("in state CREATING keeps the conversation open with the messages being sent", async () => {
             localRoom.state = LocalRoomState.CREATING;
-            const { container } = await renderRoomView();
-            expect(container).toMatchSnapshot();
+            localRoom.addPendingMessage({ msgtype: MsgType.Text, body: "hey there" });
+            await renderRoomView();
+            expect(screen.getByText("hey there")).toBeInTheDocument();
+            expect(screen.getByRole("textbox", { name: /message/i })).toBeInTheDocument();
+            expect(screen.queryByText(/We're creating a room/)).not.toBeInTheDocument();
         });
 
         describe("in state ERROR", () => {

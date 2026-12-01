@@ -21,9 +21,16 @@ import createRoom, { type IOpts } from "../../createRoom";
 /**
  * Start a DM.
  *
+ * @param showSpinner - whether to show a spinner while the room is created
+ * @param andView - whether to view the room once it is created
  * @returns {Promise<string | null} Resolves to the room id.
  */
-export async function startDm(client: MatrixClient, targets: Member[], showSpinner = true): Promise<string | null> {
+export async function startDm(
+    client: MatrixClient,
+    targets: Member[],
+    showSpinner = true,
+    andView = true,
+): Promise<string | null> {
     const targetIds = targets.map((t) => t.userId);
 
     // Check if there is already a DM with these people and reuse it if possible.
@@ -81,5 +88,6 @@ export async function startDm(client: MatrixClient, targets: Member[], showSpinn
     }
 
     createRoomOptions.spinner = showSpinner;
+    createRoomOptions.andView = andView;
     return createRoom(client, createRoomOptions);
 }
