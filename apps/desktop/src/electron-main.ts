@@ -326,12 +326,6 @@ app.on("ready", async () => {
         }
     }
 
-    // do this after we know we are the primary instance of the app
-    const hasDeeplink = protocolHandler.initialise(args);
-    if (!hasDeeplink) {
-        void global.mainWindow.loadURL("vector://vector/webapp/");
-    }
-
     if (process.platform === "darwin") {
         setupMacosTitleBar(global.mainWindow);
     }
@@ -339,9 +333,6 @@ app.on("ready", async () => {
     // Handle spellchecker
     // For some reason spellCheckerEnabled isn't persisted, so we have to use the store here
     global.mainWindow.webContents.session.setSpellCheckerEnabled(store.get("spellCheckerEnabled", true));
-
-    // Create trayIcon icon
-    if (store.get("minimizeToTray")) await tray.create();
 
     global.mainWindow.once("ready-to-show", () => {
         if (!global.mainWindow) return;
@@ -455,6 +446,24 @@ app.on("ready", async () => {
     setupMediaAuth(global.mainWindow);
     setupHomeserverFetch();
     setupSiteView(global.mainWindow);
+
+    // The page starts loading only once everything above is in place: a page that loads quickly must not paint
+    // before the window listens for it (it would stay hidden), crash before recovery is set up, or call the main
+    // process before its handlers exist.
+    // do this after we know we are the primary instance of the app
+    const hasDeeplink = protocolHandler.initialise(args);
+    if (!hasDeeplink) {
+        void global.mainWindow.loadURL("vector://vector/webapp/");
+    }
+
+    // Create trayIcon icon
+    if (store.get("minimizeToTray")) {
+        try {
+            await tray.create();
+        } catch (e) {
+            console.error("Could not create the tray icon", e);
+        }
+    }
 });
 
 app.on("window-all-closed", () => {
