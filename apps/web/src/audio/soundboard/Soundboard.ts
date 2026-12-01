@@ -14,7 +14,9 @@ export const SOUNDBOARD_PLAY = "io.aether.soundboard.play";
 /** Upload and playback limits apply on receivers as well as senders. */
 export const SOUNDBOARD_MAX_BYTES = 512_000;
 /** Maximum duration in seconds. */
-export const SOUNDBOARD_MAX_DURATION = 10;
+export const SOUNDBOARD_MAX_DURATION = 30;
+/** Players report Opus sounds slightly longer than their decoded length, so the playback cap allows a little extra. */
+const PLAYBACK_GRACE_MS = 250;
 
 /** Original Aether sounds, available without uploads. */
 export const BUILTIN_SOUNDS = [
@@ -299,9 +301,12 @@ export class SoundboardAudio {
             audio.onended = () => {
                 if (this.playing.get(source) === playback) this.stopSource(source);
             };
-            playback.timeout = setTimeout(() => {
-                if (this.playing.get(source) === playback) this.stopSource(source);
-            }, SOUNDBOARD_MAX_DURATION * 1000);
+            playback.timeout = setTimeout(
+                () => {
+                    if (this.playing.get(source) === playback) this.stopSource(source);
+                },
+                SOUNDBOARD_MAX_DURATION * 1000 + PLAYBACK_GRACE_MS,
+            );
         } catch (error) {
             // Restarting or stopping a sound can reject an earlier play() promise in the browser.
             if (this.playing.get(source) !== playback) return;

@@ -19,6 +19,8 @@ export interface SoundboardClipSnapshot {
     peaks: readonly number[];
     start: number;
     end: number;
+    /** Longest selection that can be uploaded. */
+    maxLength: number;
     playing: boolean;
     volume: number;
     editing?: boolean;
@@ -56,11 +58,15 @@ export function SoundboardClipView({
     const drag = useRef<{ edge: "start" | "end" | "move"; x: number; start: number; end: number } | null>(null);
     const percent = (seconds: number): string => `${(seconds / clip.duration) * 100}%`;
     const setEdge = (edge: "start" | "end", value: number): void => {
-        if (edge === "start") onRange(Math.max(0, clip.end - 10, Math.min(clip.end - 0.1, value)), clip.end);
+        if (edge === "start")
+            onRange(Math.max(0, clip.end - clip.maxLength, Math.min(clip.end - 0.1, value)), clip.end);
         else
             onRange(
                 clip.start,
-                Math.max(clip.start + Math.min(0.1, clip.duration), Math.min(clip.duration, clip.start + 10, value)),
+                Math.max(
+                    clip.start + Math.min(0.1, clip.duration),
+                    Math.min(clip.duration, clip.start + clip.maxLength, value),
+                ),
             );
     };
     const beginDrag = (event: PointerEvent<HTMLElement>, edge: "start" | "end" | "move"): void => {
@@ -76,9 +82,9 @@ export function SoundboardClipView({
             const next = Math.max(0, Math.min(clip.duration - (end - start), start + delta));
             onRange(next, next + end - start);
         } else if (edge === "start") {
-            onRange(Math.max(0, end - 10, Math.min(end - 0.1, start + delta)), end);
+            onRange(Math.max(0, end - clip.maxLength, Math.min(end - 0.1, start + delta)), end);
         } else {
-            onRange(start, Math.min(clip.duration, start + 10, Math.max(start + 0.1, end + delta)));
+            onRange(start, Math.min(clip.duration, start + clip.maxLength, Math.max(start + 0.1, end + delta)));
         }
     };
     return (
@@ -88,11 +94,13 @@ export function SoundboardClipView({
                     {clip.name}
                 </Text>
                 <Text size="xs" className={styles.duration}>
-                    {time(clip.end - clip.start)} / 0:10.0
+                    {time(clip.end - clip.start)} / {time(clip.maxLength)}
                 </Text>
             </div>
             <Text size="xs" className={styles.hint}>
-                {clip.duration > 10 ? _t("desktop|soundboard|trim_hint") : _t("desktop|soundboard|preview_hint")}
+                {clip.duration > clip.maxLength
+                    ? _t("desktop|soundboard|trim_hint")
+                    : _t("desktop|soundboard|preview_hint")}
             </Text>
             <div className={styles.waveform} ref={waveform}>
                 <svg viewBox="0 0 400 80" preserveAspectRatio="none" aria-hidden="true">
@@ -166,10 +174,14 @@ export function SoundboardClipView({
                                 : _t("desktop|soundboard|selection_end")
                         }
                         aria-valuemin={
-                            edge === "start" ? Math.max(0, clip.end - 10) : clip.start + Math.min(0.1, clip.duration)
+                            edge === "start"
+                                ? Math.max(0, clip.end - clip.maxLength)
+                                : clip.start + Math.min(0.1, clip.duration)
                         }
                         aria-valuemax={
-                            edge === "start" ? Math.max(0, clip.end - 0.1) : Math.min(clip.duration, clip.start + 10)
+                            edge === "start"
+                                ? Math.max(0, clip.end - 0.1)
+                                : Math.min(clip.duration, clip.start + clip.maxLength)
                         }
                         aria-valuenow={clip[edge]}
                         aria-valuetext={time(clip[edge])}

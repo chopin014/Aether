@@ -98,7 +98,7 @@ test("browses Space avatars and uploads a sound from the dock and call toolbar",
     await picker.getByRole("button", { name: "All sounds", exact: true }).click();
     await page.screenshot({ path: info.outputPath("soundboard-default.png") });
     await picker.locator("summary").filter({ hasText: "Upload a sound" }).click();
-    await expect(picker.getByText("Preview or trim audio to 10 seconds.", { exact: false })).toBeVisible();
+    await expect(picker.getByText("Preview or trim audio to 30 seconds.", { exact: false })).toBeVisible();
     await picker.getByRole("combobox", { name: "Sound library" }).selectOption(spaceId);
     await expect(picker.getByRole("option", { name: "Empty server", exact: true })).toHaveCount(1);
     await picker.getByRole("textbox", { name: "Sound name", exact: true }).fill("Hello everyone");
