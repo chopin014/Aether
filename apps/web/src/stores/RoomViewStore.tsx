@@ -567,7 +567,11 @@ export class RoomViewStore extends EventEmitter {
                 // Immediately start the call. This will connect to all required widget events
                 // and allow the widget to show the lobby.
                 if (call.connectionState === ConnectionState.Disconnected) {
-                    void call.start({ skipLobby: payload.skipLobby, voiceOnly: payload.voiceOnly });
+                    void call.start({
+                        skipLobby: payload.skipLobby,
+                        voiceOnly: payload.voiceOnly,
+                        answering: payload.answering,
+                    });
                 }
             }
             // If we switch to a different room from the call, we are no longer presenting it

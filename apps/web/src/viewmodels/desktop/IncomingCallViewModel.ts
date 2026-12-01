@@ -74,6 +74,7 @@ export class IncomingCallViewModel
             view_call: true,
             skipLobby: true,
             voiceOnly: call.voiceOnly || !withVideo,
+            answering: true,
             metricsTrigger: undefined,
         });
     };

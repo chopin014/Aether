@@ -751,6 +751,11 @@ export interface WidgetGenerationParameters {
      * Does the user intent to start a voice call?
      */
     voiceOnly?: boolean;
+    /**
+     * Whether the user joins by answering the call's ring. Nobody is rung back then, not even when the caller has
+     * just hung up.
+     */
+    answering?: boolean;
 }
 
 /**
@@ -1247,6 +1252,8 @@ export class ElementCall extends Call {
     }
 
     private ringer?: DmCallRinger;
+    /** Whether the current join answers the call's ring, see {@link WidgetGenerationParameters.answering}. */
+    private answering = false;
 
     /**
      * How the ringing of the other people goes in a conversation call this device joined, or undefined where Aether
@@ -1293,7 +1300,7 @@ export class ElementCall extends Call {
         }
         const { config } = this.componentOptions;
         const voiceOnly = config.callIntent === "audio" || this.widgetGenerationParameters.voiceOnly;
-        this.ringer.start(voiceOnly ? "audio" : "video");
+        this.ringer.start(voiceOnly ? "audio" : "video", !this.answering);
     }
 
     private desktopDisconnect?: Promise<void>;
@@ -1403,10 +1410,12 @@ export class ElementCall extends Call {
         }
     }
 
-    public async start(widgetGenerationParameters: WidgetGenerationParameters): Promise<ClientWidgetApi | null> {
+    public async start(widgetGenerationParameters: WidgetGenerationParameters = {}): Promise<ClientWidgetApi | null> {
         // Some parameters may only be set once the user has chosen to interact with the call, so they are
         // merged in at this point in case any of them have changed.
-        this.widgetGenerationParameters = { ...this.widgetGenerationParameters, ...widgetGenerationParameters };
+        const { answering, ...parameters } = widgetGenerationParameters;
+        this.widgetGenerationParameters = { ...this.widgetGenerationParameters, ...parameters };
+        this.answering = answering === true;
 
         if (ElementCall.usesReactComponent) {
             // Starting without a lobby joins straight away: show the call as joining from now on.

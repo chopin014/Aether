@@ -286,6 +286,15 @@ describe("DmCallRinger", () => {
         expect(ringer.absent).toEqual(new Set([OTHER]));
     });
 
+    it("rings nobody when the user answers a ring, even if the caller has just hung up, until asked", async () => {
+        ringer.start("audio", false);
+        setMemberships([membership(me(), "HERE", "$join")]);
+        expect(ringer.state).toBeNull();
+        expect(sentRings()).toHaveLength(0);
+        ringer.ringAgain();
+        await vi.waitFor(() => expect(sentRings()).toHaveLength(1));
+    });
+
     it("reports a ring that could not be sent as unanswered, so the user can ring again", async () => {
         vi.mocked(client.sendEvent).mockRejectedValueOnce(new Error("offline"));
         ringer.start("audio");

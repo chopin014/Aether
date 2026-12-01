@@ -844,6 +844,8 @@ describe("RoomViewStore", function () {
                     emit: { value: vi.fn() },
                     widget: { value: { id: "call-widget", roomId } },
                     start: { value: vi.fn().mockResolvedValue(null) },
+                    // Nothing here rings anyone, so the client has no rooms to look at.
+                    client: { value: { getRoom: () => null } },
                 }) as ElementCall;
             }
             function inDesktopShell(): void {
@@ -973,6 +975,8 @@ describe("RoomViewStore", function () {
                     emit: { value: vi.fn() },
                     widget: { value: { id: "call-widget", roomId } },
                     start: { value: vi.fn().mockResolvedValue(null) },
+                    // Nothing here rings anyone, so the client has no rooms to look at.
+                    client: { value: { getRoom: () => null } },
                 }) as ElementCall;
                 vi.spyOn(CallStore.instance, "connectedCalls", "get").mockImplementation(() => connected);
                 vi.spyOn(CallStore.instance, "getCall").mockImplementation((id) => (id === roomId ? newCall : oldCall));

@@ -165,7 +165,10 @@ export class DmCallRinger extends TypedEventEmitter<DmCallRingerEvent, EventMap>
      * this device's media connection is up. Null while ours is not: nobody's media can be seen then, so nobody is
      * counted as missing it, and the wait starts over once ours is back.
      */
-    public reportWaitingForMedia(waiting: ReadonlySet<string> | null, withMedia: ReadonlySet<string> = new Set()): void {
+    public reportWaitingForMedia(
+        waiting: ReadonlySet<string> | null,
+        withMedia: ReadonlySet<string> = new Set(),
+    ): void {
         if (waiting === null) {
             this.waitingSince.clear();
             clearTimeout(this.absentTimer);
@@ -217,8 +220,10 @@ export class DmCallRinger extends TypedEventEmitter<DmCallRingerEvent, EventMap>
     /**
      * The user asked to join the call on this device. Rings the others unless one of them is already in it.
      * @param intent Whether the user starts a voice or a video call, as the ring announces it.
+     * @param ring Whether to ring anyone of its own accord: not when answering a ring, as the caller may have just
+     *     hung up; they can still be rung with {@link ringAgain}.
      */
-    public start(intent: RTCCallIntent): void {
+    public start(intent: RTCCallIntent, ring = true): void {
         if (this.active) return;
         this.active = true;
         this.intent = intent;
@@ -228,7 +233,9 @@ export class DmCallRinger extends TypedEventEmitter<DmCallRingerEvent, EventMap>
         const ownDevice = this.ownMemberships();
         this.earlierOwnEvents = new Set(ownDevice.map((m) => m.eventId).filter((id): id is string => !!id));
         this.othersAtStart = this.othersInCall().size > 0;
-        if (this.othersAtStart || this.otherMembers.length === 0) {
+        // Answering rings nobody of its own accord this join, not even someone found absent.
+        this.rangAbsent = !ring;
+        if (!ring || this.othersAtStart || this.otherMembers.length === 0) {
             this.setState(null);
             return;
         }
