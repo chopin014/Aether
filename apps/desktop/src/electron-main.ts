@@ -151,6 +151,8 @@ if (store.get("disableHardwareAcceleration")) {
     console.log("Disabling hardware acceleration.");
     app.disableHardwareAcceleration();
 } else if (
+    // app.exit() above does not stop this module from running, so a second launch must not relaunch as well.
+    gotLock &&
     configureMediaAcceleration(app.commandLine, process.platform, app.isPackaged ? process.resourcesPath : undefined)
 ) {
     console.log("Relaunching to apply the media acceleration environment.");
