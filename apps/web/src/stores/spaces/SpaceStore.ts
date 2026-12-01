@@ -74,6 +74,8 @@ const ACTIVE_SPACE_LS_KEY = "mx_active_space";
 const metaSpaceOrder: MetaSpace[] = [MetaSpace.Home, MetaSpace.Orphans, MetaSpace.VideoRooms];
 
 const MAX_SUGGESTED_ROOMS = 20;
+/** How long a just-joined server waits for a channel to open before staying on its overview. */
+const LAND_IN_SPACE_TIMEOUT_MS = 20_000;
 
 const getSpaceContextKey = (space: SpaceKey): string => `mx_space_context_${space}`;
 
