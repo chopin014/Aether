@@ -115,12 +115,19 @@ describe("prepareElementCall", () => {
         await vi.advanceTimersByTimeAsync(1000);
         expect(DesktopVoicePipeline.instance.prepare).toHaveBeenCalledTimes(1);
 
+        // Voice intent prepares at once; coming back waits for a quiet moment, and a burst of focus and visibility
+        // changes prepares once.
+        window.dispatchEvent(new Event("focus"));
+        document.dispatchEvent(new Event("visibilitychange"));
         window.dispatchEvent(new Event("focus"));
         prepareCallSoon();
+        expect(DesktopVoicePipeline.instance.prepare).toHaveBeenCalledTimes(2);
+        await vi.advanceTimersByTimeAsync(1000);
         expect(DesktopVoicePipeline.instance.prepare).toHaveBeenCalledTimes(3);
 
-        cancel();
         window.dispatchEvent(new Event("focus"));
+        cancel();
+        await vi.advanceTimersByTimeAsync(1000);
         prepareCallSoon();
         expect(DesktopVoicePipeline.instance.prepare).toHaveBeenCalledTimes(3);
     });
@@ -157,10 +164,13 @@ describe("prepareElementCall", () => {
         expect(DesktopVoicePipeline.instance.prepare).not.toHaveBeenCalled();
         release?.();
         window.dispatchEvent(new Event("focus"));
-        expect(DesktopVoicePipeline.instance.prepare).toHaveBeenCalledOnce();
+        await vi.advanceTimersByTimeAsync(1000);
+        // The release's own preparation and the one for coming back.
+        expect(DesktopVoicePipeline.instance.prepare).toHaveBeenCalledTimes(2);
         cancel();
         window.dispatchEvent(new Event("focus"));
-        expect(DesktopVoicePipeline.instance.prepare).toHaveBeenCalledOnce();
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(DesktopVoicePipeline.instance.prepare).toHaveBeenCalledTimes(2);
     });
 
     it("starts automatic preparation once by a deadline when the scheduler never releases it", async () => {
@@ -178,6 +188,7 @@ describe("prepareElementCall", () => {
         await vi.runAllTimersAsync();
         expect(loadElementCallComponent).toHaveBeenCalledOnce();
         window.dispatchEvent(new Event("focus"));
+        await vi.advanceTimersByTimeAsync(1000);
         expect(DesktopVoicePipeline.instance.prepare).toHaveBeenCalledTimes(2);
         cancel();
     });
