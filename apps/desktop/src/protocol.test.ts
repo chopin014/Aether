@@ -279,16 +279,31 @@ describe("ProtocolHandler", () => {
         });
     });
 
-    describe("initialise", () => {
+    describe("registerAsDefaultClient", () => {
         beforeEach(() => {
             vi.spyOn(process, "execPath", "get").mockReturnValue("/bin/element-desktop");
             vi.mocked(app.setAsDefaultProtocolClient).mockClear();
+            vi.mocked(app.getApplicationNameForProtocol).mockClear();
             vi.mocked(app.getApplicationNameForProtocol).mockReturnValue("");
+        });
+
+        it("leaves registration out of initialise, so it does not delay the page", () => {
+            const handler = new ProtocolHandler(TEST_PROTOCOL);
+            handler.initialise({
+                userDataPath: USER_DATA_DIR,
+                devtools: false,
+                update: false,
+                hidden: false,
+                positional: ["/bin/element-desktop"],
+            });
+
+            expect(app.setAsDefaultProtocolClient).not.toHaveBeenCalled();
+            expect(app.getApplicationNameForProtocol).not.toHaveBeenCalled();
         });
 
         it("should set as default protocol client", () => {
             const handler = new ProtocolHandler(TEST_PROTOCOL);
-            handler.initialise({
+            handler.registerAsDefaultClient({
                 userDataPath: USER_DATA_DIR,
                 devtools: false,
                 update: false,
@@ -306,7 +321,7 @@ describe("ProtocolHandler", () => {
         it("leaves matrix: links to another app that already opens them", () => {
             vi.mocked(app.getApplicationNameForProtocol).mockReturnValue("Element");
             const handler = new ProtocolHandler(TEST_PROTOCOL);
-            handler.initialise({
+            handler.registerAsDefaultClient({
                 userDataPath: USER_DATA_DIR,
                 devtools: false,
                 update: false,
@@ -329,7 +344,7 @@ describe("ProtocolHandler", () => {
             (app as { isPackaged: boolean }).isPackaged = false;
             try {
                 const handler = new ProtocolHandler(TEST_PROTOCOL);
-                handler.initialise({
+                handler.registerAsDefaultClient({
                     userDataPath: USER_DATA_DIR,
                     devtools: false,
                     update: false,

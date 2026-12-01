@@ -82,6 +82,9 @@ async function configureSentry(): Promise<void> {
 
 global.appQuitting = false;
 
+/** How long after the window is ready the app registers itself as the handler for its links. */
+const PROTOCOL_REGISTRATION_DELAY_MS = 5000;
+
 const exitShortcuts: Array<(input: Input, platform: string) => boolean> = [
     (input, platform): boolean => platform !== "darwin" && input.alt && input.key.toUpperCase() === "F4",
     (input, platform): boolean => platform !== "darwin" && input.control && input.key.toUpperCase() === "Q",
@@ -337,6 +340,16 @@ app.on("ready", async () => {
     global.mainWindow.once("ready-to-show", () => {
         if (!global.mainWindow) return;
         mainWindowState.manage(global.mainWindow);
+
+        // Registering for links waits on the desktop's settings tools, which can be slow on a busy computer: do it
+        // once the window is up instead of while it loads.
+        setTimeout(() => {
+            try {
+                protocolHandler.registerAsDefaultClient(args);
+            } catch (e) {
+                console.error("Could not register the app's links", e);
+            }
+        }, PROTOCOL_REGISTRATION_DELAY_MS);
 
         if (!args.hidden) {
             global.mainWindow.show();
