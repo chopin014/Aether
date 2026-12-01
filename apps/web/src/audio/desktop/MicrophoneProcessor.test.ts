@@ -43,7 +43,14 @@ describe("MicrophoneProcessor", () => {
     }>;
     let contexts: FakeContext[];
     const config = { volume: 1, threshold: null, pushToTalk: false } as const;
-    const track = (): MediaStreamTrack => ({ id: "mic", enabled: true }) as MediaStreamTrack;
+    /** A captured microphone that the test can mute, unmute or disconnect as the system would. */
+    const track = (): MediaStreamTrack =>
+        Object.assign(new EventTarget(), {
+            id: "mic",
+            enabled: true,
+            muted: false,
+            readyState: "live",
+        }) as unknown as MediaStreamTrack;
     const denoiserModule = { compiled: true } as unknown as WebAssembly.Module;
     const init = (processor: MicrophoneProcessor, input = track()): Promise<void> =>
         processor.init({ kind: "audio", track: input, audioContext: sharedContext });
@@ -507,7 +514,7 @@ describe("MicrophoneProcessor", () => {
     it("keeps a released microphone's capture open, silently, until its leave cue has played", async () => {
         vi.useFakeTimers();
         const clone = { enabled: true, stop: vi.fn() };
-        const captured = { id: "mic", enabled: true, clone: vi.fn(() => clone) } as unknown as MediaStreamTrack;
+        const captured = Object.assign(track(), { clone: vi.fn(() => clone) });
         const root = new MicrophoneProcessor(config);
         const child = root.createProcessor();
         await init(child, captured);
@@ -541,5 +548,115 @@ describe("MicrophoneProcessor", () => {
         expect(contexts[1].source.connect).toHaveBeenCalledWith(nodes[1]);
         root.clearPrepared();
         await root.destroy();
+    });
+
+    describe("input problems", () => {
+        /** Changes what the system reports about a captured microphone, and tells its listeners. */
+        const report = (input: MediaStreamTrack, change: Partial<MediaStreamTrack>, event: string): void => {
+            Object.assign(input, change);
+            input.dispatchEvent(new Event(event));
+        };
+        /** Sends a message from a graph's audio thread to the page. */
+        const fromAudioThread = (index: number, data: unknown): void =>
+            (nodes[index].port.onmessage as (event: { data: unknown }) => void)({ data });
+
+        it("reports a microphone the system mutes, as a headset's mute switch does, until it is unmuted", async () => {
+            const root = new MicrophoneProcessor(config);
+            const listener = vi.fn();
+            root.onInputProblem(listener);
+            const input = track();
+            await init(root.createProcessor(), input);
+            expect(root.inputProblem).toBeNull();
+
+            report(input, { muted: true }, "mute");
+            expect(root.inputProblem).toBe("muted");
+            expect(listener).toHaveBeenLastCalledWith("muted");
+
+            report(input, { muted: false }, "unmute");
+            expect(root.inputProblem).toBeNull();
+            expect(listener).toHaveBeenLastCalledWith(null);
+            expect(listener).toHaveBeenCalledTimes(2);
+            await root.destroy();
+        });
+
+        it("reports a microphone that delivers no sound, or is disconnected", async () => {
+            const root = new MicrophoneProcessor(config);
+            const input = track();
+            await init(root.createProcessor(), input);
+
+            fromAudioThread(0, { inputSilent: true });
+            expect(root.inputProblem).toBe("no_input");
+            fromAudioThread(0, { inputSilent: false });
+            expect(root.inputProblem).toBeNull();
+
+            report(input, { readyState: "ended" }, "ended");
+            expect(root.inputProblem).toBe("no_input");
+            await root.destroy();
+        });
+
+        it("reports a muted microphone already muted when the call captures it", async () => {
+            const root = new MicrophoneProcessor(config);
+            await init(root.createProcessor(), Object.assign(track(), { muted: true }));
+            expect(root.inputProblem).toBe("muted");
+            await root.destroy();
+        });
+
+        it("clears the problem when the call moves to another microphone or ends", async () => {
+            const root = new MicrophoneProcessor(config);
+            const listener = vi.fn();
+            root.onInputProblem(listener);
+            const child = root.createProcessor();
+            const unplugged = track();
+            await init(child, unplugged);
+            report(unplugged, { readyState: "ended" }, "ended");
+            expect(root.inputProblem).toBe("no_input");
+
+            // LiveKit restarts the processor with the device it moved to.
+            await child.restart({ kind: "audio", track: track(), audioContext: sharedContext });
+            expect(root.inputProblem).toBeNull();
+            // The old track no longer counts.
+            report(unplugged, { muted: true }, "mute");
+            expect(root.inputProblem).toBeNull();
+
+            fromAudioThread(1, { inputSilent: true });
+            expect(root.inputProblem).toBe("no_input");
+            await child.destroy();
+            expect(root.inputProblem).toBeNull();
+            expect(listener).toHaveBeenLastCalledWith(null);
+            await root.destroy();
+        });
+
+        it("ignores reports from a graph that has been replaced", async () => {
+            const root = new MicrophoneProcessor(config);
+            const child = root.createProcessor();
+            await init(child);
+            const replaced = nodes[0].port.onmessage as (event: { data: unknown }) => void;
+            await child.restart({ kind: "audio", track: track(), audioContext: sharedContext });
+            replaced({ data: { inputSilent: true } });
+            expect(root.inputProblem).toBeNull();
+            await root.destroy();
+        });
+
+        it("tells the system's mute apart from silence when connections report both", async () => {
+            const root = new MicrophoneProcessor(config);
+            const muted = track();
+            await init(root.createProcessor());
+            await init(root.createProcessor(), muted);
+            fromAudioThread(0, { inputSilent: true });
+            report(muted, { muted: true }, "mute");
+            expect(root.inputProblem).toBe("muted");
+            await root.destroy();
+        });
+
+        it("stops calling a listener that was removed", async () => {
+            const root = new MicrophoneProcessor(config);
+            const listener = vi.fn();
+            root.onInputProblem(listener)();
+            const input = track();
+            await init(root.createProcessor(), input);
+            report(input, { muted: true }, "mute");
+            expect(listener).not.toHaveBeenCalled();
+            await root.destroy();
+        });
     });
 });

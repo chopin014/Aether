@@ -115,6 +115,45 @@ describe("MicrophoneGateWorklet", () => {
         for (let i = 0; i < 375; i++) processor.process([[input]], [[output]]);
         expect(processor.port.postMessage).toHaveBeenCalledTimes(2);
     });
+
+    /** Processes `seconds` of the given block, or of no input at all. */
+    function feed(processor: TestProcessor, seconds: number, input?: Float32Array): void {
+        const output = new Float32Array(128);
+        for (let i = 0; i < (48000 * seconds) / 128; i++) processor.process(input ? [[input]] : [], [[output]]);
+    }
+
+    it("reports a microphone that delivers no sound for five seconds, and when sound returns", () => {
+        const processor = new Processor({ processorOptions: state });
+        const silence = new Float32Array(128);
+        feed(processor, 4.9, silence);
+        expect(processor.port.postMessage).not.toHaveBeenCalledWith({ inputSilent: true });
+        feed(processor, 0.2, silence);
+        expect(processor.port.postMessage).toHaveBeenCalledWith({ inputSilent: true });
+        feed(processor, 5, silence);
+        expect(processor.port.postMessage).toHaveBeenCalledTimes(2);
+
+        feed(processor, 128 / 48000, new Float32Array(128).fill(0.01));
+        expect(processor.port.postMessage).toHaveBeenLastCalledWith({ inputSilent: false });
+        expect(processor.port.postMessage).toHaveBeenCalledTimes(3);
+    });
+
+    it("counts missing input as silence", () => {
+        const processor = new Processor({ processorOptions: state });
+        feed(processor, 5.1);
+        expect(processor.port.postMessage).toHaveBeenCalledWith({ inputSilent: true });
+    });
+
+    it("does not take a quiet room for a silent microphone", () => {
+        const processor = new Processor({ processorOptions: state });
+        // About -80 dB relative to full scale, quieter than the background of any real room.
+        const quiet = Float32Array.from({ length: 128 }, (_, i) => (i % 2 ? 1 : -1) * 1e-4);
+        const silence = new Float32Array(128);
+        for (let i = 0; i < 20; i++) {
+            feed(processor, 0.5, silence);
+            feed(processor, 128 / 48000, quiet);
+        }
+        expect(processor.port.postMessage).not.toHaveBeenCalledWith({ inputSilent: true });
+    });
 });
 
 // These run the real model, which takes most of a second to load.

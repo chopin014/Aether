@@ -22,6 +22,14 @@ type Message =
 const OVERLOAD_LOAD = 0.7;
 const OVERLOAD_SECONDS = 3;
 
+/**
+ * Input quieter than half the smallest step of 16-bit audio is no sound at all: what a muted or missing microphone
+ * delivers. Even a quiet room puts a real microphone well above it.
+ */
+const SILENT_INPUT_PEAK = 1 / 65536;
+/** How long the microphone must deliver no sound at all before it is reported as silent. */
+const SILENT_INPUT_SECONDS = 5;
+
 class MicrophoneGateWorklet extends AudioWorkletProcessor {
     private readonly gate = new MicrophoneGate(sampleRate);
     private stopped = false;
@@ -33,6 +41,8 @@ class MicrophoneGateWorklet extends AudioWorkletProcessor {
     private denoiseMs = 0;
     private framesSinceLoadCheck = 0;
     private overloadedSeconds = 0;
+    private silentFrames = 0;
+    private reportedSilent = false;
 
     public constructor(options: AudioWorkletNodeOptions = {}) {
         super();
@@ -106,6 +116,25 @@ class MicrophoneGateWorklet extends AudioWorkletProcessor {
         return this.denoised;
     }
 
+    /** Tells the page when the microphone starts or stops delivering no sound at all, as a muted one does. */
+    private watchSilence(input: Float32Array | undefined, frames: number): void {
+        let peak = 0;
+        if (input) for (const sample of input) peak = Math.max(peak, Math.abs(sample));
+        if (peak >= SILENT_INPUT_PEAK) {
+            this.silentFrames = 0;
+            if (this.reportedSilent) {
+                this.reportedSilent = false;
+                this.port.postMessage({ inputSilent: false });
+            }
+            return;
+        }
+        this.silentFrames += frames;
+        if (!this.reportedSilent && this.silentFrames >= sampleRate * SILENT_INPUT_SECONDS) {
+            this.reportedSilent = true;
+            this.port.postMessage({ inputSilent: true });
+        }
+    }
+
     public process(inputs: Float32Array[][], outputs: Float32Array[][]): boolean {
         const output = outputs[0]?.[0];
         if (!output) return !this.stopped;
@@ -114,6 +143,7 @@ class MicrophoneGateWorklet extends AudioWorkletProcessor {
             return false;
         }
         const input = inputs[0]?.[0];
+        this.watchSilence(input, output.length);
         if (input) {
             const block = this.denoise(input);
             const speech = block === input ? undefined : this.denoiser?.speechDetected;
