@@ -396,6 +396,13 @@ app.on("ready", async () => {
             e.preventDefault();
             return;
         }
+        if (!global.appQuitting && rendererRecovery?.isHung()) {
+            // Closing a frozen window quits rather than hiding it in the tray: hidden, it would stay frozen, and
+            // opening the app again would only show the same frozen window.
+            e.preventDefault();
+            app.quit();
+            return;
+        }
         handleWindowClose(e, global.mainWindow, { appQuitting: global.appQuitting, hasTray: tray.hasTray() });
     });
 
@@ -458,12 +465,15 @@ app.on("activate", () => {
     // If the renderer crashed while the window was hidden (element-web#32222), reload it before showing
     // so the user sees the UI rather than the white screen. Routed through the capped recovery (rather
     // than an inline reload) so a relaunch can't re-arm a crash loop we've already given up on; it is a
-    // no-op when the renderer is healthy.
-    rendererRecovery?.recoverIfCrashed();
+    // no-op when the renderer is healthy. A frozen page is replaced with a fresh one.
+    if (!rendererRecovery?.recoverIfHung()) rendererRecovery?.recoverIfCrashed();
     global.mainWindow?.show();
 });
 
-const gracefulQuit = setupGracefulQuit(() => global.mainWindow);
+const gracefulQuit = setupGracefulQuit(
+    () => global.mainWindow,
+    () => rendererRecovery?.discardIfHung() ?? false,
+);
 
 function beforeQuit(): void {
     global.appQuitting = true;
@@ -480,7 +490,8 @@ app.on("second-instance", (ev, commandLine, workingDirectory) => {
         // If the renderer crashed (element-web#32222), reload before surfacing the window so the user is
         // brought to a working UI rather than a white screen. Routed through the capped recovery so a
         // relaunch can't re-arm a crash loop we've already given up on; a no-op for a healthy window.
-        rendererRecovery?.recoverIfCrashed();
+        // A frozen page is replaced with a fresh one: opening the app again is the user asking for a working window.
+        if (!rendererRecovery?.recoverIfHung()) rendererRecovery?.recoverIfCrashed();
         revealMainWindow(global.mainWindow);
     }
 });
