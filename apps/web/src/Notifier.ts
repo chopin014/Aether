@@ -819,14 +819,16 @@ export default class Notifier extends TypedEventEmitter<keyof EmittedEvents, Emi
         }
 
         // The caller may have hung up before this ring was read, as when catching up after being offline: their
-        // membership has since been left. A renewal of it, which keeps them in the call, still rings.
+        // membership has since been left. Only a leave sent after the ring counts: one from an earlier call may still be
+        // the room's state while this call's membership is on its way. A renewal keeps them in the call, and rings.
         const stateKey = callMembership.getStateKey();
         const current =
             stateKey !== undefined ? room.currentState.getStateEvents(EventType.GroupCallMemberPrefix, stateKey) : null;
         if (
             current &&
             current.getId() !== referencedMembershipEventId &&
-            Object.keys(current.getContent()).length === 0
+            Object.keys(current.getContent()).length === 0 &&
+            current.getTs() > ev.getTs()
         ) {
             logger.info(`Not ringing for a call in ${roomId} that the caller has already left`);
             return;

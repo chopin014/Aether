@@ -1116,7 +1116,7 @@ describe("Notifier", () => {
                       })
                     : undefined,
             );
-            const current = (content: IContent): void =>
+            const current = (content: IContent, ts: number): void =>
                 testRoom.currentState.setStateEvents([
                     mkEvent({
                         event: true,
@@ -1125,14 +1125,23 @@ describe("Notifier", () => {
                         type: EventType.GroupCallMemberPrefix,
                         skey: stateKey,
                         content,
+                        ts,
                     }),
                 ]);
-            current({});
+            // The leave of an earlier call, while this call's membership is still on its way: it rings.
+            current({}, Date.now() - 60_000);
+            emitCallNotificationEvent();
+            await waitFor(() => expect(ToastStore.sharedInstance().addOrReplaceToast).toHaveBeenCalledTimes(1));
+            ToastStore.sharedInstance().reset();
+            vi.mocked(ToastStore.sharedInstance().addOrReplaceToast).mockClear();
+
+            // A leave after the ring: the caller hung up before it was read.
+            current({}, Date.now() + 1_000);
             emitCallNotificationEvent();
             await new Promise((resolve) => setTimeout(resolve, 0));
             expect(ToastStore.sharedInstance().addOrReplaceToast).not.toHaveBeenCalled();
 
-            current({ call_id: callId, application: "m.call" });
+            current({ call_id: callId, application: "m.call" }, Date.now() + 2_000);
             emitCallNotificationEvent();
             await waitFor(() => expect(ToastStore.sharedInstance().addOrReplaceToast).toHaveBeenCalledTimes(1));
         });
