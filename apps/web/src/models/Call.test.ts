@@ -44,6 +44,7 @@ import {
     ElementCall,
     ElementCallIntent,
     NO_SCREEN_SHARE,
+    OWN_LEFTOVER_GRACE_MS,
 } from "./Call";
 import { WidgetMessagingStore } from "../stores/widgets/WidgetMessagingStore";
 import ActiveWidgetStore, { ActiveWidgetStoreEvent } from "../stores/ActiveWidgetStore";
@@ -1364,6 +1365,52 @@ describe("ElementCall with the React component embedding", () => {
         } finally {
             call.setJoinRequested(false);
             restore();
+            enabledSettings.delete("feature_desktop_shell");
+        }
+    });
+
+    it("removes a membership of this device left over from a call it is no longer in", async () => {
+        enabledSettings.add("feature_desktop_shell");
+        vi.useFakeTimers();
+        const session = call.session;
+        const leftover = new MatrixEvent({
+            type: EventType.GroupCallMemberPrefix,
+            room_id: room.roomId,
+            state_key: "leftover",
+            sender: client.getUserId()!,
+            event_id: "$leftover",
+            content: { application: "m.call", device_id: client.getDeviceId()!, call_id: "", foci_preferred: [] },
+        });
+        room.currentState.setStateEvents([leftover]);
+        const showMemberships = (): void => {
+            session.memberships = [
+                { userId: client.getUserId()!, deviceId: client.getDeviceId()!, sender: client.getUserId()! },
+            ] as typeof session.memberships;
+            session.emit(MatrixRTCSessionEvent.MembershipsChanged, [], session.memberships);
+        };
+        client.sendStateEvent.mockClear();
+        try {
+            // While joining, our membership is the join's own.
+            call.setJoinRequested(true);
+            showMemberships();
+            vi.advanceTimersByTime(OWN_LEFTOVER_GRACE_MS);
+            expect(client.sendStateEvent).not.toHaveBeenCalled();
+
+            call.setJoinRequested(false);
+            showMemberships();
+            vi.advanceTimersByTime(OWN_LEFTOVER_GRACE_MS - 1);
+            expect(client.sendStateEvent).not.toHaveBeenCalled();
+            vi.advanceTimersByTime(1);
+            await vi.waitFor(() =>
+                expect(client.sendStateEvent).toHaveBeenCalledWith(
+                    room.roomId,
+                    EventType.GroupCallMemberPrefix,
+                    {},
+                    "leftover",
+                ),
+            );
+        } finally {
+            session.memberships = [];
             enabledSettings.delete("feature_desktop_shell");
         }
     });

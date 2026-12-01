@@ -77,6 +77,8 @@ import type { SoundboardTransport } from "../audio/soundboard/SoundboardTranspor
 export type { CallConnectionStats } from "./CallConnectionStats";
 
 const TIMEOUT_MS = 16000;
+/** How long a membership of this device must outlive its call here before it counts as left over. */
+export const OWN_LEFTOVER_GRACE_MS = 2500;
 const logger = rootLogger.getChild("models/Call");
 
 // Waits until an event is emitted satisfying the given predicate
@@ -1196,6 +1198,7 @@ export class ElementCall extends Call {
         this.session.on(MatrixRTCSessionEvent.MembershipsChanged, this.onMembershipChanged);
         this.client.matrixRTC.on(MatrixRTCSessionManagerEvents.SessionEnded, this.checkDestroy);
         this.updateParticipants();
+        this.checkOwnLeftover();
         // Voice channels list who is in them, muted and deafened included, for people who have not joined.
         if (isVideoRoom(this.room)) this.voiceStatePublisher = new VoiceStatePublisher(this, this.room, client);
     }
@@ -1538,6 +1541,7 @@ export class ElementCall extends Call {
         this.ringer?.off(DmCallRingerEvent.Absent, this.onRingChanged);
         this.ringer?.dispose();
         this.ringer = undefined;
+        clearTimeout(this.ownLeftoverTimer);
 
         clearTimeout(this.terminationTimer);
         this.terminationTimer = undefined;
@@ -1556,7 +1560,45 @@ export class ElementCall extends Call {
     private readonly onMembershipChanged = (): void => {
         this.updateParticipants();
         this.callType = this.session.getConsensusCallIntent() === "audio" ? CallType.Voice : CallType.Video;
+        this.checkOwnLeftover();
     };
+
+    private ownLeftoverTimer?: number;
+
+    /** Whether this device is in the call, joining it or leaving it. */
+    private get inCallHere(): boolean {
+        return (
+            this.joinRequested ||
+            this.connectionState !== ConnectionState.Disconnected ||
+            this.session.isJoined() ||
+            !!this.desktopDisconnect
+        );
+    }
+
+    /**
+     * A membership of this very device while this device is not in the call is left over from a call that ended
+     * without leaving: the app was closed, crashed or lost its connection, and the homeserver cannot end it by itself
+     * (no delayed events, as on matrix.org). Others would see us in the call until it expires, a call to us would
+     * find us "already in it" and not ring, and calling them would join a call with nobody in it. It is removed as
+     * soon as it is seen, after a moment to let a join or leave in progress settle.
+     */
+    private checkOwnLeftover(): void {
+        if (this.destroyed || this.ownLeftoverTimer !== undefined) return;
+        if (!SettingsStore.getValue("feature_desktop_shell") || this.inCallHere) return;
+        if (!this.hasOwnDeviceMembership()) return;
+        this.ownLeftoverTimer = window.setTimeout(() => {
+            this.ownLeftoverTimer = undefined;
+            if (this.destroyed || this.inCallHere || !this.hasOwnDeviceMembership()) return;
+            logger.info(`Removing this device's leftover call membership in ${this.roomId}`);
+            this.clean().catch((error) => logger.warn("Could not remove a leftover call membership", error));
+        }, OWN_LEFTOVER_GRACE_MS);
+    }
+
+    private hasOwnDeviceMembership(): boolean {
+        const userId = this.client.getUserId();
+        const deviceId = this.client.getDeviceId();
+        return this.session.memberships.some((m) => m.userId === userId && m.deviceId === deviceId);
+    }
 
     private updateParticipants(): void {
         const participants = new Map<RoomMember, Set<string>>();
