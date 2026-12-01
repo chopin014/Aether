@@ -777,6 +777,23 @@ describe("DesktopCallStageView", () => {
         expect(vm.ringAgain).toHaveBeenCalledOnce();
     });
 
+    it("keeps someone who is not in the call, and the button to ring them, beside a focused screen share", () => {
+        const me = makeParticipant({ id: "me", userId: "@me:example.org", displayName: "Me", local: true });
+        const vm = new TestCallStageViewModel({
+            presentation: "conversation",
+            participants: [me],
+            screenShares: [makeScreenShare({ id: "share-1", userId: "@me:example.org" })],
+            layoutMode: "spotlight",
+            spotlightTileId: "share-1",
+            callees: [{ userId: "@bob:example.org", displayName: "Bob", initialLetter: "B", ringing: false }],
+        });
+        render(<DesktopCallStageView vm={vm} />);
+        const strip = screen.getByTestId("call-filmstrip");
+        const callee = within(strip).getByRole("group", { name: "Bob is not in the call" });
+        fireEvent.click(within(callee).getByRole("button", { name: "Ring" }));
+        expect(vm.ringAgain).toHaveBeenCalledOnce();
+    });
+
     it("shows mute and deafen on a conversation's avatars instead of names", () => {
         const vm = new TestCallStageViewModel({
             presentation: "conversation",

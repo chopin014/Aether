@@ -824,6 +824,50 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
         );
     };
 
+    /** Someone in a conversation who is not in its call: being rung, or with a button to ring them again. */
+    const renderCalleeTile = (callee: DesktopCallStageCallee): JSX.Element => {
+        const ringing = callee.ringing !== false;
+        return (
+            <div
+                key={callee.userId}
+                className={styles.tile}
+                data-kind="callee"
+                data-ringing={ringing ? "true" : "false"}
+                data-testid="callee-tile"
+                // A ringing callee is only a picture; one who can be rung again holds a button.
+                role={ringing ? "img" : "group"}
+                aria-label={
+                    ringing
+                        ? _t("desktop|call_stage|calling_user", { name: callee.displayName })
+                        : _t("desktop|call_stage|not_in_call_user", { name: callee.displayName })
+                }
+            >
+                <div className={styles.avatarFallback}>
+                    <div className={styles.calleeAvatar}>
+                        <div className={styles.avatarCircle}>
+                            {callee.avatarUrl ? (
+                                <img src={callee.avatarUrl} alt="" className={styles.avatarImage} />
+                            ) : (
+                                <span>{callee.initialLetter}</span>
+                            )}
+                        </div>
+                    </div>
+                    {!ringing && vm.ringAgain && (
+                        <button
+                            type="button"
+                            className={styles.ringButton}
+                            onClick={vm.ringAgain}
+                            data-testid="callee-ring"
+                        >
+                            <VoiceCallSolidIcon aria-hidden="true" />
+                            {_t("desktop|call_stage|ring")}
+                        </button>
+                    )}
+                </div>
+            </div>
+        );
+    };
+
     const renderParticipantTile = (tile: DesktopCallStageParticipantTile, isSpotlight: boolean): JSX.Element => {
         const isMenuOpen = snapshot.openTileMenuId === tile.id;
         return (
@@ -993,7 +1037,9 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
     const playerInSpotlight = hasSpotlight && spotlightWatch;
     const participantsOpen = snapshot.participantsOpen ?? true;
     /** A focused tile with other tiles beside it, shown in a strip that can be tucked away. */
-    const hasFilmstrip = hasSpotlight && allScreenShares.length + allParticipants.length + (watchTogether ? 1 : 0) > 1;
+    const hasFilmstrip =
+        hasSpotlight &&
+        allScreenShares.length + allParticipants.length + snapshot.callees.length + (watchTogether ? 1 : 0) > 1;
     /** Where the shared player is shown; the player itself is laid over this tile. */
     const renderWatchTogetherSlot = (): JSX.Element => (
         <div
@@ -1256,6 +1302,7 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
                                         {allParticipants
                                             .filter((p) => p.id !== effectiveSpotlightId)
                                             .map((p) => renderParticipantTile(p, false))}
+                                        {snapshot.callees.map((callee) => renderCalleeTile(callee))}
                                     </div>
                                 </div>
                             </div>
@@ -1271,48 +1318,7 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
                         {watchTogether && renderWatchTogetherSlot()}
                         {allScreenShares.map((s) => renderScreenShareTile(s, false))}
                         {allParticipants.map((p) => renderParticipantTile(p, false))}
-                        {snapshot.callees.map((callee) => {
-                            const ringing = callee.ringing !== false;
-                            return (
-                                <div
-                                    key={callee.userId}
-                                    className={styles.tile}
-                                    data-kind="callee"
-                                    data-ringing={ringing ? "true" : "false"}
-                                    data-testid="callee-tile"
-                                    // A ringing callee is only a picture; one who can be rung again holds a button.
-                                    role={ringing ? "img" : "group"}
-                                    aria-label={
-                                        ringing
-                                            ? _t("desktop|call_stage|calling_user", { name: callee.displayName })
-                                            : _t("desktop|call_stage|not_in_call_user", { name: callee.displayName })
-                                    }
-                                >
-                                    <div className={styles.avatarFallback}>
-                                        <div className={styles.calleeAvatar}>
-                                            <div className={styles.avatarCircle}>
-                                                {callee.avatarUrl ? (
-                                                    <img src={callee.avatarUrl} alt="" className={styles.avatarImage} />
-                                                ) : (
-                                                    <span>{callee.initialLetter}</span>
-                                                )}
-                                            </div>
-                                        </div>
-                                        {!ringing && vm.ringAgain && (
-                                            <button
-                                                type="button"
-                                                className={styles.ringButton}
-                                                onClick={vm.ringAgain}
-                                                data-testid="callee-ring"
-                                            >
-                                                <VoiceCallSolidIcon aria-hidden="true" />
-                                                {_t("desktop|call_stage|ring")}
-                                            </button>
-                                        )}
-                                    </div>
-                                </div>
-                            );
-                        })}
+                        {snapshot.callees.map((callee) => renderCalleeTile(callee))}
                         {soloChannel && (
                             <div className={styles.inviteTile}>
                                 <UserAddSolidIcon width={56} height={56} aria-hidden="true" />
