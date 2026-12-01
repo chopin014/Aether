@@ -170,6 +170,13 @@ export const EmptyServerWithoutCreatePermission: Story = {
     },
 };
 
+export const InvitedServer: Story = {
+    args: {
+        ...EmptyServer.args,
+        isSpaceInvite: true,
+    },
+};
+
 export const EmptyWithoutCreatePermission: Story = {
     args: {
         isRoomListEmpty: true,

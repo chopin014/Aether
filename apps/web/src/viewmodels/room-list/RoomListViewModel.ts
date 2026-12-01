@@ -285,8 +285,11 @@ export class RoomListViewModel
 
         super(props, {
             // Initial view state - start with empty, will populate in async init
-            isLoadingRooms: RoomListStoreV3.instance.isLoadingRooms,
+            isLoadingRooms:
+                RoomListStoreV3.instance.isLoadingRooms ||
+                isLookingUpChannels(props.client, roomsResult.spaceId, isRoomListEmpty),
             isRoomListEmpty,
+            isSpaceInvite: isSpaceInvite(props.client, roomsResult.spaceId),
             filterIds,
             hidePrimaryFilters: SettingsStore.getValue("feature_desktop_shell"),
             isSpaceChannelList: isDesktopChannelList(roomsResult.spaceId),
@@ -1373,13 +1376,16 @@ export class RoomListViewModel
 
         const activeFilterId = this.activeFilter !== undefined ? filterKeyToIdMap.get(this.activeFilter) : undefined;
         const isRoomListEmpty = isEmptyList(roomsResult, this.sections);
-        const isLoadingRooms = RoomListStoreV3.instance.isLoadingRooms;
+        const isLoadingRooms =
+            RoomListStoreV3.instance.isLoadingRooms ||
+            isLookingUpChannels(this.props.client, roomsResult.spaceId, isRoomListEmpty);
         const previousSections = this.snapshot.current.sections;
 
         // Single atomic snapshot update
         this.snapshot.merge({
             isLoadingRooms,
             isRoomListEmpty,
+            isSpaceInvite: isSpaceInvite(this.props.client, roomsResult.spaceId),
             activeFilterId,
             roomListState: keepIfSame(this.snapshot.current.roomListState, roomListState),
             sections: keepIfSame(previousSections, viewSections),
@@ -1705,6 +1711,21 @@ function emptyCategoryFilter(roomsResult: RoomsResult, canEditLayout: boolean): 
 }
 
 /** Whether the list has nothing to show: no rooms, and no empty category waiting for some. */
+/**
+ * Whether a server's channel list is empty only because the channels the user is not in are still being looked up.
+ * It then shows as loading, rather than as a server without channels.
+ */
+function isLookingUpChannels(client: MatrixClient, spaceId: string, isEmpty: boolean): boolean {
+    if (!isEmpty || !isDesktopChannelList(spaceId)) return false;
+    if (client.getRoom(spaceId)?.getMyMembership() !== KnownMembership.Join) return false;
+    return !UnjoinedChannelsStore.instance.hasLookedUp(spaceId);
+}
+
+/** Whether the open server is one the user is invited to: its channels are only known once they accept. */
+function isSpaceInvite(client: MatrixClient, spaceId: string): boolean {
+    return isDesktopChannelList(spaceId) && client.getRoom(spaceId)?.getMyMembership() === KnownMembership.Invite;
+}
+
 function isEmptyList(roomsResult: RoomsResult, sections: Section[]): boolean {
     return (
         roomsResult.sections.every((section) => section.rooms.length === 0) &&

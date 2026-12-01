@@ -52,6 +52,8 @@ export type RoomListViewSnapshot = {
     hidePrimaryFilters?: boolean;
     /** Whether this lists channels in a desktop server, with server-specific empty actions. */
     isSpaceChannelList?: boolean;
+    /** Whether the open server is one the user is invited to, whose channels show once they accept. */
+    isSpaceInvite?: boolean;
     /** The menu right-clicking the empty part of a server's channel list opens; absent outside a server. */
     channelListMenu?: ChannelListMenuSnapshot;
     /** Currently active filter ID (if any) */

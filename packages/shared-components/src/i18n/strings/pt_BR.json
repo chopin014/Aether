@@ -106,7 +106,9 @@
             "create_channel": "Criar canal",
             "no_channels": "Ainda não há canais",
             "no_channels_description": "Crie um canal de texto ou voz neste servidor.",
-            "no_channels_description_no_room_rights": "Ainda não há canais disponíveis."
+            "no_channels_description_no_room_rights": "Ainda não há canais disponíveis.",
+            "invited_server": "Os canais aparecem quando você entrar",
+            "invited_server_description": "Aceite o convite para ver os canais deste servidor."
         },
         "expand_all_sections": "Expandir todas as seções",
         "expand_filters": "Expandir lista de filtros",

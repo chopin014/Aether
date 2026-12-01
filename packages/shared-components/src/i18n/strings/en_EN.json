@@ -1316,6 +1316,8 @@
         "collapse_filters": "Collapse filter list",
         "empty": {
             "create_channel": "Create channel",
+            "invited_server": "Channels show once you join",
+            "invited_server_description": "Accept the invitation to see this server's channels.",
             "no_channels": "No channels yet",
             "no_channels_description": "Create a text or voice channel in this server.",
             "no_channels_description_no_room_rights": "No channels are available yet.",

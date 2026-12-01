@@ -1449,6 +1449,36 @@ describe("RoomListViewModel", () => {
             );
         });
 
+        it.each([
+            [KnownMembership.Join, false, { isLoadingRooms: true, isSpaceInvite: false }],
+            [KnownMembership.Join, true, { isLoadingRooms: false, isSpaceInvite: false }],
+            [KnownMembership.Invite, false, { isLoadingRooms: false, isSpaceInvite: true }],
+        ] as const)(
+            "shows a server (%s, channels looked up: %s) as loading or invited rather than as having no channels",
+            async (membership, lookedUp, expected) => {
+                vi.spyOn(SettingsStore, "getValue").mockImplementation((name) => name === "feature_desktop_shell");
+                const spaceRoom = mkStubRoom("!space:server", "Space", matrixClient);
+                vi.mocked(spaceRoom.getMyMembership).mockReturnValue(membership);
+                vi.mocked(matrixClient.getRoom).mockImplementation((roomId) =>
+                    roomId === spaceRoom.roomId ? spaceRoom : null,
+                );
+                vi.spyOn(UnjoinedChannelsStore.instance, "getChannels").mockReturnValue([]);
+                vi.spyOn(UnjoinedChannelsStore.instance, "hasLookedUp").mockReturnValue(lookedUp);
+                vi.mocked(RoomListStoreV3.instance.getSortedRoomsInActiveSpace).mockReturnValue({
+                    spaceId: spaceRoom.roomId,
+                    sections: [{ tag: CHATS_TAG, rooms: [] }],
+                });
+
+                viewModel = new RoomListViewModel({
+                    client: matrixClient,
+                    spaceStore: SDKContextClass.instance.spaceStore,
+                    roomViewStore: SDKContextClass.instance.roomViewStore,
+                });
+
+                expect(viewModel.getSnapshot()).toMatchObject({ isRoomListEmpty: true, ...expected });
+            },
+        );
+
         it("should dispatch CreateChat action when createChatRoom is called", () => {
             viewModel = new RoomListViewModel({
                 client: matrixClient,
