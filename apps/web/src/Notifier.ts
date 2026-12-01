@@ -534,7 +534,9 @@ export default class Notifier extends TypedEventEmitter<keyof EmittedEvents, Emi
 
         if (!this.isSyncing) {
             // Don't alert for messages received while starting up or catching up after being offline, but do ring
-            // for a call that is still ringing: its lifetime says whether it is too old to answer.
+            // for a call that is still ringing: its lifetime says whether it is too old to answer. A ring is
+            // encrypted in most conversations: decryption is started here, or it would not be known for one.
+            void this.sdkContext.client.decryptEventIfNeeded(ev);
             if (ev.getType() === EventType.RTCNotification) {
                 this.evaluateEvent(ev);
             } else if (ev.isBeingDecrypted()) {

@@ -1085,6 +1085,22 @@ describe("Notifier", () => {
             expect(ToastStore.sharedInstance().addOrReplaceToast).toHaveBeenCalledTimes(1);
         });
 
+        it("starts decrypting an encrypted call received while catching up, so it rings once decrypted", () => {
+            notifier.onSyncStateChange(SyncState.Error, SyncState.Syncing);
+            const event = emitCallNotificationEvent({ type: EventType.RoomMessageEncrypted });
+            // Nothing has started decrypting it yet: the catch-up path starts it.
+            const decrypting = vi.spyOn(event, "isBeingDecrypted").mockReturnValue(false);
+            mockClient.decryptEventIfNeeded.mockImplementation(async () => {
+                decrypting.mockReturnValue(true);
+            });
+            emitLiveEvent(event);
+            expect(mockClient.decryptEventIfNeeded).toHaveBeenCalledWith(event);
+
+            vi.spyOn(event, "getType").mockReturnValue(EventType.RTCNotification);
+            mockClient.emit(MatrixEventEvent.Decrypted, event);
+            expect(ToastStore.sharedInstance().addOrReplaceToast).toHaveBeenCalledTimes(1);
+        });
+
         it("shows the desktop shell's incoming call popup instead of a toast", () => {
             const add = vi.spyOn(IncomingCallStore.instance, "add").mockImplementation(() => {});
             vi.spyOn(SettingsStore, "getValue").mockImplementation((key, ...params) =>
