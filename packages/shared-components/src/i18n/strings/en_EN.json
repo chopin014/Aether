@@ -375,6 +375,11 @@
             "history_note": "Previously received messages may remain on other clients and homeservers. Deletion does not erase every copy.",
             "room_list": "Channels and nested servers to delete"
         },
+        "dm_ongoing_call": {
+            "join_video": "Join call with video",
+            "join_voice": "Join call",
+            "label": "Call in progress"
+        },
         "image_crop": {
             "animated": "Editing keeps only a still frame of an animated image.",
             "animation_kept": "Its animation is kept: the framing is applied wherever it is shown.",

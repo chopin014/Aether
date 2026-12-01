@@ -1541,13 +1541,14 @@ Please see LICENSE in the repository root for full details.
     border: 0;
     border-radius: var(--cpd-space-4x);
     background: var(--cpd-color-bg-success-rest);
-    color: var(--cpd-color-text-on-solid-primary);
+    /* Matches the incoming call's answer buttons. */
+    color: var(--cpd-color-text-primary);
     font: var(--cpd-font-body-sm-semibold);
     cursor: pointer;
 }
 
 .avatarFallback > .ringButton:hover {
-    background: var(--cpd-color-bg-success-hovered);
+    filter: brightness(1.12);
 }
 
 .ringButton svg {

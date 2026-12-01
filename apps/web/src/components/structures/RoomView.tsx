@@ -66,6 +66,8 @@ import defaultDispatcher from "../../dispatcher/dispatcher";
 import * as Rooms from "../../Rooms";
 import MainSplit from "./MainSplit";
 import { DesktopSearchResultsHost } from "../views/desktop/DesktopSearchResultsHost";
+import { DesktopDmOngoingCall } from "../views/desktop/DesktopDmOngoingCall";
+import DMRoomMap from "../../utils/DMRoomMap";
 import { DESKTOP_SEARCH_UPDATE, DesktopMessageSearchStore } from "../../stores/DesktopMessageSearchStore";
 import RightPanel from "./RightPanel";
 import { deferRoomEntryWork } from "../../performance/RoomEntryReady";
@@ -3005,9 +3007,18 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
 
         let mainSplitBody: JSX.Element | undefined;
         let mainSplitContentClassName: string | undefined;
+        // A conversation's call that goes on without the user is shown above its messages, ready to join.
+        const ongoingCall =
+            desktopShell &&
+            mainSplitContentType === MainSplitContentType.Timeline &&
+            !isVideoRoom(this.state.room) &&
+            DMRoomMap.shared()?.getUserIdForRoomId(this.state.room.roomId) ? (
+                <DesktopDmOngoingCall key={this.state.room.roomId} room={this.state.room} />
+            ) : null;
         const timelineBody = (
             <RoomUploadContextProvider>
                 <Measured sensor={this.roomViewBody} onMeasurement={this.onMeasurement} />
+                {ongoingCall}
                 {auxPanel}
                 {pinnedMessageBanner}
                 {/* The room's id says which room this main timeline belongs to, such as to tell it from a timeline in

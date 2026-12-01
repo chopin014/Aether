@@ -300,6 +300,11 @@
         "selected_hint": "Seu status selecionado neste dispositivo."
     },
     "desktop": {
+        "dm_ongoing_call": {
+            "join_video": "Entrar na chamada com vídeo",
+            "join_voice": "Entrar na chamada",
+            "label": "Chamada em andamento"
+        },
         "incoming_call": {
             "accept": "Aceitar",
             "accept_video": "Aceitar com vídeo",
