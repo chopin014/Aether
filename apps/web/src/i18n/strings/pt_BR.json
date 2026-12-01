@@ -653,7 +653,6 @@
         "stop_voice_message": "Parar a gravação",
         "voice_message_button": "Mensagem de voz"
     },
-    "console_dev_note": "Se você sabe o que está fazendo, o Element é de código aberto, não deixe de conferir nosso GitHub (https://github.com/vector-im/element-web/) e contribuir!",
     "console_scam_warning": "Se alguém lhe disse para copiar/colar algo aqui, há uma grande probabilidade de você estar sendo enganado!",
     "console_wait": "Aguarde!",
     "create_room": {
@@ -1122,11 +1121,9 @@
         "hs_blocked": "Este servidor local foi bloqueado pelo seu administrador.",
         "invalid_configuration_mixed_server": "Configuração inválida: um default_hs_url não pode ser especificado junto com default_server_name ou default_server_config",
         "invalid_configuration_no_server": "Configuração inválida: nenhum servidor default especificado.",
-        "invalid_json": "Sua configuração do Element contém JSON inválido. Por favor corrija o problema e recarregue a página.",
         "invalid_json_detail": "A mensagem do parser é: %(message)s",
         "invalid_json_generic": "JSON inválido",
         "mau": "Este homeserver atingiu seu limite de usuário ativo mensal.",
-        "misconfigured": "Seu Element está mal configurado",
         "mixed_content": "Uma conexão com o servidor local via HTTP não pode ser estabelecida se a barra de endereços do navegador contiver um endereço HTTPS. Use HTTPS ou, em vez disso, permita ao navegador executar <a>scripts não seguros</a>.",
         "non_urgent_echo_failure_toast": "Seu servidor não está respondendo a algumas <a>solicitações</a>.",
         "resource_limits": "Este servidor local ultrapassou um dos seus limites de recursos.",
@@ -1147,7 +1144,9 @@
         "unknown": "Erro desconhecido",
         "unknown_error_code": "código de erro desconhecido",
         "update_history_visibility": "Falha ao alterar a visibilidade do histórico",
-        "update_power_level": "Não foi possível alterar o nível de permissão"
+        "update_power_level": "Não foi possível alterar o nível de permissão",
+        "app_misconfigured": "Seu Aether está mal configurado",
+        "invalid_config_json": "Sua configuração do Aether contém JSON inválido. Por favor corrija o problema e recarregue a página."
     },
     "error_app_open_in_another_tab": "Mude para a outra guia para se conectar em %(brand)s. Essa guia agora pode ser fechada.",
     "error_app_open_in_another_tab_title": "%(brand)s está conectado em outra guia",
@@ -2406,7 +2405,7 @@
         "description_4": "O servidor está fora do ar.",
         "description_5": "O servidor recusou a sua solicitação.",
         "description_6": "A sua região está com dificuldade de acesso à internet.",
-        "description_7": "Um erro ocorreu na conexão do Element com o servidor.",
+        "description_7": "Ocorreu um erro de conexão ao tentar contatar o servidor.",
         "description_8": "O servidor não está configurado para indicar qual é o problema (CORS).",
         "empty_timeline": "Tudo em dia.",
         "recent_changes_heading": "Alterações recentes que ainda não foram recebidas",
@@ -2998,13 +2997,13 @@
             "voice_agc": "Ajustar automaticamente o volume do microfone",
             "voice_processing": "Processamento de voz",
             "voice_section": "Configurações de voz",
-            "echo_cancellation_description": "Remove o eco da entrada do microfone durante chamadas. Esta configuração também se aplica ao Element Call.",
             "enable_legacy_calls": "Ativar chamadas legadas de voz e vídeo",
             "enable_legacy_calls_description": "Aplica-se ao Jitsi e a chamadas WebRTC individuais",
-            "noise_suppression_description": "Reduz o ruído de fundo da entrada do microfone durante chamadas. Esta configuração também se aplica ao Element Call.",
             "permissions": "Permitir acesso ao microfone e à câmera",
             "voice_input_description": "A entrada de áudio configurada aqui é usada para mensagens de voz e chamadas legadas.",
-            "voice_input_section": "Entrada de áudio"
+            "voice_input_section": "Entrada de áudio",
+            "echo_cancellation_caption": "Remove o eco da entrada do microfone durante chamadas.",
+            "noise_suppression_caption": "Reduz o ruído de fundo da entrada do microfone durante chamadas."
         },
         "warn_quit": "Avisar antes de sair",
         "warning": "<w>AVISO:</w><description/>",
@@ -3975,7 +3974,6 @@
         "disabled_no_perms_start_video_call": "Você não tem permissão para iniciar chamadas de vídeo",
         "disabled_no_perms_start_voice_call": "Você não tem permissão para iniciar chamadas de voz",
         "disabled_ongoing_call": "Chamada em andamento",
-        "element_call": "Element",
         "enable_camera": "Ligar câmera",
         "enable_microphone": "Habilitar microfone",
         "expand": "Retornar para a chamada",
@@ -4463,5 +4461,6 @@
     "image_crop": {
         "error": "Não foi possível editar esta imagem. Tente de novo ou escolha outra.",
         "title": "Editar imagem"
-    }
+    },
+    "console_source_note": "Se você sabe o que está fazendo, o %(brand)s é de código aberto, não deixe de conferir nosso GitHub (https://github.com/chopin014/Aether) e contribuir!"
 }
