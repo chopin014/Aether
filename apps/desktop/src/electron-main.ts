@@ -11,11 +11,19 @@ Please see LICENSE files in the repository root for full details.
 // Squirrel on windows starts the app with various flags as hooks to tell us when we've been installed/uninstalled etc.
 import "./squirrelhooks.js";
 import { setupDesktopAudio, selectPortalDesktopAudio } from "./desktop-audio.js";
-import { configureMediaAcceleration, mediaRelaunchCommand } from "./mediaAcceleration.js";
+import {
+    configureMediaAcceleration,
+    mediaRelaunchCommand,
+    mediaRelaunchEnvironment,
+    mediaRelaunchStdio,
+    type StableMediaDrivers,
+} from "./mediaAcceleration.js";
+import { installMediaDrivers, mediaDriverDirectory } from "./mediaDrivers.js";
 
 import { app, BrowserWindow, Menu, dialog, type Input, type Event, session, protocol, desktopCapturer } from "electron";
 import path from "node:path";
 import { homedir } from "node:os";
+import { openSync, readdirSync } from "node:fs";
 import { spawn } from "node:child_process";
 import windowStateKeeper from "electron-window-state";
 import { URL, fileURLToPath } from "node:url";
@@ -146,6 +154,18 @@ app.commandLine.appendSwitch("disable-features", "HardwareMediaKeyHandling,Media
 
 const store = Store.initialize(args.storageMode); // must be called before any async actions
 
+/**
+ * An AppImage relaunch runs from a new mount, so the media drivers are loaded from a copy outside it. Other installs
+ * load them from where they are.
+ */
+function getStableMediaDrivers(): StableMediaDrivers | undefined {
+    if (!app.isPackaged || !process.env.APPIMAGE) return undefined;
+    return {
+        directory: mediaDriverDirectory(path.join(app.getPath("userData"), "media-drivers"), app.getVersion()),
+        install: installMediaDrivers,
+    };
+}
+
 // Disable hardware acceleration if the setting has been set.
 if (store.get("disableHardwareAcceleration")) {
     console.log("Disabling hardware acceleration.");
@@ -153,13 +173,25 @@ if (store.get("disableHardwareAcceleration")) {
 } else if (
     // app.exit() above does not stop this module from running, so a second launch must not relaunch as well.
     gotLock &&
-    configureMediaAcceleration(app.commandLine, process.platform, app.isPackaged ? process.resourcesPath : undefined)
+    configureMediaAcceleration(
+        app.commandLine,
+        process.platform,
+        app.isPackaged ? process.resourcesPath : undefined,
+        process.env,
+        getStableMediaDrivers(),
+    )
 ) {
     console.log("Relaunching to apply the media acceleration environment.");
     // app.relaunch() does not pass environment changes to the new instance, so start it directly.
     const relaunch = mediaRelaunchCommand(process.argv, process.execPath, process.env.APPIMAGE);
     app.releaseSingleInstanceLock();
-    spawn(relaunch.execPath, relaunch.args, { env: process.env, detached: true, stdio: "ignore" }).unref();
+    const nullDescriptor = openSync("/dev/null", "r");
+    const openDescriptors = readdirSync("/proc/self/fd").map(Number).filter(Number.isInteger);
+    spawn(relaunch.execPath, relaunch.args, {
+        env: mediaRelaunchEnvironment(process.env, process.env.APPIMAGE ? process.env.APPDIR : undefined),
+        detached: true,
+        stdio: mediaRelaunchStdio(openDescriptors, nullDescriptor),
+    }).unref();
     app.exit();
 }
 
