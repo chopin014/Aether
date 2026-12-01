@@ -1,0 +1,9 @@
+<!-- Copyright 2026 Gabriel. SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial -->
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="114" viewBox="0 0 300 114">
+<rect width="300" height="114" fill="#FFFFFF"/>
+<svg x="196" y="13" width="88" height="88" viewBox="0 0 120 120" preserveAspectRatio="xMidYMid meet">
+  <path fill="#090A12" d="M43.684 74.757A22 22 0 1 1 81.657 63.869A34.6 11.8 -16 0 1 43.684 74.757Z"/>
+  <path fill="#2C7E93" fill-rule="evenodd" d="M112.148 45.047A54.25 23.05 -16 0 1 7.852 74.953A54.25 23.05 -16 0 1 112.148 45.047ZM67.311 39.25A49.75 18.55 -16 1 1 42.804 46.277A22 22 0 0 1 67.311 39.25Z"/>
+  <path fill="#3A5FBF" fill-rule="evenodd" d="M71.4 41.184A39.2 16.4 -16 1 1 40.361 50.085A22 22 0 0 0 39.016 53.393A36.8 14 -16 1 0 74.295 43.277A22 22 0 0 0 71.4 41.184Z"/>
+</svg>
+</svg>

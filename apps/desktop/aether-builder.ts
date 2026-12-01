@@ -65,6 +65,15 @@ const config = {
         allowElevation: false,
         allowToChangeInstallationDirectory: true,
         createDesktopShortcut: true,
+        // Aether art instead of the stock NSIS pictures. The bitmaps are twice the size NSIS lays out so they stay
+        // sharp on high-DPI screens; NSIS scales them to fit.
+        installerIcon: "aether/icon.ico",
+        uninstallerIcon: "aether/icon.ico",
+        installerSidebar: "aether/installer/sidebar.bmp",
+        uninstallerSidebar: "aether/installer/sidebar.bmp",
+        installerHeader: "aether/installer/header.bmp",
+        shortcutName: "Aether",
+        uninstallDisplayName: "Aether",
     },
 };
 
