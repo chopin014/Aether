@@ -1790,7 +1790,6 @@
         "moderator": "Moderador/a",
         "restricted": "Restrito"
     },
-    "powered_by_matrix": "Desenvolvido por Matrix",
     "presence": {
         "active_ago": "Ativo há %(duration)s",
         "active_now": "Ativo agora",

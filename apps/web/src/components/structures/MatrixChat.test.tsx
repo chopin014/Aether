@@ -1758,7 +1758,7 @@ describe("<MatrixChat />", () => {
         const getComponentAndWaitForReady = async (): Promise<RenderResult> => {
             const renderResult = getComponent();
             // wait for welcome page chrome render
-            await screen.findByText("Powered by Matrix");
+            await screen.findByRole("heading", { name: /^Welcome to / });
 
             // go to login page
             act(() =>
@@ -2279,7 +2279,7 @@ describe("<MatrixChat />", () => {
         const getComponentAndWaitForReady = async (): Promise<RenderResult> => {
             const renderResult = getComponent();
             // wait for welcome page chrome render
-            await screen.findByText("Powered by Matrix");
+            await screen.findByRole("heading", { name: /^Welcome to / });
 
             // go to mobile_register page
             defaultDispatcher.dispatch({
@@ -2299,7 +2299,7 @@ describe("<MatrixChat />", () => {
         it("should render welcome screen if mobile registration is not enabled in settings", async () => {
             await getComponentAndWaitForReady();
 
-            await expect(screen.findByText("Powered by Matrix")).resolves.toBeVisible();
+            await expect(screen.findByRole("heading", { name: /^Welcome to / })).resolves.toBeVisible();
         });
 
         it("should render mobile registration", async () => {

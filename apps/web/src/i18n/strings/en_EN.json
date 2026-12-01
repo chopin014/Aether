@@ -2036,7 +2036,6 @@
         "moderator": "Moderator",
         "restricted": "Restricted"
     },
-    "powered_by_matrix": "Powered by Matrix",
     "presence": {
         "active_ago": "Active %(duration)s ago",
         "active_now": "Active now",
