@@ -10,7 +10,12 @@ Please see LICENSE in the repository root for full details.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CAPTURE_LINGER_MS } from "./lingerCapture";
-import { MicrophoneProcessor, REPREPARE_AFTER_LEAVE_MS, SPARE_CONTEXT_MS } from "./MicrophoneProcessor";
+import {
+    MicrophoneProcessor,
+    PREPARED_GRAPH_MS,
+    REPREPARE_AFTER_LEAVE_MS,
+    SPARE_CONTEXT_MS,
+} from "./MicrophoneProcessor";
 import { loadMicrophoneGateWorklet } from "./microphoneGateWorkletFactory";
 import { loadDenoiserModule } from "./denoiser/loadDenoiserModule";
 import { INAUDIBLE_LEVEL } from "./keepRealtimeClock";
@@ -351,7 +356,9 @@ describe("MicrophoneProcessor", () => {
         await vi.advanceTimersByTimeAsync(0);
         (nodes[0].port.onmessage as (event: unknown) => void)({ data: { ready: true } });
         await vi.advanceTimersByTimeAsync(0);
-        await vi.advanceTimersByTimeAsync(60000);
+        await vi.advanceTimersByTimeAsync(PREPARED_GRAPH_MS - 1);
+        expect(contexts[0].close).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
         expect(contexts[0].close).toHaveBeenCalledOnce();
         root.prepare();
         await vi.advanceTimersByTimeAsync(0);

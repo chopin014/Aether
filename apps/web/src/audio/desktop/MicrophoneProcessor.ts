@@ -27,6 +27,14 @@ export const REPREPARE_AFTER_LEAVE_MS = 3000;
  */
 export const SPARE_CONTEXT_MS = 5 * 60_000;
 
+/**
+ * How long a prepared graph waits for a call before it is let go. Building one costs a fraction of a second of CPU (the
+ * noise suppression model) and opens an output stream, which on PipeWire breaks up whatever is playing; it is built
+ * again when the person comes back to the app. Kept for minutes, the graph is rebuilt rarely rather than on every
+ * return after a short break, while an app left alone still lets it go.
+ */
+export const PREPARED_GRAPH_MS = 10 * 60_000;
+
 /** What LiveKit gives a track processor when it starts or restarts. */
 interface ProcessorOptions {
     kind: "audio";
@@ -99,7 +107,7 @@ export class MicrophoneProcessor implements ElementCallMicrophoneProcessor {
         void prepared.ready.catch(() => {
             if (this.prepared === prepared) this.discardPrepared();
         });
-        this.preparationTimer = setTimeout(() => this.discardPrepared(), 60000);
+        this.preparationTimer = setTimeout(() => this.discardPrepared(), PREPARED_GRAPH_MS);
     }
 
     private reprepareTimer?: ReturnType<typeof setTimeout>;
