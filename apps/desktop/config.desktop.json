@@ -20,6 +20,10 @@
         "use_exclusively": true
     },
     "help_url": "https://github.com/chopin014/Aether/issues",
+    "oidc_metadata": {
+        "client_uri": "https://aetherspace.im",
+        "logo_uri": "https://www.aetherspace.im/brand/aether-app-icon.png"
+    },
     "branding": {
         "auth_header_logo_url": "themes/aether/symbol.svg",
         "welcome_background_url": "themes/aether/background.svg"

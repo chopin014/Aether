@@ -139,9 +139,9 @@ describe("Aether distribution identity", () => {
             name: "aether",
             productName: "Aether",
             desktopName: "aether.desktop",
-            electron_protocol: "aether",
+            electron_protocol: "im.aetherspace.desktop",
         });
-        expect(config.protocols.schemes).toEqual(["aether", "matrix"]);
+        expect(config.protocols.schemes).toEqual(["im.aetherspace.desktop", "aether", "matrix"]);
         expect(config.linux.executableName).toBe("aether");
         expect(config.deb.recommends).toEqual([]);
     });
@@ -380,6 +380,20 @@ describe("Aether distribution identity", () => {
         for (const url of Object.values<string>(branding)) {
             expect(existsSync(`../web/res/${url}`)).toBe(true);
         }
+    });
+    it("registers for sign-in under Aether's own site, which the callback scheme must mirror", () => {
+        // matrix.org's sign-in service rejects a native app whose callback scheme does not start with the client
+        // URI's domain reversed, or whose logo is on another domain. A rejected app falls back to the old sign-in
+        // page, which cannot create accounts.
+        const { oidc_metadata: metadata } = JSON.parse(readFileSync("config.desktop.json", "utf8"));
+        const site = new URL(metadata.client_uri);
+        expect(site.protocol).toBe("https:");
+        const scheme = config.extraMetadata.electron_protocol;
+        expect(scheme.split(".").slice(0, 2)).toEqual(site.hostname.split(".").reverse());
+        expect(config.protocols.schemes).toContain(scheme);
+        const logo = new URL(metadata.logo_uri);
+        expect(logo.protocol).toBe("https:");
+        expect(logo.hostname === site.hostname || logo.hostname.endsWith(`.${site.hostname}`)).toBe(true);
     });
     it("ships the Matrix desktop shell and Element Call without an upstream update feed", () => {
         const renderer = JSON.parse(readFileSync("config.desktop.json", "utf8"));
