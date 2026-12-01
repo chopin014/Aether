@@ -6,10 +6,10 @@ exports[`<ErrorView /> > should match snapshot 1`] = `
     class="mx_ErrorView cpd-theme-light"
   >
     <img
-      alt="Element"
+      alt=""
       class="mx_ErrorView_logo"
       height="160"
-      src="themes/element/img/logos/element-app-logo.png"
+      src="vector-icons/512.png"
     />
     <div
       class="mx_ErrorView_container"
@@ -40,10 +40,10 @@ exports[`<UnsupportedBrowserView /> > should match snapshot 1`] = `
     class="mx_ErrorView cpd-theme-light"
   >
     <img
-      alt="Element"
+      alt=""
       class="mx_ErrorView_logo"
       height="160"
-      src="themes/element/img/logos/element-app-logo.png"
+      src="vector-icons/512.png"
     />
     <div
       class="mx_ErrorView_container"
@@ -51,12 +51,12 @@ exports[`<UnsupportedBrowserView /> > should match snapshot 1`] = `
       <h1
         class="_typography _font-heading-md-semibold"
       >
-        Element does not support this browser
+        Aether does not support this browser
       </h1>
       <p
         class="_typography _font-body-lg-regular"
       >
-        Element uses some browser features which are not available in your current browser. Try updating this browser if you're not using the latest version and try again.
+        Aether uses some browser features which are not available in your current browser. Try updating this browser if you're not using the latest version and try again.
       </p>
       <p
         class="_typography _font-body-lg-regular"
@@ -136,7 +136,7 @@ exports[`<UnsupportedBrowserView /> > should match snapshot 1`] = `
     <h2
       class="_typography _font-heading-sm-semibold"
     >
-      Use Element Desktop instead
+      Use Aether Desktop instead
     </h2>
     <div
       class="_flex mx_ErrorView_flexContainer"
@@ -146,31 +146,7 @@ exports[`<UnsupportedBrowserView /> > should match snapshot 1`] = `
         class="_button _has-icon"
         data-kind="secondary"
         data-size="lg"
-        href="https://packages.element.io/desktop/install/macos/Element.dmg"
-        role="link"
-        tabindex="0"
-      >
-        <svg
-          aria-hidden="true"
-          fill="currentColor"
-          height="20"
-          viewBox="0 0 24 24"
-          width="20"
-          xmlns="http://www.w3.org/2000/svg"
-        >
-          <path
-            clip-rule="evenodd"
-            d="M16.099 2.4a4.1 4.1 0 0 1-1.057 3.073c-.747.863-1.878 1.36-3.07 1.348-.075-1.081.315-2.146 1.085-2.96.78-.825 1.866-1.346 3.042-1.461m3.767 6.54c-1.37.783-2.214 2.163-2.234 3.657.002 1.69 1.092 3.215 2.768 3.873a9.4 9.4 0 0 1-1.44 2.723c-.848 1.178-1.737 2.329-3.149 2.35-.671.015-1.124-.165-1.596-.351-.493-.195-1.006-.398-1.809-.398-.852 0-1.388.21-1.905.412-.447.174-.88.343-1.49.367-1.343.046-2.37-1.258-3.25-2.425-1.756-2.383-3.124-6.716-1.29-9.664.86-1.437 2.471-2.349 4.241-2.402.763-.015 1.494.258 2.135.497.49.183.929.347 1.287.347.315 0 .74-.157 1.237-.34.78-.288 1.737-.64 2.71-.545 1.514.044 2.917.748 3.785 1.9"
-            fill-rule="evenodd"
-          />
-        </svg>
-        Mac
-      </a>
-      <a
-        class="_button _has-icon"
-        data-kind="secondary"
-        data-size="lg"
-        href="https://packages.element.io/desktop/install/win32/x64/Element%20Setup.exe"
+        href="https://github.com/chopin014/Aether/releases/latest"
         role="link"
         tabindex="0"
       >
@@ -192,29 +168,7 @@ exports[`<UnsupportedBrowserView /> > should match snapshot 1`] = `
         class="_button _has-icon"
         data-kind="secondary"
         data-size="lg"
-        href="https://packages.element.io/desktop/install/win32/arm64/Element%20Setup.exe"
-        role="link"
-        tabindex="0"
-      >
-        <svg
-          aria-hidden="true"
-          fill="currentColor"
-          height="20"
-          viewBox="0 0 24 24"
-          width="20"
-          xmlns="http://www.w3.org/2000/svg"
-        >
-          <path
-            d="M12.589 2.4H21.6v9.011h-9.011zM2.4 12.588h9.011v9.011H2.4zM2.4 2.4h9.011v9.011H2.4zm10.189 10.188H21.6v9.011h-9.011z"
-          />
-        </svg>
-        Windows (ARM 64-bit)
-      </a>
-      <a
-        class="_button _has-icon"
-        data-kind="secondary"
-        data-size="lg"
-        href="https://element.io/download#linux"
+        href="https://github.com/chopin014/Aether/releases/latest"
         role="link"
         tabindex="0"
       >
@@ -250,49 +204,6 @@ exports[`<UnsupportedBrowserView /> > should match snapshot 1`] = `
           </defs>
         </svg>
         Linux
-      </a>
-    </div>
-    <h2
-      class="_typography _font-heading-sm-semibold"
-    >
-      Or use our mobile app
-    </h2>
-    <div
-      class="_flex mx_ErrorView_flexContainer"
-      style="--mx-flex-display: flex; --mx-flex-direction: row; --mx-flex-align: start; --mx-flex-justify: start; --mx-flex-gap: var(--cpd-space-6x); --mx-flex-wrap: nowrap;"
-    >
-      <a
-        href="https://apps.apple.com/app/vector/id1083446067"
-        rel="noreferrer noopener"
-        target="_blank"
-      >
-        <img
-          alt="Apple App Store"
-          height="64"
-          src="themes/element/img/download/apple.svg"
-        />
-      </a>
-      <a
-        href="https://play.google.com/store/apps/details?id=im.vector.app"
-        rel="noreferrer noopener"
-        target="_blank"
-      >
-        <img
-          alt="Google Play Store"
-          height="64"
-          src="themes/element/img/download/google.svg"
-        />
-      </a>
-      <a
-        href="https://f-droid.org/repository/browse/?fdid=im.vector.app"
-        rel="noreferrer noopener"
-        target="_blank"
-      >
-        <img
-          alt="F-Droid"
-          height="64"
-          src="themes/element/img/download/fdroid.svg"
-        />
       </a>
     </div>
   </div>

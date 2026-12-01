@@ -975,7 +975,7 @@ describe("RoomHeader", () => {
             const button = screen.getByRole("button", { name: "Video call" });
             expect(button).not.toHaveAttribute("aria-disabled", "true");
             await user.click(button);
-            const elementCallButton = screen.getByRole("menuitem", { name: "Element Call" });
+            const elementCallButton = screen.getByRole("menuitem", { name: "Aether Call" });
             const legacyCallButton = screen.getByRole("menuitem", { name: "Legacy Call" });
             expect(elementCallButton).toBeInTheDocument();
             expect(legacyCallButton).toBeInTheDocument();
@@ -992,7 +992,7 @@ describe("RoomHeader", () => {
             const button = screen.getByRole("button", { name: "Voice call" });
             expect(button).not.toHaveAttribute("aria-disabled", "true");
             await user.click(button);
-            const elementCallButton = screen.getByRole("menuitem", { name: "Element Call" });
+            const elementCallButton = screen.getByRole("menuitem", { name: "Aether Call" });
             const legacyCallButton = screen.getByRole("menuitem", { name: "Legacy Call" });
             expect(elementCallButton).toBeInTheDocument();
             expect(legacyCallButton).toBeInTheDocument();

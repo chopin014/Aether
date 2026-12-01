@@ -49,7 +49,7 @@ describe("VoipRoomSettingsTab", () => {
         };
 
         const getElementCallSwitch = (tab: RenderResult): HTMLElement => {
-            return tab.getByLabelText("Enable Element Call as an additional calling option in this room")!;
+            return tab.getByLabelText("Enable Aether Call as an additional calling option in this room")!;
         };
 
         describe("correct state", () => {

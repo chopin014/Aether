@@ -87,7 +87,7 @@ describe("RolesRoomSettingsTab", () => {
         });
 
         const getStartCallSelect = (tab: RenderResult): HTMLSelectElement => {
-            return tab.container.querySelector("select[label='Start Element Call calls']")!;
+            return tab.container.querySelector("select[label='Start Aether Call calls']")!;
         };
 
         // Happy-dom does not support the `:checked` CSS pseudo-class for <option> elements,
@@ -98,7 +98,7 @@ describe("RolesRoomSettingsTab", () => {
         };
 
         const getJoinCallSelect = (tab: RenderResult): HTMLSelectElement => {
-            return tab.container.querySelector("select[label='Join Element Call calls']")!;
+            return tab.container.querySelector("select[label='Join Aether Call calls']")!;
         };
 
         const getJoinCallSelectedOption = (tab: RenderResult): HTMLElement => {
