@@ -2690,6 +2690,7 @@
             "identity_server": "Identity server is <code>%(identityServerUrl)s</code>",
             "title": "Help & About",
             "troubleshooting": "Troubleshooting",
+            "upstream_notice": "%(brand)s is based on Element, licensed under the <licence>GNU Affero General Public License v3.0</licence>. <source>Get the source code</source>.",
             "versions": "Versions"
         }
     },

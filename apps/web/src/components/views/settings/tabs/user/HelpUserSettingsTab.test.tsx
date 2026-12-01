@@ -53,6 +53,26 @@ describe("<HelpUserSettingsTab />", () => {
         expect(screen.getByText("https://matrix-client.example.org")).toBeInTheDocument();
     });
 
+    it("credits Element under the AGPL and links to Aether's source code", () => {
+        renderTab();
+        expect(screen.getByText(/is based on Element, licensed under the/)).toBeInTheDocument();
+        expect(screen.getByRole("link", { name: "Get the source code" })).toHaveAttribute(
+            "href",
+            "https://github.com/chopin014/Aether",
+        );
+        expect(screen.getByRole("link", { name: "GNU Affero General Public License v3.0" })).toHaveAttribute(
+            "href",
+            "https://github.com/chopin014/Aether/blob/main/LICENSE-AGPL-3.0",
+        );
+    });
+
+    it("links to Aether rather than Element for help", () => {
+        renderTab();
+        const hrefs = screen.getAllByRole("link").map((link) => link.getAttribute("href"));
+        expect(hrefs).toContain("https://github.com/chopin014/Aether/issues");
+        expect(hrefs.filter((href) => href?.includes("element.io"))).toEqual([]);
+    });
+
     describe("clear cache and reload", () => {
         const confirm = (confirmed: boolean) =>
             vi.spyOn(Modal, "createDialog").mockReturnValue({

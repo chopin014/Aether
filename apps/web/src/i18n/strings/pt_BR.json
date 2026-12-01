@@ -2440,7 +2440,8 @@
             "versions": "Versões",
             "troubleshooting": "Solução de problemas",
             "clear_cache_confirm_title": "Limpar cache e recarregar?",
-            "clear_cache_confirm_description": "O %(brand)s vai baixar suas conversas de novo. Nada é removido da sua conta."
+            "clear_cache_confirm_description": "O %(brand)s vai baixar suas conversas de novo. Nada é removido da sua conta.",
+            "upstream_notice": "%(brand)s é baseado no Element, licenciado sob a <licence>GNU Affero General Public License v3.0</licence>. <source>Obtenha o código-fonte</source>."
         }
     },
     "settings": {
