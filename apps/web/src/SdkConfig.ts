@@ -23,8 +23,6 @@ export const DEFAULTS = {
         welcome_background_url: "themes/aether/background.svg",
     },
     help_url: "https://github.com/chopin014/Aether/issues",
-    help_encryption_url: "https://element.io/help#encryption",
-    help_key_storage_url: "https://element.io/help#encryption5",
     integrations_ui_url: "https://scalar.vector.im/",
     integrations_rest_url: "https://scalar.vector.im/api",
     show_labs_settings: false,
