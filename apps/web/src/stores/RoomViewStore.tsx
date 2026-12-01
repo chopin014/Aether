@@ -387,7 +387,7 @@ export class RoomViewStore extends EventEmitter {
      * Before joining a call in `room`, leaves the user's other calls once they confirm the switch.
      * @returns whether the join may go ahead.
      */
-    private async leaveOtherCallsFor(room: Room, viewRequest: number): Promise<boolean> {
+    private async leaveOtherCallsFor(room: Room, viewRequest: number, confirm = true): Promise<boolean> {
         const otherCalls = [...CallStore.instance.connectedCalls, ...CallStore.instance.joiningCalls].filter(
             (call) => call.roomId !== room.roomId,
         );
@@ -398,7 +398,9 @@ export class RoomViewStore extends EventEmitter {
         this.callSwitchResult = result.promise;
         let switched = false;
         try {
-            if (!(await confirmVoiceChannelSwitch(room.name)) || viewRequest !== this.viewRequest) return false;
+            if ((confirm && !(await confirmVoiceChannelSwitch(room.name))) || viewRequest !== this.viewRequest) {
+                return false;
+            }
             // Closing the old stage must not navigate back to its room during the switch.
             for (const call of otherCalls) call.presented = false;
             await Promise.all(otherCalls.map((call) => call.disconnect()));
@@ -543,7 +545,8 @@ export class RoomViewStore extends EventEmitter {
 
             if (room && viewingCall) {
                 if (SettingsStore.getValue("feature_desktop_shell")) {
-                    if (!(await this.leaveOtherCallsFor(room, viewRequest))) return;
+                    // Answering a ring already says the user wants this call: it does not ask again.
+                    if (!(await this.leaveOtherCallsFor(room, viewRequest, !payload.answering))) return;
                 }
                 let call = CallStore.instance.getCall(payload.room_id);
                 // Start a call if not already there
