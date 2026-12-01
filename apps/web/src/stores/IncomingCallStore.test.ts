@@ -143,6 +143,31 @@ describe("IncomingCallStore", () => {
         expect(store.has(KEY)).toBe(true);
     });
 
+    it("follows the caller's ringing device, not a membership left over from another of theirs", () => {
+        const ringing = { userId: "@pon:example.org", deviceId: "LAPTOP", eventId: "$member" } as CallMembership;
+        const leftover = { userId: "@pon:example.org", deviceId: "PHONE", eventId: "$old" } as CallMembership;
+        session.memberships = [ringing, leftover];
+        store.add(KEY, room, notification());
+        session.memberships = [leftover];
+        session.emit(MatrixRTCSessionEvent.MembershipsChanged, [], session.memberships);
+        expect(store.has(KEY)).toBe(false);
+    });
+
+    it("does not take a renewal of a membership of the user's from before the ring as an answer", () => {
+        const at = (eventId: string): CallMembership =>
+            ({
+                userId: client.getSafeUserId(),
+                deviceId: "OLD",
+                eventId,
+                createdTs: () => 1000,
+            }) as unknown as CallMembership;
+        session.memberships = [{ userId: "@pon:example.org" } as CallMembership, at("$first")];
+        store.add(KEY, room, notification());
+        session.memberships = [{ userId: "@pon:example.org" } as CallMembership, at("$renewed")];
+        session.emit(MatrixRTCSessionEvent.MembershipsChanged, [], session.memberships);
+        expect(store.has(KEY)).toBe(true);
+    });
+
     it("stops ringing at once when this device starts joining the call, as when both call at the same time", () => {
         store.add(KEY, room, notification());
         CallStore.instance.emit(CallStoreEvent.JoiningCalls);

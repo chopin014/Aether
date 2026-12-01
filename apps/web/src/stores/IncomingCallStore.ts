@@ -168,20 +168,30 @@ export class IncomingCallStore extends TypedEventEmitter<typeof INCOMING_CALLS_C
         };
 
         // The caller hung up before anyone answered, or the user answered on another device. Memberships of the
-        // user's that were there when the ring started may be left over from an earlier call, so only a new one
-        // counts as answering.
+        // user's that were there when the ring started may be left over from an earlier call, so only a new
+        // participation counts as answering: one that was not there, told apart by device and by when it joined (a
+        // participation keeps that through renewals).
         const session = client.matrixRTC.getRoomSession(room);
-        const ownMembershipKey = (m: { deviceId: string; eventId?: string }): string => `${m.deviceId}|${m.eventId}`;
-        const ownAtStart = new Set(session.memberships.filter((m) => m.userId === me).map(ownMembershipKey));
-        // The caller's membership may reach the call a moment after the ring: they hung up only once it was seen gone.
-        let callerSeen = session.memberships.some((m) => m.userId === caller);
+        type Participation = { deviceId: string; eventId?: string; createdTs?: () => number };
+        const participation = (m: Participation): string => `${m.deviceId}|${m.createdTs?.() ?? m.eventId}`;
+        const ownAtStart = new Set(session.memberships.filter((m) => m.userId === me).map(participation));
+        // The ring belongs to the caller's device whose membership it refers to; their other devices may have
+        // memberships left over. That membership may reach the call a moment after the ring: they hung up only once
+        // it was seen gone.
+        const ringingMembership = notificationEvent.getRelation()?.event_id;
+        let callerDevice: string | undefined;
+        let callerSeen = false;
+        const isCaller = (m: { userId: string; deviceId: string; eventId?: string }): boolean =>
+            m.userId === caller && (callerDevice === undefined || m.deviceId === callerDevice);
         const onMemberships = (): void => {
             const memberships = session.memberships;
-            const callerIn = memberships.some((m) => m.userId === caller);
+            callerDevice ??= memberships.find((m) => m.userId === caller && m.eventId === ringingMembership)?.deviceId;
+            const callerIn = memberships.some(isCaller);
             if (callerSeen && !callerIn) return dismiss();
             callerSeen ||= callerIn;
-            if (memberships.some((m) => m.userId === me && !ownAtStart.has(ownMembershipKey(m)))) dismiss();
+            if (memberships.some((m) => m.userId === me && !ownAtStart.has(participation(m)))) dismiss();
         };
+        onMemberships();
         const onSessionEnded = (roomId: string): void => {
             if (roomId === room.roomId) dismiss();
         };

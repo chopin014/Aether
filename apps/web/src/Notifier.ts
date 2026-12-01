@@ -772,6 +772,9 @@ export default class Notifier extends TypedEventEmitter<keyof EmittedEvents, Emi
         const callId = callMembership.getContent<SessionMembershipData>().call_id ?? "";
         const key = getIncomingCallToastKey(callId, roomId);
 
+        // The membership may have been fetched meanwhile: the user may have joined the call here, or the ring expired.
+        if (isInCallHere(room) || Date.now() - getNotificationEventSendTs(ev) > content.lifetime) return;
+
         const incomingCalls = IncomingCallStore.instance;
         if (toaster.hasToast(key) || incomingCalls.has(key)) {
             logger.debug(`Detected duplicate notification for call ${key}, ignoring`);
