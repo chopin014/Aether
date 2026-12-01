@@ -31,6 +31,7 @@ import {
     RaisedHandSolidIcon,
     ShareScreenSolidIcon,
     UserAddSolidIcon,
+    VoiceCallSolidIcon,
     VolumeOffIcon,
     VolumeOnIcon,
 } from "@vector-im/compound-design-tokens/assets/web/icons";
@@ -140,12 +141,14 @@ export interface DesktopCallStageParticipantTile {
     readonly locallyMuted: boolean;
 }
 
-/** Someone a conversation call is ringing, who has not joined it yet. */
+/** Someone in a conversation who is not in its call: being rung, or able to be rung again. */
 export interface DesktopCallStageCallee {
     readonly userId: string;
     readonly displayName: string;
     readonly avatarUrl?: string;
     readonly initialLetter: string;
+    /** Whether the call is ringing them now; otherwise they declined, did not answer, or left. */
+    readonly ringing?: boolean;
 }
 
 /** Presentation data for one screen stream, including independent stream playback. */
@@ -250,6 +253,8 @@ export interface DesktopCallStageViewActions {
     setScreenShareAudioVolume(tileId: string, volumePercent: number): void;
     toggleScreenShareAudioMuted(tileId: string): void;
     openInviteDialog(): void;
+    /** Rings the people of a conversation who are not in its call again. */
+    ringAgain?(): void;
     showRoomChat(): void;
     toggleFullscreen(stageElement?: HTMLElement | null): void;
     renderAudioElement(): ReactNode;
@@ -1117,9 +1122,15 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
                     </Text>
                 </div>
             )}
-            {snapshot.ringing === "ringing" && (
+            {snapshot.ringing && (
                 <div className={styles.callingStatus} role="status">
-                    <Text size="sm">{_t("desktop|call_stage|calling")}</Text>
+                    <Text size="sm">
+                        {snapshot.ringing === "ringing"
+                            ? _t("desktop|call_stage|calling")
+                            : snapshot.ringing === "decline"
+                              ? _t("desktop|call_stage|call_declined")
+                              : _t("desktop|call_stage|no_answer")}
+                    </Text>
                 </div>
             )}
             {/* Screen Share Error Banner */}
@@ -1260,28 +1271,48 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
                         {watchTogether && renderWatchTogetherSlot()}
                         {allScreenShares.map((s) => renderScreenShareTile(s, false))}
                         {allParticipants.map((p) => renderParticipantTile(p, false))}
-                        {snapshot.callees.map((callee) => (
-                            <div
-                                key={callee.userId}
-                                className={styles.tile}
-                                data-kind="callee"
-                                data-testid="callee-tile"
-                                role="img"
-                                aria-label={_t("desktop|call_stage|calling_user", { name: callee.displayName })}
-                            >
-                                <div className={styles.avatarFallback}>
-                                    <div className={styles.calleeAvatar}>
-                                        <div className={styles.avatarCircle}>
-                                            {callee.avatarUrl ? (
-                                                <img src={callee.avatarUrl} alt="" className={styles.avatarImage} />
-                                            ) : (
-                                                <span>{callee.initialLetter}</span>
-                                            )}
+                        {snapshot.callees.map((callee) => {
+                            const ringing = callee.ringing !== false;
+                            return (
+                                <div
+                                    key={callee.userId}
+                                    className={styles.tile}
+                                    data-kind="callee"
+                                    data-ringing={ringing ? "true" : "false"}
+                                    data-testid="callee-tile"
+                                    // A ringing callee is only a picture; one who can be rung again holds a button.
+                                    role={ringing ? "img" : "group"}
+                                    aria-label={
+                                        ringing
+                                            ? _t("desktop|call_stage|calling_user", { name: callee.displayName })
+                                            : _t("desktop|call_stage|not_in_call_user", { name: callee.displayName })
+                                    }
+                                >
+                                    <div className={styles.avatarFallback}>
+                                        <div className={styles.calleeAvatar}>
+                                            <div className={styles.avatarCircle}>
+                                                {callee.avatarUrl ? (
+                                                    <img src={callee.avatarUrl} alt="" className={styles.avatarImage} />
+                                                ) : (
+                                                    <span>{callee.initialLetter}</span>
+                                                )}
+                                            </div>
                                         </div>
+                                        {!ringing && vm.ringAgain && (
+                                            <button
+                                                type="button"
+                                                className={styles.ringButton}
+                                                onClick={vm.ringAgain}
+                                                data-testid="callee-ring"
+                                            >
+                                                <VoiceCallSolidIcon aria-hidden="true" />
+                                                {_t("desktop|call_stage|ring")}
+                                            </button>
+                                        )}
                                     </div>
                                 </div>
-                            </div>
-                        ))}
+                            );
+                        })}
                         {soloChannel && (
                             <div className={styles.inviteTile}>
                                 <UserAddSolidIcon width={56} height={56} aria-hidden="true" />

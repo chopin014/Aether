@@ -1325,6 +1325,49 @@ describe("ElementCall with the React component embedding", () => {
         }
     });
 
+    it("rings a direct conversation itself, and keeps the user in it when the others leave or do not answer", () => {
+        enabledSettings.add("feature_desktop_shell");
+        const restore = withRealComponent();
+        const dm = vi.spyOn(DMRoomMap.shared(), "getUserIdForRoomId").mockReturnValue("@bob:example.org");
+        try {
+            const { config } = call.getCallOptions();
+            expect(config).toMatchObject({ waitForCallPickup: false, autoLeaveWhenOthersLeft: false });
+            expect("sendNotificationType" in config && config.sendNotificationType === undefined).toBe(true);
+
+            expect(call.outgoingRing).toBeUndefined();
+            const ring = vi.fn();
+            call.on(CallEvent.OutgoingRing, ring);
+            call.setJoinRequested(true);
+            // Nobody else is in this room, so there is nobody to ring, but the call follows its ringing.
+            expect(call.outgoingRing).toBeNull();
+            expect(call.absentUsers.size).toBe(0);
+            call.reportWaitingForMedia(new Set());
+            call.ringAgain();
+            call.setJoinRequested(false);
+            expect(call.outgoingRing).toBeNull();
+            call.off(CallEvent.OutgoingRing, ring);
+        } finally {
+            dm.mockRestore();
+            restore();
+            enabledSettings.delete("feature_desktop_shell");
+        }
+    });
+
+    it("leaves ringing to Element Call outside direct conversations", () => {
+        enabledSettings.add("feature_desktop_shell");
+        const restore = withRealComponent();
+        try {
+            call.setJoinRequested(true);
+            expect(call.outgoingRing).toBeUndefined();
+            expect(call.absentUsers.size).toBe(0);
+            expect("waitForCallPickup" in call.getCallOptions().config).toBe(false);
+        } finally {
+            call.setJoinRequested(false);
+            restore();
+            enabledSettings.delete("feature_desktop_shell");
+        }
+    });
+
     it("preserves the recovery marker when unloading before a server-confirmed hangup", () => {
         enabledSettings.add("feature_desktop_shell");
         call.handleJoined();

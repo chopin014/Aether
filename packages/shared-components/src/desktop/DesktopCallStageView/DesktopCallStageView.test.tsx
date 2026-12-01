@@ -58,6 +58,7 @@ class TestCallStageViewModel
     public setScreenShareAudioVolume = vi.fn();
     public toggleScreenShareAudioMuted = vi.fn();
     public openInviteDialog = vi.fn();
+    public ringAgain = vi.fn();
     public showRoomChat = vi.fn();
     public toggleFullscreen = vi.fn();
     public setParticipantsOpen = vi.fn((open: boolean) => this.snapshot.merge({ participantsOpen: open }));
@@ -757,6 +758,23 @@ describe("DesktopCallStageView", () => {
             />,
         );
         expect(screen.queryByText("Calling…")).toBeNull();
+        expect(screen.getByText("No answer")).toBeVisible();
+    });
+
+    it("says the call was declined and offers to ring someone who is not in the call again", () => {
+        const me = makeParticipant({ id: "me", userId: "@me:example.org", displayName: "Me", local: true });
+        const vm = new TestCallStageViewModel({
+            presentation: "conversation",
+            participants: [me],
+            ringing: "decline",
+            callees: [{ userId: "@bob:example.org", displayName: "Bob", initialLetter: "B", ringing: false }],
+        });
+        render(<DesktopCallStageView vm={vm} />);
+        expect(screen.getByText("Call declined")).toBeVisible();
+        expect(screen.queryByRole("img", { name: "Calling Bob" })).toBeNull();
+        const callee = screen.getByRole("group", { name: "Bob is not in the call" });
+        fireEvent.click(within(callee).getByRole("button", { name: "Ring" }));
+        expect(vm.ringAgain).toHaveBeenCalledOnce();
     });
 
     it("shows mute and deafen on a conversation's avatars instead of names", () => {

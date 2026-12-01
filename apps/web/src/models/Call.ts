@@ -71,6 +71,7 @@ import { playDesktopVoiceSound } from "../audio/DesktopVoiceSounds";
 import { joinElementCallEarly } from "../components/views/voip/ElementCallLoader";
 import { afterNextPaint } from "../utils/afterNextPaint";
 import { VoiceStatePublisher } from "./VoiceStatePublisher";
+import { DmCallRinger, DmCallRingerEvent, type DmRingState } from "./DmCallRinger";
 import type { SoundboardTransport } from "../audio/soundboard/SoundboardTransport";
 
 export type { CallConnectionStats } from "./CallConnectionStats";
@@ -126,6 +127,7 @@ export enum CallEvent {
     ComponentRestart = "component_restart",
     SoundboardTransport = "soundboard_transport",
     JoinRequested = "join_requested",
+    OutgoingRing = "outgoing_ring",
 }
 
 interface CallEventHandlerMap {
@@ -146,6 +148,7 @@ interface CallEventHandlerMap {
     [CallEvent.ComponentRestart]: () => void;
     [CallEvent.SoundboardTransport]: () => void;
     [CallEvent.JoinRequested]: (requested: boolean) => void;
+    [CallEvent.OutgoingRing]: (state: DmRingState) => void;
 }
 
 const NO_VOICE_STATES: ReadonlyMap<string, VoiceState> = new Map();
@@ -961,6 +964,14 @@ export class ElementCall extends Call {
         if (SettingsStore.getValue("feature_desktop_shell") && client.getRoom(roomId)?.isCallRoom()) {
             config.sendNotificationType = undefined;
         }
+        if (ElementCall.ringsFromHost(client, roomId)) {
+            // Aether rings the other people itself (see DmCallRinger), so Element Call neither rings nor waits for
+            // an answer. As on Discord, nobody is taken out of a conversation call because the others left it or did
+            // not answer: they stay until they hang up.
+            config.sendNotificationType = undefined;
+            config.waitForCallPickup = false;
+            config.autoLeaveWhenOthersLeft = false;
+        }
         // The room's rule (e.g. video rooms never skip the lobby) wins over what the caller asked for.
         const effectiveSkipLobby = skipLobby ?? opts.skipLobby;
         if (typeof effectiveSkipLobby === "boolean") config.skipLobby = effectiveSkipLobby;
@@ -1213,6 +1224,69 @@ export class ElementCall extends Call {
         ElementCall.createOrGetCallWidget(room.roomId, room.client);
     }
 
+    /**
+     * Whether the desktop shell rings the other people of this room's call itself, rather than Element Call: for
+     * direct conversations, where joining through the React component sets {@link joinRequested}.
+     */
+    private static ringsFromHost(client: MatrixClient, roomId: string): boolean {
+        const room = client.getRoom(roomId);
+        return (
+            !!room &&
+            !isVideoRoom(room) &&
+            SettingsStore.getValue("feature_desktop_shell") &&
+            ElementCall.usesReactComponent &&
+            !SettingsStore.getValue("Developer.elementCallMockComponent") &&
+            !!DMRoomMap.shared()?.getUserIdForRoomId(roomId)
+        );
+    }
+
+    private ringer?: DmCallRinger;
+
+    /**
+     * How the ringing of the other people goes in a conversation call this device joined, or undefined where Aether
+     * does not ring them itself (Element Call then reports it).
+     */
+    public get outgoingRing(): DmRingState | undefined {
+        return this.ringer?.state;
+    }
+
+    /** Rings the people who are not in this conversation call again, after they declined or did not answer. */
+    public ringAgain(): void {
+        this.ringer?.ringAgain();
+    }
+
+    private static readonly NOBODY: ReadonlySet<string> = new Set();
+
+    /**
+     * People with a membership in this conversation call that never brought a media connection: most likely left
+     * over from an app that closed or lost its connection. They are shown as not in the call, and rung.
+     */
+    public get absentUsers(): ReadonlySet<string> {
+        return this.ringer?.absent ?? ElementCall.NOBODY;
+    }
+
+    /** Who has a membership but no media connection, while this device's media connection is up. */
+    public reportWaitingForMedia(userIds: ReadonlySet<string>): void {
+        this.ringer?.reportWaitingForMedia(userIds);
+    }
+
+    /** The ringing, or who is absent from the call, changed (see DmCallRinger). */
+    private readonly onRingChanged = (): void => {
+        this.emit(CallEvent.OutgoingRing, this.ringer?.state ?? null);
+    };
+
+    private startRinging(): void {
+        if (!ElementCall.ringsFromHost(this.client, this.roomId)) return;
+        if (!this.ringer) {
+            this.ringer = new DmCallRinger(this.client, this.room, this.session);
+            this.ringer.on(DmCallRingerEvent.State, this.onRingChanged);
+            this.ringer.on(DmCallRingerEvent.Absent, this.onRingChanged);
+        }
+        const { config } = this.componentOptions;
+        const voiceOnly = config.callIntent === "audio" || this.widgetGenerationParameters.voiceOnly;
+        this.ringer.start(voiceOnly ? "audio" : "video");
+    }
+
     private desktopDisconnect?: Promise<void>;
     private localLeavePending = false;
     private _joinRequested = false;
@@ -1235,7 +1309,12 @@ export class ElementCall extends Call {
         // Joining again is no longer leaving: the last leave would otherwise hide the call until it reports joined.
         if (requested) this.setLocalLeavePending(false);
         this.emit(CallEvent.JoinRequested, requested);
-        if (requested) this.joinSessionEarly();
+        if (requested) {
+            this.startRinging();
+            this.joinSessionEarly();
+        } else {
+            this.ringer?.stop();
+        }
     }
 
     /**
@@ -1455,6 +1534,10 @@ export class ElementCall extends Call {
         this.session.off(MatrixRTCSessionEvent.MembershipsChanged, this.onMembershipChanged);
         this.client.matrixRTC.off(MatrixRTCSessionManagerEvents.SessionEnded, this.checkDestroy);
         this.voiceStatePublisher?.dispose();
+        this.ringer?.off(DmCallRingerEvent.State, this.onRingChanged);
+        this.ringer?.off(DmCallRingerEvent.Absent, this.onRingChanged);
+        this.ringer?.dispose();
+        this.ringer = undefined;
 
         clearTimeout(this.terminationTimer);
         this.terminationTimer = undefined;

@@ -41,6 +41,7 @@ const actions: DesktopCallStageViewActions = {
     setScreenShareAudioVolume: fn(),
     toggleScreenShareAudioMuted: fn(),
     openInviteDialog: fn(),
+    ringAgain: fn(),
     showRoomChat: fn(),
     toggleFullscreen: fn(),
     renderAudioElement: () => null,
@@ -214,6 +215,16 @@ export const ConversationRinging: Story = {
         participantCount: 1,
         ringing: "ringing",
         callees: [{ userId: "@bob:example.org", displayName: "Bob", initialLetter: "B" }],
+    },
+};
+/** Bob declined: the call says so, and his avatar waits still with a button to ring him again. */
+export const ConversationDeclined: Story = {
+    args: {
+        presentation: "conversation",
+        participants: participants.slice(0, 1),
+        participantCount: 1,
+        ringing: "decline",
+        callees: [{ userId: "@bob:example.org", displayName: "Bob", initialLetter: "B", ringing: false }],
     },
 };
 export const ConversationMuted: Story = {
