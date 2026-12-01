@@ -1046,6 +1046,8 @@
             "input_device": "Dispositivo de entrada",
             "input_options": "Opções de entrada",
             "input_volume": "Volume de entrada",
+            "input_warning_muted": "Seu microfone está silenciado pelo sistema ou por um botão no dispositivo. Ninguém está ouvindo você.",
+            "input_warning_no_input": "O Aether não está detectando nenhuma entrada do seu microfone. Ninguém está ouvindo você.",
             "output_device": "Dispositivo de saída",
             "output_options": "Opções de saída",
             "output_volume": "Volume de saída",

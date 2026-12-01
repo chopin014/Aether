@@ -12,6 +12,7 @@ import { migrateToAns } from "../../audio/desktop/DesktopVoiceProfiles";
 import { deferRoomEntryWork, deferUntilAccountSync } from "../../performance/RoomEntryReady";
 import { DesktopProfileHost } from "../views/desktop/DesktopProfileHost";
 import { DesktopIncomingCallHost } from "../views/desktop/DesktopIncomingCallHost";
+import { MicrophoneInputWarning } from "../views/desktop/MicrophoneInputWarning";
 
 import React, { type ClipboardEvent } from "react";
 import {
@@ -846,6 +847,7 @@ class LoggedInView extends React.Component<IProps, IState> {
                 </div>
                 {this.desktopShellEnabled && <DesktopProfileHost />}
                 {this.desktopShellEnabled && <DesktopIncomingCallHost />}
+                {this.desktopShellEnabled && <MicrophoneInputWarning />}
                 <PipContainer />
                 <ToastPortal aria-hidden={this.props.hideToSRUsers}>
                     <ToastContainer />
