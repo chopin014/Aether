@@ -222,6 +222,14 @@ describe("ipcCall: clearStorage", () => {
         expect(clearData).toHaveBeenCalledExactlyOnceWith(session);
         expect(send).toHaveBeenCalledWith("ipcReply", { id: 15, reply: null });
     });
+
+    it("answers with an error when clearing fails, so the page does not wait forever", async () => {
+        vi.mocked(clearData).mockRejectedValue(new Error("busy"));
+
+        await callIpc("clearStorage", 16, []);
+
+        expect(send).toHaveBeenCalledWith("ipcReply", { id: 16, error: { name: "Error", message: "busy" } });
+    });
 });
 
 describe("desktop update state IPC", () => {

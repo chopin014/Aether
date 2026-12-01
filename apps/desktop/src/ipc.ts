@@ -50,7 +50,18 @@ ipcMain.on("app_onAction", function (_ev: IpcMainEvent, payload) {
     }
 });
 
-ipcMain.on("ipcCall", async function (_ev: IpcMainEvent, payload) {
+ipcMain.on("ipcCall", function (ev: IpcMainEvent, payload): Promise<void> {
+    // The page waits for every call's answer with no time limit, so a handler that throws still answers.
+    return handleIpcCall(ev, payload).catch((e) => {
+        console.error(`IPC call ${payload?.name} failed`, e);
+        global.mainWindow?.webContents.send("ipcReply", {
+            id: payload?.id,
+            error: { name: e instanceof Error ? e.name : "Error", message: e instanceof Error ? e.message : String(e) },
+        });
+    });
+});
+
+async function handleIpcCall(_ev: IpcMainEvent, payload: any): Promise<void> {
     const store = Store.instance;
     if (!global.mainWindow || !store) return;
 
@@ -276,7 +287,7 @@ ipcMain.on("ipcCall", async function (_ev: IpcMainEvent, payload) {
         reply: ret,
         error,
     });
-});
+}
 
 ipcMain.handle("getConfig", getConfig);
 
