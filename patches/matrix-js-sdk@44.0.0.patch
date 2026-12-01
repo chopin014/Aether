@@ -3985,6 +3985,53 @@ index 3904a9d..1082668 100644
          toDeviceEvents,
          deviceLists,
          oneTimeKeysCounts,
+@@ -1998,11 +2019,44 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+             event.getStateKey()! !== this.olmMachine.userId.toString() &&
+             event.getContent().membership !== KnownMembership.Join
+         ) {
+-            this.logger.info(`Rotating session for room ${event.getRoomId()} due to member leaving the room`);
+-            void this.forceDiscardSession(event.getRoomId()!);
++            this.discardSessionAfterLeave(event.getRoomId()!);
+         }
+     }
+ 
++    /**
++     * Rooms whose outgoing session is being discarded because someone left, and whether another leave came in since
++     * that discard started.
++     */
++    private readonly leaveDiscards = new Map<string, { again: boolean }>();
++
++    /**
++     * Discard a room's outgoing session after a member leaves. Restoring a room or a gappy sync can bring many leave
++     * events for one room at once; each used to start its own discard. Leaves that arrive while a discard is under way
++     * are answered by one more discard after it, so a session is still always discarded after the last leave.
++     */
++    private discardSessionAfterLeave(roomId: string): void {
++        const running = this.leaveDiscards.get(roomId);
++        if (running) {
++            running.again = true;
++            return;
++        }
++        const state = { again: false };
++        this.leaveDiscards.set(roomId, state);
++        this.logger.info(`Rotating session for room ${roomId} due to member leaving the room`);
++        void (async (): Promise<void> => {
++            try {
++                do {
++                    state.again = false;
++                    await this.forceDiscardSession(roomId);
++                } while (state.again);
++            } catch (error) {
++                this.logger.warn(`Could not discard the session for room ${roomId}`, error);
++            } finally {
++                this.leaveDiscards.delete(roomId);
++            }
++        })();
++    }
++
+     /** Callback for OlmMachine.registerRoomKeyUpdatedCallback
+      *
+      * Called by the rust-sdk whenever there is an update to (megolm) room keys. We
 diff --git a/src/http-api/index.ts b/src/http-api/index.ts
 index 9f60401..6c1800b 100644
 --- a/src/http-api/index.ts
