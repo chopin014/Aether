@@ -104,5 +104,5 @@
         ]
     },
     "electron_appId": "io.github.chopin014.aether",
-    "electron_protocol": "aether"
+    "electron_protocol": "im.aetherspace.desktop"
 }
