@@ -168,6 +168,7 @@ describe("Notifier", () => {
                 off: vi.fn(),
                 getRoomSession: vi.fn(),
             },
+            getRooms: vi.fn().mockReturnValue([]),
         });
 
         mockClient.pushRules = {
@@ -1134,6 +1135,57 @@ describe("Notifier", () => {
             current({ call_id: callId, application: "m.call" });
             emitCallNotificationEvent();
             await waitFor(() => expect(ToastStore.sharedInstance().addOrReplaceToast).toHaveBeenCalledTimes(1));
+        });
+
+        describe("when the app starts while a call rings", () => {
+            const ringInTimeline = (extra: MatrixEvent[] = []): MatrixEvent => {
+                const ring = mkEvent({
+                    event: true,
+                    id: "$ring",
+                    ts: Date.now(),
+                    type: EventType.RTCNotification,
+                    user: "@alice:foo",
+                    room: roomId,
+                    content: {
+                        "notification_type": "ring",
+                        "m.relates_to": { rel_type: "m.reference", event_id: "$memberEventId" },
+                        "m.mentions": { user_ids: [], room: true },
+                        "lifetime": 30000,
+                        "sender_ts": Date.now(),
+                    },
+                });
+                vi.spyOn(testRoom.getLiveTimeline(), "getEvents").mockReturnValue([ring, ...extra]);
+                mockClient.getRooms.mockReturnValue([testRoom]);
+                vi.mocked(mockClient.matrixRTC.getRoomSession).mockReturnValue({
+                    memberships: [{ userId: "@alice:foo" }],
+                    slotDescription: { application: "m.call", id: "" },
+                    isJoined: () => false,
+                } as unknown as MatrixRTCSession);
+                // The app starts again: the first sync brings the ring, which is not live news.
+                notifier.stop();
+                notifier.start();
+                return ring;
+            };
+
+            it("rings again for it once synced", async () => {
+                ringInTimeline();
+                notifier.onSyncStateChange(SyncState.Syncing, SyncState.Prepared);
+                await waitFor(() => expect(ToastStore.sharedInstance().addOrReplaceToast).toHaveBeenCalledTimes(1));
+            });
+
+            it("does not ring again for a call the user declined", async () => {
+                const decline = mkEvent({
+                    event: true,
+                    type: EventType.RTCDecline,
+                    user: userId,
+                    room: roomId,
+                    content: { "m.relates_to": { rel_type: "m.reference", event_id: "$ring" } },
+                });
+                ringInTimeline([decline]);
+                notifier.onSyncStateChange(SyncState.Syncing, SyncState.Prepared);
+                await new Promise((resolve) => setTimeout(resolve, 0));
+                expect(ToastStore.sharedInstance().addOrReplaceToast).not.toHaveBeenCalled();
+            });
         });
 
         it("shows the desktop shell's incoming call popup instead of a toast", () => {
