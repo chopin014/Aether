@@ -102,7 +102,7 @@ export async function registerAppImageDesktopEntry(options: AppImageDesktopEntry
         "[Desktop Entry]",
         "Type=Application",
         "Name=Aether",
-        "Comment=Matrix messaging and Element Call",
+        "Comment=Matrix messaging and calls",
         `Exec=${desktopQuote(options.appImagePath)} %U`,
         `TryExec=${desktopValue(options.appImagePath)}`,
         `Icon=${desktopValue(iconPath)}`,

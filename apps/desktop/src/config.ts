@@ -32,8 +32,8 @@ function loadLocalConfigFile(location: string | undefined): JsonDocument {
 }
 
 const DEFAULTS = {
-    brand: "Element",
-    help_url: "https://element.io/help",
+    brand: "Aether",
+    help_url: "https://github.com/chopin014/Aether/issues",
     web_base_url: "https://app.element.io/",
 } satisfies DesktopConfigJson;
 
