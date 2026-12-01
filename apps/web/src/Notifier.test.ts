@@ -56,6 +56,7 @@ import Notifier, { NOTIFICATION_SOUND_THROTTLE_MS } from "./Notifier";
 import SettingsStore from "./settings/SettingsStore";
 import ToastStore from "./stores/ToastStore";
 import { IncomingCallStore } from "./stores/IncomingCallStore";
+import { CallStore } from "./stores/CallStore";
 import {
     createLocalNotificationSettingsIfNeeded,
     getLocalNotificationAccountDataEventType,
@@ -140,6 +141,8 @@ describe("Notifier", () => {
 
     beforeEach(() => {
         accountDataStore = {};
+        // No call is joined or joining on this device unless a test says so.
+        vi.spyOn(CallStore, "instance", "get").mockReturnValue({ getCall: () => null } as unknown as CallStore);
         mockClient = getMockClientWithEventEmitter({
             ...mockClientMethodsUser(userId),
             isGuest: vi.fn().mockReturnValue(false),
@@ -889,7 +892,7 @@ describe("Notifier", () => {
             });
         });
 
-        it("should not show toast when group call is already connected", async () => {
+        it("should not show toast when this device is already in the call", async () => {
             const members = [
                 await CallMembership.parseFromEvent(
                     mkEvent({
@@ -911,12 +914,25 @@ describe("Notifier", () => {
             const mockRtcSession = {
                 memberships: members,
                 slotDescription: { application: "m.call", id: "" },
+                isJoined: () => true,
             } as unknown as MatrixRTCSession;
 
             vi.mocked(mockClient.matrixRTC.getRoomSession).mockReturnValue(mockRtcSession);
 
             emitCallNotificationEvent();
             expect(ToastStore.sharedInstance().addOrReplaceToast).not.toHaveBeenCalled();
+        });
+
+        it("rings although a membership of the user's from another device is in the call", async () => {
+            // Such a membership may be left over from an app that closed without leaving: the caller found nobody.
+            vi.mocked(mockClient.matrixRTC.getRoomSession).mockReturnValue({
+                memberships: [{ userId, deviceId: "OTHER" }],
+                slotDescription: { application: "m.call", id: "" },
+                isJoined: () => false,
+            } as unknown as MatrixRTCSession);
+
+            emitCallNotificationEvent();
+            await waitFor(() => expect(ToastStore.sharedInstance().addOrReplaceToast).toHaveBeenCalled());
         });
 
         it("should not show toast when calling with a different event type to org.matrix.msc4075.rtc.notification", () => {
@@ -1003,6 +1019,7 @@ describe("Notifier", () => {
                 vi.mocked(mockClient.matrixRTC.getRoomSession).mockReturnValue({
                     memberships: [{ userId }],
                     slotDescription: { application: "m.call", id: "" },
+                    isJoined: () => true,
                 } as unknown as MatrixRTCSession);
                 emitGroupCall();
                 expect(ToastStore.sharedInstance().addOrReplaceToast).not.toHaveBeenCalled();

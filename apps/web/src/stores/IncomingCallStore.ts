@@ -6,6 +6,7 @@ Please see LICENSE in the repository root for full details.
 */
 
 import {
+    ClientEvent,
     EventType,
     MatrixEventEvent,
     RoomEvent,
@@ -21,6 +22,9 @@ import {
 } from "matrix-js-sdk/src/matrixrtc";
 
 import { getNotificationEventSendTs } from "../toasts/IncomingCallToast";
+import { CallStore, CallStoreEvent } from "./CallStore";
+import { ElementCall } from "../models/Call";
+import { prepareCallSoon } from "../components/views/voip/prepareElementCall";
 
 /** How long a call rings when its notification does not say. */
 const DEFAULT_RING_TIME_MS = 90 * 1000;
@@ -40,6 +44,18 @@ export interface IncomingCall {
 }
 
 export const INCOMING_CALLS_CHANGED = "incoming_calls_changed";
+
+/**
+ * Whether this device is in a room's call or on its way in: a call ringing here then has nothing left to ask. Only this
+ * device counts. A membership of the user's from another device may be left over from a call that ended without
+ * leaving, so it does not stop a ring.
+ */
+export function isInCallHere(room: Room): boolean {
+    const call = CallStore.instance.getCall(room.roomId);
+    if (call instanceof ElementCall && call.joinRequested) return true;
+    if (call?.connected) return true;
+    return !!room.client.matrixRTC?.getRoomSession(room)?.isJoined();
+}
 
 type EventMap = { [INCOMING_CALLS_CHANGED]: () => void };
 
@@ -82,6 +98,8 @@ export class IncomingCallStore extends TypedEventEmitter<typeof INCOMING_CALLS_C
         };
         this.entries.set(key, { call, stop: this.watch(call) });
         this.update();
+        // Answering should not wait for the call service or the homeserver: get them ready while it rings.
+        prepareCallSoon(room);
     }
 
     /** Stop ringing for a call, for example because the user answered it. */
@@ -125,6 +143,8 @@ export class IncomingCallStore extends TypedEventEmitter<typeof INCOMING_CALLS_C
         const client = room.client;
         const dismiss = (): void => this.dismiss(key);
         const content = notificationEvent.getContent<Partial<IRTCNotificationContent>>();
+        const caller = notificationEvent.getSender();
+        const me = client.getUserId();
 
         const lifetime = content.lifetime ?? DEFAULT_RING_TIME_MS;
         const timeout = setTimeout(dismiss, getNotificationEventSendTs(notificationEvent) + lifetime - Date.now());
@@ -134,37 +154,60 @@ export class IncomingCallStore extends TypedEventEmitter<typeof INCOMING_CALLS_C
             if (ids.includes(event.getId())) dismiss();
         };
 
-        // A decline sent by another of the user's devices.
-        const onTimeline = (event: MatrixEvent): void => {
+        // A decline sent by another of the user's devices. Declines are encrypted in most conversations, so they are
+        // looked at once decrypted too.
+        const onEvent = (event: MatrixEvent): void => {
             if (
+                event.getRoomId() === room.roomId &&
                 event.getType() === EventType.RTCDecline &&
-                event.getSender() === client.getUserId() &&
+                event.getSender() === me &&
                 event.relationEventId === notificationEvent.getId()
             ) {
                 dismiss();
             }
         };
 
-        // The caller hung up before anyone answered, or the user joined from this or another device.
+        // The caller hung up before anyone answered, or the user answered on another device. Memberships of the
+        // user's that were there when the ring started may be left over from an earlier call, so only a new one
+        // counts as answering.
         const session = client.matrixRTC.getRoomSession(room);
+        const ownMembershipKey = (m: { deviceId: string; eventId?: string }): string => `${m.deviceId}|${m.eventId}`;
+        const ownAtStart = new Set(session.memberships.filter((m) => m.userId === me).map(ownMembershipKey));
+        // The caller's membership may reach the call a moment after the ring: they hung up only once it was seen gone.
+        let callerSeen = session.memberships.some((m) => m.userId === caller);
         const onMemberships = (): void => {
             const memberships = session.memberships;
-            if (memberships.length === 0 || memberships.some((m) => m.userId === client.getUserId())) dismiss();
+            const callerIn = memberships.some((m) => m.userId === caller);
+            if (callerSeen && !callerIn) return dismiss();
+            callerSeen ||= callerIn;
+            if (memberships.some((m) => m.userId === me && !ownAtStart.has(ownMembershipKey(m)))) dismiss();
         };
         const onSessionEnded = (roomId: string): void => {
             if (roomId === room.roomId) dismiss();
         };
+        // The user is joining this call here, by answering or by calling at the same moment: stop ringing at once.
+        const onCallsHere = (): void => {
+            if (isInCallHere(room)) dismiss();
+        };
 
         room.on(MatrixEventEvent.BeforeRedaction, onRedaction);
-        room.on(RoomEvent.Timeline, onTimeline);
+        room.on(RoomEvent.Timeline, onEvent);
+        client.on(MatrixEventEvent.Decrypted, onEvent);
+        client.on(ClientEvent.Event, onEvent);
         session.on(MatrixRTCSessionEvent.MembershipsChanged, onMemberships);
         client.matrixRTC.on(MatrixRTCSessionManagerEvents.SessionEnded, onSessionEnded);
+        CallStore.instance.on(CallStoreEvent.JoiningCalls, onCallsHere);
+        CallStore.instance.on(CallStoreEvent.ConnectedCalls, onCallsHere);
         return () => {
             clearTimeout(timeout);
             room.off(MatrixEventEvent.BeforeRedaction, onRedaction);
-            room.off(RoomEvent.Timeline, onTimeline);
+            room.off(RoomEvent.Timeline, onEvent);
+            client.off(MatrixEventEvent.Decrypted, onEvent);
+            client.off(ClientEvent.Event, onEvent);
             session.off(MatrixRTCSessionEvent.MembershipsChanged, onMemberships);
             client.matrixRTC.off(MatrixRTCSessionManagerEvents.SessionEnded, onSessionEnded);
+            CallStore.instance.off(CallStoreEvent.JoiningCalls, onCallsHere);
+            CallStore.instance.off(CallStoreEvent.ConnectedCalls, onCallsHere);
         };
     }
 }

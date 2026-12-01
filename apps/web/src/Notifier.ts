@@ -47,7 +47,7 @@ import { type SDKContextClass } from "./contexts/SDKContextClass.ts";
 import { localNotificationsAreSilenced, createLocalNotificationSettingsIfNeeded } from "./utils/notifications";
 import { getIncomingCallToastKey, getNotificationEventSendTs, IncomingCallToast } from "./toasts/IncomingCallToast";
 import ToastStore from "./stores/ToastStore";
-import { IncomingCallStore } from "./stores/IncomingCallStore";
+import { IncomingCallStore, isInCallHere } from "./stores/IncomingCallStore";
 import { getRoomNotifsState, RoomNotifState } from "./RoomNotifs";
 import { stripPlainReply } from "./utils/Reply";
 import { BackgroundAudio } from "./audio/BackgroundAudio";
@@ -712,14 +712,10 @@ export default class Notifier extends TypedEventEmitter<keyof EmittedEvents, Emi
         playSound = false,
     ): Promise<void> {
         // TODO: Use the call_id to get the *correct* call. We assume there is only one call per room here.
-        const rtcSession = room && room.client.matrixRTC.getRoomSession(room);
-        if (
-            rtcSession?.slotDescription?.application == "m.call" &&
-            rtcSession.memberships.some((membership) => membership.userId === room.client.getUserId())
-        ) {
-            // If we're already joined to the session, don't notify.
-            return;
-        }
+        // Nothing to ask when this device is already in the call or on its way in, as when both called at once. A
+        // membership of ours from another device does not count: it may be left over from a call that ended without
+        // leaving, and the caller rang because it found nobody.
+        if (isInCallHere(room)) return;
 
         // XXX: Should use parseCallNotificationContent once the types are exported.
         const content = ev.getContent() as IRTCNotificationContent;
@@ -744,7 +740,12 @@ export default class Notifier extends TypedEventEmitter<keyof EmittedEvents, Emi
             return;
         }
 
-        let callMembership = room?.findEventById(referencedMembershipEventId);
+        // The caller's membership is usually in the call already, which saves asking the homeserver for it.
+        let callMembership =
+            room?.findEventById(referencedMembershipEventId) ??
+            room.currentState
+                .getStateEvents(EventType.GroupCallMemberPrefix)
+                .find((event) => event.getId() === referencedMembershipEventId);
 
         if (!callMembership) {
             // Attempt to fetch from the homeserver, if we do not have the event locally.
