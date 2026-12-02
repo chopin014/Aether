@@ -20,6 +20,8 @@ import { privateShouldBeEncrypted } from "./rooms";
 import { createDmLocalRoom } from "./dm/createDmLocalRoom";
 import { startDm } from "./dm/startDm";
 import { resolveThreePids } from "./threepids";
+import { roomsBeingCreated } from "./localRoom/roomsBeingCreated";
+import { SDKContextClass } from "../contexts/SDKContextClass";
 
 export async function startDmOnFirstMessage(client: MatrixClient, targets: Member[]): Promise<string | null> {
     let resolvedTargets = targets;
@@ -76,12 +78,29 @@ export async function createRoomFromLocalRoom(client: MatrixClient, localRoom: L
     localRoom.state = LocalRoomState.CREATING;
     client.emit(ClientEvent.Room, localRoom);
 
-    return startDm(client, localRoom.targets, false).then(
-        (roomId) => {
+    // The conversation stays on the local room, which shows the messages being sent, until they are in the actual
+    // room. The actual room is kept out of the room list until then, where it would show as an empty room.
+    return startDm(client, localRoom.targets, false, false).then(
+        async (roomId) => {
             if (!roomId) throw new Error(`startDm for local room ${localRoom.roomId} didn't return a room Id`);
 
             localRoom.actualRoomId = roomId;
-            return waitForRoomReadyAndApplyAfterCreateCallbacks(client, localRoom, roomId);
+            roomsBeingCreated.start(roomId);
+            try {
+                await waitForRoomReadyAndApplyAfterCreateCallbacks(client, localRoom, roomId);
+            } finally {
+                roomsBeingCreated.finish(roomId);
+            }
+            if (SDKContextClass.instance.roomViewStore.getRoomId() === localRoom.roomId) {
+                dis.dispatch<ViewRoomPayload>({
+                    action: Action.ViewRoom,
+                    room_id: roomId,
+                    should_peek: false,
+                    joining: false,
+                    metricsTrigger: "Created",
+                });
+            }
+            return roomId;
         },
         () => {
             logger.warn(`Error creating DM for local room ${localRoom.roomId}`);

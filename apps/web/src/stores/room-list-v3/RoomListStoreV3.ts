@@ -34,6 +34,11 @@ import { Action } from "../../dispatcher/actions";
 import { UnreadSorter } from "./skip-list/sorters/UnreadSorter";
 import { getChangedOverrideRoomMutePushRules } from "./utils";
 import { isRoomVisible } from "./isRoomVisible";
+import {
+    ROOM_CREATION_FINISHED,
+    ROOM_CREATION_STARTED,
+    roomsBeingCreated,
+} from "../../utils/localRoom/roomsBeingCreated";
 import { RoomSkipList } from "./skip-list/RoomSkipList";
 import { getTagsForRoom } from "../../utils/room/getTagsForRoom";
 import { SectionFilter } from "./skip-list/filters/SectionFilter";
@@ -128,6 +133,10 @@ export class RoomListStoreV3Class extends AsyncStoreWithClient<EmptyObject> {
             this.onActiveSpaceChanged();
         });
         SDKContextClass.instance.spaceStore.on(UPDATE_HOME_BEHAVIOUR, () => this.onActiveSpaceChanged());
+        // The room for a new conversation can arrive before it is known to be one, and is taken out until it is set
+        // up. It was turned away when it was joined, so it is added once it is.
+        roomsBeingCreated.on(ROOM_CREATION_STARTED, this.onRoomCreationStarted);
+        roomsBeingCreated.on(ROOM_CREATION_FINISHED, this.onRoomCreationFinished);
         SettingsStore.watchSetting("RoomList.OrderedCustomSections", null, () => this.onSectionsChange());
 
         SettingsStore.watchSetting("Notifications.activityIsUnread", null, (_settingsName, _roomId, _level, newValue) =>
@@ -477,6 +486,21 @@ export class RoomListStoreV3Class extends AsyncStoreWithClient<EmptyObject> {
             });
         }
     }
+
+    private readonly onRoomCreationStarted = (roomId: string): void => {
+        const room = this.matrixClient?.getRoom(roomId);
+        if (!this.roomSkipList?.initialized || !room) return;
+        this.roomSkipList.removeRoom(room);
+        this.scheduleEmit();
+    };
+
+    private readonly onRoomCreationFinished = (roomId: string): void => {
+        const room = this.matrixClient?.getRoom(roomId);
+        if (!this.roomSkipList?.initialized || !room || !isRoomVisible(room)) return;
+        // Removing first makes this safe if the room got in another way, as adding a listed room again fails.
+        this.roomSkipList.removeRoom(room);
+        this.addRoomAndEmit(room, true);
+    };
 
     /**
      * Add a room to the skiplist and emit an update.

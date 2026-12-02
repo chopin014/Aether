@@ -113,6 +113,7 @@ import ErrorDialog from "../views/dialogs/ErrorDialog";
 import UploadBar from "./UploadBar";
 import MessageComposer from "../views/rooms/MessageComposer";
 import JumpToBottomButton from "../views/rooms/JumpToBottomButton";
+import EventTile from "../views/rooms/EventTile";
 import TopUnreadMessagesBar from "../views/rooms/TopUnreadMessagesBar";
 import { fetchInitialEvent } from "../../utils/EventUtils";
 import { type ComposerInsertPayload, ComposerType } from "../../dispatcher/payloads/ComposerInsertPayload";
@@ -126,12 +127,11 @@ import { type DoAfterSyncPreparedPayload } from "../../dispatcher/payloads/DoAft
 import FileDropTarget from "./FileDropTarget";
 import Measured from "../views/elements/Measured";
 import { type FocusComposerPayload } from "../../dispatcher/payloads/FocusComposerPayload";
-import { LocalRoom, LocalRoomState } from "../../models/LocalRoom";
+import { LocalRoom } from "../../models/LocalRoom";
 import { createRoomFromLocalRoom } from "../../utils/direct-messages";
 import NewRoomIntro from "../views/rooms/NewRoomIntro";
 import { isLocalRoom } from "../../utils/localRoom/isLocalRoom";
 import { type ShowThreadPayload } from "../../dispatcher/payloads/ShowThreadPayload";
-import { LargeLoader } from "./LargeLoader";
 import { isVideoRoom } from "../../utils/video-rooms";
 import { SDKContext } from "../../contexts/SDKContext";
 import { RoomSearchView } from "./RoomSearchView";
@@ -379,6 +379,16 @@ function LocalRoomView(props: LocalRoomViewProps): ReactElement {
                             <ScrollPanel className="mx_RoomView_messagePanel">
                                 {encryptionTile}
                                 <NewRoomIntro />
+                                {/* Messages sent while the actual room is set up, shown at once as being sent. */}
+                                {props.localRoom.pendingMessages.map((event, index) => (
+                                    <EventTile
+                                        key={event.getId()}
+                                        mxEvent={event}
+                                        eventSendStatus={event.status ?? undefined}
+                                        continuation={index > 0}
+                                        last={index === props.localRoom.pendingMessages.length - 1}
+                                    />
+                                ))}
                             </ScrollPanel>
                         </div>
                         {statusBar}
@@ -390,30 +400,6 @@ function LocalRoomView(props: LocalRoomViewProps): ReactElement {
     );
 }
 
-interface ILocalRoomCreateLoaderProps {
-    localRoom: LocalRoom;
-    names: string;
-}
-
-/**
- * Room create loader view displaying a message and a spinner.
- *
- * @param {ILocalRoomCreateLoaderProps} props Room view props
- * @returns {ReactElement}
- */
-function LocalRoomCreateLoader(props: ILocalRoomCreateLoaderProps): ReactElement {
-    const text = _t("room|creating_room_text", { names: props.names });
-    return (
-        <div className="mx_RoomView mx_RoomView--local">
-            <ErrorBoundary>
-                <RoomHeader room={props.localRoom} />
-                <div className="mx_RoomView_body">
-                    <LargeLoader text={text} />
-                </div>
-            </ErrorBoundary>
-        </div>
-    );
-}
 /**
  * Wrap a RoomStatusBarView and ViewModel into one component, for usage with legacy React components.
  */
@@ -2387,16 +2373,6 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
         return this.getPermalinkCreatorForRoom();
     }
 
-    private renderLocalRoomCreateLoader(localRoom: LocalRoom): ReactNode {
-        if (!this.state.room || !this.context?.client) return null;
-        const names = this.state.room.getDefaultRoomName(this.context.client.getSafeUserId());
-        return (
-            <ScopedRoomContextProvider {...this.state} roomViewStore={this.roomViewStore}>
-                <LocalRoomCreateLoader localRoom={localRoom} names={names} />
-            </ScopedRoomContextProvider>
-        );
-    }
-
     private renderLocalRoomView(localRoom: LocalRoom): ReactNode {
         return (
             <ScopedRoomContextProvider {...this.state} roomViewStore={this.roomViewStore}>
@@ -2476,10 +2452,7 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
         const isRoomEncryptionLoading = isRoomEncrypted === null;
 
         if (this.state.room instanceof LocalRoom) {
-            if (this.state.room.state === LocalRoomState.CREATING) {
-                return this.renderLocalRoomCreateLoader(this.state.room);
-            }
-
+            // While the actual room is being created this keeps showing, with the messages sent so far.
             return this.renderLocalRoomView(this.state.room);
         }
 

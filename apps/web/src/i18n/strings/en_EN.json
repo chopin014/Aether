@@ -2198,7 +2198,6 @@
             "title": "Room options",
             "unfavourite": "Favourited"
         },
-        "creating_room_text": "We're creating a room with %(names)s",
         "dm_invite_action": "Start chatting",
         "dm_invite_subtitle": "<userName/> wants to chat",
         "dm_invite_title": "Do you want to chat with %(user)s?",
