@@ -7,8 +7,17 @@ Please see LICENSE in the repository root for full details.
 
 import { app, ipcMain, type BrowserWindow, type Event, type IpcMainEvent } from "electron";
 
-/** Allow the renderer to publish call leaves before destroying its network connections. */
-export function setupGracefulQuit(getWindow: () => BrowserWindow | null): { isWaiting: () => boolean } {
+/**
+ * Allow the renderer to publish call leaves before destroying its network connections.
+ *
+ * @param getWindow - the main window, if it still exists
+ * @param discardHungRenderer - stops the renderer if it is frozen, returning whether it did, so quitting neither waits
+ *     for a page that cannot answer nor for the frozen page to unload
+ */
+export function setupGracefulQuit(
+    getWindow: () => BrowserWindow | null,
+    discardHungRenderer: () => boolean = (): boolean => false,
+): { isWaiting: () => boolean } {
     let ready = false;
     let waiting = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -28,7 +37,13 @@ export function setupGracefulQuit(getWindow: () => BrowserWindow | null): { isWa
     app.on("before-quit", (event: Event) => {
         if (ready) return;
         const window = getWindow();
-        if (!window || window.isDestroyed() || window.webContents.isDestroyed() || window.webContents.isCrashed()) {
+        if (
+            !window ||
+            window.isDestroyed() ||
+            window.webContents.isDestroyed() ||
+            window.webContents.isCrashed() ||
+            discardHungRenderer()
+        ) {
             ready = true;
             return;
         }

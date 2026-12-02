@@ -757,7 +757,8 @@ describe("MatrixClientPeg", () => {
             await vi.waitFor(() => expect(fixture.request).toHaveBeenCalledOnce());
             fixture.http.resolve(response);
             pending.resolve(undefined);
-            await vi.waitFor(() => expect(fixture.fetchRules).toHaveBeenCalledTimes(2));
+            // The retry after a failed attempt waits a second rather than asking again at once.
+            await vi.waitFor(() => expect(fixture.fetchRules).toHaveBeenCalledTimes(2), { timeout: 3000 });
             expect(fixture.lifecycle).not.toHaveBeenCalled();
             retry.resolve(rules);
             await running;

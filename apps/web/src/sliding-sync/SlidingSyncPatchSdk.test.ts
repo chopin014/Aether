@@ -2267,3 +2267,51 @@ describe("encrypted rooms under sliding sync", () => {
         });
     });
 });
+
+describe("sliding sync fetching push rules", () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    function start(): { api: SlidingSyncSdk; getPushRules: ReturnType<typeof vi.fn>; requests: () => number } {
+        const client = makeClient();
+        // Offline: every attempt fails at once.
+        const getPushRules = vi
+            .spyOn(client, "getPushRules")
+            .mockRejectedValue(new ConnectionError("offline")) as unknown as ReturnType<typeof vi.fn>;
+        let syncRequests = 0;
+        vi.spyOn(client.http, "authedRequest").mockImplementation((() => {
+            syncRequests++;
+            return new Promise(() => {});
+        }) as never);
+        const sync = new SlidingSync("https://example.org", new Map(), {}, client, 20_000);
+        const api = new SlidingSyncSdk(sync, client, { lazyLoadMembers: true }, { logger });
+        void api.sync();
+        return { api, getPushRules, requests: () => syncRequests };
+    }
+
+    it("waits between failed attempts instead of asking again at once", async () => {
+        const { api, getPushRules } = start();
+        await vi.waitFor(() => expect(getPushRules).toHaveBeenCalledTimes(1));
+        // Without a pause this would be hundreds of requests by now.
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect(getPushRules).toHaveBeenCalledTimes(1);
+        api.stop();
+    });
+
+    it("tries again at once when asked to, such as when the network comes back", async () => {
+        const { api, getPushRules } = start();
+        await vi.waitFor(() => expect(getPushRules).toHaveBeenCalledTimes(1));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        api.retryImmediately();
+        await vi.waitFor(() => expect(getPushRules).toHaveBeenCalledTimes(2));
+        api.stop();
+    });
+
+    it("stops waiting, and asks no more, once stopped", async () => {
+        const { api, getPushRules } = start();
+        await vi.waitFor(() => expect(getPushRules).toHaveBeenCalledTimes(1));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        api.stop();
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        expect(getPushRules).toHaveBeenCalledTimes(1);
+    });
+});

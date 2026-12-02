@@ -80,4 +80,25 @@ describe("graceful quit", () => {
         app.emit("before-quit", quitting);
         expect(quitting.preventDefault).not.toHaveBeenCalled();
     });
+
+    it("does not wait for a frozen renderer, which it has stopped", () => {
+        const discardHungRenderer = vi.fn(() => true);
+        setupGracefulQuit(() => window, discardHungRenderer);
+        const quitting = event();
+        app.emit("before-quit", quitting);
+        expect(discardHungRenderer).toHaveBeenCalledOnce();
+        expect(quitting.preventDefault).not.toHaveBeenCalled();
+        expect(contents.send).not.toHaveBeenCalled();
+    });
+
+    it("waits as usual when the renderer is not frozen", () => {
+        const handler = setupGracefulQuit(
+            () => window,
+            () => false,
+        );
+        const quitting = event();
+        app.emit("before-quit", quitting);
+        expect(quitting.preventDefault).toHaveBeenCalledOnce();
+        expect(handler.isWaiting()).toBe(true);
+    });
 });

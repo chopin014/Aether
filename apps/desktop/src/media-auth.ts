@@ -5,50 +5,67 @@ SPDX-License-Identifier: AGPL-3.0-only OR GPL-3.0-only OR LicenseRef-Element-Com
 Please see LICENSE files in the repository root for full details.
 */
 
-import { type BrowserWindow, ipcMain, session } from "electron";
+import { type BrowserWindow, type IpcMainEvent, ipcMain, session } from "electron";
 
 import { withEmbedReferrer } from "./embed-referrer.js";
 
-/**
- * Check for feature support from the server.
- * This requires asking the renderer process for supported versions.
- */
-async function getSupportedVersions(window: BrowserWindow): Promise<string[]> {
-    return new Promise((resolve) => {
-        ipcMain.once("serverSupportedVersions", (_, versionsResponse) => {
-            resolve(versionsResponse?.versions || []);
-        });
-        window.webContents.send("serverSupportedVersions"); // ping now that the listener exists
-    });
-}
+/** How long a media request waits for the page to answer before it goes ahead without what it asked for. */
+export const RENDERER_ANSWER_TIMEOUT_MS = 10_000;
 
 /**
- * Get the access token for the user.
- * This requires asking the renderer process for the access token.
+ * Ask the page for something over IPC, such as the access token. Media requests made at the same time share one
+ * question, a request goes ahead without an answer when the page does not answer in time (it may be busy, reloading or
+ * gone), and only the main window's answer counts, since the answer decides where the access token is sent.
  */
-async function getAccessToken(window: BrowserWindow): Promise<string | undefined> {
-    return new Promise((resolve) => {
-        ipcMain.once("userAccessToken", (_, accessToken) => {
-            resolve(accessToken);
+function createRendererQuestion<T>(
+    window: BrowserWindow,
+    channel: string,
+    read: (answer: unknown) => T,
+    unanswered: T,
+): () => Promise<T> {
+    let pending: Promise<T> | undefined;
+    return () => {
+        pending ??= new Promise<T>((resolve) => {
+            const finish = (value: T): void => {
+                clearTimeout(timer);
+                ipcMain.removeListener(channel, onAnswer);
+                pending = undefined;
+                resolve(value);
+            };
+            const onAnswer = (event: IpcMainEvent, answer: unknown): void => {
+                if (window.isDestroyed() || event.sender !== window.webContents) return;
+                finish(read(answer));
+            };
+            const timer = setTimeout(() => finish(unanswered), RENDERER_ANSWER_TIMEOUT_MS);
+            ipcMain.on(channel, onAnswer);
+            if (window.isDestroyed()) finish(unanswered);
+            else window.webContents.send(channel); // ask now that the listener exists
         });
-        window.webContents.send("userAccessToken"); // ping now that the listener exists
-    });
-}
-
-/**
- * Get the homeserver url
- * This requires asking the renderer process for the homeserver url.
- */
-async function getHomeserverUrl(window: BrowserWindow): Promise<string> {
-    return new Promise((resolve) => {
-        ipcMain.once("homeserverUrl", (_, homeserver) => {
-            resolve(homeserver);
-        });
-        window.webContents.send("homeserverUrl"); // ping now that the listener exists
-    });
+        return pending;
+    };
 }
 
 export function setupMediaAuth(window: BrowserWindow): void {
+    // Check for feature support from the server.
+    const getSupportedVersions = createRendererQuestion<string[]>(
+        window,
+        "serverSupportedVersions",
+        (answer) => (answer as { versions?: string[] } | undefined)?.versions || [],
+        [],
+    );
+    const getAccessToken = createRendererQuestion<string | undefined>(
+        window,
+        "userAccessToken",
+        (answer) => (typeof answer === "string" ? answer : undefined),
+        undefined,
+    );
+    const getHomeserverUrl = createRendererQuestion<string | undefined>(
+        window,
+        "homeserverUrl",
+        (answer) => (typeof answer === "string" ? answer : undefined),
+        undefined,
+    );
+
     session.defaultSession.webRequest.onBeforeRequest(async (req, callback) => {
         // This handler emulates the element-web service worker, where URLs are rewritten late in the request
         // for backwards compatibility. As authenticated media becomes more prevalent, this should be replaced
@@ -62,10 +79,10 @@ export function setupMediaAuth(window: BrowserWindow): void {
                 return callback({}); // not a URL we care about
             }
 
-            const supportedVersions = await getSupportedVersions(window);
+            const supportedVersions = await getSupportedVersions();
             // We have to check that the access token is truthy otherwise we'd be intercepting pre-login media request too,
             // e.g. those required for SSO button icons.
-            const accessToken = await getAccessToken(window);
+            const accessToken = await getAccessToken();
             if (supportedVersions.includes("v1.11") && accessToken) {
                 url.href = url.href.replace(/\/media\/v3\/(.*)\//, "/client/v1/media/$1/");
                 return callback({ redirectURL: url.toString() });
@@ -74,6 +91,8 @@ export function setupMediaAuth(window: BrowserWindow): void {
             }
         } catch (e) {
             console.error(e);
+            // A request the handler never answers is held by Chromium for good.
+            return callback({});
         }
     });
 
@@ -91,7 +110,7 @@ export function setupMediaAuth(window: BrowserWindow): void {
             // We don't combine this check with the one above on purpose.
             // We're fetching the homeserver url through IPC and should do so
             // as sparingly as possible.
-            const homeserver = await getHomeserverUrl(window);
+            const homeserver = await getHomeserverUrl();
             const isRequestToHomeServer = homeserver && url.origin === new URL(homeserver).origin;
             if (!isRequestToHomeServer) {
                 return callback({}); // invoke unmodified
@@ -99,13 +118,15 @@ export function setupMediaAuth(window: BrowserWindow): void {
 
             // Only add authorization header to authenticated media URLs. This emulates the service worker
             // behaviour in element-web.
-            const accessToken = await getAccessToken(window);
+            const accessToken = await getAccessToken();
             // `accessToken` can be falsy, but if we're trying to download media without authentication
             // then we should expect failure anyway.
             const headers = { ...req.requestHeaders, Authorization: `Bearer ${accessToken}` };
             return callback({ requestHeaders: headers });
         } catch (e) {
             console.error(e);
+            // A request the handler never answers is held by Chromium for good.
+            return callback({});
         }
     });
 }

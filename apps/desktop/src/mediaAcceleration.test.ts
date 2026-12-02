@@ -9,7 +9,12 @@ import type { CommandLine } from "electron";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 
-import { configureMediaAcceleration, mediaRelaunchCommand } from "./mediaAcceleration.js";
+import {
+    configureMediaAcceleration,
+    mediaRelaunchCommand,
+    mediaRelaunchEnvironment,
+    mediaRelaunchStdio,
+} from "./mediaAcceleration.js";
 
 vi.mock("node:fs", () => ({ existsSync: vi.fn(), readFileSync: vi.fn(), readdirSync: vi.fn() }));
 
@@ -117,6 +122,111 @@ describe("media acceleration", () => {
         expect(commandLine.hasSwitch).toHaveBeenCalledWith("aether-media-relaunched");
         expect(env).toEqual({});
         expect(commandLine.appendSwitch).toHaveBeenCalledTimes(1);
+    });
+
+    it("loads an AppImage's drivers from a copy outside its mount", () => {
+        vi.mocked(existsSync).mockImplementation((file) => String(file).startsWith("/tmp/.mount_A/"));
+        vi.mocked(readdirSync).mockReturnValue(["renderD129"] as never);
+        vi.mocked(readFileSync).mockReturnValue("0x10de");
+        const install = vi.fn();
+        const commandLine = { getSwitchValue: vi.fn(() => ""), appendSwitch: vi.fn(), hasSwitch: vi.fn(() => false) };
+        const env: NodeJS.ProcessEnv = {};
+        expect(
+            configureMediaAcceleration(commandLine as unknown as CommandLine, "linux", "/tmp/.mount_A/resources", env, {
+                directory: "/home/u/.config/Aether/media-drivers/1.0.0",
+                install,
+            }),
+        ).toBe(true);
+        expect(install).toHaveBeenCalledWith(
+            "/tmp/.mount_A/resources/native/nvenc",
+            "/home/u/.config/Aether/media-drivers/1.0.0",
+        );
+        expect(env).toMatchObject({
+            LIBVA_DRIVER_NAME: "aether_nvenc",
+            LIBVA_DRIVERS_PATH: "/home/u/.config/Aether/media-drivers/1.0.0",
+        });
+    });
+
+    it("treats a relaunched AppImage instance as prepared when its driver copy is in place", () => {
+        // The new instance runs from a different mount, but loads the drivers from the same copy.
+        vi.mocked(existsSync).mockReturnValue(true);
+        vi.mocked(readdirSync).mockReturnValue(["renderD129"] as never);
+        vi.mocked(readFileSync).mockReturnValue("0x10de");
+        const install = vi.fn();
+        const commandLine = { getSwitchValue: vi.fn(() => ""), appendSwitch: vi.fn(), hasSwitch: vi.fn(() => true) };
+        const env: NodeJS.ProcessEnv = {
+            LIBVA_DRIVER_NAME: "aether_nvenc",
+            LIBVA_DRIVERS_PATH: "/home/u/.config/Aether/media-drivers/1.0.0",
+        };
+        expect(
+            configureMediaAcceleration(commandLine as unknown as CommandLine, "linux", "/tmp/.mount_B/resources", env, {
+                directory: "/home/u/.config/Aether/media-drivers/1.0.0",
+                install,
+            }),
+        ).toBe(false);
+        expect(install).not.toHaveBeenCalled();
+        expect(commandLine.appendSwitch).toHaveBeenCalledWith("render-node-override", "/dev/dri/renderD129");
+    });
+
+    it("starts without the bridge, and without relaunching, when its drivers cannot be copied", () => {
+        vi.mocked(existsSync).mockImplementation((file) => String(file).startsWith("/tmp/.mount_A/"));
+        vi.mocked(readdirSync).mockReturnValue(["renderD129"] as never);
+        vi.mocked(readFileSync).mockReturnValue("0x10de");
+        const commandLine = { getSwitchValue: vi.fn(() => ""), appendSwitch: vi.fn(), hasSwitch: vi.fn(() => false) };
+        const env: NodeJS.ProcessEnv = {};
+        expect(
+            configureMediaAcceleration(commandLine as unknown as CommandLine, "linux", "/tmp/.mount_A/resources", env, {
+                directory: "/readonly/media-drivers/1.0.0",
+                install: () => {
+                    throw new Error("EROFS");
+                },
+            }),
+        ).toBe(false);
+        expect(env).toEqual({});
+        expect(commandLine.appendSwitch).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves the old AppImage mount out of the relaunched instance's environment", () => {
+        const env = mediaRelaunchEnvironment(
+            {
+                APPDIR: "/tmp/.mount_A",
+                APPIMAGE: "/home/u/Aether.AppImage",
+                LD_LIBRARY_PATH: "/tmp/.mount_A/usr/lib",
+                PATH: "/tmp/.mount_A:/tmp/.mount_A/usr/sbin:/usr/bin",
+                XDG_DATA_DIRS: "/tmp/.mount_A/usr/share/::/usr/share/gnome:/usr/share/",
+                LIBVA_DRIVERS_PATH: "/home/u/.config/Aether/media-drivers/1.0.0",
+                OTHER_MOUNT: "/tmp/.mount_AB/usr/lib",
+                HOME: "/home/u",
+            },
+            "/tmp/.mount_A",
+        );
+        expect(env).toEqual({
+            APPIMAGE: "/home/u/Aether.AppImage",
+            PATH: "/usr/bin",
+            XDG_DATA_DIRS: "/usr/share/gnome:/usr/share/",
+            LIBVA_DRIVERS_PATH: "/home/u/.config/Aether/media-drivers/1.0.0",
+            OTHER_MOUNT: "/tmp/.mount_AB/usr/lib",
+            HOME: "/home/u",
+        });
+    });
+
+    it("keeps the environment of an instance that does not run from an AppImage", () => {
+        const env = { APPDIR: "/opt/x", PATH: "/opt/x:/usr/bin" };
+        expect(mediaRelaunchEnvironment(env)).toEqual(env);
+    });
+
+    it("gives the relaunched instance /dev/null in place of every inherited descriptor", () => {
+        expect(mediaRelaunchStdio([0, 1, 2, 4, 7, 5], 99)).toEqual([
+            "ignore",
+            "ignore",
+            "ignore",
+            "ignore",
+            99,
+            99,
+            "ignore",
+            99,
+        ]);
+        expect(mediaRelaunchStdio([0, 1, 2], 99)).toEqual(["ignore", "ignore", "ignore"]);
     });
 
     it("relaunches through the AppImage when one is running", () => {
