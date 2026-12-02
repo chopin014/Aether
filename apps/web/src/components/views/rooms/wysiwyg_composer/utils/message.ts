@@ -138,6 +138,7 @@ export async function sendMessage(
         roomId,
         (actualRoomId: string) => mxClient.sendMessage(actualRoomId, threadId, content),
         mxClient,
+        content,
     );
 
     if (replyToEvent) {

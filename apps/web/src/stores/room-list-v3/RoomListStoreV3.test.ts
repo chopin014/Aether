@@ -42,6 +42,7 @@ import { SettingLevel } from "../../settings/SettingLevel.ts";
 import { CHATS_TAG } from "./section";
 import { SDKContextClass } from "../../contexts/SDKContextClass.ts";
 import { UPDATE_EVENT } from "../AsyncStore.ts";
+import { roomsBeingCreated } from "../../utils/localRoom/roomsBeingCreated";
 
 describe("RoomListStoreV3", () => {
     async function getRoomListStore() {
@@ -188,6 +189,31 @@ describe("RoomListStoreV3", () => {
                 expect(store.getSortedRooms()).not.toContain(room);
             },
         );
+
+        it("keeps a room out while it is set up for a new conversation, then lists it", async () => {
+            const { store, rooms, client, dispatcher } = await getRoomListStore();
+            const room = rooms[37];
+            vi.mocked(client.getRoom).mockImplementation((roomId) => (roomId === room.roomId ? room : null));
+            const ids = (): string[] => store.getSortedRooms().map((r) => r.roomId);
+
+            // The room can come down sync before it is known to be a new conversation.
+            roomsBeingCreated.start(room.roomId);
+            expect(ids()).not.toContain(room.roomId);
+            // Joining it does not list it either.
+            dispatcher.dispatch(
+                {
+                    action: "MatrixActions.Room.myMembership",
+                    oldMembership: KnownMembership.Leave,
+                    membership: KnownMembership.Join,
+                    room,
+                },
+                true,
+            );
+            expect(ids()).not.toContain(room.roomId);
+
+            roomsBeingCreated.finish(room.roomId);
+            expect(ids().filter((id) => id === room.roomId)).toHaveLength(1);
+        });
 
         it("Room is not removed when user is kicked", async () => {
             const { store, rooms, dispatcher, client } = await getRoomListStore();

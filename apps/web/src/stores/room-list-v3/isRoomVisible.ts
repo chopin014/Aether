@@ -8,6 +8,7 @@
 import { type Room } from "matrix-js-sdk/src/matrix";
 
 import { isLocalRoom } from "../../utils/localRoom/isLocalRoom";
+import { roomsBeingCreated } from "../../utils/localRoom/roomsBeingCreated";
 
 /**
  * Determines whether a room should be visible in the room list
@@ -21,6 +22,9 @@ export function isRoomVisible(room?: Room): boolean {
 
     // local rooms shouldn't show up anywhere
     if (isLocalRoom(room)) return false;
+
+    // a conversation still being set up shows from its local room until its first messages are in
+    if (roomsBeingCreated.has(room.roomId)) return false;
 
     return true; // default
 }

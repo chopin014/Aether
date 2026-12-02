@@ -7,7 +7,7 @@ Please see LICENSE files in the repository root for full details.
 */
 
 import { logger } from "matrix-js-sdk/src/logger";
-import { ClientEvent, type MatrixClient } from "matrix-js-sdk/src/matrix";
+import { ClientEvent, type IContent, type MatrixClient } from "matrix-js-sdk/src/matrix";
 
 import defaultDispatcher from "../dispatcher/dispatcher";
 import { type LocalRoom, LocalRoomState } from "../models/LocalRoom";
@@ -34,12 +34,14 @@ const isActualRoomIdDefined = (actualRoomId: string | undefined): actualRoomId i
  * @param {string} roomId Room ID of the target room
  * @param {(actualRoomId: string) => Promise<T>} fn Callback to be called directly or collected at the local room
  * @param {MatrixClient} [client]
+ * @param pendingMessage - a message the callback sends, shown in a local room until the actual room exists
  * @returns {Promise<T>} Promise that gets resolved after the callback has finished
  */
 export async function doMaybeLocalRoomAction<T>(
     roomId: string,
     fn: (actualRoomId: string) => Promise<T>,
     client: MatrixClient,
+    pendingMessage?: IContent,
 ): Promise<T> {
     if (isLocalRoom(roomId)) {
         const room = client.getRoom(roomId) as LocalRoom;
@@ -52,6 +54,11 @@ export async function doMaybeLocalRoomAction<T>(
             room.afterCreateCallbacks.push((newRoomId: string) => {
                 fn(newRoomId).then(resolve).catch(reject);
             });
+            if (pendingMessage) {
+                room.addPendingMessage(pendingMessage);
+                // A new room is redrawn as it starts being created; one already being created is redrawn here.
+                if (!room.isNew) client.emit(ClientEvent.Room, room);
+            }
             defaultDispatcher.dispatch({
                 action: "local_room_event",
                 roomId: room.roomId,

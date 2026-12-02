@@ -498,6 +498,7 @@ export class SendMessageComposer extends React.Component<ISendMessageComposerPro
                 roomId,
                 (actualRoomId: string) => this.props.mxClient.sendMessage(actualRoomId, threadId ?? null, content!),
                 this.props.mxClient,
+                content,
             );
             if (replyToEvent) {
                 // Clear reply_to_event as we put the message into the queue

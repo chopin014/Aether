@@ -9,7 +9,7 @@ Please see LICENSE files in the repository root for full details.
 // @vitest-environment happy-dom
 
 import { describe, it, expect, beforeEach, vi, type Mock } from "vitest";
-import { type MatrixClient, Room } from "matrix-js-sdk/src/matrix";
+import { ClientEvent, EventStatus, type MatrixClient, Room } from "matrix-js-sdk/src/matrix";
 import { KnownMembership } from "matrix-js-sdk/src/types";
 import { createTestClient } from "test-utils";
 
@@ -82,6 +82,22 @@ describe("local-room", () => {
                 });
                 await expect(prom).resolves.toBeUndefined();
             });
+        });
+
+        it("shows a message at once while the actual room is being created", () => {
+            localRoom.state = LocalRoomState.CREATING;
+            const onRoom = vi.fn();
+            client.on(ClientEvent.Room, onRoom);
+
+            void localRoomModule.doMaybeLocalRoomAction(localRoom.roomId, callback, client, {
+                msgtype: "m.text",
+                body: "on its way",
+            });
+
+            expect(localRoom.pendingMessages.map((event) => [event.getContent().body, event.status])).toEqual([
+                ["on its way", EventStatus.SENDING],
+            ]);
+            expect(onRoom).toHaveBeenCalledWith(localRoom);
         });
     });
 

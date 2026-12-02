@@ -8,11 +8,12 @@
 // @vitest-environment happy-dom
 
 import { describe, it, expect, beforeEach } from "vitest";
-import { type MatrixClient } from "matrix-js-sdk/src/matrix";
+import { type MatrixClient, Room } from "matrix-js-sdk/src/matrix";
 import { createTestClient, mkSpace } from "test-utils";
 
 import { isRoomVisible } from "./isRoomVisible";
 import { LOCAL_ROOM_ID_PREFIX, LocalRoom } from "../../models/LocalRoom";
+import { roomsBeingCreated } from "../../utils/localRoom/roomsBeingCreated";
 
 describe("isRoomVisible", () => {
     let matrixClient: MatrixClient;
@@ -35,5 +36,13 @@ describe("isRoomVisible", () => {
         room.isSpaceRoom = () => false;
 
         expect(isRoomVisible(room)).toBe(false);
+    });
+
+    it("hides a room while it is being set up for a new conversation", () => {
+        const room = new Room("!new:example.com", matrixClient, "@test:example.com");
+        roomsBeingCreated.start(room.roomId);
+        expect(isRoomVisible(room)).toBe(false);
+        roomsBeingCreated.finish(room.roomId);
+        expect(isRoomVisible(room)).toBe(true);
     });
 });

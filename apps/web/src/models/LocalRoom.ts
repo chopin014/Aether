@@ -13,6 +13,8 @@ import {
     MatrixEvent,
     Direction,
     EventType,
+    EventStatus,
+    type IContent,
 } from "matrix-js-sdk/src/matrix";
 
 import { type Member } from "../utils/direct-messages";
@@ -40,10 +42,29 @@ export class LocalRoom extends Room {
     /** Callbacks that should be invoked after the actual room has been created. */
     public afterCreateCallbacks: ((roomId: string) => void)[] = [];
     public state: LocalRoomState = LocalRoomState.NEW;
+    /** Messages sent before the actual room exists, shown as being sent until they go to it. */
+    public pendingMessages: MatrixEvent[] = [];
 
     public constructor(roomId: string, client: MatrixClient, myUserId: string) {
         super(roomId, client, myUserId, { pendingEventOrdering: PendingEventOrdering.Detached });
         this.name = this.getDefaultRoomName(myUserId);
+    }
+
+    /**
+     * Shows a message sent before the actual room exists, so the conversation does not wait for the room to answer.
+     * @param content - the message's content, as it will be sent to the actual room
+     */
+    public addPendingMessage(content: IContent): void {
+        const event = new MatrixEvent({
+            type: EventType.RoomMessage,
+            content,
+            sender: this.myUserId,
+            room_id: this.roomId,
+            event_id: `~${this.roomId}:pending:${this.pendingMessages.length}`,
+            origin_server_ts: Date.now(),
+        });
+        event.setStatus(EventStatus.SENDING);
+        this.pendingMessages.push(event);
     }
 
     public get isNew(): boolean {

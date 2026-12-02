@@ -26,6 +26,8 @@ import { createDmLocalRoom } from "./dm/createDmLocalRoom";
 import { startDm } from "./dm/startDm";
 import { type Member } from "./direct-messages";
 import { resolveThreePids } from "./threepids";
+import { roomsBeingCreated } from "./localRoom/roomsBeingCreated";
+import { SDKContextClass } from "../contexts/SDKContextClass";
 
 vi.mock("./rooms", async () => ({
     ...(await vi.importActual("./rooms")),
@@ -196,6 +198,33 @@ describe("direct-messages", () => {
                     localRoom,
                     room1.roomId,
                 );
+            });
+
+            it("stays on the local room and keeps the actual room out of the list until its messages are in", async () => {
+                vi.spyOn(SDKContextClass.instance.roomViewStore, "getRoomId").mockReturnValue(localRoom.roomId);
+                let hiddenWhileWaiting = false;
+                vi.mocked(waitForRoomReadyAndApplyAfterCreateCallbacks).mockImplementation(async () => {
+                    hiddenWhileWaiting = roomsBeingCreated.has(room1.roomId);
+                    // Nothing has moved the conversation to the actual room yet.
+                    expect(dis.dispatch).not.toHaveBeenCalled();
+                    return room1.roomId;
+                });
+
+                await dmModule.createRoomFromLocalRoom(mockClient, localRoom);
+
+                expect(startDm).toHaveBeenCalledWith(mockClient, localRoom.targets, false, false);
+                expect(hiddenWhileWaiting).toBe(true);
+                expect(roomsBeingCreated.has(room1.roomId)).toBe(false);
+                expect(dis.dispatch).toHaveBeenCalledWith(
+                    expect.objectContaining({ action: Action.ViewRoom, room_id: room1.roomId }),
+                );
+            });
+
+            it("leaves the view alone if the user went elsewhere meanwhile", async () => {
+                vi.spyOn(SDKContextClass.instance.roomViewStore, "getRoomId").mockReturnValue("!elsewhere:server");
+                await dmModule.createRoomFromLocalRoom(mockClient, localRoom);
+                expect(dis.dispatch).not.toHaveBeenCalled();
+                expect(roomsBeingCreated.has(room1.roomId)).toBe(false);
             });
         });
     });

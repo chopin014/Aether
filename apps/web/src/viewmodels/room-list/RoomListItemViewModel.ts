@@ -118,7 +118,7 @@ export class RoomListItemViewModel
     /**
      * The user ID of the other user if this room is a DM, used to show their user status.
      */
-    private readonly dmUserId?: string;
+    private dmUserId?: string;
 
     public constructor(props: RoomItemProps) {
         // Get notification state first so we can generate a complete initial snapshot
@@ -213,15 +213,26 @@ export class RoomListItemViewModel
 
         // If this room is a DM, show the MSC4426 user status of the other user
         this.dmUserId = DMRoomMap.shared().getUserIdForRoomId(props.room.roomId) ?? undefined;
-        if (this.dmUserId) {
-            props.client.on(ClientEvent.UserProfileUpdate, this.onUserProfileUpdate);
-            this.disposables.track(() => {
-                props.client.off(ClientEvent.UserProfileUpdate, this.onUserProfileUpdate);
-            });
-
-            this.updateUserStatus();
-        }
+        props.client.on(ClientEvent.UserProfileUpdate, this.onUserProfileUpdate);
+        this.disposables.track(() => {
+            props.client.off(ClientEvent.UserProfileUpdate, this.onUserProfileUpdate);
+        });
+        if (this.dmUserId) this.updateUserStatus();
+        // A new DM reaches the list before the server confirms it is a DM, so the row first looks like a group
+        // conversation and must change once the confirmation arrives.
+        this.disposables.trackListener(props.client, ClientEvent.AccountData, this.onAccountData);
     }
+
+    private readonly onAccountData = (...args: unknown[]): void => {
+        // trackListener types its listeners loosely; ClientEvent.AccountData passes the event first.
+        const [event] = args as [MatrixEvent];
+        if (event.getType() !== EventType.Direct) return;
+        const dmUserId = DMRoomMap.shared().getUserIdForRoomId(this.props.room.roomId) ?? undefined;
+        if (dmUserId === this.dmUserId) return;
+        this.dmUserId = dmUserId;
+        this.updateItem();
+        this.updateUserStatus();
+    };
 
     private onNotificationChanged = (): void => {
         this.updateItem();
