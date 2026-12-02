@@ -75,14 +75,14 @@ function buildFakeWin(): {
     win: BrowserWindow;
     handlers: Record<string, (...args: unknown[]) => void>;
     reload: ReturnType<typeof vi.fn>;
-    stopRenderer: ReturnType<typeof vi.fn>;
+    stopRenderer: ReturnType<typeof vi.fn<() => void>>;
     isCrashed: ReturnType<typeof vi.fn>;
     isDestroyed: ReturnType<typeof vi.fn>;
     isVisible: ReturnType<typeof vi.fn>;
 } {
     const handlers: Record<string, (...args: unknown[]) => void> = {};
     const reload = vi.fn();
-    const stopRenderer = vi.fn();
+    const stopRenderer = vi.fn<() => void>();
     const isCrashed = vi.fn(() => false);
     const isDestroyed = vi.fn(() => false);
     const isVisible = vi.fn(() => true);
