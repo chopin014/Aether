@@ -139,7 +139,7 @@ describe("ProtocolHandler", () => {
         app.emit("second-instance", new Event("test"), ["/path/to/app", "aether://vector/webapp/#/home"]);
         expect(global.mainWindow!.loadURL).toHaveBeenCalledWith("vector://vector/webapp/#/home");
 
-        handler.initialise({ positional: [], userDataPath: USER_DATA_DIR } as unknown as Args);
+        handler.registerAsDefaultClient({ positional: [], userDataPath: USER_DATA_DIR } as unknown as Args);
         const registered = vi.mocked(app.setAsDefaultProtocolClient).mock.calls.map(([scheme]) => scheme);
         expect(registered).toEqual(expect.arrayContaining([TEST_PROTOCOL, "aether", "element"]));
     });
