@@ -15,12 +15,13 @@
         "feature_new_timeline": true
     },
     "element_call": {
-        "brand": "Element Call",
+        "brand": "Aether Call",
         "disable": false,
         "use_exclusively": true
     },
     "help_url": "https://github.com/chopin014/Aether/issues",
     "branding": {
+        "logo_link_url": "https://chopin014.github.io/Aether/",
         "auth_header_logo_url": "themes/aether/symbol.svg",
         "welcome_background_url": "themes/aether/background.svg"
     }

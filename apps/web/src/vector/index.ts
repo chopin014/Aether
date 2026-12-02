@@ -158,22 +158,8 @@ async function start(): Promise<void> {
 
         const parsedUrl = parseAppUrl(window.location);
 
-        // don't try to redirect to the native apps if we're
-        // verifying a 3pid (but after we've loaded the config)
-        // or if the user is following a deep link
-        // (https://github.com/element-hq/element-web/issues/7378)
-        const preventRedirect = !!parsedUrl.params.threepid || parsedUrl.location.length > 0;
-
-        if (!preventRedirect) {
-            const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
-            const isAndroid = /Android/.test(navigator.userAgent);
-            if (isIos || isAndroid) {
-                if (sessionStorage.getItem("skip_mobile_redirect") !== "true") {
-                    window.location.href = "mobile_guide/";
-                    return;
-                }
-            }
-        }
+        // Upstream sends phones and tablets to a page that offers Element's mobile apps. Aether has no mobile apps,
+        // so mobile browsers load the web app directly.
 
         // set the platform for react sdk
         preparePlatform();
@@ -224,8 +210,8 @@ async function start(): Promise<void> {
             // Now that we've loaded the theme (CSS), display the config syntax error if needed.
             if (error instanceof SyntaxError) {
                 // This uses the default brand since the app config is unavailable.
-                return showError(_t("error|misconfigured"), [
-                    _t("error|invalid_json"),
+                return showError(_t("error|app_misconfigured"), [
+                    _t("error|invalid_config_json"),
                     _t("error|invalid_json_detail", {
                         message: error.message || _t("error|invalid_json_generic"),
                     }),
@@ -254,7 +240,7 @@ async function start(): Promise<void> {
         logger.error(err);
         // Like the compatibility page, AWOOOOOGA at the user
         // This uses the default brand since the app config is unavailable.
-        await showError(_t("error|misconfigured"), [
+        await showError(_t("error|app_misconfigured"), [
             extractErrorMessageFromError(err, _t("error|app_launch_unexpected_error")),
         ]);
     }

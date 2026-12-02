@@ -394,14 +394,20 @@ describe("Aether distribution identity", () => {
     it("brands the sign-in screens with files the web app serves", () => {
         const { branding } = JSON.parse(readFileSync("config.desktop.json", "utf8"));
         expect(branding).toEqual({
+            logo_link_url: "https://chopin014.github.io/Aether/",
             auth_header_logo_url: "themes/aether/symbol.svg",
             welcome_background_url: "themes/aether/background.svg",
         });
-        for (const url of Object.values<string>(branding)) {
+        for (const url of [branding.auth_header_logo_url, branding.welcome_background_url]) {
             expect(existsSync(`../web/res/${url}`)).toBe(true);
         }
     });
-    it("ships the Matrix desktop shell and Element Call without an upstream update feed", () => {
+    it("names no Element product or link in the renderer config", () => {
+        const text = readFileSync("config.desktop.json", "utf8");
+        expect(text).not.toMatch(/Element|element\.io|vector\.im|riot\.im/);
+        expect(JSON.parse(text).element_call.brand).toBe("Aether Call");
+    });
+    it("ships the Matrix desktop shell and calls without an upstream update feed", () => {
         const renderer = JSON.parse(readFileSync("config.desktop.json", "utf8"));
         expect(renderer.brand).toBe("Aether");
         expect(renderer.features.feature_desktop_shell).toBe(true);

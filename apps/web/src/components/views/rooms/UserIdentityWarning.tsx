@@ -133,12 +133,9 @@ function memberAvatar(member: RoomMember): React.ReactNode {
     return <MemberAvatar member={member} title={member.userId} size="30px" />;
 }
 
-function substituteATag(sub: string): React.ReactNode {
-    return (
-        <a href="https://element.io/help#encryption18" target="_blank" rel="noreferrer noopener">
-            {sub}
-        </a>
-    );
+/** The warnings end in a "Learn more" link; Aether has no help page for it, so it is left out. */
+function substituteATag(): React.ReactNode {
+    return null;
 }
 
 function substituteBTag(sub: string): React.ReactNode {

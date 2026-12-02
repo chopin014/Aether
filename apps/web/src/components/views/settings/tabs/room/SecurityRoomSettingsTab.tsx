@@ -177,7 +177,11 @@ export default class SecurityRoomSettingsTab extends React.Component<IProps, ISt
                 "room_settings|security|enable_encryption_confirm_description",
                 {},
                 {
-                    a: (sub) => <ExternalLink href={SdkConfig.get("help_encryption_url")}>{sub}</ExternalLink>,
+                    // Only offer "Learn more" when the config names a help page for it.
+                    a: (sub) => {
+                        const helpUrl = SdkConfig.get("help_encryption_url");
+                        return helpUrl ? <ExternalLink href={helpUrl}>{sub}</ExternalLink> : null;
+                    },
                 },
             ),
         });
@@ -472,19 +476,8 @@ export default class SecurityRoomSettingsTab extends React.Component<IProps, ISt
             });
         }
 
-        const description = (
-            <>
-                {_t(
-                    "room_settings|security|history_visibility_warning",
-                    {},
-                    {
-                        a: (sub) => (
-                            <ExternalLink href="https://element.io/en/help#e2ee-history-sharing">{sub}</ExternalLink>
-                        ),
-                    },
-                )}
-            </>
-        );
+        // Aether has no help page for history sharing, so the trailing "Learn more" link is left out.
+        const description = <>{_t("room_settings|security|history_visibility_warning", {}, { a: () => null })}</>;
 
         return (
             <SettingsFieldset legend={_t("room_settings|security|history_visibility_legend")} description={description}>

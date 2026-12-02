@@ -164,10 +164,7 @@ export default class EventIndexPanel extends React.Component<EmptyObject, IState
                 </>
             );
         } else if (EventIndexPeg.platformHasSupport() && !EventIndexPeg.supportIsInstalled()) {
-            const nativeLink =
-                "https://github.com/element-hq/element-web/blob/develop/" +
-                "docs/native-node-modules.md#" +
-                "adding-seshat-for-search-in-e2e-encrypted-rooms";
+            const nativeLink = "https://github.com/chopin014/Aether/blob/main/docs/native-node-modules.md";
 
             eventIndexingSettings = (
                 <SettingsSubsectionText>
