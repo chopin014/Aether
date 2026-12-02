@@ -979,7 +979,7 @@ index e597a18..a6259b2 100644
  			if (n) return n;
  			this.logger.info("No livekit transport found in getRTCTransports end point", t);
  		} catch (e) {
-@@ -42532,7 +42898,89 @@ var O4 = class {
+@@ -42532,7 +42898,92 @@ var O4 = class {
  function k4(e) {
  	return "transport" in e && "sfuConfig" in e;
  }
@@ -1064,13 +1064,16 @@ index e597a18..a6259b2 100644
 +		client,
 +		roomId,
 +		matrixRTCMode: mode
-+	}).then(() => void 0, () => void 0);
++	}).then(({ transport }) => {
++		// The membership is sent only once delegation is known (see aetherJoinCallEarly): ask now, with the token.
++		aetherDelegationSupported(client.baseUrl, transport, V.getChild("[AetherPrefetch]")).catch(() => {});
++	}, () => void 0);
 +}
 +async function aetherResolveTransport({ ownMembershipIdentity: e, client: t, roomId: n, matrixRTCMode: r }) {
  	let i = V.getChild("[LocalTransport]"), a = new O4({
  		client: t,
  		resolvedConfig: ce.get(),
-@@ -42548,7 +42996,30 @@ async function A4({ ownMembershipIdentity: e, client: t, roomId: n, matrixRTCMod
+@@ -42548,7 +42999,30 @@ async function A4({ ownMembershipIdentity: e, client: t, roomId: n, matrixRTCMod
  		throw i.error(`Failed to authenticate to transport ${s.livekit_service_url}`, e), M4(e);
  	}
  }
@@ -1101,7 +1104,7 @@ index e597a18..a6259b2 100644
  	return {
  		transport: e,
  		sfuConfig: await kX(i, n, e.livekit_service_url, r, { matrixRTCMode: t }, a)
-@@ -42634,6 +43105,33 @@ function H4() {
+@@ -42634,6 +43108,33 @@ function H4() {
  }
  //#endregion
  //#region src/state/CallViewModel/remoteMembers/ConnectionFactory.ts
@@ -1135,7 +1138,7 @@ index e597a18..a6259b2 100644
  var U4 = class {
  	constructor(e, t, n, r, i, a, o) {
  		this.client = e, this.roomId = t, this.devices = n, this.processorState$ = r, this.controlledAudioDevices = a;
-@@ -42647,7 +43145,11 @@ var U4 = class {
+@@ -42647,7 +43148,11 @@ var U4 = class {
  				},
  				controlledAudioDevices: this.controlledAudioDevices
  			});
@@ -1148,7 +1151,7 @@ index e597a18..a6259b2 100644
  		};
  		this.livekitRoomFactory = o ?? s;
  	}
-@@ -42699,7 +43201,7 @@ function W4({ devices: e, processorState: t, e2eeLivekitOptions: n, controlledAu
+@@ -42699,7 +43204,7 @@ function W4({ devices: e, processorState: t, e2eeLivekitOptions: n, controlledAu
  			autoGainControl: b.getValue()
  		},
  		audioOutput: { deviceId: r ? void 0 : e.audioOutput.selected$.value?.id },
@@ -1157,7 +1160,7 @@ index e597a18..a6259b2 100644
  	};
  }
  //#endregion
-@@ -42895,7 +43397,8 @@ var c3 = class {
+@@ -42895,7 +43400,8 @@ var c3 = class {
  	constructor(e, t, n, r, i, a) {
  		this.connection = e, this.muteStates = n, this.logger = i, this.shouldPublish = !1, this.scope = new yL();
  		let o = e.livekitRoom;
@@ -1167,7 +1170,7 @@ index e597a18..a6259b2 100644
  			this.logger.error("Failed to set E2EE enabled on room", e);
  		}), this.observeTrackProcessors(this.scope, o, r), this.observeMediaDevices(this.scope, t, a), this.workaroundRestartAudioInputTrackChrome(t, this.scope), this.connection.livekitRoom.localParticipant.on(J.LocalTrackPublished, this.onLocalTrackPublished.bind(this));
  	}
-@@ -42935,6 +43438,21 @@ var c3 = class {
+@@ -42935,6 +43441,21 @@ var c3 = class {
  		let e = this.connection.livekitRoom;
  		this.observeMuteStates();
  		let t = this.muteStates.audio.enabled$.value, n = this.muteStates.video.enabled$.value;
@@ -1189,7 +1192,7 @@ index e597a18..a6259b2 100644
  		return t && n ? e.localParticipant.enableCameraAndMicrophone() : t ? e.localParticipant.setMicrophoneEnabled(!0) : n && e.localParticipant.setCameraEnabled(!0), Promise.resolve();
  	}
  	async pauseUpstreams(e, t) {
-@@ -43118,6 +43636,462 @@ function _3(e, t) {
+@@ -43118,6 +43639,462 @@ function _3(e, t) {
  }
  //#endregion
  //#region src/state/media/UserMediaViewModel.ts
@@ -1652,7 +1655,7 @@ index e597a18..a6259b2 100644
  function v3(e, { rtcBackendIdentity: t, handRaised$: n, reaction$: r, statsType: i, ...a }) {
  	let { participant$: o } = a, s = e.behavior(o.pipe(wA((e) => (e && aL(e)) ?? Ck(void 0)))), c = new He(), l = new Rt(NaN), u = (e, t) => e.behavior(Lk([o, Et.value$]).pipe(wA(([e, n]) => e && n ? p3(e, t, i) : Ck(void 0))));
  	return {
-@@ -43127,6 +44101,7 @@ function v3(e, { rtcBackendIdentity: t, handRaised$: n, reaction$: r, statsType:
+@@ -43127,6 +44104,7 @@ function v3(e, { rtcBackendIdentity: t, handRaised$: n, reaction$: r, statsType:
  			videoSource: Z.Source.Camera
  		}),
  		type: "user",
@@ -1660,7 +1663,7 @@ index e597a18..a6259b2 100644
  		speaking$: e.behavior(o.pipe(wA((e) => e ? iL(e, J.IsSpeakingChanged).pipe(F((e) => e.isSpeaking)) : Ck(!1)))),
  		audioEnabled$: e.behavior(s.pipe(F((e) => e?.microphoneTrack?.isMuted === !1))),
  		videoEnabled$: e.behavior(s.pipe(F((e) => e?.cameraTrack?.isMuted === !1))),
-@@ -43153,7 +44128,7 @@ function y3(e, { mediaDevices: t, ...n }) {
+@@ -43153,7 +44131,7 @@ function y3(e, { mediaDevices: t, ...n }) {
  	return {
  		...r,
  		local: !0,
@@ -1669,7 +1672,7 @@ index e597a18..a6259b2 100644
  		alwaysShow$: se.value$,
  		setAlwaysShow: se.setValue,
  		switchCamera$: e.behavior(Wt === "desktop" ? Ck(null) : i.pipe(F((e) => {
-@@ -43209,7 +44184,7 @@ function x3(e, { pretendToBeDisconnected$: t, ...n }) {
+@@ -43209,7 +44187,7 @@ function x3(e, { pretendToBeDisconnected$: t, ...n }) {
  		...r,
  		...b3(e, {
  			pretendToBeDisconnected$: t,
@@ -1678,7 +1681,7 @@ index e597a18..a6259b2 100644
  		}),
  		local: !1,
  		speaking$: e.behavior(t.pipe(wA((e) => e ? Ck(!1) : r.speaking$))),
-@@ -43234,6 +44209,7 @@ function S3(e, t) {
+@@ -43234,6 +44212,7 @@ function S3(e, t) {
  function C3(e, t) {
  	return {
  		...S3(e, t),
@@ -1686,7 +1689,7 @@ index e597a18..a6259b2 100644
  		local: !0
  	};
  }
-@@ -43244,7 +44220,7 @@ function w3(e, { pretendToBeDisconnected$: t, ...n }) {
+@@ -43244,7 +44223,7 @@ function w3(e, { pretendToBeDisconnected$: t, ...n }) {
  		...S3(e, n),
  		...b3(e, {
  			pretendToBeDisconnected$: t,
@@ -1695,7 +1698,7 @@ index e597a18..a6259b2 100644
  		}),
  		local: !1,
  		videoEnabled$: e.behavior(t.pipe(F((e) => !e))),
-@@ -43344,7 +44320,7 @@ function k3(e, t, n, r, i, a, o, s, c) {
+@@ -43344,7 +44323,7 @@ function k3(e, t, n, r, i, a, o, s, c) {
  		}
  	}), A = w4({
  		scope: e,
@@ -1704,7 +1707,7 @@ index e597a18..a6259b2 100644
  		muteStates: i,
  		joinMatrixRTC: (e, n) => D4(t, E, e, {
  			encryptMedia: b !== void 0,
-@@ -43611,7 +44587,112 @@ function k3(e, t, n, r, i, a, o, s, c) {
+@@ -43611,7 +44590,112 @@ function k3(e, t, n, r, i, a, o, s, c) {
  		let t = {};
  		return e instanceof hX ? { transportError: e } : e === C4.Waiting ? null : (e.matrix instanceof hX && (t.matrixError = e.matrix), e.media instanceof hX ? t.publishError = e.media : typeof e.media == "object" && e.media.connection instanceof hX && (t.connectionError = e.media.connection), t);
  	})), null);
@@ -1817,7 +1820,7 @@ index e597a18..a6259b2 100644
  		autoLeave$: ie,
  		ringingVm$: de,
  		ringingStatusLocation: h === Ut.AppBar ? "app_bar" : "tile",
-@@ -45408,18 +46489,31 @@ function J8(e, t, n, r, i) {
+@@ -45408,18 +46492,31 @@ function J8(e, t, n, r, i) {
  		s?.abort(), await a, await o;
  	};
  }
@@ -1852,7 +1855,7 @@ index e597a18..a6259b2 100644
  		};
  	}, c = [e.sounds, e.latencyHint], t[0] = e.latencyHint, t[1] = e.sounds, t[2] = s, t[3] = c) : (s = t[2], c = t[3]), z(s, c);
  	let l = P(XL().audioOutput.selected$)?.id, { controlledAudioDevices: u } = k(), d, f;
-@@ -45955,7 +47049,7 @@ var k5 = (e) => {
+@@ -45955,7 +47052,7 @@ var k5 = (e) => {
  		n
  	], t[30] = u, t[31] = e.client, t[32] = e.e2eeSystem, t[33] = e.matrixRoom, t[34] = e.muteStates, t[35] = e.onLeft, t[36] = e.rtcSession, t[37] = d, t[38] = c, t[39] = n, t[40] = g) : g = t[40], z(h, g), n === null || i === null || o === null) return null;
  	let _;
@@ -1861,7 +1864,7 @@ index e597a18..a6259b2 100644
  		...e,
  		vm: n,
  		footerVm: i,
-@@ -45967,6 +47061,315 @@ var k5 = (e) => {
+@@ -45967,6 +47064,315 @@ var k5 = (e) => {
  		rtcSession: e.rtcSession,
  		children: _
  	}), t[46] = e.rtcSession, t[47] = _, t[48] = n, t[49] = v) : v = t[49], v;
@@ -2177,7 +2180,7 @@ index e597a18..a6259b2 100644
  }, A5 = ({ client: e, vm: t, footerVm: n, developerSettingsVm: r, matrixInfo: i, matrixRoom: a, muteStates: o, onShareClick: s }) => {
  	let c = V.getChild("[InCallView]"), { t: l } = Je(), u = pe(), { sendReaction: d, toggleRaisedHand: f } = rZ();
  	N2();
-@@ -47656,6 +49059,8 @@ var L5 = /* @__PURE__ */ c(((e, t) => {
+@@ -47656,6 +49062,8 @@ var L5 = /* @__PURE__ */ c(((e, t) => {
  	}) }), t[23] = n.localisedTitle, t[24] = a, t[25] = c, t[26] = u, t[27] = d, t[28] = f, t[29] = p) : p = t[29], p;
  }, v7 = (e) => {
  	let t = I(8), { recoveryActionHandler: n, onError: r, children: i } = e, a;
@@ -2186,7 +2189,7 @@ index e597a18..a6259b2 100644
  	t[0] === n ? a = t[1] : (a = (e) => {
  		let { error: t, resetError: r } = e, i = t instanceof hX ? t : new xX(t instanceof Error ? t : /* @__PURE__ */ Error());
  		return /* @__PURE__ */ H(_7, {
-@@ -47874,8 +49279,8 @@ var T7 = (e) => {
+@@ -47874,8 +49282,8 @@ var T7 = (e) => {
  		s
  	]);
  	let [ee, te] = B(!1), ne = st(), M = nn((e) => {
@@ -2197,7 +2200,7 @@ index e597a18..a6259b2 100644
  			case "allOthersLeft":
  				r = g.current?.playSound("left", 0);
  				break;
-@@ -47925,7 +49330,8 @@ var T7 = (e) => {
+@@ -47925,7 +49333,8 @@ var T7 = (e) => {
  		a
  	]);
  	let ie = F5(_), [ae, oe] = B(!1), se = nn(() => oe(!1), [oe]), ce = nn(() => oe(!0), [oe]), le = ie === Hn.Public ? ce : null;
@@ -2207,7 +2210,7 @@ index e597a18..a6259b2 100644
  	let ue = /* @__PURE__ */ H(g7, {
  		room: _,
  		open: ae,
-@@ -47940,9 +49346,26 @@ var T7 = (e) => {
+@@ -47940,9 +49349,26 @@ var T7 = (e) => {
  		participantCount: D,
  		onShareClick: le
  	})] }), fe;
@@ -2235,7 +2238,7 @@ index e597a18..a6259b2 100644
  		client: e,
  		matrixInfo: E,
  		rtcSession: a,
-@@ -47950,6 +49373,7 @@ var T7 = (e) => {
+@@ -47950,6 +49376,7 @@ var T7 = (e) => {
  		onLeft: M,
  		muteStates: c,
  		e2eeSystem: T,
@@ -2243,7 +2246,7 @@ index e597a18..a6259b2 100644
  		onShareClick: le
  	})] }) : ee && !m ? t || tt.instance.isEnabled() ? /* @__PURE__ */ H(sQ, {
  		endedCallId: a.room.roomId,
-@@ -47964,7 +49388,10 @@ var T7 = (e) => {
+@@ -47964,7 +49391,10 @@ var T7 = (e) => {
  			}));
  		},
  		onError: (e) => {
@@ -2255,7 +2258,7 @@ index e597a18..a6259b2 100644
  		},
  		children: fe
  	});
-@@ -48021,7 +49448,9 @@ function j7(e, t, n) {
+@@ -48021,7 +49451,9 @@ function j7(e, t, n) {
  		themeChange$: new FO(1),
  		join$: new He(),
  		hangUp$: new He(),
@@ -2266,7 +2269,7 @@ index e597a18..a6259b2 100644
  	}));
  	z(() => {
  		n !== void 0 && i.themeChange$.next({
-@@ -48045,6 +49474,28 @@ function j7(e, t, n) {
+@@ -48045,6 +49477,28 @@ function j7(e, t, n) {
  		notifyDeviceMute: async (e) => {
  			await r.current.notifyDeviceMute?.(e);
  		},
@@ -2295,7 +2298,7 @@ index e597a18..a6259b2 100644
  		get close() {
  			let e = r.current.close;
  			return e === void 0 ? void 0 : async () => await e();
-@@ -48061,7 +49512,20 @@ function j7(e, t, n) {
+@@ -48061,7 +49515,20 @@ function j7(e, t, n) {
  	return on(t, () => ({
  		join: async (e) => await A7(i.join$, "join a call", e),
  		hangUp: async () => await A7(i.hangUp$, "hang up", {}),
@@ -2317,7 +2320,7 @@ index e597a18..a6259b2 100644
  	}), [i]), a;
  }
  //#endregion
-@@ -48173,7 +49637,7 @@ var I7 = (e) => {
+@@ -48173,7 +49640,7 @@ var I7 = (e) => {
  		children: /* @__PURE__ */ H(dt, {
  			value: m,
  			children: /* @__PURE__ */ H(oo, {
@@ -2326,7 +2329,7 @@ index e597a18..a6259b2 100644
  				onError: () => void d.setAlwaysOnScreen(!1),
  				children: /* @__PURE__ */ H(I7, { children: /* @__PURE__ */ H(zn, { children: /* @__PURE__ */ H(Mt, {
  					client: n,
-@@ -48219,6 +49683,6 @@ function z7(e) {
+@@ -48219,6 +49686,6 @@ function z7(e) {
  	return /* @__PURE__ */ H(S, { error: e });
  }
  //#endregion

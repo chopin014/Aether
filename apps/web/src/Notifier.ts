@@ -47,11 +47,14 @@ import { type SDKContextClass } from "./contexts/SDKContextClass.ts";
 import { localNotificationsAreSilenced, createLocalNotificationSettingsIfNeeded } from "./utils/notifications";
 import { getIncomingCallToastKey, getNotificationEventSendTs, IncomingCallToast } from "./toasts/IncomingCallToast";
 import ToastStore from "./stores/ToastStore";
-import { IncomingCallStore } from "./stores/IncomingCallStore";
+import { IncomingCallStore, isInCallHere } from "./stores/IncomingCallStore";
 import { getRoomNotifsState, RoomNotifState } from "./RoomNotifs";
 import { stripPlainReply } from "./utils/Reply";
 import { BackgroundAudio } from "./audio/BackgroundAudio";
 import { type MatrixDispatcher } from "./dispatcher/dispatcher.ts";
+
+/** How far back the timeline is looked through for a call still ringing when the app starts. */
+const RING_LOOKBACK_EVENTS = 30;
 
 /*
  * Dispatches:
@@ -366,6 +369,7 @@ export default class Notifier extends TypedEventEmitter<keyof EmittedEvents, Emi
         this.sdkContext.client!.on(ClientEvent.Sync, this.onSyncStateChange);
         this.toolbarHidden = false;
         this.isSyncing = false;
+        this.checkedRingsAtStart = false;
     }
 
     public stop(): void {
@@ -508,6 +512,10 @@ export default class Notifier extends TypedEventEmitter<keyof EmittedEvents, Emi
         if (state === SyncState.Syncing) {
             // The sync response which carried them has been applied by the time this fires.
             this.notifyForPendingInvites();
+            if (!this.checkedRingsAtStart) {
+                this.checkedRingsAtStart = true;
+                void this.ringForCallsStillRinging();
+            }
             this.isSyncing = true;
         } else if (state === SyncState.Stopped || state === SyncState.Error) {
             this.isSyncing = false;
@@ -518,6 +526,48 @@ export default class Notifier extends TypedEventEmitter<keyof EmittedEvents, Emi
             void createLocalNotificationSettingsIfNeeded(this.sdkContext.client);
         }
     };
+
+    /** Whether the calls still ringing when the app started were looked for, see {@link ringForCallsStillRinging}. */
+    private checkedRingsAtStart = false;
+
+    /**
+     * Rings again for the calls that were ringing when the app started, such as after a reload during a ring: their
+     * ring arrived with the first sync, which notifies of nothing. A call is rung for while its ring lasts, unless the
+     * user declined it or joined it from another device since; the usual checks then apply (see
+     * {@link handleRTCNotification}).
+     */
+    private async ringForCallsStillRinging(): Promise<void> {
+        const client = this.sdkContext.client;
+        if (!client?.matrixRTC) return;
+        const me = client.getUserId();
+        for (const room of client.getRooms()) {
+            const memberships = client.matrixRTC.getRoomSession(room)?.memberships ?? [];
+            if (!memberships.some((m) => m.userId !== me)) continue;
+            const events = room.getLiveTimeline().getEvents().slice(-RING_LOOKBACK_EVENTS);
+            // The latest ring, and the user's declines after it.
+            let ring: MatrixEvent | undefined;
+            const declined = new Set<string>();
+            for (let i = events.length - 1; i >= 0; i--) {
+                const event = events[i];
+                try {
+                    await client.decryptEventIfNeeded(event);
+                } catch {
+                    // An event that cannot be read is not a ring.
+                }
+                if (event.getType() === EventType.RTCNotification) {
+                    ring = event;
+                    break;
+                }
+                if (event.getType() === EventType.RTCDecline && event.getSender() === me && event.relationEventId) {
+                    declined.add(event.relationEventId);
+                }
+            }
+            if (!ring || ring.getSender() === me || declined.has(ring.getId()!)) continue;
+            const sentAt = getNotificationEventSendTs(ring);
+            if (memberships.some((m) => m.userId === me && (m.createdTs?.() ?? 0) > sentAt)) continue;
+            this.evaluateEvent(ring);
+        }
+    }
 
     private onEvent = (
         ev: MatrixEvent,
@@ -534,7 +584,9 @@ export default class Notifier extends TypedEventEmitter<keyof EmittedEvents, Emi
 
         if (!this.isSyncing) {
             // Don't alert for messages received while starting up or catching up after being offline, but do ring
-            // for a call that is still ringing: its lifetime says whether it is too old to answer.
+            // for a call that is still ringing: its lifetime says whether it is too old to answer. A ring is
+            // encrypted in most conversations: decryption is started here, or it would not be known for one.
+            void this.sdkContext.client.decryptEventIfNeeded(ev);
             if (ev.getType() === EventType.RTCNotification) {
                 this.evaluateEvent(ev);
             } else if (ev.isBeingDecrypted()) {
@@ -712,14 +764,10 @@ export default class Notifier extends TypedEventEmitter<keyof EmittedEvents, Emi
         playSound = false,
     ): Promise<void> {
         // TODO: Use the call_id to get the *correct* call. We assume there is only one call per room here.
-        const rtcSession = room && room.client.matrixRTC.getRoomSession(room);
-        if (
-            rtcSession?.slotDescription?.application == "m.call" &&
-            rtcSession.memberships.some((membership) => membership.userId === room.client.getUserId())
-        ) {
-            // If we're already joined to the session, don't notify.
-            return;
-        }
+        // Nothing to ask when this device is already in the call or on its way in, as when both called at once. A
+        // membership of ours from another device does not count: it may be left over from a call that ended without
+        // leaving, and the caller rang because it found nobody.
+        if (isInCallHere(room)) return;
 
         // XXX: Should use parseCallNotificationContent once the types are exported.
         const content = ev.getContent() as IRTCNotificationContent;
@@ -744,7 +792,12 @@ export default class Notifier extends TypedEventEmitter<keyof EmittedEvents, Emi
             return;
         }
 
-        let callMembership = room?.findEventById(referencedMembershipEventId);
+        // The caller's membership is usually in the call already, which saves asking the homeserver for it.
+        let callMembership =
+            room?.findEventById(referencedMembershipEventId) ??
+            room.currentState
+                .getStateEvents(EventType.GroupCallMemberPrefix)
+                .find((event) => event.getId() === referencedMembershipEventId);
 
         if (!callMembership) {
             // Attempt to fetch from the homeserver, if we do not have the event locally.
@@ -765,11 +818,30 @@ export default class Notifier extends TypedEventEmitter<keyof EmittedEvents, Emi
             return;
         }
 
+        // The caller may have hung up before this ring was read, as when catching up after being offline: their
+        // membership has since been left. Only a leave sent after the ring counts: one from an earlier call may still be
+        // the room's state while this call's membership is on its way. A renewal keeps them in the call, and rings.
+        const stateKey = callMembership.getStateKey();
+        const current =
+            stateKey !== undefined ? room.currentState.getStateEvents(EventType.GroupCallMemberPrefix, stateKey) : null;
+        if (
+            current &&
+            current.getId() !== referencedMembershipEventId &&
+            Object.keys(current.getContent()).length === 0 &&
+            current.getTs() > ev.getTs()
+        ) {
+            logger.info(`Not ringing for a call in ${roomId} that the caller has already left`);
+            return;
+        }
+
         // If we cannot determine the key, we'll accept it but assume it's empty string.
         // This means if you have malformed notifications or call memberships your notifications
         // will overwrite, but the solution to that is to use well-formed events.
         const callId = callMembership.getContent<SessionMembershipData>().call_id ?? "";
         const key = getIncomingCallToastKey(callId, roomId);
+
+        // The membership may have been fetched meanwhile: the user may have joined the call here, or the ring expired.
+        if (isInCallHere(room) || Date.now() - getNotificationEventSendTs(ev) > content.lifetime) return;
 
         const incomingCalls = IncomingCallStore.instance;
         if (toaster.hasToast(key) || incomingCalls.has(key)) {

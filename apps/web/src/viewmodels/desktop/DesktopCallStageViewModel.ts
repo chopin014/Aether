@@ -132,25 +132,31 @@ const mapScreenShareTile = (
 };
 
 /**
- * The people a conversation call is ringing: everyone else in the room who has not joined yet, while the call still
- * rings. They join as participants, or drop out when the ringing is declined or times out.
+ * The people of a conversation who are not in its call: while the call rings, the ones it rings; and where Aether rings
+ * them itself, once the ringing stops (they declined, did not answer or left), the ones who can be rung again.
  */
-const ringingCallees = (
+const conversationCallees = (
     client: MatrixClient,
-    roomId: string,
+    call: ElementCall,
+    phase: AetherCallPresentationBridge["state"]["phase"],
     ringing: AetherCallPresentationBridge["state"]["ringing"],
     participants: readonly AetherParticipantMediaItem[],
 ): DesktopCallStageCallee[] => {
-    const room = client.getRoom(roomId);
-    if (ringing !== "ringing" || !room || isVideoRoom(room)) return [];
-    const inCall = new Set(participants.map((participant) => participant.userId));
+    const room = client.getRoom(call.roomId);
+    if (!room || isVideoRoom(room)) return [];
+    const ringsHere = call.outgoingRing !== undefined;
+    const inCall = phase === "in_call" || phase === "joining";
+    if (ringing !== "ringing" && !(ringsHere && inCall)) return [];
+    const present = new Set(participants.map((participant) => participant.userId));
+    for (const member of call.participants.keys()) present.add(member.userId);
+    for (const userId of call.absentUsers) present.delete(userId);
     return room
         .getMembers()
         .filter(
             (member) =>
                 (member.membership === KnownMembership.Join || member.membership === KnownMembership.Invite) &&
                 member.userId !== client.getUserId() &&
-                !inCall.has(member.userId),
+                !present.has(member.userId),
         )
         .map((member) => {
             const mxc = member.getMxcAvatarUrl();
@@ -159,6 +165,7 @@ const ringingCallees = (
                 displayName: member.name,
                 avatarUrl: mxc ? (mediaFromMxc(mxc, client).getSquareThumbnailHttp(96) ?? undefined) : undefined,
                 initialLetter: getInitialLetter(member.name || member.userId) || "?",
+                ringing: ringing === "ringing",
             };
         });
 };
@@ -230,10 +237,15 @@ const presentedState = (
     const joining = state.phase === "joining" || (state.phase === "lobby" && call.joinRequested && !state.fatalError);
     const alone = state.participants.every((participant) => participant.local);
     const isConversation = !!DMRoomMap.shared()?.getUserIdForRoomId(call.roomId);
+    // Where Aether rings the others itself, it knows how the ringing goes from the click on.
+    const hostRing = call.outgoingRing;
     if (!joining || !alone) {
         // Element Call reports being in the call a moment before it reports ringing; keep showing who is called.
         const ringing =
-            state.ringing ?? (ringPending && isConversation && alone && state.phase === "in_call" ? "ringing" : null);
+            hostRing !== undefined
+                ? hostRing
+                : (state.ringing ??
+                  (ringPending && isConversation && alone && state.phase === "in_call" ? "ringing" : null));
         // In the call, Element Call reports nobody for a moment while it moves from joining to its media.
         const participants =
             joining || (state.phase === "in_call" && state.participants.length === 0)
@@ -255,7 +267,8 @@ const presentedState = (
     }
     // A direct conversation nobody else is in rings the other person once joined; show them as called already.
     const ringsSomeone = isConversation && participants.every((p) => p.local);
-    return { phase: "joining", participants, ringing: state.ringing ?? (ringsSomeone ? "ringing" : null) };
+    const ringing = hostRing !== undefined ? hostRing : (state.ringing ?? (ringsSomeone ? "ringing" : null));
+    return { phase: "joining", participants, ringing };
 };
 
 /** Everyone already in the call, shown in the lobby before the user joins. */
@@ -346,7 +359,13 @@ export class DesktopCallStageViewModel
                 (participant) => participant.local && participant.handRaisedAt !== null,
             ),
             ringing: presented.ringing,
-            callees: ringingCallees(props.client, props.call.roomId, presented.ringing, presented.participants),
+            callees: conversationCallees(
+                props.client,
+                props.call,
+                presented.phase,
+                presented.ringing,
+                presented.participants,
+            ),
             lobbyParticipants: lobbyParticipants(props.client, props.call.participants.keys()),
             participantMenu: null,
             canShareSystemAudio: !window.electron || !!window.electron.desktopAudio,
@@ -431,6 +450,7 @@ export class DesktopCallStageViewModel
         });
         // Asking to join, or leaving, changes whether the lobby is shown as joining.
         this.disposables.trackListener(props.call, CallEvent.JoinRequested, () => this.setBridge(this.bridge));
+        this.disposables.trackListener(props.call, CallEvent.OutgoingRing, () => this.setBridge(this.bridge));
         this.disposables.track(() => this.ringtone.setRinging(false));
 
         void this.refreshDevices();
@@ -512,6 +532,7 @@ export class DesktopCallStageViewModel
         if (state.ringing !== null || state.participants.some((participant) => !participant.local)) {
             this.ringPending = false;
         }
+        this.reportWaitingForMedia(state);
         const presented = this.present();
         this.updateRingtone();
         this.snapshot.merge({
@@ -544,26 +565,58 @@ export class DesktopCallStageViewModel
                 (participant) => participant.local && participant.handRaisedAt !== null,
             ),
             ringing: presented.ringing,
-            callees: ringingCallees(
+            callees: conversationCallees(
                 this.props.client,
-                this.props.call.roomId,
+                this.props.call,
+                presented.phase,
                 presented.ringing,
                 presented.participants,
             ),
         });
     };
 
+    /**
+     * Tells the call who has a membership but no media connection, and who has one, while ours is up: someone whose
+     * every tile waits for media has none. It decides from that who is really in a conversation call. While our own
+     * media is down nothing can be told, and the call is told so.
+     */
+    private reportWaitingForMedia(state: AetherCallPresentationBridge["state"]): void {
+        if (!state.connected || state.reconnecting || state.phase !== "in_call") {
+            this.props.call.reportWaitingForMedia(null);
+            return;
+        }
+        const waiting = new Map<string, boolean>();
+        for (const participant of state.participants) {
+            if (participant.local) continue;
+            waiting.set(participant.userId, (waiting.get(participant.userId) ?? true) && participant.waitingForMedia);
+        }
+        const users = (isWaiting: boolean): Set<string> =>
+            new Set([...waiting].filter(([, w]) => w === isWaiting).map(([userId]) => userId));
+        this.props.call.reportWaitingForMedia(users(true), users(false));
+    }
+
     /** What the stage shows for the current engine state, see {@link presentedState}. */
     private present(): ReturnType<typeof presentedState> {
         const local = this.bridge.state.participants.find((participant) => participant.local);
         if (local) this.localTileId = local.id;
-        return presentedState(
+        const presented = presentedState(
             this.props.client,
             this.props.call,
             this.bridge.state,
             this.ringPending,
             this.localTileId,
         );
+        // People whose membership never brought media are not shown as in the call: they are called instead. Nor is
+        // a device of someone who is in the call from another one, such as an app of theirs that closed without
+        // leaving, once they are here.
+        const absent = this.props.call.absentUsers;
+        const connected = new Set(
+            presented.participants.filter((p) => p.local || !p.waitingForMedia).map((p) => p.userId),
+        );
+        const shown = presented.participants.filter(
+            (p) => p.local || (!absent.has(p.userId) && !(p.waitingForMedia && connected.has(p.userId))),
+        );
+        return shown.length === presented.participants.length ? presented : { ...presented, participants: shown };
     }
 
     /** The participant tiles for the current engine state, see {@link presentedState}. */
@@ -907,6 +960,10 @@ export class DesktopCallStageViewModel
 
     public openInviteDialog = (): void => {
         showRoomInviteDialog(this.props.call.roomId);
+    };
+
+    public ringAgain = (): void => {
+        this.props.call.ringAgain();
     };
 
     public showRoomChat = (): void => {

@@ -190,6 +190,9 @@ describe("DesktopCallStageViewModel", () => {
         roomId: "!voice:example.org",
         setLocalLeavePending: vi.fn(),
         disconnect: vi.fn().mockResolvedValue(undefined),
+        absentUsers: new Set<string>(),
+        reportWaitingForMedia: vi.fn(),
+        ringAgain: vi.fn(),
         widget: {
             id: "widget-1",
             roomId: "!voice:example.org",
@@ -315,8 +318,15 @@ describe("DesktopCallStageViewModel", () => {
                 displayName: "Bob",
                 avatarUrl: expect.stringContaining("bob"),
                 initialLetter: "B",
+                ringing: true,
             },
-            { userId: "@carol:example.org", displayName: "carol", avatarUrl: undefined, initialLetter: "C" },
+            {
+                userId: "@carol:example.org",
+                displayName: "carol",
+                avatarUrl: undefined,
+                initialLetter: "C",
+                ringing: true,
+            },
         ]);
 
         // Bob answers: he becomes a participant and the call stops ringing him.
@@ -329,6 +339,111 @@ describe("DesktopCallStageViewModel", () => {
         expect(setRinging).toHaveBeenLastCalledWith(false);
         vm.dispose();
         expect(setRinging).toHaveBeenLastCalledWith(false);
+    });
+
+    describe("where Aether rings the other person itself", () => {
+        const member = (userId: string, name: string) => ({
+            userId,
+            name,
+            membership: "join",
+            getMxcAvatarUrl: () => undefined,
+        });
+        const room = {
+            isElementVideoRoom: () => false,
+            isCallRoom: () => false,
+            getMembers: () => [member("@me:example.org", "Me"), member("@bob:example.org", "Bob")],
+            getMember: (userId: string) => (userId === "@me:example.org" ? member(userId, "Me") : null),
+        };
+        const client = {
+            ...mockClient,
+            getRoom: vi.fn().mockReturnValue(room),
+            getUserId: () => "@me:example.org",
+        } as unknown as MatrixClient;
+        const me = { id: "p-me", userId: "@me:example.org", displayName: "Me", local: true, waitingForMedia: false };
+        const ghost = {
+            id: "p-bob",
+            userId: "@bob:example.org",
+            displayName: "Bob",
+            local: false,
+            waitingForMedia: true,
+        };
+        const call = Object.assign(new EventEmitter(), {
+            soundboardUserIds: new Set<string>(),
+            roomId: "!dm:example.org",
+            setLocalLeavePending: vi.fn(),
+            disconnect: vi.fn().mockResolvedValue(undefined),
+            widget: { id: "widget-dm", roomId: "!dm:example.org" },
+            participants: new Map(),
+            outgoingRing: null as string | null,
+            absentUsers: new Set<string>(),
+            reportWaitingForMedia: vi.fn(),
+            ringAgain: vi.fn(),
+        });
+
+        afterEach(() => {
+            call.outgoingRing = null;
+            call.absentUsers = new Set();
+        });
+
+        it("follows the call's own ringing, and offers to ring again once it stops", () => {
+            call.outgoingRing = "ringing";
+            const vm = new DesktopCallStageViewModel({
+                client,
+                call: call as unknown as ElementCall,
+                bridge: createBridge({ participants: [me as AetherParticipantMediaItem] }),
+            });
+            vm.startRingtone();
+            expect(setRinging).toHaveBeenLastCalledWith(true);
+            expect(vm.getSnapshot()).toMatchObject({
+                ringing: "ringing",
+                callees: [{ userId: "@bob:example.org", ringing: true }],
+            });
+
+            call.outgoingRing = "decline";
+            call.emit(CallEvent.OutgoingRing, "decline");
+            expect(setRinging).toHaveBeenLastCalledWith(false);
+            expect(vm.getSnapshot()).toMatchObject({
+                ringing: "decline",
+                callees: [{ userId: "@bob:example.org", ringing: false }],
+            });
+            vm.ringAgain();
+            expect(call.ringAgain).toHaveBeenCalledOnce();
+            vm.dispose();
+        });
+
+        it("reports who has no media and shows them as not in the call once the call says they are absent", () => {
+            const vm = new DesktopCallStageViewModel({
+                client,
+                call: call as unknown as ElementCall,
+                bridge: createBridge({ participants: [me, ghost] as AetherParticipantMediaItem[] }),
+            });
+            vm.setBridge(createBridge({ participants: [me, ghost] as AetherParticipantMediaItem[] }));
+            expect(call.reportWaitingForMedia).toHaveBeenLastCalledWith(new Set(["@bob:example.org"]), new Set());
+
+            call.absentUsers = new Set(["@bob:example.org"]);
+            call.emit(CallEvent.OutgoingRing, null);
+            expect(vm.getSnapshot().participants.map((p) => p.userId)).toEqual(["@me:example.org"]);
+            expect(vm.getSnapshot().callees).toMatchObject([{ userId: "@bob:example.org", ringing: false }]);
+
+            // While this device's own media is not connected, nothing can be told.
+            call.reportWaitingForMedia.mockClear();
+            vm.setBridge(createBridge({ connected: false, participants: [me, ghost] as AetherParticipantMediaItem[] }));
+            expect(call.reportWaitingForMedia).toHaveBeenLastCalledWith(null);
+            vm.dispose();
+        });
+
+        it("hides a device without media of someone who is in the call from another one", () => {
+            const bob = { ...ghost, id: "p-bob-2", waitingForMedia: false };
+            const vm = new DesktopCallStageViewModel({
+                client,
+                call: call as unknown as ElementCall,
+                bridge: createBridge({ participants: [me, ghost, bob] as AetherParticipantMediaItem[] }),
+            });
+            vm.setBridge(createBridge({ participants: [me, ghost, bob] as AetherParticipantMediaItem[] }));
+            expect(vm.getSnapshot().participants.map((p) => p.id)).toEqual(["p-me", "p-bob-2"]);
+            expect(call.reportWaitingForMedia).toHaveBeenLastCalledWith(new Set(), new Set(["@bob:example.org"]));
+            vm.dispose();
+        });
     });
 
     describe("while joining", () => {
