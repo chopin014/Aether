@@ -13,19 +13,16 @@ import { type DeepReadonly } from "shared-types";
 import { SnakedObject } from "./utils/SnakedObject";
 import { type IConfigOptions, type ConfigOptions } from "./IConfigOptions";
 import { isObject, objectClone } from "./utils/objects";
-import ElementDesktopLogoSvg from "../res/img/element-desktop-logo.svg";
 
 // see element-web config.md for docs, or the IConfigOptions interface for dev docs
 export const DEFAULTS = {
-    brand: "Element",
+    brand: "Aether",
     branding: {
-        logo_link_url: "https://element.io",
-        auth_header_logo_url: "themes/element/img/logos/element-logo.svg",
-        welcome_background_url: "themes/element/img/backgrounds/lake.jpg",
+        logo_link_url: "https://chopin014.github.io/Aether/",
+        auth_header_logo_url: "themes/aether/symbol.svg",
+        welcome_background_url: "themes/aether/background.svg",
     },
-    help_url: "https://element.io/help",
-    help_encryption_url: "https://element.io/help#encryption",
-    help_key_storage_url: "https://element.io/help#encryption5",
+    help_url: "https://github.com/chopin014/Aether/issues",
     integrations_ui_url: "https://scalar.vector.im/",
     integrations_rest_url: "https://scalar.vector.im/api",
     show_labs_settings: false,
@@ -36,7 +33,7 @@ export const DEFAULTS = {
         preferred_domain: "meet.element.io",
     },
     element_call: {
-        brand: "Element Call",
+        brand: "Aether Call",
     },
 
     // @ts-ignore - we deliberately use the camelCase version here so we trigger
@@ -45,29 +42,22 @@ export const DEFAULTS = {
     // be preferred over their config.
     desktopBuilds: {
         available: true,
-        logo: ElementDesktopLogoSvg,
-        url: "https://element.io/get-started",
+        logo: "vector-icons/1024.png",
+        url: "https://github.com/chopin014/Aether/releases/latest",
     },
 
     feedback: {
-        existing_issues_url:
-            "https://github.com/vector-im/element-web/issues?q=is%3Aopen+is%3Aissue+sort%3Areactions-%2B1-desc",
-        new_issue_url: "https://github.com/vector-im/element-web/issues/new/choose",
+        existing_issues_url: "https://github.com/chopin014/Aether/issues",
+        new_issue_url: "https://github.com/chopin014/Aether/issues/new",
     },
 
+    // Aether ships Windows and Linux builds, both from its GitHub releases, and no mobile apps.
     desktop_builds: {
         available: true,
         logo: "vector-icons/1024.png",
-        url: "https://element.io/download",
-        url_macos: "https://packages.element.io/desktop/install/macos/Element.dmg",
-        url_win64: "https://packages.element.io/desktop/install/win32/x64/Element%20Setup.exe",
-        url_win64arm: "https://packages.element.io/desktop/install/win32/arm64/Element%20Setup.exe",
-        url_linux: "https://element.io/download#linux",
-    },
-    mobile_builds: {
-        ios: "https://apps.apple.com/app/vector/id1083446067",
-        android: "https://play.google.com/store/apps/details?id=im.vector.app",
-        fdroid: "https://f-droid.org/repository/browse/?fdid=im.vector.app",
+        url: "https://github.com/chopin014/Aether/releases/latest",
+        url_win64: "https://github.com/chopin014/Aether/releases/latest",
+        url_linux: "https://github.com/chopin014/Aether/releases/latest",
     },
 } satisfies ConfigOptions;
 

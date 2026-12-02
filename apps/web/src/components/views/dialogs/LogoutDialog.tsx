@@ -15,7 +15,6 @@ import DeleteIcon from "@vector-im/compound-design-tokens/assets/web/icons/delet
 import ErrorIcon from "@vector-im/compound-design-tokens/assets/web/icons/error-solid";
 import InfoIcon from "@vector-im/compound-design-tokens/assets/web/icons/info";
 import KeyIcon from "@vector-im/compound-design-tokens/assets/web/icons/key";
-import PopOutIcon from "@vector-im/compound-design-tokens/assets/web/icons/pop-out";
 import SignOutIcon from "@vector-im/compound-design-tokens/assets/web/icons/sign-out";
 
 import dis from "../../../dispatcher/dispatcher";
@@ -207,9 +206,6 @@ export default function LogoutDialog(props: IProps): JSX.Element {
                     >
                         <EncryptionCardEmphasisedContent>
                             <Text>{_t("auth|logout_dialog|setup_secure_backup_description")}</Text>
-                            <Text as="a" target="_blank" href="https://element.io/en/help#encryption16">
-                                {_t("action|learn_more")} <PopOutIcon />
-                            </Text>
                         </EncryptionCardEmphasisedContent>
                         <EncryptionCardButtons>
                             <Button onClick={() => setStep(Step.GenerateKey)} Icon={KeyIcon}>

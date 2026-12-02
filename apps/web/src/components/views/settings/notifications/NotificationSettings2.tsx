@@ -22,7 +22,6 @@ import { SettingLevel } from "../../../../settings/SettingLevel";
 import { NotificationLevel } from "../../../../stores/notifications/NotificationLevel";
 import { clearAllNotifications } from "../../../../utils/notifications";
 import AccessibleButton from "../../elements/AccessibleButton";
-import ExternalLink from "../../elements/ExternalLink";
 import LabelledCheckbox from "../../elements/LabelledCheckbox";
 import StyledRadioGroup from "../../elements/StyledRadioGroup";
 import TagComposer from "../../elements/TagComposer";
@@ -55,8 +54,9 @@ function boldText(text: string): JSX.Element {
     return <strong>{text}</strong>;
 }
 
-function helpLink(sub: string): JSX.Element {
-    return <ExternalLink href="https://element.io/help#settings2">{sub}</ExternalLink>;
+/** The notice ends in a "Learn more" link; Aether has no help page for it, so it is left out. */
+function helpLink(): null {
+    return null;
 }
 
 function useHasUnreadNotifications(): boolean {

@@ -9,7 +9,6 @@ Please see LICENSE files in the repository root for full details.
 
 import React from "react";
 import { KeyIcon, ErrorSolidIcon, SettingsSolidIcon } from "@vector-im/compound-design-tokens/assets/web/icons";
-import { Link } from "@vector-im/compound-web";
 import { type ComponentType } from "react";
 import { type Interaction as InteractionEvent } from "@matrix-org/analytics-events/types/typescript/Interaction";
 import { logger } from "matrix-js-sdk/src/logger";
@@ -129,17 +128,8 @@ const getDescription = (state: DeviceStateForToast): string | React.ReactNode =>
         case "set_up_recovery":
             return _t("encryption|recovery_key_description");
         case "verify_this_session":
-            return _t("encryption|verify_toast_description", undefined, {
-                a: (sub) => (
-                    <Link
-                        href="https://docs.element.io/latest/element-support/device-verification/how-to-verify-devices/"
-                        target="_blank"
-                        size="sm"
-                    >
-                        {sub}
-                    </Link>
-                ),
-            });
+            // Aether has no help page for device verification, so the trailing "Learn more" link is left out.
+            return _t("encryption|verify_toast_description", undefined, { a: () => null });
         case "key_storage_out_of_sync":
             return _t("encryption|key_storage_out_of_sync_description");
         case "turn_on_key_storage":

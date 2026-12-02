@@ -113,16 +113,15 @@ function dummyRoomState(): RoomState {
 }
 
 /**
- * Get the warning element, given the warning text (excluding the "Learn more"
- * link).  This is needed because the warning text contains a `<b>` tag, so the
- * normal `getByText` doesn't work.
+ * Get the warning element, given the warning text.  This is needed because the
+ * warning text contains a `<b>` tag, so the normal `getByText` doesn't work.
  */
 function getWarningByText(text: string): Element {
     return screen.getByText((content?: string, element?: Element | null): boolean => {
         return (
             !!element &&
             element.classList.contains("mx_UserIdentityWarning_main") &&
-            element.textContent === text + " Learn more"
+            element.textContent?.trim() === text
         );
     });
 }

@@ -51,6 +51,7 @@ export default class ConfirmKeyStorageOffDialog extends React.Component<Props> {
     };
 
     public render(): React.ReactNode {
+        const helpUrl = SdkConfig.get("help_key_storage_url");
         return (
             <EncryptionCard
                 Icon={ErrorIcon}
@@ -58,14 +59,16 @@ export default class ConfirmKeyStorageOffDialog extends React.Component<Props> {
                 title={_t("settings|encryption|confirm_key_storage_off")}
             >
                 {_t("settings|encryption|confirm_key_storage_off_description", undefined, {
-                    a: (sub) => (
-                        <>
-                            <br />
-                            <a href={SdkConfig.get("help_key_storage_url")} target="_blank" rel="noreferrer noopener">
-                                {sub} <PopOutIcon />
-                            </a>
-                        </>
-                    ),
+                    // Only offer "Learn more" when the config names a help page for it.
+                    a: (sub) =>
+                        helpUrl ? (
+                            <>
+                                <br />
+                                <a href={helpUrl} target="_blank" rel="noreferrer noopener">
+                                    {sub} <PopOutIcon />
+                                </a>
+                            </>
+                        ) : null,
                 })}
                 <EncryptionCardButtons>
                     <Button onClick={this.onGoToSettingsClick} autoFocus kind="primary" className="">

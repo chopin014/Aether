@@ -25,6 +25,10 @@ import Modal from "../../../../../Modal";
 import QuestionDialog from "../../../dialogs/QuestionDialog";
 import { BugReportDialogButton } from "../../../elements/BugReportDialogButton";
 
+/** Where Aether publishes its source code, as the AGPL requires. */
+const AETHER_SOURCE_URL = "https://github.com/chopin014/Aether";
+const AETHER_LICENCE_URL = "https://github.com/chopin014/Aether/blob/main/LICENSE-AGPL-3.0";
+
 interface IState {
     appVersion: string | null;
     canUpdate: boolean;
@@ -93,8 +97,7 @@ export default class HelpUserSettingsTab extends React.Component<EmptyObject, IS
     };
 
     private renderLegal(): ReactNode {
-        const tocLinks = SdkConfig.get().terms_and_conditions_links;
-        if (!tocLinks) return null;
+        const tocLinks = SdkConfig.get().terms_and_conditions_links ?? [];
 
         const legalLinks: JSX.Element[] = [];
         for (const tocEntry of tocLinks) {
@@ -105,9 +108,22 @@ export default class HelpUserSettingsTab extends React.Component<EmptyObject, IS
             );
         }
 
+        // The AGPL asks derived works to keep the upstream notice and to offer their source code.
+        const upstreamNotice = _t(
+            "setting|help_about|upstream_notice",
+            { brand: SdkConfig.get().brand },
+            {
+                licence: (sub) => <ExternalLink href={AETHER_LICENCE_URL}>{sub}</ExternalLink>,
+                source: (sub) => <ExternalLink href={AETHER_SOURCE_URL}>{sub}</ExternalLink>,
+            },
+        );
+
         return (
             <SettingsSubsection heading={_t("common|legal")}>
-                <SettingsSubsectionText>{legalLinks}</SettingsSubsectionText>
+                <SettingsSubsectionText>
+                    {legalLinks}
+                    <div>{upstreamNotice}</div>
+                </SettingsSubsectionText>
             </SettingsSubsection>
         );
     }

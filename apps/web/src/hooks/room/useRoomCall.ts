@@ -40,7 +40,7 @@ import { LocalRoom, LocalRoomState } from "../../models/LocalRoom";
 import { useScopedRoomContext } from "../../contexts/ScopedRoomContext";
 import { SDKContext } from "../../contexts/SDKContext.ts";
 import SettingsStore from "../../settings/SettingsStore";
-import SdkConfig from "../../SdkConfig";
+import SdkConfig, { DEFAULTS } from "../../SdkConfig";
 import { ensureSlotOpen } from "../../utils/room/rtcSlot";
 
 const logger = rootLogger.getChild("useRoomCall");
@@ -61,7 +61,7 @@ export const getPlatformCallTypeProps = (
     switch (platformCallType) {
         case PlatformCallType.ElementCall:
             return {
-                label: _t("voip|element_call"),
+                label: SdkConfig.get("element_call").brand ?? DEFAULTS.element_call.brand,
                 analyticsName: "WebVoipOptionElementCall",
             };
         case PlatformCallType.JitsiCall:

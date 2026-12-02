@@ -55,11 +55,15 @@ export const KeyStoragePanel: React.FC<Props> = ({ onKeyStorageDisableClick }) =
                 />
             }
             subHeading={_t("settings|encryption|key_storage|description", undefined, {
-                a: (sub) => (
-                    <Link href={SdkConfig.get("help_key_storage_url")} target="_blank">
-                        {sub}
-                    </Link>
-                ),
+                // Only offer "Learn more" when the config names a help page for it.
+                a: (sub) => {
+                    const helpUrl = SdkConfig.get("help_key_storage_url");
+                    return helpUrl ? (
+                        <Link href={helpUrl} target="_blank">
+                            {sub}
+                        </Link>
+                    ) : null;
+                },
             })}
         >
             <Root className="mx_KeyStoragePanel_toggleRow">
