@@ -22,7 +22,11 @@ describe("starting the client while the server is slow to give its versions", ()
     });
 
     function makeClient(versions: Promise<never> | Promise<{ versions: string[] }>): MatrixClient {
-        const client = createClientWithCreds({ homeserverUrl: "https://example.org", userId: "@a:example.org" });
+        const client = createClientWithCreds({
+            homeserverUrl: "https://example.org",
+            userId: "@a:example.org",
+            accessToken: "token",
+        });
         vi.spyOn(client, "getVersions").mockReturnValue(versions as never);
         vi.spyOn(client, "doesServerSupportThread").mockResolvedValue({
             threads: 0,
