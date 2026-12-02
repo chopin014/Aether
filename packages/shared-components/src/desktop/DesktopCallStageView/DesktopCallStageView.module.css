@@ -1514,6 +1514,48 @@ Please see LICENSE in the repository root for full details.
     pointer-events: none;
 }
 
+/* Someone not being rung: still, dimmed, with a button to ring them again. */
+.tile[data-kind="callee"][data-ringing="false"] {
+    pointer-events: auto;
+
+    .calleeAvatar {
+        &::before,
+        &::after {
+            display: none;
+        }
+
+        > .avatarCircle {
+            opacity: 0.5;
+            animation: none;
+        }
+    }
+}
+
+.avatarFallback > .ringButton {
+    margin-top: var(--cpd-space-2x);
+    display: inline-flex;
+    align-items: center;
+    gap: var(--cpd-space-1-5x);
+    height: var(--cpd-space-8x);
+    padding: 0 var(--cpd-space-4x);
+    border: 0;
+    border-radius: var(--cpd-space-4x);
+    background: var(--cpd-color-bg-success-rest);
+    /* Matches the incoming call's answer buttons. */
+    color: var(--cpd-color-text-primary);
+    font: var(--cpd-font-body-sm-semibold);
+    cursor: pointer;
+}
+
+.avatarFallback > .ringButton:hover {
+    filter: brightness(1.12);
+}
+
+.ringButton svg {
+    width: var(--cpd-space-4x);
+    height: var(--cpd-space-4x);
+}
+
 .calleeAvatar {
     position: relative;
     display: grid;

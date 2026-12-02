@@ -300,6 +300,11 @@
         "selected_hint": "Seu status selecionado neste dispositivo."
     },
     "desktop": {
+        "dm_ongoing_call": {
+            "join_video": "Entrar na chamada com vídeo",
+            "join_voice": "Entrar na chamada",
+            "label": "Chamada em andamento"
+        },
         "incoming_call": {
             "accept": "Aceitar",
             "accept_video": "Aceitar com vídeo",
@@ -683,6 +688,7 @@
         },
         "call_stage": {
             "bitrate_auto": "Automática",
+            "call_declined": "Chamada recusada",
             "camera_devices_title": "Câmera",
             "camera_off": "Câmera desligada",
             "connecting": "Conectando...",
@@ -722,7 +728,9 @@
             "more_microphone_options": "Mais opções de microfone",
             "mute_microphone": "Silenciar microfone",
             "mute_stream_audio": "Silenciar áudio da transmissão de %(name)s",
+            "no_answer": "Sem resposta",
             "no_camera_found": "Nenhuma câmera encontrada",
+            "not_in_call_user": "%(name)s não está na chamada",
             "output_device_title": "Dispositivo de saída",
             "participant_tile_aria": "Participante %(name)s",
             "popout_call": "Destacar chamada",
@@ -732,6 +740,7 @@
             "resolution_source": "Fonte",
             "restore_grid": "Voltar à grade",
             "retry": "Tentar novamente",
+            "ring": "Chamar",
             "screenshare_error": "Não foi possível compartilhar a tela: %(error)s",
             "share_screen_chip": "Compartilhar sua tela",
             "share_system_audio": "Compartilhar áudio do sistema",

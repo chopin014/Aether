@@ -27,6 +27,7 @@ import {
 
 import { mkEvent, stubClient } from "test-utils";
 import { IncomingCallStore, INCOMING_CALLS_CHANGED } from "./IncomingCallStore";
+import { CallStore, CallStoreEvent } from "./CallStore";
 
 const KEY = "call_1_!dm:example.org";
 
@@ -55,7 +56,9 @@ describe("IncomingCallStore", () => {
         });
 
     const setMemberships = (userIds: string[]): void => {
-        session.memberships = userIds.map((userId) => ({ userId }) as CallMembership);
+        session.memberships = userIds.map(
+            (userId) => ({ userId, deviceId: "DEV", eventId: `$${userId}` }) as CallMembership,
+        );
         session.emit(MatrixRTCSessionEvent.MembershipsChanged, [], session.memberships);
     };
 
@@ -65,6 +68,7 @@ describe("IncomingCallStore", () => {
         room = new Room("!dm:example.org", client, client.getSafeUserId());
         session = new TypedEventEmitter() as unknown as MatrixRTCSession;
         session.memberships = [{ userId: "@pon:example.org" } as CallMembership];
+        session.isJoined = vi.fn().mockReturnValue(false);
         vi.mocked(client.matrixRTC.getRoomSession).mockReturnValue(session);
         store = new IncomingCallStore();
     });
@@ -108,9 +112,68 @@ describe("IncomingCallStore", () => {
         expect(store.has(KEY)).toBe(false);
     });
 
+    it("stops ringing when the caller is gone even if someone else's membership is left in the call", () => {
+        store.add(KEY, room, notification());
+        setMemberships(["@ghost:example.org"]);
+        expect(store.has(KEY)).toBe(false);
+    });
+
+    it("waits for the caller's membership to reach the call before taking them as gone", () => {
+        session.memberships = [];
+        store.add(KEY, room, notification());
+        setMemberships(["@ghost:example.org"]);
+        expect(store.has(KEY)).toBe(true);
+        setMemberships(["@ghost:example.org", "@pon:example.org"]);
+        setMemberships(["@ghost:example.org"]);
+        expect(store.has(KEY)).toBe(false);
+    });
+
     it("stops ringing when the user joins from any device", () => {
         store.add(KEY, room, notification());
         setMemberships(["@pon:example.org", client.getSafeUserId()]);
+        expect(store.has(KEY)).toBe(false);
+    });
+
+    it("keeps ringing for a membership of the user's left over from before the ring", () => {
+        const leftover = { userId: client.getSafeUserId(), deviceId: "OLD", eventId: "$old" } as CallMembership;
+        session.memberships = [{ userId: "@pon:example.org" } as CallMembership, leftover];
+        store.add(KEY, room, notification());
+        session.memberships = [...session.memberships];
+        session.emit(MatrixRTCSessionEvent.MembershipsChanged, [], session.memberships);
+        expect(store.has(KEY)).toBe(true);
+    });
+
+    it("follows the caller's ringing device, not a membership left over from another of theirs", () => {
+        const ringing = { userId: "@pon:example.org", deviceId: "LAPTOP", eventId: "$member" } as CallMembership;
+        const leftover = { userId: "@pon:example.org", deviceId: "PHONE", eventId: "$old" } as CallMembership;
+        session.memberships = [ringing, leftover];
+        store.add(KEY, room, notification());
+        session.memberships = [leftover];
+        session.emit(MatrixRTCSessionEvent.MembershipsChanged, [], session.memberships);
+        expect(store.has(KEY)).toBe(false);
+    });
+
+    it("does not take a renewal of a membership of the user's from before the ring as an answer", () => {
+        const at = (eventId: string): CallMembership =>
+            ({
+                userId: client.getSafeUserId(),
+                deviceId: "OLD",
+                eventId,
+                createdTs: () => 1000,
+            }) as unknown as CallMembership;
+        session.memberships = [{ userId: "@pon:example.org" } as CallMembership, at("$first")];
+        store.add(KEY, room, notification());
+        session.memberships = [{ userId: "@pon:example.org" } as CallMembership, at("$renewed")];
+        session.emit(MatrixRTCSessionEvent.MembershipsChanged, [], session.memberships);
+        expect(store.has(KEY)).toBe(true);
+    });
+
+    it("stops ringing at once when this device starts joining the call, as when both call at the same time", () => {
+        store.add(KEY, room, notification());
+        CallStore.instance.emit(CallStoreEvent.JoiningCalls);
+        expect(store.has(KEY)).toBe(true);
+        vi.mocked(session.isJoined).mockReturnValue(true);
+        CallStore.instance.emit(CallStoreEvent.JoiningCalls);
         expect(store.has(KEY)).toBe(false);
     });
 
@@ -148,6 +211,19 @@ describe("IncomingCallStore", () => {
         room.emit(RoomEvent.Timeline, decline("@pon:example.org"), room, false, false, {} as never);
         expect(store.has(KEY)).toBe(true);
         room.emit(RoomEvent.Timeline, decline(client.getSafeUserId()), room, false, false, {} as never);
+        expect(store.has(KEY)).toBe(false);
+    });
+
+    it("stops ringing when another device's decline is only readable once decrypted", () => {
+        store.add(KEY, room, notification());
+        const decline = mkEvent({
+            event: true,
+            type: EventType.RTCDecline,
+            user: client.getSafeUserId(),
+            room: room.roomId,
+            content: { "m.relates_to": { rel_type: "m.reference", event_id: "$ring" } },
+        });
+        client.emit(MatrixEventEvent.Decrypted, decline);
         expect(store.has(KEY)).toBe(false);
     });
 

@@ -796,6 +796,22 @@ describe("RoomViewStore", function () {
             expect(roomViewStore.getRoomId()).toBe(roomId);
         });
 
+        it("switches without asking when the user answers a ring", async () => {
+            const { oldCall, newCall } = prepareSwitch();
+            await roomViewStore.viewRoom({
+                action: Action.ViewRoom,
+                room_id: roomId,
+                view_call: true,
+                voiceOnly: true,
+                skipLobby: true,
+                answering: true,
+                metricsTrigger: undefined,
+            });
+            expect(confirmVoiceChannelSwitch).not.toHaveBeenCalled();
+            expect(oldCall.disconnect).toHaveBeenCalledOnce();
+            expect(newCall.start).toHaveBeenCalledWith({ voiceOnly: true, skipLobby: true, answering: true });
+        });
+
         it("keeps the original call intact on cancellation", async () => {
             const { oldCall, newCall, view } = prepareSwitch();
             vi.mocked(confirmVoiceChannelSwitch).mockResolvedValue(false);
@@ -844,6 +860,8 @@ describe("RoomViewStore", function () {
                     emit: { value: vi.fn() },
                     widget: { value: { id: "call-widget", roomId } },
                     start: { value: vi.fn().mockResolvedValue(null) },
+                    // Nothing here rings anyone, so the client has no rooms to look at.
+                    client: { value: { getRoom: () => null } },
                 }) as ElementCall;
             }
             function inDesktopShell(): void {
@@ -973,6 +991,8 @@ describe("RoomViewStore", function () {
                     emit: { value: vi.fn() },
                     widget: { value: { id: "call-widget", roomId } },
                     start: { value: vi.fn().mockResolvedValue(null) },
+                    // Nothing here rings anyone, so the client has no rooms to look at.
+                    client: { value: { getRoom: () => null } },
                 }) as ElementCall;
                 vi.spyOn(CallStore.instance, "connectedCalls", "get").mockImplementation(() => connected);
                 vi.spyOn(CallStore.instance, "getCall").mockImplementation((id) => (id === roomId ? newCall : oldCall));

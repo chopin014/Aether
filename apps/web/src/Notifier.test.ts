@@ -56,6 +56,7 @@ import Notifier, { NOTIFICATION_SOUND_THROTTLE_MS } from "./Notifier";
 import SettingsStore from "./settings/SettingsStore";
 import ToastStore from "./stores/ToastStore";
 import { IncomingCallStore } from "./stores/IncomingCallStore";
+import { CallStore } from "./stores/CallStore";
 import {
     createLocalNotificationSettingsIfNeeded,
     getLocalNotificationAccountDataEventType,
@@ -140,6 +141,8 @@ describe("Notifier", () => {
 
     beforeEach(() => {
         accountDataStore = {};
+        // No call is joined or joining on this device unless a test says so.
+        vi.spyOn(CallStore, "instance", "get").mockReturnValue({ getCall: () => null } as unknown as CallStore);
         mockClient = getMockClientWithEventEmitter({
             ...mockClientMethodsUser(userId),
             isGuest: vi.fn().mockReturnValue(false),
@@ -165,6 +168,7 @@ describe("Notifier", () => {
                 off: vi.fn(),
                 getRoomSession: vi.fn(),
             },
+            getRooms: vi.fn().mockReturnValue([]),
         });
 
         mockClient.pushRules = {
@@ -889,7 +893,7 @@ describe("Notifier", () => {
             });
         });
 
-        it("should not show toast when group call is already connected", async () => {
+        it("should not show toast when this device is already in the call", async () => {
             const members = [
                 await CallMembership.parseFromEvent(
                     mkEvent({
@@ -911,12 +915,25 @@ describe("Notifier", () => {
             const mockRtcSession = {
                 memberships: members,
                 slotDescription: { application: "m.call", id: "" },
+                isJoined: () => true,
             } as unknown as MatrixRTCSession;
 
             vi.mocked(mockClient.matrixRTC.getRoomSession).mockReturnValue(mockRtcSession);
 
             emitCallNotificationEvent();
             expect(ToastStore.sharedInstance().addOrReplaceToast).not.toHaveBeenCalled();
+        });
+
+        it("rings although a membership of the user's from another device is in the call", async () => {
+            // Such a membership may be left over from an app that closed without leaving: the caller found nobody.
+            vi.mocked(mockClient.matrixRTC.getRoomSession).mockReturnValue({
+                memberships: [{ userId, deviceId: "OTHER" }],
+                slotDescription: { application: "m.call", id: "" },
+                isJoined: () => false,
+            } as unknown as MatrixRTCSession);
+
+            emitCallNotificationEvent();
+            await waitFor(() => expect(ToastStore.sharedInstance().addOrReplaceToast).toHaveBeenCalled());
         });
 
         it("should not show toast when calling with a different event type to org.matrix.msc4075.rtc.notification", () => {
@@ -1003,6 +1020,7 @@ describe("Notifier", () => {
                 vi.mocked(mockClient.matrixRTC.getRoomSession).mockReturnValue({
                     memberships: [{ userId }],
                     slotDescription: { application: "m.call", id: "" },
+                    isJoined: () => true,
                 } as unknown as MatrixRTCSession);
                 emitGroupCall();
                 expect(ToastStore.sharedInstance().addOrReplaceToast).not.toHaveBeenCalled();
@@ -1066,6 +1084,117 @@ describe("Notifier", () => {
             vi.spyOn(event, "getType").mockReturnValue(EventType.RTCNotification);
             mockClient.emit(MatrixEventEvent.Decrypted, event);
             expect(ToastStore.sharedInstance().addOrReplaceToast).toHaveBeenCalledTimes(1);
+        });
+
+        it("starts decrypting an encrypted call received while catching up, so it rings once decrypted", () => {
+            notifier.onSyncStateChange(SyncState.Error, SyncState.Syncing);
+            const event = emitCallNotificationEvent({ type: EventType.RoomMessageEncrypted });
+            // Nothing has started decrypting it yet: the catch-up path starts it.
+            const decrypting = vi.spyOn(event, "isBeingDecrypted").mockReturnValue(false);
+            mockClient.decryptEventIfNeeded.mockImplementation(async () => {
+                decrypting.mockReturnValue(true);
+            });
+            emitLiveEvent(event);
+            expect(mockClient.decryptEventIfNeeded).toHaveBeenCalledWith(event);
+
+            vi.spyOn(event, "getType").mockReturnValue(EventType.RTCNotification);
+            mockClient.emit(MatrixEventEvent.Decrypted, event);
+            expect(ToastStore.sharedInstance().addOrReplaceToast).toHaveBeenCalledTimes(1);
+        });
+
+        it("does not ring for a call the caller left before the ring was read, but rings once they renewed it", async () => {
+            const stateKey = "_@alice:foo_DEVICE_m.call";
+            vi.mocked(testRoom.findEventById).mockImplementation((eventId) =>
+                eventId === "$memberEventId"
+                    ? mkEvent({
+                          event: true,
+                          id: "$memberEventId",
+                          user: "@alice:foo",
+                          type: EventType.GroupCallMemberPrefix,
+                          skey: stateKey,
+                          content: { call_id: callId, application: "m.call" },
+                      })
+                    : undefined,
+            );
+            const current = (content: IContent, ts: number): void =>
+                testRoom.currentState.setStateEvents([
+                    mkEvent({
+                        event: true,
+                        user: "@alice:foo",
+                        room: roomId,
+                        type: EventType.GroupCallMemberPrefix,
+                        skey: stateKey,
+                        content,
+                        ts,
+                    }),
+                ]);
+            // The leave of an earlier call, while this call's membership is still on its way: it rings.
+            current({}, Date.now() - 60_000);
+            emitCallNotificationEvent();
+            await waitFor(() => expect(ToastStore.sharedInstance().addOrReplaceToast).toHaveBeenCalledTimes(1));
+            ToastStore.sharedInstance().reset();
+            vi.mocked(ToastStore.sharedInstance().addOrReplaceToast).mockClear();
+
+            // A leave after the ring: the caller hung up before it was read.
+            current({}, Date.now() + 1_000);
+            emitCallNotificationEvent();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(ToastStore.sharedInstance().addOrReplaceToast).not.toHaveBeenCalled();
+
+            current({ call_id: callId, application: "m.call" }, Date.now() + 2_000);
+            emitCallNotificationEvent();
+            await waitFor(() => expect(ToastStore.sharedInstance().addOrReplaceToast).toHaveBeenCalledTimes(1));
+        });
+
+        describe("when the app starts while a call rings", () => {
+            const ringInTimeline = (extra: MatrixEvent[] = []): MatrixEvent => {
+                const ring = mkEvent({
+                    event: true,
+                    id: "$ring",
+                    ts: Date.now(),
+                    type: EventType.RTCNotification,
+                    user: "@alice:foo",
+                    room: roomId,
+                    content: {
+                        "notification_type": "ring",
+                        "m.relates_to": { rel_type: "m.reference", event_id: "$memberEventId" },
+                        "m.mentions": { user_ids: [], room: true },
+                        "lifetime": 30000,
+                        "sender_ts": Date.now(),
+                    },
+                });
+                vi.spyOn(testRoom.getLiveTimeline(), "getEvents").mockReturnValue([ring, ...extra]);
+                mockClient.getRooms.mockReturnValue([testRoom]);
+                vi.mocked(mockClient.matrixRTC.getRoomSession).mockReturnValue({
+                    memberships: [{ userId: "@alice:foo" }],
+                    slotDescription: { application: "m.call", id: "" },
+                    isJoined: () => false,
+                } as unknown as MatrixRTCSession);
+                // The app starts again: the first sync brings the ring, which is not live news.
+                notifier.stop();
+                notifier.start();
+                return ring;
+            };
+
+            it("rings again for it once synced", async () => {
+                ringInTimeline();
+                notifier.onSyncStateChange(SyncState.Syncing, SyncState.Prepared);
+                await waitFor(() => expect(ToastStore.sharedInstance().addOrReplaceToast).toHaveBeenCalledTimes(1));
+            });
+
+            it("does not ring again for a call the user declined", async () => {
+                const decline = mkEvent({
+                    event: true,
+                    type: EventType.RTCDecline,
+                    user: userId,
+                    room: roomId,
+                    content: { "m.relates_to": { rel_type: "m.reference", event_id: "$ring" } },
+                });
+                ringInTimeline([decline]);
+                notifier.onSyncStateChange(SyncState.Syncing, SyncState.Prepared);
+                await new Promise((resolve) => setTimeout(resolve, 0));
+                expect(ToastStore.sharedInstance().addOrReplaceToast).not.toHaveBeenCalled();
+            });
         });
 
         it("shows the desktop shell's incoming call popup instead of a toast", () => {

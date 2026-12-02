@@ -44,6 +44,7 @@ import {
     ElementCall,
     ElementCallIntent,
     NO_SCREEN_SHARE,
+    OWN_LEFTOVER_GRACE_MS,
 } from "./Call";
 import { WidgetMessagingStore } from "../stores/widgets/WidgetMessagingStore";
 import ActiveWidgetStore, { ActiveWidgetStoreEvent } from "../stores/ActiveWidgetStore";
@@ -1235,7 +1236,7 @@ describe("ElementCall with the React component embedding", () => {
         return () => vi.mocked(SettingsStore.getValue).mockImplementation(getValue);
     }
 
-    it("sends the membership of a join that skips the lobby at once, while the user still wants the call", () => {
+    it("sends the membership of a join that skips the lobby at once, while the user still wants the call", async () => {
         enabledSettings.add("feature_desktop_shell");
         const restore = withRealComponent();
         try {
@@ -1245,6 +1246,7 @@ describe("ElementCall with the React component embedding", () => {
             // Once the join is on screen.
             expect(joinElementCallEarly).not.toHaveBeenCalled();
             vi.advanceTimersByTime(AFTER_PAINT_DEADLINE_MS);
+            await vi.waitFor(() => expect(joinElementCallEarly).toHaveBeenCalled());
             expect(joinElementCallEarly).toHaveBeenCalledExactlyOnceWith(client, room.roomId, {
                 intent: call.componentOptions.intent,
                 config: call.componentOptions.config,
@@ -1321,6 +1323,95 @@ describe("ElementCall with the React component embedding", () => {
             await call.clean();
             expect(client.sendStateEvent).not.toHaveBeenCalled();
         } finally {
+            enabledSettings.delete("feature_desktop_shell");
+        }
+    });
+
+    it("rings a direct conversation itself, and keeps the user in it when the others leave or do not answer", () => {
+        enabledSettings.add("feature_desktop_shell");
+        const restore = withRealComponent();
+        const dm = vi.spyOn(DMRoomMap.shared(), "getUserIdForRoomId").mockReturnValue("@bob:example.org");
+        try {
+            const { config } = call.getCallOptions();
+            // Every way into the call, such as the timeline's Join that says nothing about the lobby, skips it.
+            call.widgetGenerationParameters = {};
+            expect(config).toMatchObject({ waitForCallPickup: false, autoLeaveWhenOthersLeft: false });
+            expect(call.getCallOptions().config.skipLobby).toBe(true);
+            expect("sendNotificationType" in config && config.sendNotificationType === undefined).toBe(true);
+
+            expect(call.outgoingRing).toBeUndefined();
+            call.setJoinRequested(true);
+            // Nobody else is in this room, so there is nobody to ring, but the call follows its ringing.
+            expect(call.outgoingRing).toBeNull();
+            expect(call.absentUsers.size).toBe(0);
+            call.reportWaitingForMedia(new Set());
+            call.ringAgain();
+            call.setJoinRequested(false);
+            expect(call.outgoingRing).toBeNull();
+        } finally {
+            dm.mockRestore();
+            restore();
+            enabledSettings.delete("feature_desktop_shell");
+        }
+    });
+
+    it("leaves ringing to Element Call outside direct conversations", () => {
+        enabledSettings.add("feature_desktop_shell");
+        const restore = withRealComponent();
+        try {
+            call.setJoinRequested(true);
+            expect(call.outgoingRing).toBeUndefined();
+            expect(call.absentUsers.size).toBe(0);
+            expect("waitForCallPickup" in call.getCallOptions().config).toBe(false);
+        } finally {
+            call.setJoinRequested(false);
+            restore();
+            enabledSettings.delete("feature_desktop_shell");
+        }
+    });
+
+    it("removes a membership of this device left over from a call it is no longer in", async () => {
+        enabledSettings.add("feature_desktop_shell");
+        vi.useFakeTimers();
+        const session = call.session;
+        const leftover = new MatrixEvent({
+            type: EventType.GroupCallMemberPrefix,
+            room_id: room.roomId,
+            state_key: "leftover",
+            sender: client.getUserId()!,
+            event_id: "$leftover",
+            content: { application: "m.call", device_id: client.getDeviceId()!, call_id: "", foci_preferred: [] },
+        });
+        room.currentState.setStateEvents([leftover]);
+        const showMemberships = (): void => {
+            session.memberships = [
+                { userId: client.getUserId()!, deviceId: client.getDeviceId()!, sender: client.getUserId()! },
+            ] as typeof session.memberships;
+            session.emit(MatrixRTCSessionEvent.MembershipsChanged, [], session.memberships);
+        };
+        client.sendStateEvent.mockClear();
+        try {
+            // While joining, our membership is the join's own.
+            call.setJoinRequested(true);
+            showMemberships();
+            vi.advanceTimersByTime(OWN_LEFTOVER_GRACE_MS);
+            expect(client.sendStateEvent).not.toHaveBeenCalled();
+
+            call.setJoinRequested(false);
+            showMemberships();
+            vi.advanceTimersByTime(OWN_LEFTOVER_GRACE_MS - 1);
+            expect(client.sendStateEvent).not.toHaveBeenCalled();
+            vi.advanceTimersByTime(1);
+            await vi.waitFor(() =>
+                expect(client.sendStateEvent).toHaveBeenCalledWith(
+                    room.roomId,
+                    EventType.GroupCallMemberPrefix,
+                    {},
+                    "leftover",
+                ),
+            );
+        } finally {
+            session.memberships = [];
             enabledSettings.delete("feature_desktop_shell");
         }
     });
