@@ -950,6 +950,8 @@
             "input_device": "Input device",
             "input_options": "Input options",
             "input_volume": "Input volume",
+            "input_warning_muted": "Your microphone is muted by your system or a switch on your device. Nobody can hear you.",
+            "input_warning_no_input": "Aether isn’t detecting any input from your microphone. Nobody can hear you.",
             "last_ping": "Last ping",
             "loss_value": "%(value)s%(unit)s",
             "microphone_test": "Microphone test",

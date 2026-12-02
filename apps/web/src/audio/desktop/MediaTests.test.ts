@@ -20,7 +20,7 @@ vi.mock("./microphoneGateWorkletFactory", () => ({ loadMicrophoneGateWorklet: vi
 vi.mock("./denoiser/loadDenoiserModule", () => ({ loadDenoiserModule: vi.fn().mockResolvedValue({ compiled: true }) }));
 
 function fakeStream(kind: "audio" | "video"): { stream: MediaStream; track: { stop: ReturnType<typeof vi.fn> } } {
-    const track = { stop: vi.fn(), kind };
+    const track = Object.assign(new EventTarget(), { stop: vi.fn(), kind });
     const stream = { getTracks: () => [track], getAudioTracks: () => [track] } as unknown as MediaStream;
     return { stream, track };
 }
