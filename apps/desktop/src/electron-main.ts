@@ -30,7 +30,7 @@ import Store from "./store.js";
 import { buildMenuTemplate } from "./vectormenu.js";
 import webContentsHandler from "./webcontents-handler.js";
 import * as updater from "./updater.js";
-import ProtocolHandler from "./protocol.js";
+import ProtocolHandler, { APP_LINK_PROTOCOL } from "./protocol.js";
 import { _t, AppLocalization } from "./language-helper.js";
 import { setDisplayMediaCallback } from "./displayMediaCallback.js";
 import { setupMacosTitleBar } from "./macos-titlebar.js";
@@ -316,7 +316,7 @@ app.on("ready", async () => {
                     iconSource: await getIconPath(),
                     dataHome,
                     desktopName: buildConfig.desktopName,
-                    protocol: buildConfig.protocol,
+                    protocols: [buildConfig.protocol, APP_LINK_PROTOCOL],
                 });
             } else {
                 await removeAppImageDesktopEntry(dataHome, buildConfig.desktopName);

@@ -23,8 +23,8 @@ export interface AppImageDesktopEntryOptions {
     dataHome: string;
     /** Desktop entry file name, such as `aether.desktop`. It also names the window's app id. */
     desktopName: string;
-    /** The app's own URL scheme, such as `aether`. Matrix links are handled as well. */
-    protocol: string;
+    /** The app's own URL schemes, such as the sign-in callback scheme and `aether`. Matrix links are handled as well. */
+    protocols: string[];
 }
 
 /** Returns the user's data directory following the XDG base directory rules. */
@@ -108,7 +108,7 @@ export async function registerAppImageDesktopEntry(options: AppImageDesktopEntry
         `Icon=${desktopValue(iconPath)}`,
         "Terminal=false",
         "Categories=Network;InstantMessaging;Chat;",
-        `MimeType=x-scheme-handler/${options.protocol};x-scheme-handler/${MATRIX_SCHEME};`,
+        `MimeType=${[...options.protocols, MATRIX_SCHEME].map((scheme) => `x-scheme-handler/${scheme};`).join("")}`,
         "StartupNotify=true",
         // Matches the window's app id, which is how the taskbar finds this entry's icon.
         `StartupWMClass=${appId}`,

@@ -11,6 +11,7 @@ import EventEmitter from "node:events";
 import { app } from "electron";
 
 import ProtocolHandler from "./protocol.js";
+import { type Args } from "./args.js";
 
 const TEST_PROTOCOL = "test.proto";
 const TEST_SESSION_ID = "test_session_id";
@@ -93,6 +94,15 @@ describe("ProtocolHandler", () => {
             ).toBeUndefined();
         });
 
+        it("should handle SSO URIs on the aether: scheme from before sign-in moved schemes", () => {
+            expect(
+                handler.getProfileFromDeeplink([
+                    "Aether",
+                    `aether://vector/webapp/?loginToken=abc&element-desktop-ssoid=${TEST_SESSION_ID}`,
+                ]),
+            ).toBe(USER_DATA_DIR);
+        });
+
         it("should handle unrelated URIs gracefully", () => {
             expect(handler.getProfileFromDeeplink(["Element.app", `${TEST_PROTOCOL}:/vector/webapp/`])).toBeUndefined();
             expect(handler.getProfileFromDeeplink(["Element.app", `test.unrelated:/vector/webapp/`])).toBeUndefined();
@@ -118,6 +128,20 @@ describe("ProtocolHandler", () => {
         }
 
         expect(global.mainWindow!.loadURL).toHaveBeenCalledWith(expectedUri);
+    });
+
+    it("opens aether: links and registers every scheme of its own", () => {
+        vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+        vi.stubGlobal("mainWindow", { loadURL: vi.fn() });
+        vi.mocked(app.setAsDefaultProtocolClient).mockClear();
+
+        const handler = new ProtocolHandler(TEST_PROTOCOL);
+        app.emit("second-instance", new Event("test"), ["/path/to/app", "aether://vector/webapp/#/home"]);
+        expect(global.mainWindow!.loadURL).toHaveBeenCalledWith("vector://vector/webapp/#/home");
+
+        handler.initialise({ positional: [], userDataPath: USER_DATA_DIR } as unknown as Args);
+        const registered = vi.mocked(app.setAsDefaultProtocolClient).mock.calls.map(([scheme]) => scheme);
+        expect(registered).toEqual(expect.arrayContaining([TEST_PROTOCOL, "aether", "element"]));
     });
 
     it("should safely deal with wrong protocol deeplinks", () => {
