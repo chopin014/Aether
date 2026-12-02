@@ -164,6 +164,26 @@ describe("Aether distribution identity", () => {
         expect(config.nsis).toMatchObject({ oneClick: false, perMachine: false, allowElevation: false });
         expect(config.extraResources).toContainEqual({ from: "aether", to: "build", filter: ["icon.*"] });
     });
+    it("brands the Windows installer with Aether art NSIS can load", () => {
+        const art = {
+            installerSidebar: [328, 628],
+            uninstallerSidebar: [328, 628],
+            installerHeader: [300, 114],
+        } as const;
+        for (const [key, [width, height]] of Object.entries(art)) {
+            const bitmap = readFileSync(config.nsis[key as keyof typeof art]);
+            // NSIS only shows uncompressed 24-bit Windows bitmaps, at double size here for high-DPI screens.
+            expect(bitmap.toString("latin1", 0, 2)).toBe("BM");
+            expect([bitmap.readInt32LE(18), bitmap.readInt32LE(22), bitmap.readUInt16LE(28)]).toEqual([
+                width,
+                height,
+                24,
+            ]);
+            expect(bitmap.readUInt32LE(30)).toBe(0);
+        }
+        expect(existsSync(config.nsis.installerIcon)).toBe(true);
+        expect(existsSync(config.nsis.uninstallerIcon)).toBe(true);
+    });
     it("validates generated updater metadata against the real installer checksum", async () => {
         const directory = await mkdtemp(path.join(tmpdir(), "aether-release-"));
         const version = "0.1.0-dev.2";
