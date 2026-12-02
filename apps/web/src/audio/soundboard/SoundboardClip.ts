@@ -7,6 +7,9 @@ Please see LICENSE in the repository root for full details.
 
 import { type MatrixClient } from "matrix-js-sdk/src/matrix";
 
+import { SOUNDBOARD_MAX_BYTES, SOUNDBOARD_MAX_DURATION } from "./Soundboard";
+import { encodeSoundboardOpus, SOUNDBOARD_OPUS_FRAME, SOUNDBOARD_OPUS_RATE } from "./SoundboardOpus";
+
 /** Locally decoded audio for waveform preview and a bounded soundboard export. */
 export class SoundboardClip {
     private source?: AudioBufferSourceNode;
@@ -59,7 +62,7 @@ export class SoundboardClip {
                 const { value, done } = await reader.read();
                 if (done) break;
                 size += value.byteLength;
-                if (size > 512_000) throw new Error("size");
+                if (size > SOUNDBOARD_MAX_BYTES) throw new Error("size");
                 chunks.push(new Uint8Array(value));
             }
         } finally {
@@ -130,8 +133,8 @@ export class SoundboardClip {
         }
     }
 
-    /** Export at most ten seconds as 24 kHz mono PCM, always below the 512 KB library limit. */
-    public export(start: number, end: number, volume = 100): File {
+    /** Export the selection as mono Ogg Opus, which keeps the longest sound well below the library size limit. */
+    public async export(start: number, end: number, volume = 100): Promise<File> {
         if (
             !Number.isFinite(volume) ||
             volume < 0 ||
@@ -141,30 +144,18 @@ export class SoundboardClip {
             start < 0 ||
             end > this.duration ||
             end <= start ||
-            end - start > 10.000001
+            end - start > SOUNDBOARD_MAX_DURATION + 0.000001
         )
             throw new Error("selection");
-        const rate = 24_000;
-        const length = Math.min(10 * rate, Math.floor((end - start) * rate));
-        const data = new ArrayBuffer(44 + length * 2);
-        const view = new DataView(data);
-        const text = (offset: number, value: string): void => {
-            for (let i = 0; i < value.length; i++) view.setUint8(offset + i, value.charCodeAt(i));
-        };
-        text(0, "RIFF");
-        view.setUint32(4, data.byteLength - 8, true);
-        text(8, "WAVEfmt ");
-        view.setUint32(16, 16, true);
-        view.setUint16(20, 1, true);
-        view.setUint16(22, 1, true);
-        view.setUint32(24, rate, true);
-        view.setUint32(28, rate * 2, true);
-        view.setUint16(32, 2, true);
-        view.setUint16(34, 16, true);
-        text(36, "data");
-        view.setUint32(40, length * 2, true);
+        const rate = SOUNDBOARD_OPUS_RATE;
+        // Whole frames only: a padded final frame would make the stored sound longer than the selection.
+        const frames = Math.floor(
+            Math.min(SOUNDBOARD_MAX_DURATION * rate, Math.floor((end - start) * rate)) / SOUNDBOARD_OPUS_FRAME,
+        );
+        if (frames < 1) throw new Error("selection");
+        const samples = new Float32Array(frames * SOUNDBOARD_OPUS_FRAME);
         const channels = Array.from({ length: this.buffer.numberOfChannels }, (_, i) => this.buffer.getChannelData(i));
-        for (let i = 0; i < length; i++) {
+        for (let i = 0; i < samples.length; i++) {
             const position = (start + i / rate) * this.buffer.sampleRate;
             const index = Math.floor(position);
             const fraction = position - index;
@@ -174,10 +165,11 @@ export class SoundboardClip {
                 const b = channel[Math.min(index + 1, channel.length - 1)];
                 sample += (a + (b - a) * fraction) / channels.length;
             }
-            sample = Math.max(-1, Math.min(1, (sample * volume) / 100));
-            view.setInt16(44 + i * 2, Math.round(sample * (sample < 0 ? 32768 : 32767)), true);
+            samples[i] = Math.max(-1, Math.min(1, (sample * volume) / 100));
         }
-        return new File([data], this.name.replace(/\.[^.]+$/, "") + ".wav", { type: "audio/wav" });
+        const data = await encodeSoundboardOpus(samples);
+        if (data.byteLength > SOUNDBOARD_MAX_BYTES) throw new Error("size");
+        return new File([data], this.name.replace(/\.[^.]+$/, "") + ".ogg", { type: "audio/ogg" });
     }
 
     /** Release decoded audio and the preview output. */

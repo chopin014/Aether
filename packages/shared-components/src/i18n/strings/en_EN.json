@@ -856,10 +856,10 @@
             "selection_start": "Selection start",
             "stop_preview": "Stop audio preview",
             "title": "Soundboard",
-            "trim_hint": "Choose up to 10 seconds. Drag the highlighted section to move it, or its handles to trim.",
+            "trim_hint": "Choose up to 30 seconds. Drag the highlighted section to move it, or its handles to trim.",
             "upload": "Upload a sound",
             "upload_clip": "Upload sound",
-            "upload_help": "Preview or trim audio to 10 seconds. Everyone with access to this library can use your sound.",
+            "upload_help": "Preview or trim audio to 30 seconds. Everyone with access to this library can use your sound.",
             "volume": "Soundboard volume"
         },
         "threads": {

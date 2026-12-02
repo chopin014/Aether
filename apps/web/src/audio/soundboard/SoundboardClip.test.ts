@@ -11,6 +11,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SoundboardClip } from "./SoundboardClip";
 import { SOUNDBOARD_MAX_BYTES } from "./Soundboard";
+import { encodeSoundboardOpus } from "./SoundboardOpus";
+
+// The real encoder runs in a worker, which the test environment lacks; SoundboardOpus.test.ts covers it.
+vi.mock("./SoundboardOpus", () => ({
+    SOUNDBOARD_OPUS_RATE: 48_000,
+    SOUNDBOARD_OPUS_FRAME: 960,
+    encodeSoundboardOpus: vi.fn(),
+}));
 
 describe("SoundboardClip", () => {
     const close = vi.fn();
@@ -23,7 +31,7 @@ describe("SoundboardClip", () => {
         stop: vi.fn(),
         onended: null as (() => void) | null,
     };
-    const samples = Float32Array.from({ length: 20 * 8000 }, (_, i) => (i < 5 * 8000 ? 0.1 : 0.5));
+    const samples = Float32Array.from({ length: 40 * 8000 }, (_, i) => (i < 10 * 8000 ? 0.1 : 0.5));
     function file(): File {
         const input = new File(["audio"], "long-original.mp3", { type: "audio/mpeg" });
         Object.assign(input, { arrayBuffer: async () => new ArrayBuffer(1) });
@@ -31,8 +39,9 @@ describe("SoundboardClip", () => {
     }
     beforeEach(() => {
         vi.clearAllMocks();
+        vi.mocked(encodeSoundboardOpus).mockResolvedValue(new Uint8Array([79, 103, 103, 83]));
         decode.mockResolvedValue({
-            duration: 20,
+            duration: 40,
             sampleRate: 8000,
             numberOfChannels: 2,
             getChannelData: () => samples,
@@ -55,35 +64,40 @@ describe("SoundboardClip", () => {
         vi.useRealTimers();
     });
 
-    it("accepts a longer source locally and exports only the selected samples within upload limits", async () => {
+    it("accepts a longer source locally and exports only the selected samples as Ogg Opus", async () => {
         const clip = await SoundboardClip.load(file());
-        expect(clip.duration).toBe(20);
-        const exported = clip.export(5, 15);
-        expect(exported.name).toBe("long-original.wav");
-        expect(exported.type).toBe("audio/wav");
-        expect(exported.size).toBeLessThan(SOUNDBOARD_MAX_BYTES);
-        const data = await exported.arrayBuffer();
-        const wav = new DataView(data);
-        expect(wav.getUint16(22, true)).toBe(1);
-        expect(wav.getUint32(24, true)).toBe(24000);
-        expect(wav.getUint32(40, true) / 2 / 24000).toBe(10);
-        expect(wav.getInt16(44, true)).toBe(16384);
-        expect(wav.getInt16(data.byteLength - 2, true)).toBe(16384);
-        expect(new DataView(await clip.export(5, 15, 50).arrayBuffer()).getInt16(44, true)).toBe(8192);
+        expect(clip.duration).toBe(40);
+        const exported = await clip.export(10, 40);
+        expect(exported.name).toBe("long-original.ogg");
+        expect(exported.type).toBe("audio/ogg");
+        expect(new Uint8Array(await exported.arrayBuffer())).toEqual(new Uint8Array([79, 103, 103, 83]));
+        const samples = vi.mocked(encodeSoundboardOpus).mock.calls[0][0];
+        expect(samples).toHaveLength(30 * 48_000);
+        expect(samples[0]).toBe(0.5);
+        expect(samples.at(-1)).toBe(0.5);
+        await clip.export(10, 20, 50);
+        expect(vi.mocked(encodeSoundboardOpus).mock.calls[1][0][0]).toBe(0.25);
+        // A partial final frame is dropped so the stored duration never exceeds the selection.
+        await clip.export(0, 0.123);
+        expect(vi.mocked(encodeSoundboardOpus).mock.calls[2][0]).toHaveLength(6 * 960);
         expect(clip.waveform(4)).toEqual([expect.closeTo(0.2), 1, 1, 1]);
         clip.dispose();
         expect(close).toHaveBeenCalledOnce();
     });
-    it("rejects invalid ranges rather than exporting unselected or overlong audio", async () => {
+    it("rejects invalid ranges and oversized encodes rather than uploading them", async () => {
         const clip = await SoundboardClip.load(file());
         for (const [start, end] of [
             [-1, 5],
-            [0, 11],
-            [15, 25],
+            [0, 31],
+            [15, 41],
             [5, 5],
+            [0, 0.01],
             [NaN, 10],
         ])
-            expect(() => clip.export(start, end)).toThrow("selection");
+            await expect(clip.export(start, end)).rejects.toThrow("selection");
+        expect(encodeSoundboardOpus).not.toHaveBeenCalled();
+        vi.mocked(encodeSoundboardOpus).mockResolvedValueOnce(new Uint8Array(SOUNDBOARD_MAX_BYTES + 1));
+        await expect(clip.export(0, 30)).rejects.toThrow("size");
         clip.dispose();
     });
     it("bounds source decoding and releases failed decoders", async () => {
@@ -113,7 +127,7 @@ describe("SoundboardClip", () => {
         });
         expect(clip.name).toBe("Hello");
         clip.dispose();
-        fetchMock.mockResolvedValueOnce(new Response(new Uint8Array(512001)));
+        fetchMock.mockResolvedValueOnce(new Response(new Uint8Array(SOUNDBOARD_MAX_BYTES + 1)));
         await expect(
             SoundboardClip.loadStored(client, "mxc://provider.test/audio", "Hello", abort.signal),
         ).rejects.toThrow("size");

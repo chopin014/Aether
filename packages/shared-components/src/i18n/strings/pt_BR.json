@@ -1103,10 +1103,10 @@
             "selection_start": "Início da seleção",
             "stop_preview": "Parar prévia do áudio",
             "title": "Painel de sons",
-            "trim_hint": "Selecione até 10 segundos. Arraste o trecho destacado para movê-lo ou as alças para recortá-lo.",
+            "trim_hint": "Selecione até 30 segundos. Arraste o trecho destacado para movê-lo ou as alças para recortá-lo.",
             "upload": "Enviar um som",
             "upload_clip": "Enviar som",
-            "upload_help": "Ouça ou recorte o áudio para até 10 segundos. Todas as pessoas com acesso a esta biblioteca poderão usar seu som.",
+            "upload_help": "Ouça ou recorte o áudio para até 30 segundos. Todas as pessoas com acesso a esta biblioteca poderão usar seu som.",
             "volume": "Volume do painel de sons"
         },
         "color_theme": {

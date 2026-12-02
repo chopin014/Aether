@@ -455,7 +455,7 @@ describe("SoundboardViewModel", () => {
             expect.any(Function),
         );
         vi.mocked(SoundboardAudio.prototype.play).mockClear();
-        for (const [index, change] of [{ url: "https://example.org/arbitrary" }, { duration_ms: 10_001 }].entries()) {
+        for (const [index, change] of [{ url: "https://example.org/arbitrary" }, { duration_ms: 30_001 }].entries()) {
             receive(
                 event({
                     event_id: `$bad-${index}`,
@@ -619,7 +619,7 @@ describe("SoundboardViewModel", () => {
             waveform: () => [0.5, 1],
             stop: vi.fn(),
             dispose,
-            export: () => file,
+            export: async () => file,
         } as unknown as SoundboardClip);
         await vm.upload(file);
         expect(client.uploadContent).not.toHaveBeenCalled();
@@ -653,10 +653,10 @@ describe("SoundboardViewModel", () => {
             const file = new File(["audio"], "long.wav", { type: "audio/wav" });
             const preview = vi.fn().mockImplementation(async (start, end, update) => update(start, true));
             const dispose = vi.fn();
-            const exportClip = vi.fn().mockReturnValue(file);
+            const exportClip = vi.fn().mockResolvedValue(file);
             vi.spyOn(SoundboardClip, "load").mockResolvedValue({
                 name: file.name,
-                duration: 25,
+                duration: 50,
                 waveform: () => [0.5, 1],
                 preview,
                 stop: vi.fn(),
@@ -666,7 +666,7 @@ describe("SoundboardViewModel", () => {
             vi.spyOn(SoundboardAudio, "duration").mockResolvedValue(8);
             vm.setUploadLibrary(space.roomId);
             await vm.upload(file);
-            expect(vm.getSnapshot().clip).toMatchObject({ start: 0, end: 10 });
+            expect(vm.getSnapshot().clip).toMatchObject({ start: 0, end: 30, maxLength: 30 });
             expect(client.uploadContent).not.toHaveBeenCalled();
             vm.setClipRange(12, 20);
             await vm.previewClip();
@@ -684,7 +684,7 @@ describe("SoundboardViewModel", () => {
                 "Could not upload this sound. Check your connection and library permissions, then try again.",
             );
             vm.setClipRange(15, 99);
-            expect(vm.getSnapshot().clip).toMatchObject({ start: 15, end: 25 });
+            expect(vm.getSnapshot().clip).toMatchObject({ start: 15, end: 45 });
             vm.cancelClip();
             expect(vm.getSnapshot().clip).toBeUndefined();
             expect(dispose).toHaveBeenCalledOnce();
@@ -721,7 +721,7 @@ describe("SoundboardViewModel", () => {
     });
     it("uploads replacement audio even when its full range and volume are unchanged", async () => {
         const file = new File(["replacement"], "replacement.wav", { type: "audio/wav" });
-        const exportClip = vi.fn().mockReturnValue(file);
+        const exportClip = vi.fn().mockResolvedValue(file);
         const clip = {
             name: "replacement.wav",
             duration: 1.5,
@@ -748,7 +748,7 @@ describe("SoundboardViewModel", () => {
     });
     it("saves trimmed audio and volume to the same sound ID and refuses changed entries", async () => {
         const file = new File(["new audio"], "hello.wav", { type: "audio/wav" });
-        const exportClip = vi.fn().mockReturnValue(file);
+        const exportClip = vi.fn().mockResolvedValue(file);
         vi.spyOn(SoundboardClip, "loadStored").mockResolvedValue({
             name: "Hello",
             duration: 1.5,

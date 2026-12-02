@@ -76,7 +76,7 @@ export const Muted: Story = {
     args: { muted: true },
 };
 export const UploadError: Story = {
-    args: { error: "Choose playable audio up to 10 seconds and 512 KB." },
+    args: { error: "Choose playable audio up to 30 seconds and 512 KB." },
 };
 
 export const TrimAudio: Story = {
@@ -87,6 +87,7 @@ export const TrimAudio: Story = {
             peaks: Array.from({ length: 100 }, (_, i) => 0.1 + Math.abs(Math.sin(i * 1.3) * Math.cos(i / 12)) * 0.9),
             start: 5,
             end: 15,
+            maxLength: 30,
             position: 5,
             playing: false,
             volume: 85,
@@ -103,6 +104,7 @@ export const EditSound: Story = {
             peaks: Array.from({ length: 100 }, (_, i) => 0.1 + Math.abs(Math.sin(i * 1.7)) * 0.8),
             start: 0,
             end: 8,
+            maxLength: 30,
             position: 0,
             playing: false,
             volume: 80,

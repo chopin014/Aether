@@ -38,6 +38,7 @@ import {
     BUILTIN_SOUNDS,
     parseSound,
     SOUNDBOARD_EVENT,
+    SOUNDBOARD_MAX_DURATION,
     SOUNDBOARD_PLAY,
     SoundboardAudio,
     soundboardRooms,
@@ -488,7 +489,8 @@ export class SoundboardViewModel extends BaseViewModel<SoundboardViewSnapshot, P
                     duration: clip.duration,
                     peaks: clip.waveform(),
                     start: 0,
-                    end: Math.min(10, clip.duration),
+                    end: Math.min(SOUNDBOARD_MAX_DURATION, clip.duration),
+                    maxLength: SOUNDBOARD_MAX_DURATION,
                     playing: false,
                     volume: 100,
                     editing: !!this.editing,
@@ -526,7 +528,8 @@ export class SoundboardViewModel extends BaseViewModel<SoundboardViewSnapshot, P
                     duration: clip.duration,
                     peaks: clip.waveform(),
                     start: 0,
-                    end: Math.min(10, clip.duration),
+                    end: Math.min(SOUNDBOARD_MAX_DURATION, clip.duration),
+                    maxLength: SOUNDBOARD_MAX_DURATION,
                     playing: false,
                     position: 0,
                     volume: 100,
@@ -550,7 +553,7 @@ export class SoundboardViewModel extends BaseViewModel<SoundboardViewSnapshot, P
         if (!clip || this.snapshot.current.busy || !Number.isFinite(start) || !Number.isFinite(end)) return;
         const minimum = Math.min(0.1, clip.duration);
         start = Math.max(0, Math.min(clip.duration - minimum, start));
-        end = Math.max(start + minimum, Math.min(clip.duration, start + 10, end));
+        end = Math.max(start + minimum, Math.min(clip.duration, start + SOUNDBOARD_MAX_DURATION, end));
         this.clip?.stop();
         this.snapshot.merge({ clip: { ...clip, start, end, playing: false, position: start } });
     };
@@ -619,7 +622,7 @@ export class SoundboardViewModel extends BaseViewModel<SoundboardViewSnapshot, P
                     clip.start === 0 &&
                     clip.end === clip.duration &&
                     clip.volume === 100;
-                const file = unchangedAudio ? undefined : this.clip.export(clip.start, clip.end, clip.volume);
+                const file = unchangedAudio ? undefined : await this.clip.export(clip.start, clip.end, clip.volume);
                 const name = (uploadName.trim() || clip.name.replace(/\.[^.]+$/, "")).slice(0, 32);
                 const duration = file ? await SoundboardAudio.duration(file) : editing!.original.duration_ms / 1000;
                 if (!name || this.isDisposed) return;
