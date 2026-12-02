@@ -15,10 +15,10 @@ describe("soundboard media", () => {
     afterEach(() => vi.unstubAllGlobals());
     it("rejects malformed metadata and arbitrary remote URLs", () => {
         expect(parseSound(sound)).toEqual(sound);
-        expect(parseSound({ ...sound, duration_ms: 10_000 })?.duration_ms).toBe(10_000);
+        expect(parseSound({ ...sound, duration_ms: 30_000 })?.duration_ms).toBe(30_000);
         for (const change of [
             { name: "" },
-            { duration_ms: 10_001 },
+            { duration_ms: 30_001 },
             { duration_ms: NaN },
             { duration_ms: 1.5 },
             { emoji: "x".repeat(17) },
@@ -33,7 +33,7 @@ describe("soundboard media", () => {
             "size",
         );
         const close = vi.fn().mockResolvedValue(undefined);
-        const decode = vi.fn().mockResolvedValue({ duration: 10 });
+        const decode = vi.fn().mockResolvedValue({ duration: 30 });
         vi.stubGlobal(
             "AudioContext",
             class {
@@ -43,8 +43,8 @@ describe("soundboard media", () => {
         );
         const blob = new Blob(["audio"]);
         Object.assign(blob, { arrayBuffer: async () => new ArrayBuffer(1) });
-        await expect(SoundboardAudio.duration(blob)).resolves.toBe(10);
-        decode.mockResolvedValue({ duration: 10.001 });
+        await expect(SoundboardAudio.duration(blob)).resolves.toBe(30);
+        decode.mockResolvedValue({ duration: 30.001 });
         await expect(SoundboardAudio.duration(blob)).rejects.toThrow("duration");
         expect(close).toHaveBeenCalledTimes(2);
     });
@@ -111,12 +111,12 @@ describe("soundboard playback", () => {
         await expect(audio.play(client, "/first.wav", 1, "", started)).rejects.toThrow("device");
         expect(started).toHaveBeenCalledTimes(3);
         await audio.play(client, "/first.wav", 1, "", started);
-        await vi.advanceTimersByTimeAsync(10_000);
+        await vi.advanceTimersByTimeAsync(30_250);
         expect(ended).toHaveBeenCalledTimes(4);
         audio.dispose();
     });
 
-    it("uses the selected speaker, clamps volume, and stops after ten seconds", async () => {
+    it("uses the selected speaker, clamps volume, and stops after thirty seconds", async () => {
         const { pause, play, sink, elements } = playback();
         const audio = new SoundboardAudio();
         // Built-in assets are trusted URLs and never use Matrix downloads.
@@ -124,7 +124,7 @@ describe("soundboard playback", () => {
         expect(sink).toHaveBeenCalledWith("headset");
         expect(elements[0].volume).toBe(1);
         expect(play).toHaveBeenCalledOnce();
-        await vi.advanceTimersByTimeAsync(9999);
+        await vi.advanceTimersByTimeAsync(30_249);
         expect(pause).not.toHaveBeenCalled();
         await vi.advanceTimersByTimeAsync(1);
         expect(pause).toHaveBeenCalledOnce();
@@ -171,7 +171,7 @@ describe("soundboard playback", () => {
         expect(secondPause).not.toHaveBeenCalled();
         expect(play).toHaveBeenCalledTimes(3);
         originalEnd?.();
-        await vi.advanceTimersByTimeAsync(9000);
+        await vi.advanceTimersByTimeAsync(29_250);
         expect(firstPause).toHaveBeenCalledOnce();
         expect(secondPause).not.toHaveBeenCalled();
         await vi.advanceTimersByTimeAsync(1000);

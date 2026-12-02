@@ -20,6 +20,7 @@ function show(disabled = false) {
             peaks: [0.2, 0.8, 1, 0.4],
             start: 5,
             end: 15,
+            maxLength: 30,
             playing: false,
             volume: 100,
             position: 5,
@@ -42,7 +43,7 @@ describe("SoundboardClipView", () => {
     it("supports precise keyboard trimming, local preview, cancel and upload", async () => {
         const props = show();
         expect(screen.getByText("long.wav")).toBeVisible();
-        expect(screen.getByText("0:10.0 / 0:10.0")).toBeVisible();
+        expect(screen.getByText("0:10.0 / 0:30.0")).toBeVisible();
         const position = screen.getByRole("slider", { name: "Selection position" });
         await userEvent.click(position);
         await userEvent.keyboard("{Shift>}{ArrowRight}{/Shift}");
