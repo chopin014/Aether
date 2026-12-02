@@ -27,6 +27,7 @@ import { UPDATE_EVENT } from "../AsyncStore";
 import { getChildOrder, validOrder } from "./childOrder";
 import { type MatrixDispatcher } from "../../dispatcher/dispatcher.ts";
 import RoomListStoreV3 from "../room-list-v3/RoomListStoreV3";
+import { UnjoinedChannelsStore, UnjoinedChannelsStoreEvent } from "./UnjoinedChannelsStore";
 import SettingsStore from "../../settings/SettingsStore";
 import DMRoomMap from "../../utils/DMRoomMap";
 import { SpaceNotificationState } from "../notifications/SpaceNotificationState";
@@ -73,6 +74,8 @@ const ACTIVE_SPACE_LS_KEY = "mx_active_space";
 const metaSpaceOrder: MetaSpace[] = [MetaSpace.Home, MetaSpace.Orphans, MetaSpace.VideoRooms];
 
 const MAX_SUGGESTED_ROOMS = 20;
+/** How long a just-joined server waits for a channel to open before staying on its overview. */
+const LAND_IN_SPACE_TIMEOUT_MS = 20_000;
 
 const getSpaceContextKey = (space: SpaceKey): string => `mx_space_context_${space}`;
 
@@ -132,6 +135,8 @@ export default class SpaceStore extends AsyncStoreWithClient<EmptyObject> {
     // The remembered channel opened before it arrived, and what stops following it.
     private followedChannel?: string;
     private stopFollowingRememberedChannel?: () => void;
+    /** Stops waiting to open a just-joined server's first channel. */
+    private stopLandingInSpace?: () => void;
     // Spaces hidden while the user leaves them.
     private leavingSpaces = new Set<string>();
     private _suggestedRooms: ISuggestedRoom[] = [];
@@ -437,6 +442,55 @@ export default class SpaceStore extends AsyncStoreWithClient<EmptyObject> {
         return () => {
             if (this.leavingSpaces.delete(spaceId)) this.rebuildSpaceHierarchy();
         };
+    }
+
+    /**
+     * Open the first text channel of a server the user just joined from its overview, such as by accepting its
+     * invitation, as Discord opens a server on a channel. Its channels may not be known yet: the user joins them in
+     * the background, and the ones they are not in are looked up. Waits for one for a while, unless the user moves on.
+     */
+    private landInSpace(spaceId: string): void {
+        this.stopLandingInSpace?.();
+        const client = this.matrixClient;
+        if (!client) return;
+        const roomViewStore = this.sdkContext.roomViewStore;
+        const land = (): boolean => {
+            if (roomViewStore.getRoomId() !== spaceId) return true;
+            const joined = this.getFirstTextChannel(spaceId);
+            const unjoined = joined
+                ? undefined
+                : UnjoinedChannelsStore.instance.getChannels(spaceId).find((channel) => channel.kind === "text");
+            if (!joined && !unjoined) return false;
+            this.dispatcher.dispatch<ViewRoomPayload>({
+                action: Action.ViewRoom,
+                room_id: joined ?? unjoined!.roomId,
+                // Opening a channel the user is not in joins it, as clicking it in the channel list does.
+                auto_join: !joined,
+                via_servers: unjoined?.via,
+                metricsTrigger: "WebSpaceContextSwitch",
+            });
+            return true;
+        };
+        if (land()) return;
+
+        const check = (): void => {
+            if (land()) stop();
+        };
+        const onUnjoinedChannels = (changedSpaceId: string): void => {
+            if (changedSpaceId === spaceId) check();
+        };
+        const timer = setTimeout(() => stop(), LAND_IN_SPACE_TIMEOUT_MS);
+        const stop = (): void => {
+            clearTimeout(timer);
+            client.off(RoomEvent.MyMembership, check);
+            client.off(RoomStateEvent.Events, check);
+            UnjoinedChannelsStore.instance.off(UnjoinedChannelsStoreEvent.Changed, onUnjoinedChannels);
+            if (this.stopLandingInSpace === stop) this.stopLandingInSpace = undefined;
+        };
+        client.on(RoomEvent.MyMembership, check);
+        client.on(RoomStateEvent.Events, check);
+        UnjoinedChannelsStore.instance.on(UnjoinedChannelsStoreEvent.Changed, onUnjoinedChannels);
+        this.stopLandingInSpace = stop;
     }
 
     /**
@@ -1242,6 +1296,9 @@ export default class SpaceStore extends AsyncStoreWithClient<EmptyObject> {
         if (membership === KnownMembership.Join && room.roomId === this.sdkContext.roomViewStore.getRoomId()) {
             // if the user was looking at the space and then joined: select that space
             this.setActiveSpace(room.roomId, false);
+            if (oldMembership !== KnownMembership.Join && SettingsStore.getValue("feature_desktop_shell")) {
+                this.landInSpace(room.roomId);
+            }
         } else if (membership === KnownMembership.Leave && room.roomId === this.activeSpace) {
             // user's active space has gone away, go back to home
             this.goToFirstSpace(true);

@@ -38,6 +38,7 @@ import {
 import DMRoomMap from "../../../src/utils/DMRoomMap";
 import defaultDispatcher from "../../../src/dispatcher/dispatcher";
 import SettingsStore from "../../../src/settings/SettingsStore";
+import { UnjoinedChannelsStore, UnjoinedChannelsStoreEvent } from "./UnjoinedChannelsStore";
 import { SettingLevel } from "../../settings/SettingLevel";
 import { Action } from "../../dispatcher/actions";
 import { MatrixClientPeg } from "../../MatrixClientPeg";
@@ -786,6 +787,53 @@ describe("SpaceStore", () => {
             await prom;
             expect(store.spacePanelSpaces).toStrictEqual([space]);
             expect(store.invitedSpaces).toStrictEqual([]);
+        });
+
+        describe("when a space invite is accepted from its overview in the desktop shell", () => {
+            const lastViewRoom = () =>
+                spyDispatcher.mock.calls
+                    .map(([payload]) => payload)
+                    .reverse()
+                    .find((payload) => payload.action === Action.ViewRoom);
+            const accept = async (children: string[]) => {
+                const space = mkSpace(space1, children);
+                space.getMyMembership.mockReturnValue(KnownMembership.Invite);
+                await run();
+                vi.spyOn(sdkContext.roomViewStore, "getRoomId").mockReturnValue(space1);
+                spyDispatcher.mockClear();
+                space.getMyMembership.mockReturnValue(KnownMembership.Join);
+                client.emit(RoomEvent.MyMembership, space, KnownMembership.Join, KnownMembership.Invite);
+            };
+            let getValue: MockInstance<typeof SettingsStore.getValue>;
+            beforeEach(() => {
+                const original = SettingsStore.getValue.bind(SettingsStore);
+                getValue = vi
+                    .spyOn(SettingsStore, "getValue")
+                    .mockImplementation((name, ...args) =>
+                        name === "feature_desktop_shell" ? true : original(name, ...args),
+                    );
+            });
+            afterEach(() => getValue.mockRestore());
+
+            it("opens its first text channel rather than staying on the overview", async () => {
+                mkRoom(room1);
+                await accept([room1]);
+                expect(lastViewRoom()).toMatchObject({ room_id: room1, auto_join: false });
+            });
+
+            it("opens a channel the user is not in yet once the channels are looked up, joining it", async () => {
+                const getChannels = vi.spyOn(UnjoinedChannelsStore.instance, "getChannels").mockReturnValue([]);
+                await accept([]);
+                expect(lastViewRoom()).toBeUndefined();
+
+                getChannels.mockReturnValue([
+                    { roomId: room3, name: "Lounge", kind: "voice", memberCount: 1, suggested: false, via: ["a"] },
+                    { roomId: room4, name: "general", kind: "text", memberCount: 1, suggested: false, via: ["b"] },
+                ]);
+                UnjoinedChannelsStore.instance.emit(UnjoinedChannelsStoreEvent.Changed, space1);
+
+                expect(lastViewRoom()).toMatchObject({ room_id: room4, auto_join: true, via_servers: ["b"] });
+            });
         });
 
         it("updates state when space invite is rejected", async () => {

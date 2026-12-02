@@ -27,6 +27,7 @@ const {
     Empty,
     EmptyServer,
     EmptyServerWithoutCreatePermission,
+    InvitedServer,
     EmptyWithoutCreatePermission,
     WithActiveFilter,
     SmallFlatList,
@@ -166,6 +167,13 @@ describe("<RoomListView />", () => {
     it("explains an empty server without offering creation to members without permission", () => {
         renderWithMockContext(<EmptyServerWithoutCreatePermission />);
         expect(screen.getByText("No channels are available yet.")).toBeVisible();
+        expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    });
+
+    it("asks to accept a server's invitation to see its channels, without offering to create one", () => {
+        renderWithMockContext(<InvitedServer />);
+        expect(screen.getByText("Accept the invitation to see this server's channels.")).toBeVisible();
+        expect(screen.queryByText("No channels yet")).not.toBeInTheDocument();
         expect(screen.queryByRole("button")).not.toBeInTheDocument();
     });
 

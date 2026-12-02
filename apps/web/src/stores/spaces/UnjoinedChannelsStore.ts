@@ -93,6 +93,11 @@ export class UnjoinedChannelsStore extends TypedEventEmitter<UnjoinedChannelsSto
         return this.read(spaceId, "subservers");
     }
 
+    /** Whether a server's channels were looked up at least once, even if that failed, so its list is as known as it gets. */
+    public hasLookedUp(spaceId: string): boolean {
+        return this.entries.has(spaceId);
+    }
+
     private read(spaceId: string, kind: "channels" | "subservers"): ServerChannel[] {
         const entry = this.entries.get(spaceId);
         if (!entry || Date.now() - entry.fetchedAt > FRESH_FOR_MS) void this.fetch(spaceId);
