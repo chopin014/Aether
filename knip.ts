@@ -94,7 +94,13 @@ export default {
             ],
         },
         "apps/desktop": {
-            entry: ["src/preload.cts!", "electron-builder.ts!", "scripts/**"],
+            entry: [
+                "src/preload.cts!",
+                // Started as a separate process by seshat.ts with utilityProcess.fork.
+                "src/seshat-host.ts!",
+                "electron-builder.ts!",
+                "scripts/**",
+            ],
             project: ["**/*.{js,ts,pcss}"],
             ignoreBinaries: [
                 // Used by the fetch-package script (optional)

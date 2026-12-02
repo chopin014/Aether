@@ -21,6 +21,10 @@ import { getConfig } from "./config.js";
  * We turn that dead window back into a reload. The render-process-gone → reload pattern is industry
  * standard (VS Code / Slack / Discord all do it).
  *
+ * A frozen (`unresponsive`) page is handled differently from a crashed one: it is never reloaded on its own, because
+ * under memory or CPU pressure that repeats the slowest part of starting and can loop. The user is asked after a
+ * sustained freeze, and reopening or closing the app replaces or stops a page that is still frozen.
+ *
  * The decision logic is kept pure and the Electron wiring thin so it can be unit-tested without a GUI.
  */
 
@@ -79,8 +83,21 @@ export function decideRendererRecoveryAction(input: {
     return "reload";
 }
 
+/**
+ * How long the page must stay frozen after Electron first reports it unresponsive (which itself takes about 15 s of
+ * unanswered input) before the user is asked whether to reload it. Under memory pressure a page can be paged out for
+ * many seconds and then carry on, so a frozen page is never reloaded without asking.
+ */
+export const HANG_PROMPT_DELAY_MS = 15 * 1000;
+
+/** How long to wait for a stopped frozen renderer to be reported gone before loading the page again anyway. */
+export const RELOAD_AFTER_STOP_MS = 3000;
+
+/** What the user chose when asked about a frozen page. */
+export type HangChoice = "wait" | "reload";
+
 /** Minimal surface of `BrowserWindow` the recovery needs — kept narrow so tests can fake it. */
-type RecoverableWindow = Pick<BrowserWindow, "isDestroyed"> & {
+type RecoverableWindow = Pick<BrowserWindow, "isDestroyed" | "isVisible"> & {
     webContents: Pick<BrowserWindow["webContents"], "on" | "reload" | "isCrashed">;
 };
 
@@ -93,6 +110,13 @@ export interface RendererRecoveryDeps {
     isQuitting: () => boolean;
     /** Shows the "couldn't recover" error dialog. Injected so tests don't pop a real dialog. */
     showDialog: () => void;
+    /**
+     * Asks the user what to do about a frozen page. The question is withdrawn through `signal` when the page
+     * answers again. Injected so tests don't pop a real dialog.
+     */
+    askAboutHang: (signal: AbortSignal) => Promise<HangChoice>;
+    /** Ends the renderer process, even a frozen one. Injected so tests don't end a real process. */
+    stopRenderer: () => void;
 }
 
 /**
@@ -102,8 +126,14 @@ export interface RendererRecoveryDeps {
 export class RendererRecovery {
     /** Timestamps (per {@link RendererRecoveryDeps.clock}) of the reloads still inside the rolling window. */
     private attempts: number[] = [];
-    /** Whether we've already reloaded for an `unresponsive` hang in the current window (bounded once). */
-    private unresponsiveHandled = false;
+    /** Whether the page is frozen: Electron reported it unresponsive and it has not answered since. */
+    private hung = false;
+    /** Waits {@link HANG_PROMPT_DELAY_MS} before asking the user about a frozen page. */
+    private hangTimer?: ReturnType<typeof setTimeout>;
+    /** Withdraws the question about a frozen page while it is shown. */
+    private hangQuestion?: AbortController;
+    /** Set while a frozen page's process is being ended, to load the page again once it is gone. */
+    private reloadWhenGone?: ReturnType<typeof setTimeout>;
 
     public constructor(private readonly deps: RendererRecoveryDeps) {}
 
@@ -115,17 +145,29 @@ export class RendererRecovery {
         this.deps.win.webContents.on("unresponsive", () => {
             this.onUnresponsive();
         });
+        this.deps.win.webContents.on("responsive", () => {
+            this.onResponsive();
+        });
+    }
+
+    /** Whether the page is frozen: Electron reported it unresponsive and it has not answered since. */
+    public isHung(): boolean {
+        return this.hung;
     }
 
     /** Drop attempt timestamps that have aged out of the rolling window. */
     private pruneAttempts(): void {
         const cutoff = this.deps.clock() - RECOVERY_WINDOW_MS;
         this.attempts = this.attempts.filter((t) => t > cutoff);
-        // Once the window is quiet again, allow a future hang to be recovered once more.
-        if (this.attempts.length === 0) this.unresponsiveHandled = false;
     }
 
     private onRenderProcessGone(details: RenderProcessGoneDetails): void {
+        if (this.reloadWhenGone !== undefined) {
+            // The frozen page this recovery ended: load it again in a new process.
+            this.reloadFrozenPage();
+            return;
+        }
+
         // MITIGATION (element-web#32222): the renderer died upstream — try to bring the UI back rather
         // than leaving a permanent white screen the user can only escape by killing the whole app.
         console.warn(`renderer-recovery: render-process-gone, reason=${details.reason}`);
@@ -184,23 +226,103 @@ export class RendererRecovery {
     }
 
     private onUnresponsive(): void {
-        // A hung (not crashed) renderer: conservatively reload at most once per rolling window, and never
-        // during a quit. We reuse the same attempt cap so a hang-loop can't reload forever either.
         console.warn("renderer-recovery: renderer unresponsive");
+        if (this.deps.win.isDestroyed() || this.deps.isQuitting() || this.hung) return;
 
-        if (this.deps.win.isDestroyed() || this.deps.isQuitting()) return;
+        // A slow page is not reloaded here. Under memory or CPU pressure a reload repeats the most expensive part of
+        // starting (loading the app, the encryption library and the saved chats) while the machine is already
+        // struggling, and a page that takes longer than the hang delay would then be reloaded over and over. The user
+        // is asked instead if the page stays frozen.
+        this.hung = true;
+        this.scheduleHangQuestion();
+    }
 
-        this.pruneAttempts();
-        if (this.unresponsiveHandled) return;
-        if (this.attempts.length >= RECOVERY_ATTEMPT_CAP) {
-            console.error("renderer-recovery: unresponsive while already at the reload cap, warning the user");
-            this.deps.showDialog();
-            return;
+    private onResponsive(): void {
+        if (!this.hung) return;
+        console.info("renderer-recovery: renderer responsive again");
+        this.clearHang();
+    }
+
+    private clearHang(): void {
+        this.hung = false;
+        clearTimeout(this.hangTimer);
+        this.hangTimer = undefined;
+        this.hangQuestion?.abort();
+        this.hangQuestion = undefined;
+    }
+
+    private scheduleHangQuestion(): void {
+        clearTimeout(this.hangTimer);
+        this.hangTimer = setTimeout(() => {
+            this.hangTimer = undefined;
+            void this.askAboutHang();
+        }, HANG_PROMPT_DELAY_MS);
+    }
+
+    private async askAboutHang(): Promise<void> {
+        if (!this.hung || this.hangQuestion || this.deps.win.isDestroyed() || this.deps.isQuitting()) return;
+        // A window in the tray is not interrupted with a question: showing it again restarts a frozen page
+        // (see recoverIfHung).
+        if (!this.deps.win.isVisible()) return;
+
+        const question = new AbortController();
+        this.hangQuestion = question;
+        let choice: HangChoice;
+        try {
+            choice = await this.deps.askAboutHang(question.signal);
+        } catch {
+            choice = "wait";
         }
+        // The page answered meanwhile, or another path already restarted it.
+        if (this.hangQuestion !== question) return;
+        this.hangQuestion = undefined;
+        if (!this.hung) return;
 
-        this.unresponsiveHandled = true;
+        if (choice === "reload") this.restartHungPage();
+        else this.scheduleHangQuestion();
+    }
+
+    /**
+     * Replace a frozen page with a fresh one when the user reopens the app (the `second-instance` path in
+     * electron-main.ts). Without this, reopening only shows the same frozen window again, because closing it put it
+     * in the tray rather than quitting.
+     *
+     * @returns whether the page was frozen and has been restarted.
+     */
+    public recoverIfHung(): boolean {
+        if (!this.hung || this.deps.win.isDestroyed() || this.deps.isQuitting()) return false;
+        this.restartHungPage();
+        return true;
+    }
+
+    /**
+     * Stop a frozen page so that quitting does not wait for it.
+     *
+     * @returns whether the page was frozen and has been stopped.
+     */
+    public discardIfHung(): boolean {
+        if (!this.hung || this.deps.win.isDestroyed()) return false;
+        this.clearHang();
+        console.warn("renderer-recovery: stopping the frozen renderer");
+        this.deps.stopRenderer();
+        return true;
+    }
+
+    private restartHungPage(): void {
+        this.clearHang();
         this.attempts.push(this.deps.clock());
-        console.warn("renderer-recovery: reloading unresponsive renderer");
+        console.warn("renderer-recovery: restarting the frozen renderer");
+        // A reload would be queued behind the frozen page, so its process is ended first and the page is loaded again
+        // once Electron reports it gone (or after a moment, should that report not come).
+        clearTimeout(this.reloadWhenGone);
+        this.reloadWhenGone = setTimeout(() => this.reloadFrozenPage(), RELOAD_AFTER_STOP_MS);
+        this.deps.stopRenderer();
+    }
+
+    private reloadFrozenPage(): void {
+        clearTimeout(this.reloadWhenGone);
+        this.reloadWhenGone = undefined;
+        if (this.deps.win.isDestroyed() || this.deps.isQuitting()) return;
         this.deps.win.webContents.reload();
     }
 }
@@ -221,6 +343,41 @@ function showCrashLoopDialog(win: BrowserWindow): void {
 }
 
 /**
+ * Ask the user whether to wait for a frozen page or reload it, as browsers do for a page that stops responding.
+ */
+async function askAboutHang(win: BrowserWindow, signal: AbortSignal): Promise<HangChoice> {
+    const brand = getConfig().brand;
+    const { response } = await dialog.showMessageBox(win, {
+        type: "warning",
+        title: _t("renderer_hang|title", { brand }),
+        message: _t("renderer_hang|message", { brand }),
+        detail: _t("renderer_hang|detail"),
+        buttons: [_t("renderer_hang|wait"), _t("renderer_hang|reload")],
+        defaultId: 0,
+        cancelId: 0,
+        signal,
+    });
+    return response === 1 ? "reload" : "wait";
+}
+
+/**
+ * End the window's renderer process. Electron's `forcefullyCrashRenderer` asks the renderer to crash itself on Linux,
+ * which a frozen renderer may never do, so the process is ended from here when its id is known.
+ */
+function stopRenderer(win: BrowserWindow): void {
+    const pid = win.webContents.getOSProcessId();
+    if (pid > 0) {
+        try {
+            process.kill(pid, "SIGKILL");
+            return;
+        } catch (e) {
+            console.warn("renderer-recovery: could not end the renderer process", e);
+        }
+    }
+    win.webContents.forcefullyCrashRenderer();
+}
+
+/**
  * Install renderer auto-recovery on the main window. Thin Electron wiring around {@link RendererRecovery};
  * follows the `setupX(win)` named-export seam used by media-auth.ts / media-permissions.ts.
  *
@@ -234,6 +391,8 @@ export function setupRendererRecovery(win: BrowserWindow): RendererRecovery {
         clock: (): number => Date.now(),
         isQuitting: (): boolean => global.appQuitting,
         showDialog: (): void => showCrashLoopDialog(win),
+        askAboutHang: (signal): Promise<HangChoice> => askAboutHang(win, signal),
+        stopRenderer: (): void => stopRenderer(win),
     });
     recovery.register();
     return recovery;

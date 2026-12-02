@@ -73,7 +73,13 @@ export default class ProtocolHandler {
         return this.schemes.some((scheme) => url.protocol === `${scheme}:`);
     }
 
-    private setAsDefaultProtocolClient(parsedArgs: Args): void {
+    /**
+     * Register the app as the handler for its links. On Linux this runs `xdg-settings` and `xdg-mime` and waits for
+     * them on the main thread, so it is done once the window is up rather than before the page starts loading.
+     *
+     * @param parsedArgs - the arguments the app was started with, passed on to the registered launch command
+     */
+    public registerAsDefaultClient(parsedArgs: Args): void {
         const args = getArgsForProtocolRegistration(parsedArgs);
         if (app.isPackaged) {
             for (const scheme of this.schemes) app.setAsDefaultProtocolClient(scheme, process.execPath, args);
@@ -166,8 +172,6 @@ export default class ProtocolHandler {
      * @returns whether a deeplink was present in args and navigated to.
      */
     public initialise(args: Args): boolean {
-        this.setAsDefaultProtocolClient(args);
-
         const url = args.positional.find(this.checkArgIsUrl);
         const link = url ? undefined : findMatrixLink(args.positional);
         let hasDeeplink = false;

@@ -57,6 +57,13 @@
         "message": "%(brand)s recovered from a problem several times but it keeps happening, so it has stopped trying.",
         "title": "%(brand)s keeps crashing"
     },
+    "renderer_hang": {
+        "detail": "This can happen when the computer is short of memory or very busy. You can wait for it to respond, or reload the window.",
+        "message": "%(brand)s is not responding.",
+        "reload": "Reload",
+        "title": "%(brand)s is not responding",
+        "wait": "Wait"
+    },
     "right_click_menu": {
         "add_to_dictionary": "Add to dictionary",
         "copy_email": "Copy email address",

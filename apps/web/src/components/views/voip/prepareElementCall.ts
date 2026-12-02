@@ -243,9 +243,24 @@ export function prepareElementCall(client: MatrixClient, schedule?: (start: () =
     if (!schedule) startIdle();
     else if (!released) deadline = setTimeout(startIdle, RELEASE_DEADLINE_MS);
 
-    // Coming back to the app is a good moment to replace a prepared microphone that expired meanwhile.
+    // Coming back to the app is a good moment to replace a prepared microphone that expired meanwhile. It waits for a
+    // quiet moment: building the microphone's noise suppression takes a fraction of a second of CPU, which should not
+    // land on the clicks and keystrokes of someone who has just come back.
+    let returnIdle: number | undefined;
+    let returnTimer: ReturnType<typeof setTimeout> | undefined;
+    const prepareOnReturn = (): void => {
+        returnIdle = undefined;
+        returnTimer = undefined;
+        prepare();
+    };
     const onReturn = (): void => {
-        if (released && document.visibilityState === "visible") prepare();
+        if (!released || document.visibilityState !== "visible") return;
+        if (returnIdle !== undefined || returnTimer !== undefined) return;
+        if (typeof requestIdleCallback === "function") {
+            returnIdle = requestIdleCallback(prepareOnReturn, { timeout: 3000 });
+        } else {
+            returnTimer = setTimeout(prepareOnReturn, 1000);
+        }
     };
     window.addEventListener("focus", onReturn);
     document.addEventListener("visibilitychange", onReturn);
@@ -261,6 +276,8 @@ export function prepareElementCall(client: MatrixClient, schedule?: (start: () =
         clearTimeout(timer);
         window.removeEventListener("focus", onReturn);
         document.removeEventListener("visibilitychange", onReturn);
+        if (returnIdle !== undefined) cancelIdleCallback(returnIdle);
+        clearTimeout(returnTimer);
         if (prepareAgain === prepare) prepareAgain = undefined;
         if (prefetchToken === prefetch) prefetchToken = undefined;
         queue.clear();

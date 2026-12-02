@@ -11,11 +11,19 @@ Please see LICENSE files in the repository root for full details.
 // Squirrel on windows starts the app with various flags as hooks to tell us when we've been installed/uninstalled etc.
 import "./squirrelhooks.js";
 import { setupDesktopAudio, selectPortalDesktopAudio, answerPlaybackReferenceRequest } from "./desktop-audio.js";
-import { configureMediaAcceleration, mediaRelaunchCommand } from "./mediaAcceleration.js";
+import {
+    configureMediaAcceleration,
+    mediaRelaunchCommand,
+    mediaRelaunchEnvironment,
+    mediaRelaunchStdio,
+    type StableMediaDrivers,
+} from "./mediaAcceleration.js";
+import { installMediaDrivers, mediaDriverDirectory } from "./mediaDrivers.js";
 
 import { app, BrowserWindow, Menu, dialog, type Input, type Event, session, protocol, desktopCapturer } from "electron";
 import path from "node:path";
 import { homedir } from "node:os";
+import { openSync, readdirSync } from "node:fs";
 import { spawn } from "node:child_process";
 import windowStateKeeper from "electron-window-state";
 import { URL, fileURLToPath } from "node:url";
@@ -82,6 +90,9 @@ async function configureSentry(): Promise<void> {
 
 global.appQuitting = false;
 
+/** How long after the window is ready the app registers itself as the handler for its links. */
+const PROTOCOL_REGISTRATION_DELAY_MS = 5000;
+
 const exitShortcuts: Array<(input: Input, platform: string) => boolean> = [
     (input, platform): boolean => platform !== "darwin" && input.alt && input.key.toUpperCase() === "F4",
     (input, platform): boolean => platform !== "darwin" && input.control && input.key.toUpperCase() === "Q",
@@ -143,18 +154,44 @@ app.commandLine.appendSwitch("disable-features", "HardwareMediaKeyHandling,Media
 
 const store = Store.initialize(args.storageMode); // must be called before any async actions
 
+/**
+ * An AppImage relaunch runs from a new mount, so the media drivers are loaded from a copy outside it. Other installs
+ * load them from where they are.
+ */
+function getStableMediaDrivers(): StableMediaDrivers | undefined {
+    if (!app.isPackaged || !process.env.APPIMAGE) return undefined;
+    return {
+        directory: mediaDriverDirectory(path.join(app.getPath("userData"), "media-drivers"), app.getVersion()),
+        install: installMediaDrivers,
+    };
+}
+
 // Disable hardware acceleration if the setting has been set.
 if (store.get("disableHardwareAcceleration")) {
     console.log("Disabling hardware acceleration.");
     app.disableHardwareAcceleration();
 } else if (
-    configureMediaAcceleration(app.commandLine, process.platform, app.isPackaged ? process.resourcesPath : undefined)
+    // app.exit() above does not stop this module from running, so a second launch must not relaunch as well.
+    gotLock &&
+    configureMediaAcceleration(
+        app.commandLine,
+        process.platform,
+        app.isPackaged ? process.resourcesPath : undefined,
+        process.env,
+        getStableMediaDrivers(),
+    )
 ) {
     console.log("Relaunching to apply the media acceleration environment.");
     // app.relaunch() does not pass environment changes to the new instance, so start it directly.
     const relaunch = mediaRelaunchCommand(process.argv, process.execPath, process.env.APPIMAGE);
     app.releaseSingleInstanceLock();
-    spawn(relaunch.execPath, relaunch.args, { env: process.env, detached: true, stdio: "ignore" }).unref();
+    const nullDescriptor = openSync("/dev/null", "r");
+    const openDescriptors = readdirSync("/proc/self/fd").map(Number).filter(Number.isInteger);
+    spawn(relaunch.execPath, relaunch.args, {
+        env: mediaRelaunchEnvironment(process.env, process.env.APPIMAGE ? process.env.APPDIR : undefined),
+        detached: true,
+        stdio: mediaRelaunchStdio(openDescriptors, nullDescriptor),
+    }).unref();
     app.exit();
 }
 
@@ -326,12 +363,6 @@ app.on("ready", async () => {
         }
     }
 
-    // do this after we know we are the primary instance of the app
-    const hasDeeplink = protocolHandler.initialise(args);
-    if (!hasDeeplink) {
-        void global.mainWindow.loadURL("vector://vector/webapp/");
-    }
-
     if (process.platform === "darwin") {
         setupMacosTitleBar(global.mainWindow);
     }
@@ -340,12 +371,19 @@ app.on("ready", async () => {
     // For some reason spellCheckerEnabled isn't persisted, so we have to use the store here
     global.mainWindow.webContents.session.setSpellCheckerEnabled(store.get("spellCheckerEnabled", true));
 
-    // Create trayIcon icon
-    if (store.get("minimizeToTray")) await tray.create();
-
     global.mainWindow.once("ready-to-show", () => {
         if (!global.mainWindow) return;
         mainWindowState.manage(global.mainWindow);
+
+        // Registering for links waits on the desktop's settings tools, which can be slow on a busy computer: do it
+        // once the window is up instead of while it loads.
+        setTimeout(() => {
+            try {
+                protocolHandler.registerAsDefaultClient(args);
+            } catch (e) {
+                console.error("Could not register the app's links", e);
+            }
+        }, PROTOCOL_REGISTRATION_DELAY_MS);
 
         if (!args.hidden) {
             global.mainWindow.show();
@@ -394,6 +432,13 @@ app.on("ready", async () => {
     global.mainWindow.on("close", (e) => {
         if (global.appQuitting && gracefulQuit.isWaiting()) {
             e.preventDefault();
+            return;
+        }
+        if (!global.appQuitting && rendererRecovery?.isHung()) {
+            // Closing a frozen window quits rather than hiding it in the tray: hidden, it would stay frozen, and
+            // opening the app again would only show the same frozen window.
+            e.preventDefault();
+            app.quit();
             return;
         }
         handleWindowClose(e, global.mainWindow, { appQuitting: global.appQuitting, hasTray: tray.hasTray() });
@@ -450,6 +495,24 @@ app.on("ready", async () => {
     setupMediaAuth(global.mainWindow);
     setupHomeserverFetch();
     setupSiteView(global.mainWindow);
+
+    // The page starts loading only once everything above is in place: a page that loads quickly must not paint
+    // before the window listens for it (it would stay hidden), crash before recovery is set up, or call the main
+    // process before its handlers exist.
+    // do this after we know we are the primary instance of the app
+    const hasDeeplink = protocolHandler.initialise(args);
+    if (!hasDeeplink) {
+        void global.mainWindow.loadURL("vector://vector/webapp/");
+    }
+
+    // Create trayIcon icon
+    if (store.get("minimizeToTray")) {
+        try {
+            await tray.create();
+        } catch (e) {
+            console.error("Could not create the tray icon", e);
+        }
+    }
 });
 
 app.on("window-all-closed", () => {
@@ -460,12 +523,15 @@ app.on("activate", () => {
     // If the renderer crashed while the window was hidden (element-web#32222), reload it before showing
     // so the user sees the UI rather than the white screen. Routed through the capped recovery (rather
     // than an inline reload) so a relaunch can't re-arm a crash loop we've already given up on; it is a
-    // no-op when the renderer is healthy.
-    rendererRecovery?.recoverIfCrashed();
+    // no-op when the renderer is healthy. A frozen page is replaced with a fresh one.
+    if (!rendererRecovery?.recoverIfHung()) rendererRecovery?.recoverIfCrashed();
     global.mainWindow?.show();
 });
 
-const gracefulQuit = setupGracefulQuit(() => global.mainWindow);
+const gracefulQuit = setupGracefulQuit(
+    () => global.mainWindow,
+    () => rendererRecovery?.discardIfHung() ?? false,
+);
 
 function beforeQuit(): void {
     global.appQuitting = true;
@@ -482,7 +548,8 @@ app.on("second-instance", (ev, commandLine, workingDirectory) => {
         // If the renderer crashed (element-web#32222), reload before surfacing the window so the user is
         // brought to a working UI rather than a white screen. Routed through the capped recovery so a
         // relaunch can't re-arm a crash loop we've already given up on; a no-op for a healthy window.
-        rendererRecovery?.recoverIfCrashed();
+        // A frozen page is replaced with a fresh one: opening the app again is the user asking for a working window.
+        if (!rendererRecovery?.recoverIfHung()) rendererRecovery?.recoverIfCrashed();
         revealMainWindow(global.mainWindow);
     }
 });

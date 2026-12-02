@@ -7,7 +7,8 @@ SPDX-License-Identifier: AGPL-3.0-only OR GPL-3.0-only OR LicenseRef-Element-Com
 Please see LICENSE files in the repository root for full details.
 */
 
-import { app, Tray, Menu, nativeImage } from "electron";
+import { app, Tray, Menu, nativeImage, type NativeImage } from "electron";
+import { createHash } from "node:crypto";
 import { v5 as uuidv5 } from "uuid";
 import { writeFile } from "node:fs/promises";
 import pngToIco from "png-to-ico";
@@ -44,6 +45,32 @@ function toggleWin(): void {
     }
 }
 
+/** The most converted Windows icons kept, one per unread badge seen. */
+const WINDOWS_ICON_CACHE_SIZE = 32;
+/** Windows icons converted from favicons, by favicon. */
+const windowsIcons = new Map<string, Promise<NativeImage>>();
+
+/**
+ * The Windows icon for a favicon. The unread badge moves between a few favicons, so each is converted and written
+ * once, to a file of its own: rewriting one shared file on every change raced with itself and kept antivirus scanning
+ * it, while the main thread read it back.
+ */
+function getWindowsIcon(favicon: string, image: NativeImage): Promise<NativeImage> {
+    let icon = windowsIcons.get(favicon);
+    if (!icon) {
+        icon = (async (): Promise<NativeImage> => {
+            const name = createHash("sha256").update(favicon).digest("hex").slice(0, 16);
+            const icoPath = path.join(app.getPath("temp"), `aether_tray_${name}.ico`);
+            await writeFile(icoPath, await pngToIco(image.toPNG()));
+            return nativeImage.createFromPath(icoPath);
+        })();
+        icon.catch(() => windowsIcons.delete(favicon));
+        windowsIcons.set(favicon, icon);
+        if (windowsIcons.size > WINDOWS_ICON_CACHE_SIZE) windowsIcons.delete(windowsIcons.keys().next().value!);
+    }
+    return icon;
+}
+
 export async function create(): Promise<void> {
     // no trays on darwin
     if (process.platform === "darwin" || trayIcon) return;
@@ -68,7 +95,10 @@ export async function create(): Promise<void> {
 
     // See also, badge.ts
     let lastFavicon: string | null = null;
+    // Counts favicon changes, so a slow Windows icon conversion never replaces a newer icon.
+    let faviconGeneration = 0;
     global.mainWindow?.webContents.on("page-favicon-updated", async function (ev, favicons) {
+        const generation = ++faviconGeneration;
         if (!favicons || favicons.length <= 0 || !favicons[0].startsWith("data:")) {
             if (lastFavicon !== null) {
                 global.mainWindow?.setIcon(defaultIcon);
@@ -87,12 +117,11 @@ export async function create(): Promise<void> {
         // Windows likes ico's too much.
         if (process.platform === "win32") {
             try {
-                const icoPath = path.join(app.getPath("temp"), "win32_element_icon.ico");
-                await writeFile(icoPath, await pngToIco(newFavicon.toPNG()));
-                newFavicon = nativeImage.createFromPath(icoPath);
+                newFavicon = await getWindowsIcon(favicons[0], newFavicon);
             } catch (e) {
                 console.error("Failed to make win32 ico", e);
             }
+            if (generation !== faviconGeneration) return;
             // Always update the tray icon for Windows.
             trayIcon?.setImage(newFavicon);
         } else {

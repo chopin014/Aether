@@ -98,6 +98,13 @@
         "message": "O %(brand)s se recuperou de um problema várias vezes, mas ele continua ocorrendo, então o aplicativo parou de tentar.",
         "title": "O %(brand)s continua falhando"
     },
+    "renderer_hang": {
+        "detail": "Isso pode acontecer quando o computador está com pouca memória ou muito ocupado. Você pode esperar ele responder ou recarregar a janela.",
+        "message": "O %(brand)s não está respondendo.",
+        "reload": "Recarregar",
+        "title": "O %(brand)s não está respondendo",
+        "wait": "Esperar"
+    },
     "save_dialog": {
         "all_files": "Todos os arquivos",
         "named_file_type": "Arquivo %(extension)s"
