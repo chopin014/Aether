@@ -46,6 +46,15 @@ export type MicrophoneLevelListener = (levelDb: number, open: boolean, threshold
 export type DenoiserStatusListener = (status: DenoiserStatus) => void;
 
 /**
+ * Why the microphone is not heard although the user has not muted it: the system reports it muted, as a headset's
+ * mute switch does (`muted`), or it delivers no sound at all, as an unplugged or broken one does (`no_input`).
+ */
+export type MicrophoneInputProblem = "muted" | "no_input";
+
+/** Reports the microphone's input problem whenever it changes, or null once there is none. */
+export type MicrophoneInputProblemListener = (problem: MicrophoneInputProblem | null) => void;
+
+/**
  * Applies noise suppression, microphone gain, sensitivity and hold shortcuts on the audio thread. The root
  * follows settings; each outgoing connection gets its own graph, so reconnects and multiple SFUs cannot destroy
  * another sender.
@@ -85,6 +94,16 @@ export class MicrophoneProcessor implements ElementCallMicrophoneProcessor {
     private playbackPending = false;
     private pushToTalkActive = false;
     private shortcutMuted = false;
+    /** Whether the system reports the captured microphone muted. */
+    private inputMuted = false;
+    /** Whether the captured microphone was disconnected. */
+    private inputEnded = false;
+    /** Whether the captured microphone has delivered no sound at all for a while. */
+    private inputSilent = false;
+    private stopWatchingInput?: () => void;
+    /** Root: the input problem of each microphone graph that has one. */
+    private readonly inputProblems = new Map<MicrophoneProcessor, MicrophoneInputProblem>();
+    private readonly inputProblemListeners = new Set<MicrophoneInputProblemListener>();
     private generation = 0;
     private readonly children = new Set<MicrophoneProcessor>();
     private prepared?: { graph: PreparedMicrophoneGraph; ready: Promise<void>; denoiser: boolean };
@@ -179,6 +198,55 @@ export class MicrophoneProcessor implements ElementCallMicrophoneProcessor {
     private returnContext?: (context: AudioContext) => void;
     /** Children: take the root's kept context. */
     private takeSpareContext?: () => AudioContext | undefined;
+    /** Tells the root this graph's input problem. A root used on its own, as by the microphone test, is its own root. */
+    private reportInputProblem = (problem: MicrophoneInputProblem | null): void => this.setInputProblem(this, problem);
+
+    /** Root: what keeps any call's microphone from being heard, or null when nothing does. */
+    public get inputProblem(): MicrophoneInputProblem | null {
+        const problems = [...this.inputProblems.values()];
+        if (problems.includes("muted")) return "muted";
+        return problems[0] ?? null;
+    }
+
+    /**
+     * Root: calls the listener whenever {@link inputProblem} changes.
+     * @returns A function that stops calling it.
+     */
+    public onInputProblem(listener: MicrophoneInputProblemListener): () => void {
+        this.inputProblemListeners.add(listener);
+        return () => this.inputProblemListeners.delete(listener);
+    }
+
+    /** Root: records one graph's input problem and tells the listeners if the overall problem changed. */
+    private readonly setInputProblem = (graph: MicrophoneProcessor, problem: MicrophoneInputProblem | null): void => {
+        const before = this.inputProblem;
+        if (problem) this.inputProblems.set(graph, problem);
+        else this.inputProblems.delete(graph);
+        const after = this.inputProblem;
+        if (after === before) return;
+        for (const listener of this.inputProblemListeners) listener(after);
+    };
+
+    /** Follows whether the system mutes the captured microphone, or it is disconnected. */
+    private watchInput(track: MediaStreamTrack): void {
+        const update = (): void => {
+            this.inputMuted = track.muted;
+            this.inputEnded = track.readyState === "ended";
+            this.updateInputProblem();
+        };
+        for (const event of ["mute", "unmute", "ended"]) track.addEventListener(event, update);
+        this.stopWatchingInput = (): void => {
+            for (const event of ["mute", "unmute", "ended"]) track.removeEventListener(event, update);
+        };
+        update();
+    }
+
+    private updateInputProblem(): void {
+        let problem: MicrophoneInputProblem | null = null;
+        if (this.inputMuted) problem = "muted";
+        else if (this.inputEnded || this.inputSilent) problem = "no_input";
+        this.reportInputProblem(problem);
+    }
 
     private discardPrepared(): void {
         clearTimeout(this.preparationTimer);
@@ -209,6 +277,7 @@ export class MicrophoneProcessor implements ElementCallMicrophoneProcessor {
         child.returnContext = this.keepSpareContext;
         child.takeSpareContext = this.claimSpareContext;
         child.onDenoiserStatus = (status): void => this.onDenoiserStatus?.(status);
+        child.reportInputProblem = (problem): void => this.setInputProblem(child, problem);
         child.setPushToTalkActive(this.pushToTalkActive);
         child.setShortcutMuted(this.shortcutMuted);
         this.children.add(child);
@@ -331,12 +400,17 @@ export class MicrophoneProcessor implements ElementCallMicrophoneProcessor {
             type Report =
                 | { level: number; open: boolean; threshold: number | null }
                 | { denoiser: DenoiserStatus }
+                | { inputSilent: boolean }
                 | { ready: true };
             this.hasDenoiser = prepared ? prepared.denoiser : denoiserModule !== undefined;
             this.processor.port.onmessage = (event: MessageEvent<Report>): void => {
                 if (generation !== this.generation) return;
                 if ("denoiser" in event.data) this.reportDenoiser(event.data.denoiser);
-                else if ("level" in event.data) this.onLevel?.(event.data.level, event.data.open, event.data.threshold);
+                else if ("inputSilent" in event.data) {
+                    this.inputSilent = event.data.inputSilent;
+                    this.updateInputProblem();
+                } else if ("level" in event.data)
+                    this.onLevel?.(event.data.level, event.data.open, event.data.threshold);
             };
             // A prepared node has never seen capture. Apply current mute/PTT settings before connecting its source.
             this.processor.port.postMessage({ reportLevel: Boolean(this.onLevel) });
@@ -357,6 +431,7 @@ export class MicrophoneProcessor implements ElementCallMicrophoneProcessor {
             this.source.connect(this.processor);
             this.processor.connect(this.destination);
             this.updatePlayback();
+            this.watchInput(track);
             // Nothing in this graph reaches the speakers, which would otherwise let Chromium slow its clock.
             keepRealtimeClock(context);
             // Electron lets audio start without a gesture, but a context can still begin suspended.
@@ -432,6 +507,10 @@ export class MicrophoneProcessor implements ElementCallMicrophoneProcessor {
         this.releasePlayback();
         this.releaseCapture?.();
         this.releaseCapture = undefined;
+        this.stopWatchingInput?.();
+        this.stopWatchingInput = undefined;
+        this.inputMuted = this.inputEnded = this.inputSilent = false;
+        this.updateInputProblem();
         const { context, processor } = this;
         const kept = keep && !this.crashed && context && processor && context.state !== "closed" && this.returnGraph;
         if (processor) {
