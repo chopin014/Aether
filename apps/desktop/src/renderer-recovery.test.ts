@@ -699,7 +699,7 @@ describe("RendererRecovery.recoverIfCrashed", () => {
 
 describe("setupRendererRecovery", () => {
     it("registers render-process-gone and unresponsive listeners on the window's webContents", () => {
-        const { win, stopRenderer } = buildFakeWin();
+        const { win } = buildFakeWin();
 
         setupRendererRecovery(win);
 
@@ -711,7 +711,7 @@ describe("setupRendererRecovery", () => {
     });
 
     it("returns the RendererRecovery instance so callers can route relaunch recovery through the cap", () => {
-        const { win, stopRenderer } = buildFakeWin();
+        const { win } = buildFakeWin();
 
         const recovery = setupRendererRecovery(win);
 
