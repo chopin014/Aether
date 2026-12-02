@@ -16,6 +16,11 @@ import { type Args, getArgsForProtocolRegistration } from "./args.js";
 import { findMatrixLink, getMatrixLinkHash, MATRIX_SCHEME, type MatrixLink } from "./matrix-uri.js";
 
 const LEGACY_PROTOCOL = "element";
+/**
+ * Aether's own link scheme. Sign-in callbacks now use the build's reverse-domain scheme, which the sign-in service
+ * requires, but `aether:` links keep opening the app.
+ */
+export const APP_LINK_PROTOCOL = "aether";
 const SEARCH_PARAM = "element-desktop-ssoid";
 const STORE_FILE_NAME = "sso-sessions.json";
 /** Where the app is loaded to open a Matrix link, with the link's route as the fragment. */
@@ -27,8 +32,11 @@ const storePath = path.join(app.getPath("userData"), STORE_FILE_NAME);
 export default class ProtocolHandler {
     private readonly store: Record<string, string> = {};
     private readonly sessionId: string;
+    /** Every scheme the app opens, the sign-in callback scheme first. */
+    private readonly schemes: string[];
 
     public constructor(private readonly protocol: string) {
+        this.schemes = [...new Set([protocol, APP_LINK_PROTOCOL, LEGACY_PROTOCOL])];
         if (process.platform === "darwin") {
             // Protocol handler for macos
             app.on("open-url", (ev, url) => {
@@ -58,14 +66,17 @@ export default class ProtocolHandler {
     }
 
     private checkArgIsUrl = (arg: string): boolean => {
-        return arg.startsWith(`${this.protocol}:/`) || arg.startsWith(`${LEGACY_PROTOCOL}://`);
+        return this.schemes.some((scheme) => arg.startsWith(`${scheme}:/`));
     };
+
+    private isOwnScheme(url: URL): boolean {
+        return this.schemes.some((scheme) => url.protocol === `${scheme}:`);
+    }
 
     private setAsDefaultProtocolClient(parsedArgs: Args): void {
         const args = getArgsForProtocolRegistration(parsedArgs);
         if (app.isPackaged) {
-            app.setAsDefaultProtocolClient(this.protocol, process.execPath, args);
-            app.setAsDefaultProtocolClient(LEGACY_PROTOCOL, process.execPath, args);
+            for (const scheme of this.schemes) app.setAsDefaultProtocolClient(scheme, process.execPath, args);
             // Other Matrix apps open matrix: links too, and the person may have chosen one of them: only take the
             // links when nothing handles them. Development builds never register for them.
             if (!app.getApplicationNameForProtocol(`${MATRIX_SCHEME}:`)) {
@@ -74,8 +85,9 @@ export default class ProtocolHandler {
         } else if (process.platform === "win32") {
             // on Mac/Linux this would just cause the electron binary to open
             // special handler for running without being packaged, e.g `electron .` by passing our app path to electron
-            app.setAsDefaultProtocolClient(this.protocol, process.execPath, [app.getAppPath(), ...args]);
-            app.setAsDefaultProtocolClient(LEGACY_PROTOCOL, process.execPath, [app.getAppPath(), ...args]);
+            for (const scheme of this.schemes) {
+                app.setAsDefaultProtocolClient(scheme, process.execPath, [app.getAppPath(), ...args]);
+            }
         }
     }
 
@@ -93,7 +105,7 @@ export default class ProtocolHandler {
         // sanity check: we only register for the one protocol, so we shouldn't
         // be getting anything else unless the user is forcing a URL to open
         // with the Element app.
-        if (parsed.protocol !== `${this.protocol}:` && parsed.protocol !== `${LEGACY_PROTOCOL}:`) {
+        if (!this.isOwnScheme(parsed)) {
             console.log("Ignoring unexpected protocol: ", parsed.protocol);
             return false;
         }
@@ -181,12 +193,10 @@ export default class ProtocolHandler {
 
     public getProfileFromDeeplink(args: string[]): string | undefined {
         // check if we are passed a profile in the SSO callback url
-        const deeplinkUrl = args.find(
-            (arg) => arg.startsWith(`${this.protocol}:/`) || arg.startsWith(`${LEGACY_PROTOCOL}://`),
-        );
+        const deeplinkUrl = args.find(this.checkArgIsUrl);
         if (deeplinkUrl?.includes(SEARCH_PARAM)) {
             const parsedUrl = new URL(deeplinkUrl);
-            if (parsedUrl.protocol === `${this.protocol}:` || parsedUrl.protocol === `${LEGACY_PROTOCOL}:`) {
+            if (this.isOwnScheme(parsedUrl)) {
                 const store = this.readStore();
                 let sessionId = parsedUrl.searchParams.get(SEARCH_PARAM);
                 if (!sessionId) {

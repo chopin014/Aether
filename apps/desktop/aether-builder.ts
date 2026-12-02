@@ -35,14 +35,15 @@ const config = {
         version,
         desktopName: "aether.desktop",
         electron_appId: "io.github.chopin014.aether",
-        electron_protocol: "aether",
+        // Sign-in callbacks must use the reverse of the client URI's domain, aetherspace.im.
+        electron_protocol: "im.aetherspace.desktop",
         homepage: "https://chopin014.github.io/Aether/",
         author: "Gabriel",
         repository: { type: "git", url: "https://github.com/chopin014/Aether" },
     },
     extraResources: [{ from: "aether", to: "build", filter: ["icon.*"] }, "webapp.asar"],
-    // matrix: links are what matrix.to hands to installed apps; aether: carries sign-in callbacks.
-    protocols: { name: "Aether", schemes: ["aether", "matrix"] },
+    // matrix: links are what matrix.to hands to installed apps; im.aetherspace.desktop: carries sign-in callbacks.
+    protocols: { name: "Aether", schemes: ["im.aetherspace.desktop", "aether", "matrix"] },
     linux: {
         ...base.linux,
         extraResources: [{ from: "native-dist", to: "native/nvenc" }],
