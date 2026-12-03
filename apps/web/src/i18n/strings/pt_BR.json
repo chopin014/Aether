@@ -154,6 +154,8 @@
         "account_clash": "Sua nova conta (%(newAccountId)s) foi registrada, mas você já está conectado a uma conta diferente (%(loggedInUserId)s).",
         "account_clash_previous_account": "Continuar com a conta anterior",
         "account_deactivated": "Esta conta foi desativada.",
+        "arrival_browser_failed": "O Aether não conseguiu abrir a página do %(server)s. Confira sua conexão e tente de novo.",
+        "arrival_sign_in_failed": "A entrada não foi concluída. Tente de novo.",
         "autodiscovery_generic_failure": "Houve uma falha para obter do servidor a configuração de encontrar contatos",
         "autodiscovery_hs_incompatible": "Seu homeserver é muito antigo e não suporta a versão mínima de API necessária. Entre em contato com o proprietário do servidor ou atualize o servidor.",
         "autodiscovery_invalid": "Resposta de descoberta de homeserver inválida",

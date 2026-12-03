@@ -37,6 +37,7 @@ import {
     LinkedText,
     GenericToast,
     LegacyCryptoUnsupportedView,
+    ArrivalView,
 } from "@element-hq/web-shared-components";
 import { LockSolidIcon } from "@vector-im/compound-design-tokens/assets/web/icons";
 
@@ -153,6 +154,10 @@ import { type URLParams } from "../../vector/url_utils.ts";
 import { type QrLoginCredentials } from "../views/auth/LoginWithQR.tsx";
 import { configureFromCompletedOAuthLogin } from "../../Lifecycle";
 import { LegacyCryptoUnsupportedViewModel } from "../../viewmodels/crypto/legacyCryptoUnsupportedViewModel.ts";
+import { ArrivalViewModel } from "../../viewmodels/auth/ArrivalViewModel.ts";
+import { type ArrivalSession, loadArrivalSession } from "../../viewmodels/auth/arrivalSession.ts";
+import { arrivalStepFor } from "../../viewmodels/auth/arrivalStep.ts";
+import { OwnProfileStore } from "../../stores/OwnProfileStore";
 
 const AUTH_SCREENS = ["register", "mobile_register", "login", "forgot_password", "start_sso", "start_cas", "welcome"];
 
@@ -218,6 +223,11 @@ interface IState {
     justRegistered?: boolean;
     roomJustCreatedOpts?: IOpts;
     forceTimeline?: boolean; // see props
+    /**
+     * Aether's arrival, over whatever view is below it: the welcome while signed out, and the way back from the
+     * browser while signing in.
+     */
+    arrival?: ArrivalViewModel;
 }
 
 export default class MatrixChat extends React.PureComponent<IProps, IState> {
@@ -268,6 +278,10 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
         };
 
         SdkConfig.put(this.props.config);
+
+        // Back from signing in through the browser, which reloads the app: carry the arrival on from where it was.
+        const arrivalSession = this.props.urlParams?.oauth2 && isArrivalEnabled() ? loadArrivalSession() : null;
+        if (arrivalSession) this.state = { ...this.state, arrival: this.createArrival("returning", arrivalSession) };
 
         // Used by _viewRoom before getting state from sync
         this.firstSyncComplete = false;
@@ -514,6 +528,7 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
     }
 
     public componentDidUpdate(prevProps: IProps, prevState: IState): void {
+        this.followArrival();
         if (this.shouldTrackPageChange(prevState, this.state)) {
             const durationMs = this.stopPageChangeTimer();
             if (durationMs != null) {
@@ -529,6 +544,8 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
     }
 
     public componentWillUnmount(): void {
+        this.state.arrival?.dispose();
+        markArrivalOnBody(false);
         Lifecycle.stopMatrixClient();
         dis.unregister(this.dispatcherRef);
         this.themeWatcher?.off(ThemeWatcherEvent.Change, setTheme);
@@ -570,6 +587,66 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
     private getFallbackHsUrl(): string | undefined {
         if (this.getServerProperties().serverConfig?.isDefault) {
             return this.props.config.fallback_hs_url;
+        }
+    }
+
+    private createArrival(stage: "welcome" | "returning", session?: ArrivalSession): ArrivalViewModel {
+        return new ArrivalViewModel({
+            serverConfig: this.getServerProperties().serverConfig,
+            stage,
+            intent: session?.intent,
+            clockOrigin: session?.clockOrigin,
+            openForm: (intent) => {
+                // At once, so the welcome is never shown without the arrival in between.
+                dis.dispatch({ action: intent === "create" ? "start_registration" : "start_login" }, true);
+                this.dismissArrival();
+            },
+            onFinished: this.dismissArrival,
+        });
+    }
+
+    private dismissArrival = (): void => {
+        const arrival = this.state.arrival;
+        if (!arrival) return;
+        this.setState({ arrival: undefined }, () => arrival.dispose());
+    };
+
+    /**
+     * Keeps the arrival in step with the app: it greets signed-out people, and while someone comes back from the
+     * browser it shows how far signing in has got, then welcomes them once the app can be shown.
+     */
+    private followArrival(): void {
+        const { arrival, view } = this.state;
+        markArrivalOnBody(!!arrival);
+        if (!arrival) {
+            if (view === Views.WELCOME && isArrivalEnabled()) {
+                this.setState({ arrival: this.createArrival("welcome") });
+            }
+            return;
+        }
+        if (arrival.stage !== "returning") {
+            // The app has gone to a screen of its own, such as a sign-in form: the arrival steps aside.
+            if (view !== Views.WELCOME && view !== Views.LOADING) this.dismissArrival();
+            return;
+        }
+        const step = arrivalStepFor({
+            view,
+            ready: this.state.ready,
+            hasPage: !!this.state.page_type,
+            pendingInitialSync: !!this.state.pendingInitialSync,
+        });
+        if (step.kind === "progress") {
+            arrival.setProgress(step.progress);
+        } else if (step.kind === "arrive") {
+            const cli = MatrixClientPeg.get();
+            const userId = cli?.getUserId();
+            arrival.arrive(
+                OwnProfileStore.instance.displayName || (userId && cli?.getUser(userId)?.displayName) || undefined,
+            );
+        } else if (step.kind === "fail") {
+            arrival.fail(_t("auth|arrival_sign_in_failed"));
+        } else {
+            this.dismissArrival();
         }
     }
 
@@ -2329,6 +2406,10 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
 
         switch (this.state.view) {
             case Views.LOADING:
+                // Someone opening Aether for the first time sees the arrival next: keep its dark sky, not a spinner.
+                if (this.state.arrival || (isArrivalEnabled() && !hasStoredSession())) {
+                    return <div className="mx_MatrixChat_arrivalVoid" />;
+                }
                 return (
                     <div className="mx_MatrixChat_splash">
                         <Spinner />
@@ -2374,6 +2455,8 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
                     return <LoginSplashView onLogoutClick={this.onLogoutClick} syncError={this.state.syncError} />;
                 }
             case Views.WELCOME:
+                // The arrival, drawn over every view, is Aether's welcome.
+                if (isArrivalEnabled()) return <div className="mx_MatrixChat_arrivalVoid" />;
                 return <Welcome {...this.getServerProperties()} />;
             case Views.REGISTER:
                 return (
@@ -2449,11 +2532,39 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
                 <I18nContext.Provider value={ModuleApi.instance.i18n}>
                     <SDKContext.Provider value={this.stores}>
                         <LinkedTextContext.Provider value={LinkedTextConfiguration}>
-                            <TooltipProvider>{view}</TooltipProvider>
+                            <TooltipProvider>
+                                {view}
+                                {this.state.arrival && <ArrivalView vm={this.state.arrival} />}
+                            </TooltipProvider>
                         </LinkedTextContext.Provider>
                     </SDKContext.Provider>
                 </I18nContext.Provider>
             </ErrorBoundary>
         );
+    }
+}
+
+/** Aether's arrival replaces the welcome and the sign-in hand-off in the desktop shell. */
+function isArrivalEnabled(): boolean {
+    return SettingsStore.getValue("feature_desktop_shell");
+}
+
+/**
+ * Marks the page while the arrival is on screen, so the native window buttons sit on its sky. The class is removed
+ * without leaving an empty attribute behind.
+ */
+function markArrivalOnBody(on: boolean): void {
+    const body = document.body;
+    if (body.classList.contains("mx_MatrixChat_arrival") === on) return;
+    body.classList.toggle("mx_MatrixChat_arrival", on);
+    if (!body.classList.length) body.removeAttribute("class");
+}
+
+/** Whether this device has a signed-in session to restore, without waiting to load it. */
+function hasStoredSession(): boolean {
+    try {
+        return !!window.localStorage.getItem("mx_hs_url");
+    } catch {
+        return false;
     }
 }
