@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import React, { type JSX, type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import React, { type JSX, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Avatar, Button, IconButton, Menu, MenuItem, Text } from "@vector-im/compound-web";
 import ChatIcon from "@vector-im/compound-design-tokens/assets/web/icons/chat";
 import CloseIcon from "@vector-im/compound-design-tokens/assets/web/icons/close";
@@ -25,7 +25,11 @@ import {
     DesktopProfileSurface,
     type DesktopProfileIdentitySnapshot,
 } from "../DesktopProfileIdentity";
-import { type DesktopProfileAvailability, type DesktopProfilePopoutViewActions } from "../DesktopProfilePopoutView";
+import {
+    type DesktopProfileAvailability,
+    type DesktopProfileMenuItem,
+    type DesktopProfilePopoutViewActions,
+} from "../DesktopProfilePopoutView";
 import styles from "./DesktopFullProfileView.module.css";
 
 /** A room or Space both people are in. */
@@ -82,6 +86,12 @@ export type DesktopFullProfileViewModel = ViewModel<DesktopFullProfileViewSnapsh
 /** Properties for the full profile. */
 interface DesktopFullProfileViewProps {
     vm: DesktopFullProfileViewModel;
+    /** What the person is doing and did recently, shown in the Activity tab under the voice card. */
+    activitySlot?: ReactNode;
+    /** Whether {@link activitySlot} has anything in it, so the tab can show its empty state otherwise. */
+    hasActivitySlotContent?: boolean;
+    /** More entries for the ⋯ menu, such as hiding the viewer's activity from this person. */
+    extraMenuItems?: DesktopProfileMenuItem[];
 }
 
 type TabId = "board" | "activity" | "rooms" | "spaces";
@@ -116,7 +126,12 @@ function NoteField({ note, onSave }: { note: string; onSave: (note: string) => v
 }
 
 /** Discord-style large profile: identity and real Matrix facts on the left, what is shared on the right. */
-export function DesktopFullProfileView({ vm }: DesktopFullProfileViewProps): JSX.Element {
+export function DesktopFullProfileView({
+    vm,
+    activitySlot,
+    hasActivitySlotContent = false,
+    extraMenuItems,
+}: DesktopFullProfileViewProps): JSX.Element {
     const { translate: _t } = useI18n();
     const snapshot = useViewModel(vm);
     const [menuOpen, setMenuOpen] = useState(false);
@@ -128,7 +143,8 @@ export function DesktopFullProfileView({ vm }: DesktopFullProfileViewProps): JSX
     const tabs: { id: TabId; label: string }[] = [];
     if (board?.items.length) tabs.push({ id: "board", label: board.title || _t("desktop|profile|board") });
     // Like Discord's, the Activity tab is always there for someone else; on your own profile only while you are busy.
-    if (!snapshot.isMe || snapshot.activity) tabs.push({ id: "activity", label: _t("desktop|profile|activity") });
+    if (!snapshot.isMe || snapshot.activity || hasActivitySlotContent)
+        tabs.push({ id: "activity", label: _t("desktop|profile|activity") });
     if (!snapshot.isMe) {
         if (mutualRooms.state !== "unsupported") {
             tabs.push({
@@ -230,6 +246,9 @@ export function DesktopFullProfileView({ vm }: DesktopFullProfileViewProps): JSX
                                 <MenuItem label={_t("desktop|profile|mention")} onSelect={vm.mention} />
                             )}
                             <MenuItem label={_t("desktop|profile|copy_link")} onSelect={vm.copyLink} />
+                            {extraMenuItems?.map((item) => (
+                                <MenuItem key={item.id} label={item.label} onSelect={item.onSelect} />
+                            ))}
                             {!snapshot.isMe && (
                                 <MenuItem
                                     kind={snapshot.isIgnored ? undefined : "critical"}
@@ -339,13 +358,20 @@ export function DesktopFullProfileView({ vm }: DesktopFullProfileViewProps): JSX
                             className={styles.panel}
                         >
                             {active.id === "activity" ? (
-                                snapshot.activity ? (
-                                    <DesktopProfileActivityCard
-                                        activity={snapshot.activity}
-                                        onJoin={
-                                            snapshot.isMe ? undefined : () => vm.openRoom(snapshot.activity!.roomId)
-                                        }
-                                    />
+                                snapshot.activity || hasActivitySlotContent ? (
+                                    <div className={styles.activityPanel}>
+                                        {snapshot.activity && (
+                                            <DesktopProfileActivityCard
+                                                activity={snapshot.activity}
+                                                onJoin={
+                                                    snapshot.isMe
+                                                        ? undefined
+                                                        : () => vm.openRoom(snapshot.activity!.roomId)
+                                                }
+                                            />
+                                        )}
+                                        {activitySlot}
+                                    </div>
                                 ) : (
                                     <div className={styles.empty}>
                                         <Text as="p" weight="semibold" className={styles.emptyTitle}>
