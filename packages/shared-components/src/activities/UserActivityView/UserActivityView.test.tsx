@@ -1,0 +1,70 @@
+/*
+Copyright 2026 Aether contributors
+
+SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
+Please see LICENSE in the repository root for full details.
+*/
+
+import React from "react";
+import { describe, expect, it } from "vitest";
+import { render, screen } from "@test-utils";
+import userEvent from "@testing-library/user-event";
+import { composeStories } from "@storybook/react-vite";
+import { fn } from "storybook/test";
+
+import * as stories from "./UserActivityView.stories";
+
+const { Popout, FullProfile, OwnProfile, OwnProfilePaused } = composeStories(stories);
+
+describe("UserActivityView", () => {
+    it("shows only current activity in the popout", async () => {
+        const askToJoin = fn();
+        render(<Popout askToJoin={askToJoin} />);
+        expect(screen.getByText("VALORANT")).toBeVisible();
+        expect(screen.queryByText("Recent activity")).toBeNull();
+        await userEvent.click(screen.getByRole("button", { name: "Ask to join" }));
+        expect(askToJoin).toHaveBeenCalledWith("val");
+    });
+
+    it("shows recent activity with Discord's badges on the full profile", () => {
+        render(<FullProfile />);
+        expect(screen.getByRole("heading", { name: "Recent activity" })).toBeVisible();
+        expect(screen.getByText("31 tracks this week")).toBeVisible();
+        expect(screen.getByText("Back after 7 months")).toBeVisible();
+        expect(screen.getByText("4-day streak")).toBeVisible();
+        expect(screen.getByText("New player")).toBeVisible();
+        expect(screen.getByText("7h ago")).toBeVisible();
+        expect(screen.getAllByText("1d ago")).toHaveLength(2);
+        expect(screen.queryByRole("button", { name: "Clear history" })).toBeNull();
+    });
+
+    it("lets you clear and remove your own history and see who can see it", async () => {
+        const clearRecent = fn();
+        const removeRecent = fn();
+        const openPrivacySettings = fn();
+        render(
+            <OwnProfile
+                clearRecent={clearRecent}
+                removeRecent={removeRecent}
+                openPrivacySettings={openPrivacySettings}
+            />,
+        );
+        await userEvent.click(screen.getByRole("button", { name: "Clear history" }));
+        expect(clearRecent).toHaveBeenCalled();
+        await userEvent.click(screen.getByRole("button", { name: "Visible to your friends and 3 Spaces" }));
+        expect(openPrivacySettings).toHaveBeenCalled();
+        await userEvent.click(screen.getAllByRole("button", { name: "More options" })[1]);
+        await userEvent.click(await screen.findByRole("menuitem", { name: "Remove from recent activity" }));
+        expect(removeRecent).toHaveBeenCalledWith("spotify");
+    });
+
+    it("says when your sharing is paused", () => {
+        render(<OwnProfilePaused />);
+        expect(screen.getByText("Sharing is paused. Only you can see this.")).toBeVisible();
+    });
+
+    it("renders nothing when there is nothing to show", () => {
+        const { container } = render(<Popout activities={[]} />);
+        expect(container.querySelector("[data-variant]")).toBeNull();
+    });
+});
