@@ -21,6 +21,7 @@ import { type IntegrationManagers } from "../integrations/IntegrationManagers";
 import { type ModalManager } from "../Modal";
 import type SettingsStore from "../settings/SettingsStore";
 import type UserActivity from "../UserActivity";
+import type { ActivityDevtools } from "../activities/presence/currentActivitySource";
 import { type ModalWidgetStore } from "../stores/ModalWidgetStore";
 import { type EventIndexPeg } from "../indexing/EventIndexPeg";
 import { type VoiceRecordingStore } from "../stores/VoiceRecordingStore";
@@ -97,6 +98,7 @@ declare global {
         singletonModalManager: ModalManager;
         mxSettingsStore: SettingsStore;
         mxUserActivity: UserActivity;
+        mxActivities?: ActivityDevtools;
         mxModalWidgetStore: ModalWidgetStore;
         mxVoiceRecordingStore: VoiceRecordingStore;
         mxEventIndexPeg: EventIndexPeg;
