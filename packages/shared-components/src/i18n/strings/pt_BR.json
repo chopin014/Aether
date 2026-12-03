@@ -302,6 +302,32 @@
         "selected_hint": "Seu status selecionado neste dispositivo."
     },
     "desktop": {
+        "arrival": {
+            "arrived_body": "Boas-vindas ao Aether.",
+            "arrived_body_named": "Boas-vindas ao Aether, %(name)s.",
+            "arrived_title": "Você chegou.",
+            "browser_body_create": "Abrimos o %(server)s para você criar sua conta. É a rede aberta e criptografada em que o Aether funciona, e sua conta vale em qualquer app Matrix.",
+            "browser_body_signin": "Abrimos o %(server)s para você entrar. O Aether continua assim que você terminar.",
+            "browser_hint": "Quando terminar, o navegador pode perguntar se deve abrir o Aether. Permita, e você volta direto para cá.",
+            "browser_kicker": "Quase lá",
+            "browser_opening": "Abrindo o navegador…",
+            "browser_reopen": "Abrir a página de novo",
+            "browser_title": "Termine no navegador",
+            "browser_waiting": "Esperando você no navegador…",
+            "change_server": "Usar outro servidor",
+            "get_started": "Começar",
+            "go_back": "Voltar",
+            "have_account": "Já tenho uma conta",
+            "language": "Idioma",
+            "progress_securing": "Protegendo suas mensagens…",
+            "progress_signing_in": "Entrando na sua conta…",
+            "progress_syncing": "Preparando o seu espaço…",
+            "returning_kicker": "Boas-vindas",
+            "returning_title": "Trazendo você",
+            "tagline": "Sua comunidade, longe de olhares curiosos.",
+            "title_line1": "Converse em",
+            "title_line2": "outra órbita"
+        },
         "dm_ongoing_call": {
             "join_video": "Entrar na chamada com vídeo",
             "join_voice": "Entrar na chamada",
