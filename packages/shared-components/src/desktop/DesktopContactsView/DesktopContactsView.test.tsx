@@ -9,6 +9,7 @@ import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@test-utils";
 import userEvent from "@testing-library/user-event";
+import { page } from "vitest/browser";
 
 import {
     DesktopContactsView,
@@ -44,6 +45,23 @@ function makeVm(snapshot: Partial<DesktopContactsViewSnapshot> = {}) {
 }
 
 describe("DesktopContactsView", () => {
+    it("keeps the header's tabs clear of the buttons beside them in a narrow window", async () => {
+        await page.viewport(1024, 768);
+        render(
+            <div style={{ width: "300px", height: "400px" }}>
+                <DesktopContactsView vm={makeVm()} />
+            </div>,
+        );
+        const tabs = screen.getByRole("navigation", { name: "Friends" });
+        const newMessage = screen.getByRole("button", { name: "New message" });
+        // Whatever doesn't fit scrolls within the tabs instead of running on under the new message button and the
+        // window controls, and the title gives up its word to make room.
+        const overflowing = tabs.scrollWidth > tabs.clientWidth;
+        expect(overflowing && getComputedStyle(tabs).overflowX === "visible").toBe(false);
+        expect(screen.getByText("Friends")).not.toBeVisible();
+        expect(tabs.getBoundingClientRect().right).toBeLessThanOrEqual(newMessage.getBoundingClientRect().left);
+    });
+
     it.each([
         ["online", "Online"],
         ["unavailable", "Idle"],
