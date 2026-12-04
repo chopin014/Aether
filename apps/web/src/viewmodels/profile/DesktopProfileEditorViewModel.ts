@@ -11,7 +11,13 @@ import {
     PROFILE_NAME_FONTS,
     type DesktopProfileAppearance,
     type DesktopProfileEditorDraft,
+    type DesktopProfileEditorGame,
+    type DesktopProfileEditorGameEntry,
+    type DesktopProfileEditorGameList,
     type DesktopProfileEditorViewActions,
+    MAX_GAME_COMMENT_LENGTH,
+    type ProfileGameTag,
+    toggleProfileGameTag,
     type DesktopProfileEditorViewSnapshot,
     type DesktopProfileIdentitySnapshot,
     type ProfileImageFrame,
@@ -28,6 +34,8 @@ import {
     MAX_FAVOURITE_GAMES,
     MAX_GAME_NAME_LENGTH,
     MAX_LINKS,
+    MAX_ROTATION_GAMES,
+    MAX_WANT_TO_PLAY_GAMES,
     MAX_RICH_FIELD_BYTES,
     parseProfileUrl,
     parseRichProfile,
@@ -35,10 +43,12 @@ import {
     RICH_PROFILE_FIELD,
     type RichBoardItem,
     type RichGame,
+    type RichGameEntry,
     type RichNameplate,
     type RichProfile,
 } from "../../profile/richProfile";
 import { RichProfileStore } from "../../profile/RichProfileStore";
+import { coverImageUrl } from "../activities/ProfileGamesViewModel";
 import { nameStyleFromRichProfile } from "../../profile/richProfileView";
 import { spaceTagOptions } from "../../profile/spaceTag";
 import { clearAllUserStatus, setUserStatus } from "../../utils/userStatus";
@@ -86,10 +96,46 @@ interface EditorBoardItem {
 /** Matrix dependencies for the profile editor. */
 export interface DesktopProfileEditorViewModelProps {
     client: MatrixClient;
-    /** Search the game list for favourite games; absent where there is no list (the web). */
-    searchGames?: (query: string) => Promise<{ id: string; name: string }[]>;
+    /** Search the game list for profile games; absent where there is no list (the web). */
+    searchGames?: (query: string) => Promise<{ id: string; name: string; steamAppId?: string }[]>;
     /** An icon already uploaded for a game the person plays, by game-list id. */
     gameIcon?: (id: string) => string | undefined;
+    /** A game's portrait cover as a data URL, fetched on this computer; null when there is none. */
+    gameCover?: (game: { steamAppId: string }) => Promise<string | null>;
+}
+
+/** A game's cover in this session: on the homeserver already, or fetched and waiting to be uploaded on save. */
+type GameCoverState = { mxc: string } | { dataUrl: string };
+
+/** What identifies a game across the lists: its game-list id, else its name. */
+function gameKey(game: { id?: string; name: string }): string {
+    return (game.id ?? `name:${game.name.trim()}`).toLowerCase();
+}
+
+/** The draft key holding each list. */
+const GAME_LIST_KEYS = {
+    rotation: "rotation",
+    liked: "games",
+    want: "wantToPlay",
+} as const satisfies Record<Exclude<DesktopProfileEditorGameList, "favourite">, keyof DesktopProfileEditorDraft>;
+
+/** JSON with every object's keys sorted, so the same values always give the same text. */
+function sortedJson(value: unknown): string {
+    return JSON.stringify(value, (_key, entry: unknown) =>
+        entry && typeof entry === "object" && !Array.isArray(entry)
+            ? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => a.localeCompare(b)))
+            : entry,
+    );
+}
+
+/** Decode a `data:` URL into a file for upload. */
+function dataUrlToBlob(dataUrl: string): Blob {
+    const [header, data] = dataUrl.split(",", 2);
+    const type = /^data:([^;,]+)/.exec(header)?.[1] ?? "image/jpeg";
+    const bytes = header.endsWith(";base64")
+        ? Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
+        : new TextEncoder().encode(decodeURIComponent(data));
+    return new Blob([bytes], { type });
 }
 
 /**
@@ -144,6 +190,8 @@ export class DesktopProfileEditorViewModel
                 boardTitle: "",
                 board: [],
                 games: [],
+                rotation: [],
+                wantToPlay: [],
             },
             preview: { userId, displayName: userId, roles: [] },
             hasBanner: false,
@@ -158,6 +206,8 @@ export class DesktopProfileEditorViewModel
             maxLinks: MAX_LINKS,
             maxBoardItems: MAX_BOARD_ITEMS,
             maxGames: MAX_FAVOURITE_GAMES,
+            maxRotation: MAX_ROTATION_GAMES,
+            maxWantToPlay: MAX_WANT_TO_PLAY_GAMES,
             gameResults: [],
         });
         this.store = RichProfileStore.forClient(props.client);
@@ -329,7 +379,10 @@ export class DesktopProfileEditorViewModel
             })),
             boardTitle: profile.boardTitle ?? "",
             board: [],
-            games: (profile.games ?? []).map((game) => ({ ...(game.id ? { id: game.id } : {}), name: game.name })),
+            favouriteGame: profile.favouriteGame ? this.editorEntry(profile.favouriteGame) : undefined,
+            rotation: (profile.rotation ?? []).map((game) => this.editorEntry(game)),
+            games: (profile.games ?? []).map((game) => this.editorGame(game)),
+            wantToPlay: (profile.wantToPlay ?? []).map((game) => this.editorGame(game)),
             tagSpaceId: profile.tagSpaceId,
         };
     }
@@ -403,48 +456,159 @@ export class DesktopProfileEditorViewModel
             }),
             boardTitle: draft.boardTitle.trim() || undefined,
             board,
-            games: this.draftGames(draft),
+            favouriteGame: draft.favouriteGame ? this.richEntry(draft.favouriteGame) : undefined,
+            rotation: draft.rotation.length ? draft.rotation.map((game) => this.richEntry(game)) : undefined,
+            games: draft.games.length ? draft.games.map((game) => this.richGame(game)) : undefined,
+            wantToPlay: draft.wantToPlay.length ? draft.wantToPlay.map((game) => this.richGame(game)) : undefined,
             tagSpaceId: draft.tagSpaceId,
         };
     }
 
-    /** The picked games with icons: kept from the stored profile, or the one Aether uploaded for a game you play. */
-    private draftGames(draft: DesktopProfileEditorDraft): RichGame[] | undefined {
-        if (!draft.games.length) return undefined;
-        return draft.games.map((game) => {
-            const stored = this.baseline.games?.find((g) => (game.id ? g.id === game.id : g.name === game.name));
-            const mxc = stored?.mxc ?? (game.id ? this.props.gameIcon?.(game.id) : undefined);
-            return { ...(game.id ? { id: game.id } : {}), name: game.name, ...(mxc ? { mxc } : {}) };
-        });
+    /** Covers fetched or uploaded during this session, by {@link gameKey}. */
+    private covers = new Map<string, GameCoverState>();
+
+    /** The same game as stored on the profile, in any list, for its icon and cover. */
+    private storedGame(game: { id?: string; name: string }): RichGame | undefined {
+        const key = gameKey(game);
+        const { favouriteGame, rotation, games, wantToPlay } = this.baseline;
+        return [favouriteGame, ...(rotation ?? []), ...(games ?? []), ...(wantToPlay ?? [])].find(
+            (stored): stored is RichGame => !!stored && gameKey(stored) === key,
+        );
+    }
+
+    private coverMxc(game: { id?: string; name: string }): string | undefined {
+        const session = this.covers.get(gameKey(game));
+        if (session && "mxc" in session) return session.mxc;
+        return session ? undefined : this.storedGame(game)?.cover;
+    }
+
+    private editorGame(game: RichGame): DesktopProfileEditorGame {
+        const session = this.covers.get(gameKey(game));
+        const coverUrl =
+            session && "dataUrl" in session ? session.dataUrl : coverImageUrl(this.coverMxc(game) ?? game.cover);
+        return { ...(game.id ? { id: game.id } : {}), name: game.name, ...(coverUrl ? { coverUrl } : {}) };
+    }
+
+    private editorEntry(game: RichGameEntry): DesktopProfileEditorGameEntry {
+        return { ...this.editorGame(game), comment: game.comment ?? "", tags: game.tags ?? [] };
+    }
+
+    /** A picked game as stored: icon and cover kept from the profile, or the ones found or uploaded since. */
+    private richGame(game: DesktopProfileEditorGame): RichGame {
+        const mxc = this.storedGame(game)?.mxc ?? (game.id ? this.props.gameIcon?.(game.id) : undefined);
+        const cover = this.coverMxc(game);
+        return {
+            ...(game.id ? { id: game.id } : {}),
+            name: game.name,
+            ...(mxc ? { mxc } : {}),
+            ...(cover ? { cover } : {}),
+        };
+    }
+
+    private richEntry(game: DesktopProfileEditorGameEntry): RichGameEntry {
+        const comment = game.comment.trim();
+        return {
+            ...this.richGame(game),
+            ...(comment ? { comment } : {}),
+            ...(game.tags.length ? { tags: game.tags } : {}),
+        };
     }
 
     private searchToken = 0;
 
-    public searchGames = (query: string): void => {
+    public searchGames = (query: string, list: DesktopProfileEditorGameList = "liked"): void => {
         const token = ++this.searchToken;
         const search = this.props.searchGames;
         if (!query.trim() || !search) {
-            this.snapshot.merge({ gameResults: [] });
+            this.snapshot.merge({ gameResults: [], gameSearchList: list });
             return;
         }
         void search(query.trim())
             .then((results) => {
-                if (token === this.searchToken && !this.isDisposed) this.snapshot.merge({ gameResults: results });
+                if (token === this.searchToken && !this.isDisposed) {
+                    this.snapshot.merge({ gameResults: results, gameSearchList: list });
+                }
             })
             .catch(() => undefined);
     };
 
-    public addGame = (game: { id?: string; name: string }): void => {
+    public addGame = (picked: DesktopProfileEditorGame, list: DesktopProfileEditorGameList = "liked"): void => {
         const draft = this.snapshot.current.draft;
-        const name = game.name.trim().slice(0, MAX_GAME_NAME_LENGTH);
-        if (!name || draft.games.length >= MAX_FAVOURITE_GAMES) return;
-        const key = (game.id ?? name).toLowerCase();
-        if (draft.games.some((g) => (g.id ?? g.name).toLowerCase() === key)) return;
-        this.update({ games: [...draft.games, { ...(game.id ? { id: game.id } : {}), name }] });
+        const name = picked.name.trim().slice(0, MAX_GAME_NAME_LENGTH);
+        if (!name) return;
+        const base = { ...(picked.id ? { id: picked.id } : {}), name };
+        const stored = this.storedGame(base);
+        const game = stored ? this.editorGame({ ...stored, ...base }) : this.editorGame(base);
+        if (list === "favourite") {
+            this.update({ favouriteGame: { ...game, comment: "", tags: [] } });
+        } else {
+            const key = GAME_LIST_KEYS[list];
+            const games: DesktopProfileEditorGame[] = draft[key];
+            const max =
+                list === "rotation"
+                    ? MAX_ROTATION_GAMES
+                    : list === "want"
+                      ? MAX_WANT_TO_PLAY_GAMES
+                      : MAX_FAVOURITE_GAMES;
+            if (games.length >= max || games.some((g) => gameKey(g) === gameKey(game))) return;
+            this.update({ [key]: [...games, list === "rotation" ? { ...game, comment: "", tags: [] } : game] });
+        }
+        if (!game.coverUrl && picked.steamAppId) void this.fetchCover(base, picked.steamAppId);
     };
 
-    public removeGame = (index: number): void => {
-        this.update({ games: this.snapshot.current.draft.games.filter((_, i) => i !== index) });
+    /** Fetch a newly picked game's cover on this computer; it is uploaded with the next save. */
+    private async fetchCover(game: { id?: string; name: string }, steamAppId: string): Promise<void> {
+        const key = gameKey(game);
+        if (this.covers.has(key) || !this.props.gameCover) return;
+        const dataUrl = await this.props.gameCover({ steamAppId }).catch(() => null);
+        if (!dataUrl?.startsWith("data:image/") || this.isDisposed || this.covers.has(key)) return;
+        this.covers.set(key, { dataUrl });
+        this.refreshCovers(key);
+    }
+
+    /** Show a game's new cover wherever it is in the draft. */
+    private refreshCovers(key: string): void {
+        const draft = this.snapshot.current.draft;
+        const withCover = <T extends DesktopProfileEditorGame>(game: T): T =>
+            gameKey(game) === key ? { ...game, ...this.editorGame(game) } : game;
+        this.update({
+            favouriteGame: draft.favouriteGame && withCover(draft.favouriteGame),
+            rotation: draft.rotation.map(withCover),
+            games: draft.games.map(withCover),
+            wantToPlay: draft.wantToPlay.map(withCover),
+        });
+    }
+
+    public removeGame = (index: number, list: DesktopProfileEditorGameList = "liked"): void => {
+        if (list === "favourite") {
+            this.update({ favouriteGame: undefined });
+            return;
+        }
+        const key = GAME_LIST_KEYS[list];
+        const games: DesktopProfileEditorGame[] = this.snapshot.current.draft[key];
+        this.update({ [key]: games.filter((_, i) => i !== index) });
+    };
+
+    private updateEntry(
+        list: "favourite" | "rotation",
+        index: number,
+        change: (entry: DesktopProfileEditorGameEntry) => DesktopProfileEditorGameEntry,
+    ): void {
+        const draft = this.snapshot.current.draft;
+        if (list === "favourite") {
+            if (draft.favouriteGame) this.update({ favouriteGame: change(draft.favouriteGame) });
+            return;
+        }
+        if (!draft.rotation[index]) return;
+        this.update({ rotation: draft.rotation.map((entry, i) => (i === index ? change(entry) : entry)) });
+    }
+
+    public setGameComment = (list: "favourite" | "rotation", index: number, comment: string): void => {
+        this.updateEntry(list, index, (entry) => ({ ...entry, comment: comment.slice(0, MAX_GAME_COMMENT_LENGTH) }));
+    };
+
+    public toggleGameTag = (list: "favourite" | "rotation", index: number, tag: ProfileGameTag): void => {
+        this.updateEntry(list, index, (entry) => ({ ...entry, tags: toggleProfileGameTag(entry.tags, tag) }));
     };
 
     private isDirty(draft: DesktopProfileEditorDraft): boolean {
@@ -454,8 +618,9 @@ export class DesktopProfileEditorViewModel
         if (this.avatarMxc !== this.baselineAvatarMxc) return true;
         if (draft.links.some((link) => link.invalid)) return true;
         if (this.statusChanged(draft)) return true;
+        // Key order differs between a parsed profile and a draft, so compare with keys sorted.
         const comparable = (profile: RichProfile): string =>
-            JSON.stringify({
+            sortedJson({
                 ...profile,
                 status: undefined,
                 timezone: undefined,
@@ -720,6 +885,17 @@ export class DesktopProfileEditorViewModel
             URL.revokeObjectURL(this.pendingNameplate.previewUrl);
             this.pendingNameplate = undefined;
         }
+        const draft = this.snapshot.current.draft;
+        const picked = [draft.favouriteGame, ...draft.rotation, ...draft.games, ...draft.wantToPlay];
+        for (const game of picked) {
+            const session = game && this.covers.get(gameKey(game));
+            if (!session || !("dataUrl" in session)) continue;
+            const { content_uri: uri } = await client.uploadContent(dataUrlToBlob(session.dataUrl), {
+                type: "image/jpeg",
+                name: "cover.jpg",
+            });
+            this.covers.set(gameKey(game), { mxc: uri });
+        }
         for (const item of this.board) {
             if (!item.pending) continue;
             const { content_uri: uri } = await client.uploadContent(item.pending.file);
@@ -859,6 +1035,9 @@ const DRAFT_SCALAR_KEYS = [
     "nameStyle",
     "boardTitle",
     "games",
+    "favouriteGame",
+    "rotation",
+    "wantToPlay",
     "tagSpaceId",
 ] as const satisfies readonly (keyof DesktopProfileEditorDraft)[];
 

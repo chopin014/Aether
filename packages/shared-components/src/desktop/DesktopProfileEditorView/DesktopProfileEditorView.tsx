@@ -44,6 +44,13 @@ import {
     type ProfileNameStyle,
     type ProfileTheme,
 } from "../ProfileAppearance";
+import {
+    type DesktopProfileEditorGame,
+    type DesktopProfileEditorGameList,
+    type DesktopProfileEditorGames,
+    ProfileGamesEditor,
+    type ProfileGamesEditorActions,
+} from "./ProfileGamesEditor";
 import styles from "./DesktopProfileEditorView.module.css";
 
 const DECORATION_LABELS: Record<ProfileDecorationId, TranslationKey> = {
@@ -136,13 +143,6 @@ export interface DesktopProfileEditorLink {
     invalid: boolean;
 }
 
-/** A favourite game on the profile ("Game collection"). */
-export interface DesktopProfileEditorGame {
-    /** Game-list id when picked from the list; absent for a name typed by hand. */
-    id?: string;
-    name: string;
-}
-
 /** A board tile being edited. */
 export interface DesktopProfileEditorBoardItem {
     id: string;
@@ -152,7 +152,7 @@ export interface DesktopProfileEditorBoardItem {
 }
 
 /** What the editor's fields currently hold. Saved only when the person asks. */
-export interface DesktopProfileEditorDraft {
+export interface DesktopProfileEditorDraft extends DesktopProfileEditorGames {
     displayName: string;
     pronouns: string;
     bio: string;
@@ -168,8 +168,6 @@ export interface DesktopProfileEditorDraft {
     links: DesktopProfileEditorLink[];
     boardTitle: string;
     board: DesktopProfileEditorBoardItem[];
-    /** Favourite games shown as the profile's game collection. */
-    games: DesktopProfileEditorGame[];
     /** The Space whose tag is worn. */
     tagSpaceId?: string;
 }
@@ -201,13 +199,18 @@ export interface DesktopProfileEditorViewSnapshot {
     tooLarge: boolean;
     maxLinks: number;
     maxBoardItems: number;
+    /** How many games each list holds. */
     maxGames: number;
-    /** Games matching the last search in the favourite games picker. */
+    maxRotation: number;
+    maxWantToPlay: number;
+    /** Games matching the last search in a game picker. */
     gameResults: DesktopProfileEditorGame[];
+    /** The picker that searched last. */
+    gameSearchList?: DesktopProfileEditorGameList;
 }
 
 /** What the editor can ask for. */
-export interface DesktopProfileEditorViewActions {
+export interface DesktopProfileEditorViewActions extends ProfileGamesEditorActions {
     update(this: void, patch: Partial<DesktopProfileEditorDraft>): void;
     chooseAvatar(this: void, file: File): void;
     removeAvatar(this: void): void;
@@ -222,10 +225,6 @@ export interface DesktopProfileEditorViewActions {
     addBoardItem(this: void, file: File): void;
     updateBoardItem(this: void, id: string, patch: { title?: string; caption?: string }): void;
     removeBoardItem(this: void, id: string): void;
-    /** Search the game list for the favourite games picker (results arrive in the snapshot). */
-    searchGames(this: void, query: string): void;
-    addGame(this: void, game: DesktopProfileEditorGame): void;
-    removeGame(this: void, index: number): void;
     save(this: void): void;
     reset(this: void): void;
 }
@@ -268,95 +267,6 @@ function ImagePicker({ label, disabled, kind = "secondary", onFile }: FilePicker
                 onChange={onChange}
             />
         </>
-    );
-}
-
-/** Favourite games: search the game list (or type any name) and pick up to the limit. */
-function FavouriteGames({
-    vm,
-    games,
-    results,
-    max,
-}: {
-    vm: DesktopProfileEditorViewModel;
-    games: DesktopProfileEditorGame[];
-    results: DesktopProfileEditorGame[];
-    max: number;
-}): JSX.Element {
-    const { translate: _t } = useI18n();
-    const [query, setQuery] = useState("");
-    const full = games.length >= max;
-    const typed = query.trim();
-    const chosen = new Set(games.map((g) => (g.id ?? g.name).toLowerCase()));
-    const offers = results.filter((g) => !chosen.has((g.id ?? g.name).toLowerCase())).slice(0, 8);
-    const add = (game: DesktopProfileEditorGame): void => {
-        vm.addGame(game);
-        setQuery("");
-        vm.searchGames("");
-    };
-    return (
-        <Section title={_t("desktop|profile_editor|games")} hint={_t("desktop|profile_editor|games_hint", { max })}>
-            {games.length > 0 && (
-                <ul className={styles.gameChips}>
-                    {games.map((game, index) => (
-                        <li key={`${game.id ?? ""}:${game.name}`} className={styles.gameChip}>
-                            <span>{game.name}</span>
-                            <button
-                                type="button"
-                                className={styles.gameChipRemove}
-                                aria-label={_t("desktop|profile_editor|games_remove", { name: game.name })}
-                                onClick={() => vm.removeGame(index)}
-                            >
-                                ×
-                            </button>
-                        </li>
-                    ))}
-                </ul>
-            )}
-            {!full && (
-                <div className={styles.gamePicker}>
-                    <input
-                        className={styles.gameSearch}
-                        value={query}
-                        maxLength={80}
-                        placeholder={_t("desktop|profile_editor|games_search")}
-                        aria-label={_t("desktop|profile_editor|games_search")}
-                        onChange={(event) => {
-                            setQuery(event.target.value);
-                            vm.searchGames(event.target.value);
-                        }}
-                        onKeyDown={(event) => {
-                            if (event.key === "Enter" && typed) {
-                                event.preventDefault();
-                                add(offers[0] ?? { name: typed });
-                            }
-                        }}
-                    />
-                    {typed && (
-                        <ul
-                            className={styles.gameResults}
-                            role="listbox"
-                            aria-label={_t("desktop|profile_editor|games_search")}
-                        >
-                            {offers.map((game) => (
-                                <li key={game.id ?? game.name} role="option" aria-selected={false}>
-                                    <button type="button" onClick={() => add(game)}>
-                                        {game.name}
-                                    </button>
-                                </li>
-                            ))}
-                            {!offers.some((g) => g.name.toLowerCase() === typed.toLowerCase()) && (
-                                <li role="option" aria-selected={false}>
-                                    <button type="button" onClick={() => add({ name: typed })}>
-                                        {_t("desktop|profile_editor|games_add_typed", { name: typed })}
-                                    </button>
-                                </li>
-                            )}
-                        </ul>
-                    )}
-                </div>
-            )}
-        </Section>
     );
 }
 
@@ -969,12 +879,19 @@ export function DesktopProfileEditorView({ vm }: DesktopProfileEditorViewProps):
                             </div>
                         )}
                     </Section>
-                    <FavouriteGames
-                        vm={vm}
-                        games={draft.games}
-                        results={snapshot.gameResults}
-                        max={snapshot.maxGames}
-                    />
+                    <Section title={_t("desktop|profile_editor|games")} hint={_t("desktop|profile_editor|games_hint")}>
+                        <ProfileGamesEditor
+                            vm={vm}
+                            draft={draft}
+                            results={snapshot.gameResults}
+                            resultsFor={snapshot.gameSearchList}
+                            max={{
+                                rotation: snapshot.maxRotation,
+                                liked: snapshot.maxGames,
+                                want: snapshot.maxWantToPlay,
+                            }}
+                        />
+                    </Section>
                 </div>
 
                 <aside className={styles.preview} aria-label={_t("desktop|profile_editor|preview")}>

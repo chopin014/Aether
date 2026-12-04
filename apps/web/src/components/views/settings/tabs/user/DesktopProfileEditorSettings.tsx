@@ -25,6 +25,10 @@ export function DesktopProfileEditorSettings(): JSX.Element {
                 searchGames: window.electron?.activities
                     ? (query) => window.electron!.activities!.searchGames(query, 20)
                     : undefined,
+                // Cover art is fetched on this computer and uploaded with the profile, so viewers never contact Steam.
+                gameCover: window.electron?.activities
+                    ? (game) => window.electron!.activities!.gameCover(game)
+                    : undefined,
                 // Icons Aether already uploaded for games you play, so favourites show their real art.
                 gameIcon: (id) =>
                     getActivitySource()
