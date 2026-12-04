@@ -33,6 +33,7 @@ import { ServerNicknameKeeper } from "./models/ServerNicknameKeeper";
 import { RoleStore } from "./roles/RoleStore";
 import { RoleRepair } from "./roles/RoleRepair";
 import { TimeoutKeeper } from "./roles/TimeoutKeeper";
+import { ChannelAccessKeeper } from "./roles/ChannelAccessKeeper";
 import dis from "./dispatcher/dispatcher";
 import DMRoomMap from "./utils/DMRoomMap";
 import { NewChannelJoiner } from "./stores/spaces/NewChannelJoiner";
@@ -1179,6 +1180,8 @@ async function startMatrixClient(
     RoleRepair.instance.start(client);
     // Matrix can't end a timeout by itself, so moderators' apps lift them when they end.
     TimeoutKeeper.instance.start(client);
+    // Private channels let in people who join the server later, and their own apps accept.
+    ChannelAccessKeeper.instance.start(client);
 
     // Similarly, don't start sending presence updates until we've started the client
     if (!SettingsStore.getValue("lowBandwidth")) {
@@ -1343,6 +1346,7 @@ export function stopMatrixClient(unsetClient = true): void {
     ServerNicknameKeeper.instance.stop();
     RoleRepair.instance.stop();
     TimeoutKeeper.instance.stop();
+    ChannelAccessKeeper.instance.stop();
     RoleStore.instance.stop();
     Presence.stop();
     ActiveWidgetStore.instance.stop();
