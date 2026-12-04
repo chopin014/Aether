@@ -8,8 +8,9 @@ Please see LICENSE in the repository root for full details.
 
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "test-utils-rtl";
-import { type MatrixClient, Room } from "matrix-js-sdk/src/matrix";
+import { act, render, screen } from "test-utils-rtl";
+import userEvent from "@testing-library/user-event";
+import { EventType, JoinRule, type MatrixClient, MatrixEvent, Room, Visibility } from "matrix-js-sdk/src/matrix";
 import { stubClient } from "test-utils";
 
 import SpaceSettingsDialog from "./SpaceSettingsDialog";
@@ -40,5 +41,46 @@ describe("<SpaceSettingsDialog />", () => {
 
         unmount();
         expect(holds).toEqual([]);
+    });
+
+    describe("Discovery", () => {
+        const state = (type: string, content: object): MatrixEvent =>
+            new MatrixEvent({ type, state_key: "", room_id: space.roomId, sender: "@userId:matrix.org", content });
+
+        beforeEach(() => {
+            vi.mocked(client.getRoomDirectoryVisibility).mockResolvedValue({ visibility: Visibility.Public });
+        });
+
+        it("shows the tab for a public server and opens General to add what is missing", async () => {
+            space.currentState.setStateEvents([state(EventType.RoomJoinRules, { join_rule: JoinRule.Public })]);
+            render(<SpaceSettingsDialog matrixClient={client} space={space} onFinished={vi.fn()} />);
+
+            await userEvent.click(screen.getByRole("tab", { name: "Discovery" }));
+            expect(await screen.findByText("Listed in matrix.org’s directory")).toBeInTheDocument();
+
+            await userEvent.click(screen.getByRole("button", { name: "Add icon" }));
+            expect(screen.getByRole("tab", { name: "General" })).toHaveAttribute("aria-selected", "true");
+        });
+
+        it("hides the tab from people who may not list the server", () => {
+            space.currentState.setStateEvents([
+                state(EventType.RoomJoinRules, { join_rule: JoinRule.Public }),
+                state(EventType.RoomPowerLevels, { users: { "@userId:matrix.org": 0 }, state_default: 50 }),
+            ]);
+            render(<SpaceSettingsDialog matrixClient={client} space={space} onFinished={vi.fn()} />);
+            expect(screen.queryByRole("tab", { name: "Discovery" })).not.toBeInTheDocument();
+        });
+
+        it("hides the tab once the server is no longer public", async () => {
+            space.currentState.setStateEvents([state(EventType.RoomJoinRules, { join_rule: JoinRule.Public })]);
+            render(<SpaceSettingsDialog matrixClient={client} space={space} onFinished={vi.fn()} />);
+            await userEvent.click(screen.getByRole("tab", { name: "Discovery" }));
+
+            act(() => {
+                space.currentState.setStateEvents([state(EventType.RoomJoinRules, { join_rule: JoinRule.Invite })]);
+            });
+            expect(screen.queryByRole("tab", { name: "Discovery" })).not.toBeInTheDocument();
+            expect(screen.getByRole("tab", { name: "General" })).toHaveAttribute("aria-selected", "true");
+        });
     });
 });
