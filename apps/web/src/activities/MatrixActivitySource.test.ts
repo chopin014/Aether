@@ -52,6 +52,7 @@ function setup() {
         }),
         searchGames: vi.fn(async () => []),
         gameIcon: vi.fn(async () => "data:image/png;base64,iVBORw0KGgo="),
+        gameCover: vi.fn(async () => null),
         prepareStream: vi.fn(async () => null),
     } satisfies DesktopActivitiesApi;
     const accountData = new Map<string, unknown>();

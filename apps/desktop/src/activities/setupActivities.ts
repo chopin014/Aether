@@ -16,6 +16,7 @@ import {
     desktopCapturer,
     ipcMain,
     nativeImage,
+    net,
     utilityProcess,
     type DesktopCapturerSource,
     type IpcMainInvokeEvent,
@@ -24,6 +25,7 @@ import {
 import type { DesktopActivitiesConfig, DesktopActivitiesState, DesktopGameSearchResult } from "shared-types";
 
 import type { ActivitiesHostRequest, ActivitiesHostResponse } from "./protocol.js";
+import { findSteamCover } from "./gameCovers.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -230,6 +232,34 @@ export async function gameIcon(game: { exePath?: string; steamAppId?: string }):
     return null;
 }
 
+/** Covers are stored at this size: sharp at the largest size profiles show them (104 px wide), and small. */
+const COVER_WIDTH = 300;
+const COVER_HEIGHT = 450;
+
+/** A game's portrait cover as a JPEG data URL, scaled and cropped to 2:3, or null when there is none. */
+export async function gameCover(game: { steamAppId?: string }): Promise<string | null> {
+    if (!game.steamAppId) return null;
+    const bytes = await findSteamCover(game.steamAppId, {
+        caches: steamLibraryCaches(),
+        fetch: (url, init) => net.fetch(url, init),
+    });
+    if (!bytes) return null;
+    const image = nativeImage.createFromBuffer(bytes);
+    if (image.isEmpty()) return null;
+    // Crop to 2:3 around the centre first, so art in another shape is not squashed.
+    const { width, height } = image.getSize();
+    const cropWidth = Math.min(width, Math.round((height * 2) / 3));
+    const cropHeight = Math.min(height, Math.round((width * 3) / 2));
+    const cropped = image.crop({
+        x: Math.floor((width - cropWidth) / 2),
+        y: Math.floor((height - cropHeight) / 2),
+        width: cropWidth,
+        height: cropHeight,
+    });
+    const jpeg = cropped.resize({ width: COVER_WIDTH, height: COVER_HEIGHT, quality: "best" }).toJPEG(85);
+    return `data:image/jpeg;base64,${jpeg.toString("base64")}`;
+}
+
 /**
  * Wire game detection into the app: the detection process, its IPC, game icons and one-click Go Live. Returns the
  * function the display media handler calls to answer a prepared Go Live request.
@@ -287,6 +317,9 @@ export function setupActivities(owner: () => WebContents | undefined): {
         fromOwner(event) && typeof query === "string"
             ? host.search(query.slice(0, 100), Math.min(limit ?? 20, 50))
             : [],
+    );
+    ipcMain.handle("aether:activities-cover", (event, game: { steamAppId?: unknown }) =>
+        fromOwner(event) && typeof game?.steamAppId === "string" ? gameCover({ steamAppId: game.steamAppId }) : null,
     );
     ipcMain.handle("aether:activities-icon", (event, game: { exePath?: string; steamAppId?: string }) =>
         fromOwner(event) ? gameIcon(game ?? {}) : null,

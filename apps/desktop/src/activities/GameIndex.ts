@@ -35,6 +35,11 @@ export interface IndexedGame {
     popular: boolean;
 }
 
+/** A search result: the game and, where the list knows it, its Steam app id (used for cover art). */
+export interface GameSearchHit extends IndexedGame {
+    steamAppId?: string;
+}
+
 const UNREAL_SHIPPING = /^(.*)-(?:win64|win32|wingdk|egs|gdk|uwp|linux|linuxarm64)-shipping(\.exe)?$/;
 const CASE_INSENSITIVE_STORES = new Set<StoreRef["distributor"]>(["epic", "xbox_pfn", "umu"]);
 
@@ -69,6 +74,7 @@ export class GameIndex {
     private readonly nonGameNames = new Map<string, { id: string; name: string }>();
     private searchKeys?: string[];
     private xboxNames?: Map<string, number>;
+    private steamIds?: Map<number, string>;
 
     public constructor(private readonly data: GameIndexData) {
         this.exclusionNames = new Set(data.exclusions.executables.map((e) => e.toLowerCase()));
@@ -189,7 +195,18 @@ export class GameIndex {
      * Search names for the favourite-games picker: prefix matches first, then word and substring matches, popular
      * games before obscure ones.
      */
-    public search(query: string, limit = 20): IndexedGame[] {
+    /** The game's Steam app id, if the list has one (the first, for games sold as several apps). */
+    public steamAppId(index: number): string | undefined {
+        if (!this.steamIds) {
+            this.steamIds = new Map();
+            for (const [appId, i] of Object.entries(this.data.sku.steam ?? {})) {
+                if (!this.steamIds.has(i)) this.steamIds.set(i, appId);
+            }
+        }
+        return this.steamIds.get(index);
+    }
+
+    public search(query: string, limit = 20): GameSearchHit[] {
         const key = searchKey(query);
         if (!key) return [];
         this.searchKeys ??= this.data.games.map((row) => searchKey(row[1]));
@@ -206,6 +223,9 @@ export class GameIndex {
             scored.push({ index: i, score });
         }
         scored.sort((a, b) => a.score - b.score || this.searchKeys![a.index].length - this.searchKeys![b.index].length);
-        return scored.slice(0, limit).map((s) => this.game(s.index)!);
+        return scored.slice(0, limit).map((s) => {
+            const steamAppId = this.steamAppId(s.index);
+            return { ...this.game(s.index)!, ...(steamAppId ? { steamAppId } : {}) };
+        });
     }
 }

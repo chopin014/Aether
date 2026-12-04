@@ -121,6 +121,8 @@ export interface DesktopGameSearchResult {
     id: string;
     name: string;
     popular: boolean;
+    /** The game's Steam app id, when the list knows it; used to fetch cover art. */
+    steamAppId?: string;
 }
 
 /** Game detection, Rich Presence and media on the desktop host. Absent on the web. */
@@ -132,6 +134,11 @@ export interface DesktopActivitiesApi {
     searchGames(query: string, limit?: number): Promise<DesktopGameSearchResult[]>;
     /** The game's icon as a PNG data URL, read from the game itself or the store's local cache. */
     gameIcon(game: { exePath?: string; steamAppId?: string }): Promise<string | null>;
+    /**
+     * The game's portrait cover (2:3) as a JPEG data URL: from Steam's local library cache, else downloaded from
+     * Steam's store images. Null when there is none.
+     */
+    gameCover(game: { steamAppId: string }): Promise<string | null>;
     /**
      * Pick the game's window as the source for the next screen share request, so starting a share streams the game
      * directly (Discord's one-click Go Live). Returns null where windows cannot be preselected (Wayland, no window).

@@ -134,6 +134,7 @@ contextBridge.exposeInMainWorld("electron", {
         },
         searchGames: (query, limit) => ipcRenderer.invoke("aether:activities-search", query, limit),
         gameIcon: (game) => ipcRenderer.invoke("aether:activities-icon", game),
+        gameCover: (game) => ipcRenderer.invoke("aether:activities-cover", game),
         prepareStream: (pid) => ipcRenderer.invoke("aether:activities-prepare-stream", pid),
     } satisfies DesktopActivitiesApi,
 

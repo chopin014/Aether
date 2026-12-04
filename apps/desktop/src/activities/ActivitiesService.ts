@@ -91,7 +91,12 @@ export class ActivitiesService {
 
     public async search(query: string, limit: number): Promise<DesktopGameSearchResult[]> {
         const index = await this.getIndex();
-        return (index?.search(query, limit) ?? []).map(({ id, name, popular }) => ({ id, name, popular }));
+        return (index?.search(query, limit) ?? []).map(({ id, name, popular, steamAppId }) => ({
+            id,
+            name,
+            popular,
+            ...(steamAppId ? { steamAppId } : {}),
+        }));
     }
 
     public async stop(): Promise<void> {

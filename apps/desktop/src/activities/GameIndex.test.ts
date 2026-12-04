@@ -96,6 +96,9 @@ describe("GameIndex", () => {
         expect(index.search("hades").map((g) => g.name)).toEqual(["Hades", "Hades II"]);
         expect(index.search("craft").map((g) => g.name)).toEqual(["Minecraft"]);
         expect(index.search("  ")).toEqual([]);
+        // Steam ids come along for cover art.
+        expect(index.search("hades").map((g) => g.steamAppId)).toEqual([undefined, "1145360"]);
+        expect(index.steamAppId(0)).toBe("427520");
     });
 
     it("loads a gzipped list from disk", async () => {
