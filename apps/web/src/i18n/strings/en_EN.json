@@ -817,6 +817,9 @@
             "default_name": "%(name)s's server",
             "error": "Your server could not be created. Check your connection and try again.",
             "invalid_invite": "That invite doesn't look right. Paste a server link or an address like #aether:matrix.org.",
+            "not_listed_description": "%(homeserver)s doesn't let its users list communities in its public directory, so people can't find this server by searching. Anyone can still join with an invite link.",
+            "not_listed_invite": "Invite people",
+            "not_listed_title": "%(serverName)s isn't in Discover",
             "text_channel_name": "general",
             "voice_channel_name": "General"
         },
