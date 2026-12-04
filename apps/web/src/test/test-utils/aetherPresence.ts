@@ -19,6 +19,8 @@ export interface FakeRoomSpec {
     /** Joined member IDs, which may include the account itself. */
     members: string[];
     myMembership?: string;
+    /** The room is a Space. */
+    space?: boolean;
 }
 
 /** A minimal client double for the Aether presence units. Test-only. */
@@ -36,6 +38,7 @@ export function makeFakeClient(
     const rooms = specs.map((spec) => ({
         roomId: spec.id,
         getMyMembership: () => spec.myMembership ?? "join",
+        isSpaceRoom: () => spec.space === true,
         getLiveTimeline: () => ({ getEvents: () => [] }),
         getReadReceiptForUserId: () => null,
         getJoinedMemberCount: () => spec.members.length,
