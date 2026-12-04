@@ -48,12 +48,13 @@ export function roleAppearance(client: MatrixClient, roomId: string, userId: str
 
 /** {@link roleAppearance}, kept up to date as roles change. */
 export function useRoleAppearance(roomId: string | undefined, userId: string | undefined): RoleAppearance | undefined {
-    const client = useMatrixClientContext();
+    // Views drawn outside a signed-in client, such as previews, have no client and show no roles.
+    const client = useMatrixClientContext() as MatrixClient | null;
     const [version, bump] = useReducer((value: number) => value + 1, 0);
     useTypedEventEmitter(RoleStore.instance, RoleStoreEvent.Changed, bump);
     return useMemo(() => {
         // Read again whenever any server's roles change.
         void version;
-        return roomId && userId ? roleAppearance(client, roomId, userId) : undefined;
+        return client && roomId && userId ? roleAppearance(client, roomId, userId) : undefined;
     }, [client, roomId, userId, version]);
 }
