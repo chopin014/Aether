@@ -12,6 +12,7 @@ import { type RoomMember as Member } from "../../models/rooms/RoomMember";
 import { SEPARATOR, type MemberWithSeparator } from "../../components/viewmodels/memberlist/MemberListViewModel";
 import { _t } from "../../languageHandler";
 import { getPowerLevelRole } from "../../Roles";
+import { RoleStore } from "../../roles/RoleStore";
 
 /** A non-focusable heading in the desktop member list. Counts include only visible matching members. */
 export interface DesktopMemberHeading {
@@ -29,7 +30,8 @@ export function isMemberHeading(item: DesktopMemberListItem): item is DesktopMem
 }
 
 /**
- * Group the channel's visible members by presence and highest standard Matrix role.
+ * Group the channel's visible members by presence and role. On a server with roles, online members are listed under
+ * their highest role shown separately (as in Discord); otherwise under their highest standard Matrix role.
  * In a Space, only joined Space members receive Space roles; channel power never supplies a missing server role.
  * Missing or unsupported presence is presented in Offline alongside received offline states.
  */
@@ -39,7 +41,15 @@ export function groupDesktopMembers(
     roleSpace: Room | null,
     language: string,
 ): DesktopMemberListItem[] {
-    const roles = new Map<number, { heading: string; members: MemberWithSeparator[] }>();
+    // Groups by key, each with its heading and rank: higher ranks are listed first.
+    const roles = new Map<string, { heading: string; rank: number; members: MemberWithSeparator[] }>();
+    const serverRoles = roleSpace ? RoleStore.instance.rolesOf(roleSpace) : undefined;
+    const roleRanks = new Map(serverRoles?.roles.map((role, index) => [role.id, -index]));
+    const addToGroup = (key: string, heading: string, rank: number, item: MemberWithSeparator): void => {
+        const group = roles.get(key) ?? { heading, rank, members: [] };
+        group.members.push(item);
+        roles.set(key, group);
+    };
     const others: MemberWithSeparator[] = [];
     const offline: MemberWithSeparator[] = [];
     // Local intent and Aether reports also work when homeserver presence is disabled.
@@ -67,6 +77,13 @@ export function groupDesktopMembers(
             continue;
         }
         const spaceMember = roleSpace?.getMember(member.userId);
+        if (serverRoles?.hasRoles) {
+            const hoisted =
+                spaceMember?.membership === KnownMembership.Join ? serverRoles.hoistRole(member.userId) : undefined;
+            if (hoisted) addToGroup(`role-${hoisted.id}`, hoisted.name, roleRanks.get(hoisted.id)!, item);
+            else others.push(item);
+            continue;
+        }
         const powerLevel = roleSpace
             ? spaceMember?.membership === KnownMembership.Join
                 ? spaceMember.powerLevel
@@ -74,9 +91,7 @@ export function groupDesktopMembers(
             : member.powerLevel;
         const role = getPowerLevelRole(powerLevel);
         if (role) {
-            const group = roles.get(role.level) ?? { heading: role.label, members: [] };
-            group.members.push(item);
-            roles.set(role.level, group);
+            addToGroup(`role-${role.level}`, role.label, role.level, item);
         } else {
             others.push(item);
         }
@@ -97,8 +112,8 @@ export function groupDesktopMembers(
         rows.sort((a, b) => collator.compare(sortKey(a), sortKey(b)) || identity(a).localeCompare(identity(b)));
         result.push({ key, heading, count: rows.length }, ...rows);
     };
-    for (const [level, group] of [...roles].sort(([a], [b]) => b - a)) {
-        append(`role-${level}`, group.heading, group.members);
+    for (const [key, group] of [...roles].sort(([, a], [, b]) => b.rank - a.rank)) {
+        append(key, group.heading, group.members);
     }
     append("online", _t("desktop|contacts|online"), others);
     append("offline", _t("desktop|contacts|offline"), offline);
