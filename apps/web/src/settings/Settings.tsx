@@ -294,6 +294,7 @@ export interface Settings {
     "SpotlightSearch.recentSearches": IBaseSetting<string[]>;
     "SpotlightSearch.showNsfwPublicRooms": IBaseSetting<boolean>;
     "room_directory_servers": IBaseSetting<string[]>;
+    "discover_disabled_sources": IBaseSetting<string[]>;
     "integrationProvisioning": IBaseSetting<boolean>;
     "allowedWidgets": IBaseSetting<{ [eventId: string]: boolean }>;
     "analyticsOptIn": IBaseSetting<boolean>;
@@ -1123,6 +1124,12 @@ export const SETTINGS: Settings & { test_setting: IBaseSetting<string> } = {
         supportedLevels: [SettingLevel.ACCOUNT],
         default: [],
         // Contains connected servers for user
+        shouldExportToRageshake: false,
+    },
+    "discover_disabled_sources": {
+        supportedLevels: [SettingLevel.ACCOUNT],
+        default: [],
+        // Directories the user turned off in Discover; server names only.
         shouldExportToRageshake: false,
     },
     "integrationProvisioning": {

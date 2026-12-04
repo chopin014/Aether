@@ -1,0 +1,193 @@
+/*
+Copyright 2026 Gabriel
+
+SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
+Please see LICENSE in the repository root for full details.
+*/
+
+.preview {
+    display: flex;
+    flex-direction: column;
+    width: min(480px, 100%);
+    color: var(--cpd-color-text-primary);
+}
+.preview p,
+.preview h2,
+.preview h3 {
+    margin: 0;
+}
+
+.banner {
+    position: relative;
+    height: 128px;
+    overflow: hidden;
+    border-start-start-radius: var(--cpd-space-3x);
+    border-start-end-radius: var(--cpd-space-3x);
+    background: linear-gradient(135deg, var(--banner-from), var(--banner-to));
+}
+.banner[data-colour="1"] {
+    --banner-from: var(--cpd-color-bg-decorative-1);
+    --banner-to: var(--cpd-color-text-decorative-1);
+}
+.banner[data-colour="2"] {
+    --banner-from: var(--cpd-color-bg-decorative-2);
+    --banner-to: var(--cpd-color-text-decorative-2);
+}
+.banner[data-colour="3"] {
+    --banner-from: var(--cpd-color-bg-decorative-3);
+    --banner-to: var(--cpd-color-text-decorative-3);
+}
+.banner[data-colour="4"] {
+    --banner-from: var(--cpd-color-bg-decorative-4);
+    --banner-to: var(--cpd-color-text-decorative-4);
+}
+.banner[data-colour="5"] {
+    --banner-from: var(--cpd-color-bg-decorative-5);
+    --banner-to: var(--cpd-color-text-decorative-5);
+}
+.banner[data-colour="6"] {
+    --banner-from: var(--cpd-color-bg-decorative-6);
+    --banner-to: var(--cpd-color-text-decorative-6);
+}
+/* Matrix has no banners, so the avatar is spread across the banner and softened, as on the cards. */
+.bannerImage {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    filter: blur(24px) saturate(1.5);
+    transform: scale(1.5);
+}
+
+.identity {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-1x);
+    padding: 0 var(--cpd-space-6x);
+}
+.avatar {
+    margin-block-start: calc(-1 * var(--cpd-space-9x));
+    width: fit-content;
+    border: var(--cpd-space-1x) solid var(--cpd-color-bg-canvas-default);
+    border-radius: var(--cpd-space-4x);
+    background: var(--cpd-color-bg-canvas-default);
+    position: relative;
+}
+.name {
+    margin-block-start: var(--cpd-space-2x);
+    overflow-wrap: anywhere;
+}
+.facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--cpd-space-1x) var(--cpd-space-4x);
+}
+.fact {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--cpd-space-1x);
+    color: var(--cpd-color-text-secondary);
+}
+.fact svg {
+    width: var(--cpd-space-4x);
+    height: var(--cpd-space-4x);
+}
+
+.body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-4x);
+    padding: var(--cpd-space-4x) var(--cpd-space-6x) var(--cpd-space-6x);
+}
+.topic {
+    max-height: 160px;
+    overflow-y: auto;
+    font: var(--cpd-font-body-md-regular);
+    color: var(--cpd-color-text-secondary);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.label {
+    margin-block-end: var(--cpd-space-2x);
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+    color: var(--cpd-color-text-secondary);
+}
+.channels {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-1x);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.channel {
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-2x);
+    min-width: 0;
+}
+.channelIcon {
+    flex: none;
+    width: var(--cpd-space-5x);
+    height: var(--cpd-space-5x);
+    color: var(--cpd-color-icon-secondary);
+}
+.channelName {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.channelsNote {
+    color: var(--cpd-color-text-secondary);
+}
+
+.actions {
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-2x);
+}
+.spacer {
+    flex: 1;
+}
+.reportButton {
+    color: var(--cpd-color-text-secondary);
+}
+
+.report {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-2x);
+}
+.reason {
+    resize: vertical;
+    min-height: 72px;
+    padding: var(--cpd-space-2x) var(--cpd-space-3x);
+    border: var(--cpd-border-width-1) solid var(--cpd-color-border-interactive-primary);
+    border-radius: var(--cpd-space-2x);
+    background: var(--cpd-color-bg-canvas-default);
+    color: var(--cpd-color-text-primary);
+    font: var(--cpd-font-body-md-regular);
+}
+.reason:focus-visible {
+    outline: var(--cpd-border-width-2) solid var(--cpd-color-border-focused);
+    outline-offset: 1px;
+}
+.error,
+.sent {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--cpd-space-1x);
+}
+.error {
+    color: var(--cpd-color-text-critical-primary);
+}
+.sent {
+    color: var(--cpd-color-text-success-primary);
+}
+.error svg,
+.sent svg {
+    width: var(--cpd-space-4x);
+    height: var(--cpd-space-4x);
+}
