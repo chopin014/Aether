@@ -847,6 +847,28 @@ describe("EventTileView bubble layout reactions", () => {
 });
 
 describe("desktop channel messages", () => {
+    it("gives a notice bubble the whole row, so a narrow timeline doesn't squeeze it", () => {
+        const { container } = render(
+            <div style={{ width: "400px" }}>
+                <EventPresentationProvider value={{ layout: "group", density: "default", messageStyle: "desktop" }}>
+                    <EventTileView
+                        {...createProps({
+                            root: { ...renderState, state: { ...renderState.state, bubbleContainer: true } },
+                            slots: { body: <span>Encryption enabled</span>, receipt: <span>Read</span> },
+                        })}
+                    />
+                </EventPresentationProvider>
+            </div>,
+        );
+        const root = container.querySelector<HTMLElement>(`.${styles.root}`)!;
+        const row = container.querySelector<HTMLElement>(`.${styles.desktopMessage}`)!;
+        // The bubble grid keeps a column for receipts; the channel row holds its own, so it spans that column too.
+        expect(row.getBoundingClientRect().width).toBeCloseTo(root.clientWidth, 0);
+        expect(getComputedStyle(root).getPropertyValue("--event-tile-bubble-max-width").trim()).toBe(
+            "min(100%, 600px)",
+        );
+    });
+
     it("puts the timestamp beside the author and preserves the reply and action slots", () => {
         render(
             <EventPresentationProvider value={{ layout: "group", density: "default", messageStyle: "desktop" }}>

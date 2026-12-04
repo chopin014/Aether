@@ -1836,6 +1836,19 @@
     }
 }
 
+/*
+ * A notice bubble, such as "Encryption enabled", drawn as a channel message. The channel wrapper holds the whole
+ * row, so it spans the bubble grid's receipt column too, and the time sits in the row rather than beside the
+ * bubble, so the bubble needn't keep room for it. Otherwise a narrow timeline squeezes the bubble to a sliver.
+ */
+.root.layoutGroup.desktopMessageRoot.stateBubbleContainer {
+    --event-tile-bubble-max-width: min(100%, 600px);
+
+    > .desktopMessage {
+        grid-column: 1 / -1;
+    }
+}
+
 /* Channel presentation keeps the existing event slots and actions while changing their geometry. */
 .root.layoutGroup.desktopMessageRoot {
     /* Message text sits a step below Compound's large body size so more of the conversation fits. */
