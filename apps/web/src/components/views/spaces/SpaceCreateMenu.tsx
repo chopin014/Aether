@@ -65,8 +65,11 @@ export const createSpace = async (
         topic,
         createOpts: {
             preset: isPublic ? Preset.PublicChat : Preset.PrivateChat,
+            // Only list Spaces where the directory can tell them apart from rooms (MSC3827, stable in v1.4).
             visibility:
-                isPublic && (await client.doesServerSupportUnstableFeature("org.matrix.msc3827.stable"))
+                isPublic &&
+                ((await client.isVersionSupported("v1.4")) ||
+                    (await client.doesServerSupportUnstableFeature("org.matrix.msc3827.stable")))
                     ? Visibility.Public
                     : Visibility.Private,
             power_level_content_override: {
