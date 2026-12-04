@@ -10,6 +10,7 @@ import { Form } from "@vector-im/compound-web";
 import { DesktopProfileEditorView, useCreateAutoDisposedViewModel } from "@element-hq/web-shared-components";
 
 import { useMatrixClientContext } from "../../../../../contexts/MatrixClientContext";
+import { getActivitySource } from "../../../../../activities/presence/currentActivitySource";
 import { DesktopProfileEditorViewModel } from "../../../../../viewmodels/profile/DesktopProfileEditorViewModel";
 import { SettingLevel } from "../../../../../settings/SettingLevel";
 import SettingsFlag from "../../../elements/SettingsFlag";
@@ -17,7 +18,20 @@ import SettingsFlag from "../../../elements/SettingsFlag";
 /** Owns the profile draft for the lifetime of the Profile settings tab. */
 export function DesktopProfileEditorSettings(): JSX.Element {
     const client = useMatrixClientContext();
-    const vm = useCreateAutoDisposedViewModel(() => new DesktopProfileEditorViewModel({ client }));
+    const vm = useCreateAutoDisposedViewModel(
+        () =>
+            new DesktopProfileEditorViewModel({
+                client,
+                searchGames: window.electron?.activities
+                    ? (query) => window.electron!.activities!.searchGames(query, 20)
+                    : undefined,
+                // Icons Aether already uploaded for games you play, so favourites show their real art.
+                gameIcon: (id) =>
+                    getActivitySource()
+                        .getRegisteredGames()
+                        .find((g) => g.id === id)?.iconUrl,
+            }),
+    );
     return (
         <div className="mx_DesktopProfileEditorSettings">
             <DesktopProfileEditorView vm={vm} />

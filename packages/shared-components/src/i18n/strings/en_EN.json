@@ -78,6 +78,14 @@
             }
         },
         "clear_history": "Clear history",
+        "collection": {
+            "heading": "Game collection",
+            "more": {
+                "one": "%(count)s more game",
+                "other": "%(count)s more games"
+            },
+            "playing": "%(name)s, playing now"
+        },
         "elapsed": "%(time)s elapsed",
         "games": {
             "add": "Add game",
@@ -809,6 +817,11 @@
                 "script": "Script",
                 "slab": "Slab"
             },
+            "games": "Favourite games",
+            "games_add_typed": "Add “%(name)s”",
+            "games_hint": "Shown on your profile as your game collection. Up to %(max)s.",
+            "games_remove": "Remove %(name)s",
+            "games_search": "Search for a game",
             "link_label": "Name",
             "link_url": "Address",
             "links": "Links",

@@ -52,6 +52,18 @@ export interface RecentActivityItem {
     badges: RecentActivityBadgeData[];
 }
 
+/** One favourite game on the profile ("Game collection"). */
+export interface GameCollectionItem {
+    id: string;
+    name: string;
+    imageUrl?: string;
+    /** The person is playing it right now. */
+    playing?: boolean;
+}
+
+/** How many collection icons the popout shows before "+N", as Discord does. */
+const POPOUT_COLLECTION = 4;
+
 /** Everything the activity part of a profile shows. */
 export interface UserActivityViewSnapshot {
     /** The profile is the viewer's own. */
@@ -64,6 +76,8 @@ export interface UserActivityViewSnapshot {
     sharingSummary?: string;
     /** On the viewer's own profile, sharing is paused. */
     paused?: boolean;
+    /** Favourite games the person picked for their profile. */
+    collection?: GameCollectionItem[];
 }
 
 /** Actions from the activity part of a profile. */
@@ -182,6 +196,54 @@ function RecentMenu({ onRemove }: { onRemove: () => void }): JSX.Element {
     );
 }
 
+/** The person's favourite games: a strip of icons in the popout, named tiles on the full profile. */
+function GameCollection({
+    items,
+    variant,
+}: {
+    items: GameCollectionItem[];
+    variant: "popout" | "profile";
+}): JSX.Element {
+    const { translate: _t } = useI18n();
+    const shown = variant === "popout" ? items.slice(0, POPOUT_COLLECTION) : items;
+    const more = items.length - shown.length;
+    return (
+        <section className={styles.collection} data-variant={variant} aria-label={_t("activities|collection|heading")}>
+            <Text as="h3" size="xs" weight="semibold" className={styles.collectionHeading}>
+                {_t("activities|collection|heading")}
+            </Text>
+            <ul className={styles.collectionList}>
+                {shown.map((item) => (
+                    <li
+                        key={item.id}
+                        className={styles.collectionItem}
+                        title={item.playing ? _t("activities|collection|playing", { name: item.name }) : item.name}
+                        data-playing={item.playing || undefined}
+                    >
+                        <ActivityArt
+                            activity={{ kind: "playing", name: item.name, imageUrl: item.imageUrl }}
+                            size="sm"
+                        />
+                        {variant === "profile" && (
+                            <Text as="span" size="xs" className={styles.collectionName}>
+                                {item.name}
+                            </Text>
+                        )}
+                    </li>
+                ))}
+                {more > 0 && (
+                    <li
+                        className={styles.collectionMore}
+                        aria-label={_t("activities|collection|more", { count: more })}
+                    >
+                        +{more}
+                    </li>
+                )}
+            </ul>
+        </section>
+    );
+}
+
 /**
  * What a person is doing now and, on the full profile, what they did recently, like Discord's profile "Activity"
  * tab. Renders nothing when there is nothing to show, so the profile can show its own empty state.
@@ -193,10 +255,10 @@ function RecentMenu({ onRemove }: { onRemove: () => void }): JSX.Element {
  */
 export function UserActivityView({ vm, variant, now: frozen }: UserActivityViewProps): JSX.Element | null {
     const { translate: _t } = useI18n();
-    const { isMe, activities, recent, sharingSummary, paused } = useViewModel(vm);
+    const { isMe, activities, recent, sharingSummary, paused, collection } = useViewModel(vm);
     const showRecent = variant === "profile" && recent !== undefined && (recent.length > 0 || isMe);
     const now = useActivityNow(false, frozen);
-    if (!activities.length && !showRecent) return null;
+    if (!activities.length && !showRecent && !collection?.length) return null;
 
     const ownMenu = (activity: ActivityCardData): { id: string; label: string; onSelect: () => void }[] =>
         isMe
@@ -216,6 +278,7 @@ export function UserActivityView({ vm, variant, now: frozen }: UserActivityViewP
 
     return (
         <div className={styles.root} data-variant={variant}>
+            {!!collection?.length && <GameCollection items={collection} variant={variant} />}
             {activities.map((activity) => (
                 <ActivityCard
                     key={activity.id}

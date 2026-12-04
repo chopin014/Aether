@@ -18,6 +18,7 @@ import {
 import { useMockedViewModel } from "../../core/viewmodel";
 
 const DRAFT: DesktopProfileEditorDraft = {
+    games: [{ id: "Q16972008", name: "Factorio" }, { name: "Hades" }],
     displayName: "chopin",
     pronouns: "he/him",
     bio: "Building Aether.",
@@ -70,6 +71,9 @@ function EditorStory(snapshot: DesktopProfileEditorViewSnapshot): JSX.Element {
             addBoardItem: fn(),
             updateBoardItem: fn(),
             removeBoardItem: fn(),
+            searchGames: fn(),
+            addGame: fn(),
+            removeGame: fn(),
             save: fn(),
             reset: fn(),
         },
@@ -97,6 +101,8 @@ const meta = {
         tooLarge: false,
         maxLinks: 6,
         maxBoardItems: 8,
+        maxGames: 12,
+        gameResults: [],
     },
 } satisfies Meta<typeof EditorStory>;
 export default meta;

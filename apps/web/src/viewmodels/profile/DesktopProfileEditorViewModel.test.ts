@@ -593,3 +593,41 @@ describe("DesktopProfileEditorViewModel", () => {
         expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:preview");
     });
 });
+
+describe("favourite games", () => {
+    beforeEach(() => {
+        window.localStorage.clear();
+    });
+
+    it("searches, adds without duplicates, and saves games with the icons Aether already uploaded", async () => {
+        const client = makeClient({ displayname: "Me" });
+        const searchGames = vi.fn(async () => [{ id: "Q1", name: "Hades" }]);
+        const vm = new DesktopProfileEditorViewModel({
+            client,
+            searchGames,
+            gameIcon: (id) => (id === "Q1" ? "mxc://example.org/hades" : undefined),
+        });
+        await vi.waitFor(() => expect(vm.getSnapshot().state).not.toBe("loading"));
+
+        vm.searchGames("had");
+        await vi.waitFor(() => expect(vm.getSnapshot().gameResults).toEqual([{ id: "Q1", name: "Hades" }]));
+        vm.addGame({ id: "Q1", name: "Hades" });
+        vm.addGame({ id: "Q1", name: "Hades" });
+        vm.addGame({ name: "My indie game" });
+        expect(vm.getSnapshot().draft.games).toEqual([{ id: "Q1", name: "Hades" }, { name: "My indie game" }]);
+        expect(vm.getSnapshot().dirty).toBe(true);
+
+        await vm.save();
+        await vi.waitFor(() =>
+            expect(client.setExtendedProfileProperty).toHaveBeenCalledWith(
+                RICH_PROFILE_FIELD,
+                expect.objectContaining({
+                    games: [{ id: "Q1", name: "Hades", mxc: "mxc://example.org/hades" }, { name: "My indie game" }],
+                }),
+            ),
+        );
+        vm.removeGame(0);
+        expect(vm.getSnapshot().draft.games).toEqual([{ name: "My indie game" }]);
+        vm.dispose();
+    });
+});

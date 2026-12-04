@@ -113,3 +113,66 @@ Please see LICENSE in the repository root for full details.
     flex: none;
     align-self: flex-start;
 }
+
+/* Favourite games: Discord's "Game collection", a strip of icons in the popout and named tiles on the profile. */
+.collection {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-2x);
+}
+
+.collectionHeading {
+    margin: 0;
+    color: var(--cpd-color-text-secondary);
+}
+
+.collectionList {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--cpd-space-2x);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.collection[data-variant="profile"] .collectionList {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+    gap: var(--cpd-space-3x);
+}
+
+.collectionItem {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--cpd-space-1x);
+    min-width: 0;
+}
+
+/* A game being played right now gets a green ring, like the live dot on the member list. */
+.collectionItem[data-playing] > :first-child {
+    border-radius: var(--cpd-space-2x);
+    outline: 2px solid var(--cpd-color-icon-success-primary);
+    outline-offset: 2px;
+}
+
+.collectionName {
+    max-width: 100%;
+    overflow: hidden;
+    text-align: center;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.collectionMore {
+    display: grid;
+    place-items: center;
+    min-width: 32px;
+    height: 32px;
+    padding: 0 var(--cpd-space-1x);
+    border-radius: var(--cpd-space-2x);
+    background: var(--cpd-color-bg-subtle-primary);
+    color: var(--cpd-color-text-secondary);
+    font: var(--cpd-font-body-xs-semibold);
+}

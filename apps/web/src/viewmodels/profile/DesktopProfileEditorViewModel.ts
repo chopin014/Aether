@@ -25,6 +25,8 @@ import {
     buildProfileWrites,
     EMPTY_RICH_PROFILE,
     MAX_BOARD_ITEMS,
+    MAX_FAVOURITE_GAMES,
+    MAX_GAME_NAME_LENGTH,
     MAX_LINKS,
     MAX_RICH_FIELD_BYTES,
     parseProfileUrl,
@@ -32,6 +34,7 @@ import {
     richFieldBytes,
     RICH_PROFILE_FIELD,
     type RichBoardItem,
+    type RichGame,
     type RichNameplate,
     type RichProfile,
 } from "../../profile/richProfile";
@@ -83,6 +86,10 @@ interface EditorBoardItem {
 /** Matrix dependencies for the profile editor. */
 export interface DesktopProfileEditorViewModelProps {
     client: MatrixClient;
+    /** Search the game list for favourite games; absent where there is no list (the web). */
+    searchGames?: (query: string) => Promise<{ id: string; name: string }[]>;
+    /** An icon already uploaded for a game the person plays, by game-list id. */
+    gameIcon?: (id: string) => string | undefined;
 }
 
 /**
@@ -136,6 +143,7 @@ export class DesktopProfileEditorViewModel
                 links: [],
                 boardTitle: "",
                 board: [],
+                games: [],
             },
             preview: { userId, displayName: userId, roles: [] },
             hasBanner: false,
@@ -149,6 +157,8 @@ export class DesktopProfileEditorViewModel
             tooLarge: false,
             maxLinks: MAX_LINKS,
             maxBoardItems: MAX_BOARD_ITEMS,
+            maxGames: MAX_FAVOURITE_GAMES,
+            gameResults: [],
         });
         this.store = RichProfileStore.forClient(props.client);
         this.disposables.track(() => this.revokePreviews());
@@ -319,6 +329,7 @@ export class DesktopProfileEditorViewModel
             })),
             boardTitle: profile.boardTitle ?? "",
             board: [],
+            games: (profile.games ?? []).map((game) => ({ ...(game.id ? { id: game.id } : {}), name: game.name })),
             tagSpaceId: profile.tagSpaceId,
         };
     }
@@ -392,9 +403,49 @@ export class DesktopProfileEditorViewModel
             }),
             boardTitle: draft.boardTitle.trim() || undefined,
             board,
+            games: this.draftGames(draft),
             tagSpaceId: draft.tagSpaceId,
         };
     }
+
+    /** The picked games with icons: kept from the stored profile, or the one Aether uploaded for a game you play. */
+    private draftGames(draft: DesktopProfileEditorDraft): RichGame[] | undefined {
+        if (!draft.games.length) return undefined;
+        return draft.games.map((game) => {
+            const stored = this.baseline.games?.find((g) => (game.id ? g.id === game.id : g.name === game.name));
+            const mxc = stored?.mxc ?? (game.id ? this.props.gameIcon?.(game.id) : undefined);
+            return { ...(game.id ? { id: game.id } : {}), name: game.name, ...(mxc ? { mxc } : {}) };
+        });
+    }
+
+    private searchToken = 0;
+
+    public searchGames = (query: string): void => {
+        const token = ++this.searchToken;
+        const search = this.props.searchGames;
+        if (!query.trim() || !search) {
+            this.snapshot.merge({ gameResults: [] });
+            return;
+        }
+        void search(query.trim())
+            .then((results) => {
+                if (token === this.searchToken && !this.isDisposed) this.snapshot.merge({ gameResults: results });
+            })
+            .catch(() => undefined);
+    };
+
+    public addGame = (game: { id?: string; name: string }): void => {
+        const draft = this.snapshot.current.draft;
+        const name = game.name.trim().slice(0, MAX_GAME_NAME_LENGTH);
+        if (!name || draft.games.length >= MAX_FAVOURITE_GAMES) return;
+        const key = (game.id ?? name).toLowerCase();
+        if (draft.games.some((g) => (g.id ?? g.name).toLowerCase() === key)) return;
+        this.update({ games: [...draft.games, { ...(game.id ? { id: game.id } : {}), name }] });
+    };
+
+    public removeGame = (index: number): void => {
+        this.update({ games: this.snapshot.current.draft.games.filter((_, i) => i !== index) });
+    };
 
     private isDirty(draft: DesktopProfileEditorDraft): boolean {
         if (this.pendingAvatar || this.pendingBanner || this.pendingNameplate) return true;
@@ -807,6 +858,7 @@ const DRAFT_SCALAR_KEYS = [
     "effect",
     "nameStyle",
     "boardTitle",
+    "games",
     "tagSpaceId",
 ] as const satisfies readonly (keyof DesktopProfileEditorDraft)[];
 

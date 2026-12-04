@@ -939,7 +939,12 @@
                 "orbit": "Órbita Aether",
                 "singularity": "Singularidade",
                 "grove": "Bosque dos vaga-lumes"
-            }
+            },
+            "games": "Jogos favoritos",
+            "games_hint": "Aparecem no seu perfil como sua coleção de jogos. Até %(max)s.",
+            "games_search": "Procurar um jogo",
+            "games_add_typed": "Adicionar “%(name)s”",
+            "games_remove": "Remover %(name)s"
         },
         "channel_kind": {
             "text": "Texto",
@@ -1809,6 +1814,14 @@
             "stream_game": "Transmitir %(game)s",
             "label": "Atividade: %(game)s",
             "live": "AO VIVO"
+        },
+        "collection": {
+            "heading": "Coleção de jogos",
+            "more": {
+                "one": "Mais %(count)s jogo",
+                "other": "Mais %(count)s jogos"
+            },
+            "playing": "%(name)s, jogando agora"
         }
     }
 }

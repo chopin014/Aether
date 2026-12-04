@@ -19,6 +19,7 @@ import {
     EMPTY_RICH_PROFILE,
     MAX_BIO_LENGTH,
     MAX_BOARD_ITEMS,
+    MAX_FAVOURITE_GAMES,
     MAX_LINKS,
     NAME_COLOUR_FIELD,
     parseProfileUrl,
@@ -346,5 +347,33 @@ describe("buildProfileWrites", () => {
             key: PRONOUNS_FIELD_UNSTABLE,
             value: [{ language: "pt-BR", summary: "ela/dela" }],
         });
+    });
+});
+
+describe("favourite games", () => {
+    it("keeps up to twelve named games with safe ids and MXC icons only", () => {
+        const games = Array.from({ length: 15 }, (_, i) => ({ name: `Game ${i}`, id: `Q${i}` }));
+        const parsed = parseRichProfile({
+            [RICH_PROFILE_FIELD]: {
+                games: [
+                    { name: "Hades", id: "Q1", mxc: "mxc://example.org/abc" },
+                    { name: "Bad icon", mxc: "https://example.org/x.png", id: "<script>" },
+                    { id: "Q2" },
+                    ...games,
+                ],
+            },
+        });
+        expect(parsed.games?.slice(0, 2)).toEqual([
+            { name: "Hades", id: "Q1", mxc: "mxc://example.org/abc" },
+            { name: "Bad icon" },
+        ]);
+        expect(parsed.games).toHaveLength(MAX_FAVOURITE_GAMES);
+        expect(parseRichProfile({}).games).toBeUndefined();
+    });
+
+    it("saves the games and drops the key when there are none", () => {
+        const field = serialiseRichField({ ...EMPTY_RICH_PROFILE, games: [{ name: "Factorio", id: "Q16972008" }] });
+        expect(field).toEqual({ v: 1, games: [{ name: "Factorio", id: "Q16972008" }] });
+        expect(serialiseRichField({ ...EMPTY_RICH_PROFILE, games: [] }, { games: [{ name: "Old" }] })).toBeUndefined();
     });
 });

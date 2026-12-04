@@ -376,3 +376,85 @@ Please see LICENSE in the repository root for full details.
         animation: none;
     }
 }
+
+/* Favourite games: removable chips, then a search with suggestions from the game list. */
+.gameChips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--cpd-space-2x);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.gameChip {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--cpd-space-1x);
+    padding: var(--cpd-space-1x) var(--cpd-space-1x) var(--cpd-space-1x) var(--cpd-space-3x);
+    border-radius: 999px;
+    background: var(--cpd-color-bg-subtle-primary);
+    font: var(--cpd-font-body-sm-medium);
+}
+
+.gameChipRemove {
+    display: grid;
+    place-items: center;
+    width: var(--cpd-space-5x);
+    height: var(--cpd-space-5x);
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: none;
+    color: var(--cpd-color-icon-secondary);
+    cursor: pointer;
+}
+
+.gameChipRemove:hover,
+.gameChipRemove:focus-visible {
+    background: var(--cpd-color-bg-subtle-secondary);
+    color: var(--cpd-color-icon-primary);
+}
+
+.gamePicker {
+    position: relative;
+}
+
+.gameSearch {
+    box-sizing: border-box;
+    width: 100%;
+    padding: var(--cpd-space-2x) var(--cpd-space-3x);
+    border: var(--cpd-border-width-1) solid var(--cpd-color-border-interactive-primary);
+    border-radius: var(--cpd-space-2x);
+    background: var(--cpd-color-bg-canvas-default);
+    color: var(--cpd-color-text-primary);
+    font: var(--cpd-font-body-md-regular);
+}
+
+.gameResults {
+    display: flex;
+    flex-direction: column;
+    margin: var(--cpd-space-1x) 0 0;
+    padding: var(--cpd-space-1x);
+    border: var(--cpd-border-width-1) solid var(--cpd-color-border-interactive-secondary);
+    border-radius: var(--cpd-space-2x);
+    background: var(--cpd-color-bg-canvas-default);
+    list-style: none;
+}
+
+.gameResults button {
+    width: 100%;
+    padding: var(--cpd-space-2x) var(--cpd-space-3x);
+    border: none;
+    border-radius: var(--cpd-space-1x);
+    background: none;
+    color: var(--cpd-color-text-primary);
+    font: var(--cpd-font-body-md-regular);
+    text-align: start;
+    cursor: pointer;
+}
+
+.gameResults button:hover,
+.gameResults button:focus-visible {
+    background: var(--cpd-color-bg-subtle-secondary);
+}

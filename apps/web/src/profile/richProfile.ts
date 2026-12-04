@@ -92,7 +92,20 @@ export interface RichProfile {
     board: RichBoardItem[];
     /** The Space whose tag is worn. Only ever trusted after checking that Space's own state. */
     tagSpaceId?: string;
+    /** Favourite games, chosen by hand (never detected). */
+    games?: RichGame[];
 }
+
+/** A favourite game on the profile ("Game collection"): its game-list id when picked from the list, and an icon. */
+export interface RichGame {
+    id?: string;
+    name: string;
+    mxc?: string;
+}
+
+/** How many favourite games a profile shows, as Discord's game widgets. */
+export const MAX_FAVOURITE_GAMES = 12;
+export const MAX_GAME_NAME_LENGTH = 80;
 
 /** A profile with nothing set. */
 export const EMPTY_RICH_PROFILE: RichProfile = { links: [], board: [] };
@@ -239,6 +252,20 @@ function parseBoard(value: unknown): Pick<RichProfile, "boardTitle" | "board"> {
     return { boardTitle: text(value.title, MAX_BOARD_TITLE_LENGTH), board };
 }
 
+function parseGames(value: unknown): RichGame[] | undefined {
+    if (!Array.isArray(value)) return undefined;
+    const games: RichGame[] = [];
+    for (const entry of value) {
+        if (games.length >= MAX_FAVOURITE_GAMES) break;
+        if (!isObject(entry)) continue;
+        const name = text(entry.name, MAX_GAME_NAME_LENGTH);
+        if (!name) continue;
+        const id = typeof entry.id === "string" && /^[A-Za-z0-9:._-]{1,64}$/.test(entry.id) ? entry.id : undefined;
+        games.push({ name, ...(id ? { id } : {}), ...(isMxc(entry.mxc) ? { mxc: entry.mxc } : {}) });
+    }
+    return games.length ? games : undefined;
+}
+
 /**
  * Turn a person's raw profile fields into something safe to draw. Every value is untrusted: it came from whoever owns
  * the account, through whichever server they use.
@@ -285,6 +312,7 @@ export function parseRichProfile(raw: Record<string, unknown>): RichProfile {
         links: parseLinks(own.links),
         ...parseBoard(own.board),
         tagSpaceId: typeof own.tag === "string" && ROOM_ID.test(own.tag) ? own.tag : undefined,
+        games: parseGames(own.games),
     };
 }
 
@@ -332,6 +360,7 @@ export function serialiseRichField(profile: RichProfile, existing?: unknown): Re
               })
             : undefined,
         tag: profile.tagSpaceId,
+        games: profile.games?.slice(0, MAX_FAVOURITE_GAMES).map((game) => compact({ ...game })),
     });
     for (const key of [
         "v",
@@ -346,6 +375,7 @@ export function serialiseRichField(profile: RichProfile, existing?: unknown): Re
         "links",
         "board",
         "tag",
+        "games",
     ]) {
         delete preserved[key];
     }

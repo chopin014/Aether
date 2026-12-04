@@ -12,6 +12,7 @@ import { type MatrixClient } from "matrix-js-sdk/src/matrix";
 import { OWN_SETTINGS_CHANGED } from "../../../activities/presence/ActivitySource";
 import { getActivitySource } from "../../../activities/presence/currentActivitySource";
 import { UserActivityViewModel } from "../../../viewmodels/activities/UserActivityViewModel";
+import { RichProfileStore } from "../../../profile/RichProfileStore";
 import { _t } from "../../../languageHandler";
 
 interface Props {
@@ -45,10 +46,15 @@ export function UserActivitySlot({
                 source: getActivitySource(),
                 message,
                 onClose,
+                favourites: () => RichProfileStore.forClient(client).get(userId)?.games,
+                subscribeFavourites: (listener) => RichProfileStore.forClient(client).subscribe(userId, listener),
             }),
     );
-    const { activities, recent, isMe } = useViewModel(vm);
-    const has = activities.length > 0 || (variant === "profile" && recent !== undefined && (recent.length > 0 || isMe));
+    const { activities, recent, isMe, collection } = useViewModel(vm);
+    const has =
+        activities.length > 0 ||
+        !!collection?.length ||
+        (variant === "profile" && recent !== undefined && (recent.length > 0 || isMe));
     useEffect(() => onHasContent?.(has), [has, onHasContent]);
     return <UserActivityView vm={vm} variant={variant} />;
 }

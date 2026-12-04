@@ -141,3 +141,15 @@ export const OwnProfile: Story = {
 
 /** Your own profile while sharing is paused. */
 export const OwnProfilePaused: Story = { args: { ...OwnProfile.args, paused: true } };
+
+const COLLECTION = [
+    { id: "Q86919275", name: "VALORANT", playing: true },
+    { id: "Q16972008", name: "Factorio" },
+    { id: "Q1", name: "Hades" },
+    { id: "Q2", name: "Counter-Strike 2" },
+    { id: "Q3", name: "Minecraft" },
+    { id: "Q4", name: "Subnautica 2" },
+];
+
+export const PopoutWithCollection: Story = { args: { collection: COLLECTION } };
+export const FullProfileWithCollection: Story = { args: { variant: "profile", collection: COLLECTION } };

@@ -173,4 +173,32 @@ describe("UserActivityViewModel", () => {
         expect(openPrivacySettings).toHaveBeenCalled();
         vm.dispose();
     });
+
+    it("shows favourite games from the profile and marks the one being played", () => {
+        const { source } = setup();
+        const playing = source.getActivities("@ana:x").find((a) => a.kind === ActivityKind.Playing)!.name;
+        let games = [{ name: playing, id: "Q1" }, { name: "Hades" }];
+        let notify = (): void => undefined;
+        const vm = new UserActivityViewModel({
+            userId: "@ana:x",
+            isMe: false,
+            source,
+            displayName: "Ana",
+            message: vi.fn(),
+            favourites: () => games,
+            subscribeFavourites: (listener) => {
+                notify = listener;
+                return () => undefined;
+            },
+            now: () => NOW,
+        });
+        expect(vm.getSnapshot().collection?.map((g) => [g.name, g.playing ?? false])).toEqual([
+            [playing, true],
+            ["Hades", false],
+        ]);
+        games = [];
+        notify();
+        expect(vm.getSnapshot().collection).toBeUndefined();
+        vm.dispose();
+    });
 });
