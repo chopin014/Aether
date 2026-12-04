@@ -251,7 +251,7 @@ export class WatchTogetherViewModel
     public siteShareThisPage = (): void => {
         const page = this.sitePlayer?.page();
         const item = this.session.current;
-        if (!page || !item || page.onSharedPage) return;
+        if (!page?.url || !item || page.onSharedPage) return;
         this.session.retarget(item.id, page.url, page.title || undefined);
     };
 
@@ -472,6 +472,7 @@ export class WatchTogetherViewModel
             site:
                 item.source === "site" && page
                     ? {
+                          awaitingOpen: page.awaitingOpen,
                           title: page.title,
                           loading: page.loading,
                           canGoBack: page.canGoBack,

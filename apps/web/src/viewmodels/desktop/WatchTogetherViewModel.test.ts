@@ -296,6 +296,9 @@ describe("WatchTogetherViewModel", () => {
             expect(siteVm.addLink("https://archive.org/details/movie")).toBe(true);
             await vi.waitFor(() => expect(siteVm.getSnapshot().active).toBe(true));
             expect(lastState()).toMatchObject({ playing: false, items: [{ source: "site", title: "archive.org" }] });
+            expect(api.open).not.toHaveBeenCalled();
+            expect(siteVm.getSnapshot().site).toMatchObject({ awaitingOpen: true });
+            siteVm.siteOpenShared();
             expect(api.open).toHaveBeenCalledWith("https://archive.org/details/movie");
             emit({
                 type: "state",
@@ -314,7 +317,7 @@ describe("WatchTogetherViewModel", () => {
                 title: "Part 2",
             });
             siteVm.setObscured(true);
-            expect(api.open).toHaveBeenLastCalledWith("https://archive.org/details/movie/part-2");
+            expect(api.open).toHaveBeenCalledTimes(1);
         } finally {
             siteVm.dispose();
             Object.assign(window, { electron: undefined });

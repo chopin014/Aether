@@ -16,6 +16,7 @@ import {
     shell,
     WebContentsView,
     type WebFrameMain,
+    type Session,
 } from "electron";
 import type {
     SiteVideoEvent,
@@ -25,6 +26,11 @@ import type {
     SiteViewEvent,
     SiteViewState,
 } from "shared-types";
+
+import { isAppSender } from "./app-frame.js";
+import { isSiteUrl, startSiteNetwork } from "./site-network.js";
+
+export { isSiteUrl } from "./site-network.js";
 
 /**
  * Sites watched together keep their own cookies and logins, apart from the app's Matrix session, and stay signed
@@ -46,17 +52,6 @@ export function plainChromeUserAgent(userAgent: string): string {
         .replace(/\s(Electron|Aether|aether-desktop|Element)\/\S+/gi, "")
         .replace(/\s{2,}/g, " ")
         .trim();
-}
-
-/** Only web pages are opened; anything else (files, the app's own scheme, scripts) is refused. */
-export function isSiteUrl(url: unknown): url is string {
-    if (typeof url !== "string" || url.length > 4096) return false;
-    try {
-        const protocol = new URL(url).protocol;
-        return protocol === "https:" || protocol === "http:";
-    } catch {
-        return false;
-    }
 }
 
 function isFiniteNumber(value: unknown): value is number {
@@ -126,6 +121,8 @@ export class SiteView {
     private visible = false;
     /** Changes with each placement, so a hide still waiting for its still frame is cancelled by a newer show. */
     private placement = 0;
+    private navigation = 0;
+    private network?: Promise<Session>;
 
     public constructor(
         private readonly owner: BrowserWindow,
@@ -133,11 +130,16 @@ export class SiteView {
     ) {}
 
     public async open(url: string): Promise<void> {
-        const view = this.view ?? this.create();
+        if (!isSiteUrl(url)) throw new Error("Invalid site");
+        const navigation = ++this.navigation;
+        const sites = await (this.network ??= this.prepareSession().catch((error) => {
+            this.network = undefined;
+            throw error;
+        }));
+        if (this.navigation !== navigation || this.owner.isDestroyed()) return;
+        const view = this.view ?? this.create(sites);
         this.resetFrames();
-        await view.webContents.loadURL(url).catch(() => {
-            // A failed or aborted load is shown by the page itself; the state event reports where it ended up.
-        });
+        await view.webContents.loadURL(url);
     }
 
     public setBounds(bounds: SiteViewBounds | null): void {
@@ -181,6 +183,7 @@ export class SiteView {
     }
 
     public close(): void {
+        ++this.navigation;
         const view = this.view;
         if (!view) return;
         this.view = null;
@@ -193,7 +196,14 @@ export class SiteView {
     public receiveFrameReport(event: IpcMainEvent, value: unknown): void {
         const view = this.view;
         const frame = event.senderFrame;
-        if (!view || event.sender !== view.webContents || !frame) return;
+        if (
+            !view ||
+            event.sender !== view.webContents ||
+            !frame ||
+            !isSiteUrl(frame.url) ||
+            frame.origin !== view.webContents.mainFrame.origin
+        )
+            return;
         const report = parseFrameReport(value);
         if (!report) return;
         const key = `${frame.processId}:${frame.routingId}`;
@@ -209,7 +219,7 @@ export class SiteView {
         let best: string | null = null;
         let score = 0;
         for (const [key, entry] of this.frames) {
-            if (entry.frame.isDestroyed()) {
+            if (entry.frame.isDestroyed() || entry.frame.origin !== this.view?.webContents.mainFrame.origin) {
                 this.frames.delete(key);
                 continue;
             }
@@ -232,8 +242,15 @@ export class SiteView {
         this.bestFrame = null;
     }
 
-    private create(): WebContentsView {
+    private async prepareSession(): Promise<Session> {
         const sites = session.fromPartition(SITE_PARTITION);
+        const close = await startSiteNetwork(sites);
+        if (this.owner.isDestroyed()) close();
+        else this.owner.once("closed", close);
+        return sites;
+    }
+
+    private create(sites: Session): WebContentsView {
         sites.setUserAgent(plainChromeUserAgent(app.userAgentFallback));
         sites.setPermissionRequestHandler((_contents, permission, callback) => callback(permission === "fullscreen"));
         sites.setPermissionCheckHandler((_contents, permission) => permission === "fullscreen");
@@ -250,16 +267,13 @@ export class SiteView {
                 autoplayPolicy: "no-user-gesture-required",
             },
         });
+        view.webContents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
         view.setBackgroundColor("#000000");
         view.setVisible(false);
         const contents = view.webContents;
         contents.setWindowOpenHandler(({ url }) => {
-            // Sign-in popups stay in the site's session; links meant for a new tab replace the page instead.
-            if (!isSiteUrl(url)) return { action: "deny" };
-            return {
-                action: "allow",
-                overrideBrowserWindowOptions: { autoHideMenuBar: true, width: 520, height: 720, parent: this.owner },
-            };
+            if (isSiteUrl(url)) void this.open(url).catch(() => {});
+            return { action: "deny" };
         });
         contents.on("will-navigate", (event, url: string) => {
             if (isSiteUrl(url)) return;
@@ -327,7 +341,7 @@ export class SiteView {
 export function setupSiteView(owner: BrowserWindow): SiteView {
     const view = new SiteView(owner, path.join(path.dirname(fileURLToPath(import.meta.url)), "site-preload.cjs"));
     const fromOwner = (event: IpcMainEvent | Electron.IpcMainInvokeEvent): boolean =>
-        event.sender === owner.webContents && event.senderFrame === owner.webContents.mainFrame;
+        isAppSender(event, owner.webContents);
 
     ipcMain.removeHandler("aether:site-open");
     ipcMain.handle("aether:site-open", async (event, url: unknown) => {

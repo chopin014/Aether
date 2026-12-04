@@ -5,9 +5,13 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
+import { lookup } from "node:dns/promises";
 import { describe, expect, it, vi } from "vitest";
 
+import { resolveSiteAddress } from "./site-network.js";
 import { isSiteUrl, parseCommand, parseFrameReport, plainChromeUserAgent } from "./site-view.js";
+
+vi.mock("node:dns/promises", () => ({ lookup: vi.fn() }));
 
 vi.mock("electron", () => ({
     app: { userAgentFallback: "" },
@@ -28,9 +32,32 @@ describe("site view", () => {
 
     it("opens only web pages", () => {
         expect(isSiteUrl("https://archive.org/details/x")).toBe(true);
-        expect(isSiteUrl("http://example.org/")).toBe(true);
+        for (const url of [
+            "http://example.org/",
+            "https://public.example.org:8443/",
+            "https://localhost/",
+            "https://127.0.0.1/",
+            "https://10.0.0.1/",
+            "https://[::1]/",
+            "https://[::ffff:127.0.0.1]/",
+            "https://169.254.169.254/",
+            "https://[fc00::1]/",
+            "https://user@example.org/",
+        ])
+            expect(isSiteUrl(url)).toBe(false);
         for (const url of ["vector://vector/webapp/", "file:///etc/passwd", "javascript:alert(1)", "not a url", 42])
             expect(isSiteUrl(url)).toBe(false);
+    });
+
+    it("uses the validated public address and rejects DNS answers that include private addresses", async () => {
+        const url = "https://video.example.org/";
+        const ipv4 = { address: "93.184.215.14", family: 4 };
+        const ipv6 = { address: "2606:4700::1111", family: 6 };
+        const lookupAll: (hostname: string, options: { all: true }) => Promise<(typeof ipv4)[]> = lookup;
+        vi.mocked(lookupAll).mockResolvedValueOnce([ipv6, ipv4]);
+        vi.mocked(lookupAll).mockResolvedValueOnce([ipv4, { address: "192.168.1.1", family: 4 }]);
+        await expect(resolveSiteAddress(url)).resolves.toEqual(ipv4);
+        await expect(resolveSiteAddress(url)).resolves.toBeUndefined();
     });
 
     it("accepts well-formed frame reports and drops unknown fields", () => {

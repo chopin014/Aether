@@ -102,6 +102,8 @@ export interface WatchTogetherViewSnapshot {
         readonly videoFound: boolean;
         /** The browser is on the page everyone was sent to. */
         readonly onSharedPage: boolean;
+        /** Whether the user still needs to approve opening the shared page. */
+        readonly awaitingOpen?: boolean;
     };
     /** A short line such as "Alice paused", shown for a moment; the ID changes for each new notice. */
     readonly notice?: { readonly id: number; readonly text: string };
@@ -472,7 +474,7 @@ export function WatchTogetherPlayer({
                             </span>
                             {/* What someone just did shows in place of the details for a moment. */}
                             <span className={styles.metaLine}>
-                                {snapshot.site && !snapshot.site.onSharedPage ? (
+                                {snapshot.site?.awaitingOpen ? null : snapshot.site && !snapshot.site.onSharedPage ? (
                                     <span className={styles.status} role="status">
                                         {_t("desktop|watch_together|site_elsewhere")}
                                     </span>
@@ -519,16 +521,20 @@ export function WatchTogetherPlayer({
                         {snapshot.site && !snapshot.site.onSharedPage && (
                             <>
                                 <button type="button" className={styles.pillButton} onClick={vm.siteOpenShared}>
-                                    {_t("desktop|watch_together|site_open_shared")}
+                                    {snapshot.site.awaitingOpen
+                                        ? _t("desktop|watch_together|site_open")
+                                        : _t("desktop|watch_together|site_open_shared")}
                                 </button>
-                                <button
-                                    type="button"
-                                    className={styles.pillButton}
-                                    data-accent="true"
-                                    onClick={vm.siteShareThisPage}
-                                >
-                                    {_t("desktop|watch_together|site_share_page")}
-                                </button>
+                                {!snapshot.site.awaitingOpen && (
+                                    <button
+                                        type="button"
+                                        className={styles.pillButton}
+                                        data-accent="true"
+                                        onClick={vm.siteShareThisPage}
+                                    >
+                                        {_t("desktop|watch_together|site_share_page")}
+                                    </button>
+                                )}
                             </>
                         )}
                         <div className={styles.volume}>

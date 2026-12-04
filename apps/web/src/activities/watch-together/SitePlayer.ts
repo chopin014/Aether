@@ -13,6 +13,7 @@ import type { WatchPlayer, WatchPlayerEvent, WatchPlayerStatus } from "./WatchPl
 
 /** Where the page shown in the site view is, compared with the page shared with the call. */
 export interface SitePageStatus {
+    awaitingOpen: boolean;
     readonly url: string;
     readonly title: string;
     readonly loading: boolean;
@@ -60,6 +61,7 @@ export class SitePlayer implements WatchPlayer {
     private readonly unsubscribe: () => void;
     private item: WatchItem | null = null;
     private state: SiteViewState | null = null;
+    private awaitingOpen = true;
     private stateAt = 0;
     private frame = 0;
     private lastBounds = "";
@@ -96,8 +98,20 @@ export class SitePlayer implements WatchPlayer {
     /** The page in the view, for "go to the shared page" and "share this page". */
     public page(): SitePageStatus | null {
         const state = this.state;
-        if (!state || !this.item) return null;
+        if (!this.item) return null;
+        if (!state) {
+            return {
+                awaitingOpen: this.awaitingOpen,
+                url: "",
+                title: "",
+                loading: !this.awaitingOpen,
+                canGoBack: false,
+                videoFound: false,
+                onSharedPage: !this.awaitingOpen,
+            };
+        }
         return {
+            awaitingOpen: false,
             url: state.url,
             title: state.title,
             loading: state.loading,
@@ -114,8 +128,11 @@ export class SitePlayer implements WatchPlayer {
 
     public load(item: WatchItem): void {
         this.item = item;
+        // When someone shares the page they are already viewing, keep that page open.
+        if (this.state && samePage(this.state.url, item.ref)) return;
         this.state = null;
-        void this.api.open(item.ref).catch(() => {});
+        this.awaitingOpen = true;
+        this.api.close();
         this.emit("status");
     }
 
@@ -125,7 +142,16 @@ export class SitePlayer implements WatchPlayer {
 
     /** Opens the shared page again after browsing away from it. */
     public reopen(): void {
-        if (this.item) void this.api.open(this.item.ref).catch(() => {});
+        const item = this.item;
+        if (!item) return;
+        this.awaitingOpen = false;
+        this.emit("status");
+        void this.api.open(item.ref).catch(() => {
+            if (this.item !== item) return;
+            this.state = null;
+            this.awaitingOpen = true;
+            this.emit("status");
+        });
     }
 
     public play(): void {
@@ -218,6 +244,7 @@ export class SitePlayer implements WatchPlayer {
     private readonly onEvent = (event: SiteViewEvent): void => {
         switch (event.type) {
             case "state": {
+                if (this.awaitingOpen) return;
                 this.state = event.state;
                 this.stateAt = this.now();
                 this.emit("status");

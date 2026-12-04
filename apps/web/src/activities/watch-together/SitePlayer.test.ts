@@ -57,6 +57,9 @@ describe("SitePlayer", () => {
 
     it("opens the shared page and waits for its video before taking commands", () => {
         player.load(item);
+        expect(api.open).not.toHaveBeenCalled();
+        expect(player.page()).toMatchObject({ awaitingOpen: true });
+        player.reopen();
         expect(api.open).toHaveBeenCalledWith(item.ref);
         api.emit(state());
         expect(player.status()).toMatchObject({ ready: false, title: "Movie" });
@@ -68,6 +71,7 @@ describe("SitePlayer", () => {
 
     it("is not synced while browsing away from the shared page", () => {
         player.load(item);
+        player.reopen();
         const video = { paused: true, ended: false, buffering: false, time: 0, duration: 60, rate: 1 };
         api.emit(state({ url: "https://archive.org/search?q=x", canGoBack: true, video }));
         expect(player.status().ready).toBe(false);
