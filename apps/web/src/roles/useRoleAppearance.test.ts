@@ -11,7 +11,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { EventType, type MatrixClient, MatrixEvent, Room } from "matrix-js-sdk/src/matrix";
 import { stubClient } from "test-utils";
 
-import { roleAppearance } from "./useRoleAppearance";
+import React from "react";
+import { renderHook } from "test-utils-rtl";
+
+import { roleAppearance, useRoleAppearance } from "./useRoleAppearance";
+import MatrixClientContext from "../contexts/MatrixClientContext";
 import { RoleStore } from "./RoleStore";
 
 describe("roleAppearance", () => {
@@ -60,5 +64,16 @@ describe("roleAppearance", () => {
         const { client, channel } = setUp();
         expect(roleAppearance(client, channel.roomId, "@bob:example.org")).toBeUndefined();
         expect(roleAppearance(client, "!elsewhere:example.org", "@ada:example.org")).toBeUndefined();
+    });
+
+    it("shows a plain name rather than breaking it when roles can't be read", () => {
+        const { client, channel } = setUp();
+        vi.mocked(client.getRooms).mockImplementation(() => {
+            throw new Error("No rooms yet");
+        });
+        const { result } = renderHook(() => useRoleAppearance(channel.roomId, "@ada:example.org"), {
+            wrapper: ({ children }) => React.createElement(MatrixClientContext.Provider, { value: client }, children),
+        });
+        expect(result.current).toBeUndefined();
     });
 });

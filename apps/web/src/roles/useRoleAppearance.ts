@@ -7,6 +7,7 @@ Please see LICENSE in the repository root for full details.
 
 import { useMemo, useReducer } from "react";
 import { type MatrixClient } from "matrix-js-sdk/src/matrix";
+import { logger } from "matrix-js-sdk/src/logger";
 import { type RoleColoursValue, type RoleIconValue } from "@element-hq/web-shared-components";
 
 import { useMatrixClientContext } from "../contexts/MatrixClientContext";
@@ -55,6 +56,13 @@ export function useRoleAppearance(roomId: string | undefined, userId: string | u
     return useMemo(() => {
         // Read again whenever any server's roles change.
         void version;
-        return client && roomId && userId ? roleAppearance(client, roomId, userId) : undefined;
+        if (!client || !roomId || !userId) return undefined;
+        try {
+            return roleAppearance(client, roomId, userId);
+        } catch (error) {
+            // Role colours only decorate a name; failing to read them must never break the message or row showing it.
+            logger.warn("Could not read role colours", error);
+            return undefined;
+        }
     }, [client, roomId, userId, version]);
 }
