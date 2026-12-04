@@ -5,8 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import { type InMemoryActivitySource } from "./InMemoryActivitySource";
-import { type GameCandidate, type RegisteredGame } from "./RegisteredGame";
+import { type ActivityEnvironment, type GameCandidate, type RegisteredGame } from "./RegisteredGame";
 import { ActivityKind, type RecentActivityEntry, type UserActivity } from "./UserActivity";
 
 const MINUTE = 60 * 1000;
@@ -183,7 +182,16 @@ export function buildDemoGames(now: number): { games: RegisteredGame[]; candidat
  * Give some people sample activities and recent activity, and the signed-in person sample games, so the screens can
  * be tried before detection and the Matrix transport exist. Only used by hand from the developer console.
  */
-export function loadDemoActivities(source: InMemoryActivitySource, userIds: string[], now = Date.now()): void {
+/** Where demo data can be put: the in-memory source, or the real source's received-activity store. */
+export interface DemoTarget {
+    setActivities(userId: string, activities: UserActivity[]): void;
+    setRecent(userId: string, entries: RecentActivityEntry[] | undefined): void;
+    setRegisteredGames?(games: RegisteredGame[]): void;
+    setCandidates?(candidates: GameCandidate[]): void;
+    setEnvironment?(environment: ActivityEnvironment): void;
+}
+
+export function loadDemoActivities(source: DemoTarget, userIds: string[], now = Date.now()): void {
     const list = samples(now);
     userIds.forEach((userId, index) => {
         const sample = list[index % list.length];
@@ -197,7 +205,7 @@ export function loadDemoActivities(source: InMemoryActivitySource, userIds: stri
         source.setRecent(userId, buildDemoRecent(now));
     });
     const { games, candidates } = buildDemoGames(now);
-    source.setRegisteredGames(games);
-    source.setCandidates(candidates);
-    source.setEnvironment({ detection: true, wayland: true, richPresence: true });
+    source.setRegisteredGames?.(games);
+    source.setCandidates?.(candidates);
+    source.setEnvironment?.({ detection: true, wayland: true, richPresence: true });
 }

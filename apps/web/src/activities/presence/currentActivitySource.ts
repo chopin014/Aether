@@ -10,19 +10,23 @@ import { KnownMembership } from "matrix-js-sdk/src/types";
 
 import { type ActivitySource } from "./ActivitySource";
 import { InMemoryActivitySource } from "./InMemoryActivitySource";
-import { loadDemoActivities } from "./demoActivities";
+import { loadDemoActivities, type DemoTarget } from "./demoActivities";
 import { type UserActivity } from "./UserActivity";
 import { MatrixClientPeg } from "../../MatrixClientPeg";
 import { SDKContextClass } from "../../contexts/SDKContextClass";
+import SettingsStore from "../../settings/SettingsStore";
+import { MatrixActivitySource } from "../MatrixActivitySource";
 
 /** Developer helpers on `window.mxActivities`, for trying the activity screens by hand. */
 export interface ActivityDevtools {
-    source: InMemoryActivitySource;
+    source: ActivitySource;
     /** Give members of a room (the one being viewed by default) sample activities. */
     loadDemo(roomId?: string): void;
 }
 
 let current: ActivitySource | undefined;
+let matrixSource: MatrixActivitySource | undefined;
+let flagWatcher: string | undefined;
 
 function localStorageOrUndefined(): Storage | undefined {
     try {
@@ -33,31 +37,65 @@ function localStorageOrUndefined(): Storage | undefined {
     }
 }
 
+/** Start or stop detection and sending with the activities feature, so nothing runs while it is off. */
+function applyFeatureFlag(): void {
+    if (!matrixSource) return;
+    if (SettingsStore.getValue("feature_activities")) matrixSource.start();
+    else void matrixSource.stop();
+}
+
+/** Demo data for the developer console: the real source puts it in its received store, the memory one keeps it. */
+function demoTarget(source: ActivitySource): DemoTarget {
+    if (source instanceof MatrixActivitySource) {
+        return {
+            setActivities: (userId, activities) => source.transport.injectForTesting(userId, activities),
+            setRecent: (userId, entries) =>
+                source.transport.injectForTesting(userId, source.transport.getActivities(userId), entries),
+        };
+    }
+    return source as InMemoryActivitySource;
+}
+
 /**
- * The activity source the screens read. Until detection and the Matrix transport plug in their own, this is an
- * in-memory source that keeps the person's choices on this device.
+ * The activity source the screens read. With a signed-in client this is the real source (desktop detection, account
+ * data settings, encrypted to-device transport), started only while the activities feature is on. Without a client
+ * (tests, stories) it is an in-memory source.
  */
 export function getActivitySource(): ActivitySource {
+    const client = MatrixClientPeg.get();
+    if (client && matrixSource?.client !== client) {
+        // A new session (login, account switch): stop the old one so it sends a last empty update.
+        void matrixSource?.stop();
+        matrixSource = new MatrixActivitySource({
+            client,
+            desktop: window.electron?.activities,
+            storage: localStorageOrUndefined(),
+        });
+        current = matrixSource;
+        flagWatcher ??= SettingsStore.watchSetting("feature_activities", null, applyFeatureFlag);
+        applyFeatureFlag();
+    }
     if (!current) {
-        const memory = new InMemoryActivitySource({
+        current = new InMemoryActivitySource({
             storage: localStorageOrUndefined(),
             ownUserId: () => MatrixClientPeg.get()?.getUserId(),
         });
-        current = memory;
-        window.mxActivities = {
-            source: memory,
-            loadDemo: (roomId?: string): void => {
-                const client = MatrixClientPeg.safeGet();
-                const id = roomId ?? SDKContextClass.instance.roomViewStore.getRoomId();
-                const room = id ? client.getRoom(id) : null;
-                const userIds = (room?.getMembersWithMembership(KnownMembership.Join) ?? [])
-                    .map((member) => member.userId)
-                    .slice(0, 12);
-                loadDemoActivities(memory, userIds.length ? userIds : [client.getSafeUserId()]);
-            },
-        };
     }
-    return current;
+    const source = current;
+    window.mxActivities = {
+        source,
+        loadDemo: (roomId?: string): void => {
+            const peg = MatrixClientPeg.safeGet();
+            const id = roomId ?? SDKContextClass.instance.roomViewStore.getRoomId();
+            const room = id ? peg.getRoom(id) : null;
+            const userIds = (room?.getMembersWithMembership(KnownMembership.Join) ?? [])
+                .map((member) => member.userId)
+                .filter((userId) => userId !== peg.getUserId())
+                .slice(0, 12);
+            loadDemoActivities(demoTarget(source), userIds.length ? userIds : [peg.getSafeUserId()]);
+        },
+    };
+    return source;
 }
 
 /**
