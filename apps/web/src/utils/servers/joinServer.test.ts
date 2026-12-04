@@ -14,9 +14,7 @@ import { defaultChannelSelection, JOIN_ALL_LIMIT, onServerJoined, openFirstChann
 import { joinChannelsUntilHeldBack, listJoinableChannels, type ServerChannel } from "./serverChannels";
 import { waitForRoom } from "../room/waitForRoom";
 import Modal from "../../Modal";
-import SettingsStore from "../../settings/SettingsStore";
 import defaultDispatcher from "../../dispatcher/dispatcher";
-import { Action } from "../../dispatcher/actions";
 import { SDKContextClass } from "../../contexts/SDKContextClass";
 import { ChooseServerChannelsDialog } from "../../components/views/dialogs/ChooseServerChannelsDialog";
 
@@ -75,38 +73,8 @@ describe("server joining", () => {
             joined: channels.map((c) => c.roomId),
             failed: [],
         }));
-        vi.spyOn(SettingsStore, "getValue").mockReturnValue(true);
     });
     afterEach(() => vi.restoreAllMocks());
-
-    it("joins every channel of a small server and opens the first text channel", async () => {
-        const channels = [channel("!voice", "voice"), channel("!general")];
-        vi.mocked(listJoinableChannels).mockResolvedValue(channels);
-
-        await onServerJoined(client, SPACE);
-
-        expect(joinChannelsUntilHeldBack).toHaveBeenCalledWith(client, channels);
-        expect(Modal.createDialog).not.toHaveBeenCalled();
-        expect(defaultDispatcher.dispatch).toHaveBeenCalledWith(
-            expect.objectContaining({ action: Action.ViewRoom, room_id: "!general" }),
-        );
-    });
-
-    it("still opens the first text channel when the homeserver holds the joins back", async () => {
-        const channels = [channel("!voice", "voice"), channel("!general"), channel("!memes")];
-        vi.mocked(listJoinableChannels).mockResolvedValue(channels);
-        vi.mocked(joinChannelsUntilHeldBack).mockResolvedValue(undefined);
-
-        await onServerJoined(client, SPACE);
-
-        expect(defaultDispatcher.dispatch).toHaveBeenCalledWith(
-            expect.objectContaining({ action: Action.ViewRoom, room_id: "!general" }),
-        );
-    });
-
-    it("joins nine channels at most, which with the server fits the homeserver's default allowance", () => {
-        expect(JOIN_ALL_LIMIT).toBe(9);
-    });
 
     it("asks which channels to join in a large server", async () => {
         const channels = many(JOIN_ALL_LIMIT + 1);
@@ -116,12 +84,13 @@ describe("server joining", () => {
         expect(Modal.createDialog).toHaveBeenCalledWith(ChooseServerChannelsDialog, { client, space, channels });
     });
 
-    it("asks for a small server too when joining every channel is turned off", async () => {
-        vi.mocked(SettingsStore.getValue).mockReturnValue(false);
-        vi.mocked(listJoinableChannels).mockResolvedValue(many(2));
+    it("requires confirmation even on a small server listing rooms on another homeserver", async () => {
+        const channels = [channel("!general"), channel("!voice:another.example", "voice")];
+        vi.mocked(listJoinableChannels).mockResolvedValue(channels);
         await onServerJoined(client, SPACE);
         expect(joinChannelsUntilHeldBack).not.toHaveBeenCalled();
-        expect(Modal.createDialog).toHaveBeenCalled();
+        expect(Modal.createDialog).toHaveBeenCalledWith(ChooseServerChannelsDialog, { client, space, channels });
+        expect(defaultDispatcher.dispatch).not.toHaveBeenCalled();
     });
 
     it("does nothing for a room that is not a server, a server without new channels, or a failed listing", async () => {

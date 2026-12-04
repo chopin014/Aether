@@ -5,6 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
+import { isServerChannel } from "../servers/isServerChannel";
 import {
     ClientEvent,
     EventType,
@@ -53,12 +54,16 @@ export function serverVoiceMuteStateKey(userId: string): string {
 
 /** The servers the user is in that hold `roomId` among their channels. */
 function serversHolding(client: MatrixClient, roomId: string): Room[] {
-    return client.getRooms().filter((server) => {
-        if (!server.isSpaceRoom() || server.getMyMembership() !== KnownMembership.Join) return false;
-        const via = server.currentState.getStateEvents(EventType.SpaceChild, roomId)?.getContent().via;
-        // A child without servers to join it through has been taken out of the server.
-        return Array.isArray(via) && via.length > 0;
-    });
+    const room = client.getRoom(roomId);
+    if (!room || room.getMyMembership() !== KnownMembership.Join) return [];
+    return client
+        .getRooms()
+        .filter(
+            (server) =>
+                server.isSpaceRoom() &&
+                server.getMyMembership() === KnownMembership.Join &&
+                isServerChannel(server, room),
+        );
 }
 
 /** What one server's record says about someone. */
@@ -198,7 +203,12 @@ export function onServerVoiceMutesChanged(client: MatrixClient, listener: () => 
         };
         client.on(RoomStateEvent.Events, (event: MatrixEvent) => {
             const type = event.getType();
-            if (type !== SERVER_VOICE_MUTE_EVENT_TYPE && type !== EventType.SpaceChild) return;
+            if (
+                type !== SERVER_VOICE_MUTE_EVENT_TYPE &&
+                type !== EventType.SpaceChild &&
+                type !== EventType.SpaceParent
+            )
+                return;
             notify();
         });
         client.on(RoomEvent.MyMembership, (room: Room) => {

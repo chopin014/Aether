@@ -101,6 +101,11 @@ describe("ServerNicknameKeeper", () => {
             rooms
                 .get(SERVER)!
                 .currentState.setStateEvents([state(SERVER, EventType.SpaceChild, { via: ["example.org"] }, child)]);
+            rooms
+                .get(child)!
+                .currentState.setStateEvents([
+                    state(child, EventType.SpaceParent, { via: ["example.org"], canonical: true }, SERVER),
+                ]);
         }
         vi.mocked(client.getRooms).mockImplementation(() => [...rooms.values()]);
         vi.mocked(client.getRoom).mockImplementation((roomId) => rooms.get(roomId!) ?? null);

@@ -87,6 +87,9 @@ export class ServerNicknameKeeper {
         if (type === MEMBER_NICK_EVENT_TYPE || type === EventType.SpaceChild || type === EventType.RoomPowerLevels) {
             this.schedule(room.roomId);
             if (!room.isSpaceRoom()) this.scheduleServerOf(room);
+        } else if (type === EventType.SpaceParent) {
+            const parentId = event.getStateKey();
+            if (parentId) this.schedule(parentId);
         } else if (type === EventType.RoomMember && event.getStateKey() === client.getSafeUserId()) {
             // The homeserver replaced the name, or the user joined another of the server's channels.
             this.scheduleServerOf(room);

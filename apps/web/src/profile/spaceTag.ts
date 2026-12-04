@@ -9,6 +9,7 @@ import { type MatrixClient, type Room } from "matrix-js-sdk/src/matrix";
 import { KnownMembership } from "matrix-js-sdk/src/types";
 import { isHexColour, type DesktopProfileTag } from "@element-hq/web-shared-components";
 
+import { stripBidiControls } from "../utils/stripBidiControls";
 import { type RichProfile } from "./richProfile";
 
 /** State event in a Space defining the tag its members can wear. This is not part of the Matrix specification. */
@@ -27,14 +28,14 @@ export interface SpaceTag {
 /** Read a Space's tag definition, or undefined if it has none or it is malformed. */
 export function parseSpaceTag(content: Record<string, unknown> | undefined): SpaceTag | undefined {
     if (typeof content?.label !== "string") return undefined;
-    const label = [...new Intl.Segmenter().segment(content.label.trim())]
+    const label = [...new Intl.Segmenter().segment(stripBidiControls(content.label).trim())]
         .slice(0, MAX_SPACE_TAG_LENGTH)
         .map(({ segment }) => segment)
         .join("");
     if (!label) return undefined;
     const emoji =
         typeof content.emoji === "string" && content.emoji
-            ? [...new Intl.Segmenter().segment(content.emoji)][0]?.segment
+            ? [...new Intl.Segmenter().segment(stripBidiControls(content.emoji))][0]?.segment
             : undefined;
     return { label, emoji, colour: isHexColour(content.colour) ? content.colour : undefined };
 }

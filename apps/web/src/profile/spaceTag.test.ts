@@ -38,6 +38,13 @@ const client = (room: unknown): MatrixClient =>
 const wearing = { ...EMPTY_RICH_PROFILE, tagSpaceId: SPACE };
 
 describe("parseSpaceTag", () => {
+    it("removes bidirectional controls before limiting the label and emoji", () => {
+        expect(parseSpaceTag({ label: "\u202EAB\u2069CDZ", emoji: "\u200F💗" })).toMatchObject({
+            label: "ABCD",
+            emoji: "💗",
+        });
+    });
+
     it("reads a tag and limits the label to four characters", () => {
         expect(parseSpaceTag({ label: "ENGLISH", emoji: "💗💗", colour: "#112233" })).toEqual({
             label: "ENGL",

@@ -5,6 +5,8 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
+import { stripBidiControls } from "../utils/stripBidiControls";
+
 import {
     isHexColour,
     PROFILE_DECORATIONS,
@@ -99,8 +101,6 @@ export const EMPTY_RICH_PROFILE: RichProfile = { links: [], board: [] };
 
 const MXC = /^mxc:\/\/[A-Za-z0-9.:[\]-]+\/[A-Za-z0-9_-]+$/;
 const ROOM_ID = /^![^\s/]{1,255}$/;
-// Bidirectional overrides can make a label read differently from what it says.
-const BIDI_CONTROLS = /[‪-‮⁦-⁩]/g;
 
 function isObject(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -117,7 +117,7 @@ function oneOf<T extends string>(allowed: readonly T[], value: unknown): T | und
 
 function text(value: unknown, maxLength: number): string | undefined {
     if (typeof value !== "string") return undefined;
-    const cleaned = value.replace(BIDI_CONTROLS, "").trim();
+    const cleaned = stripBidiControls(value).trim();
     return cleaned ? [...cleaned].slice(0, maxLength).join("") : undefined;
 }
 

@@ -74,6 +74,10 @@ describe("serverNickname", () => {
         makeRoom("!notjoined:example.org", undefined, KnownMembership.Leave);
         for (const child of ["!general:example.org", "!voice:example.org", "!notjoined:example.org"]) {
             server.currentState.setStateEvents([state(server, EventType.SpaceChild, { via: ["example.org"] }, child)]);
+            const room = rooms.get(child)!;
+            room.currentState.setStateEvents([
+                state(room, EventType.SpaceParent, { via: ["example.org"], canonical: true }, server.roomId),
+            ]);
         }
         server.currentState.setStateEvents([state(server, EventType.SpaceChild, {}, "!removed:example.org")]);
         makeRoom("!removed:example.org");
@@ -105,6 +109,20 @@ describe("serverNickname", () => {
             "!general:example.org",
             "!voice:example.org",
         ]);
+    });
+
+    it("excludes a channel whose own state does not name the server as its canonical parent", () => {
+        const channel = rooms.get("!general:example.org")!;
+        channel.currentState.setStateEvents([
+            state(channel, EventType.SpaceParent, { via: ["example.org"] }, server.roomId),
+        ]);
+        expect(serverOfRoom(client, channel)).toBeUndefined();
+        expect(roomsOfServer(client, server)).not.toContain(channel);
+    });
+
+    it("removes bidirectional controls from moderator nicknames", () => {
+        nickRecord(BOB, { nick: "Nick\u202Ename\u2069" });
+        expect(moderatorNickname(server, BOB)).toBe("Nickname");
     });
 
     it("lets anyone change their own nickname, and moderators those of people below them", () => {

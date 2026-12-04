@@ -7,6 +7,8 @@ Please see LICENSE in the repository root for full details.
 
 import { EventType, type MatrixClient, type Room } from "matrix-js-sdk/src/matrix";
 import { KnownMembership } from "matrix-js-sdk/src/types";
+import { stripBidiControls } from "./stripBidiControls";
+import { isServerChannel } from "./servers/isServerChannel";
 import { shouldUseHydraForRoomVersion } from "matrix-js-sdk/src/utils/roomVersion";
 
 /**
@@ -55,8 +57,7 @@ export function serverOfRoom(client: MatrixClient, room: Room): Room | undefined
     if (room.isSpaceRoom()) return room.getMyMembership() === KnownMembership.Join ? room : undefined;
     return client.getRooms().find((server) => {
         if (!server.isSpaceRoom() || server.getMyMembership() !== KnownMembership.Join) return false;
-        const via = server.currentState.getStateEvents(EventType.SpaceChild, room.roomId)?.getContent().via;
-        return Array.isArray(via) && via.length > 0;
+        return isServerChannel(server, room);
     });
 }
 
@@ -64,12 +65,13 @@ export function serverOfRoom(client: MatrixClient, room: Room): Room | undefined
 export function roomsOfServer(client: MatrixClient, server: Room): Room[] {
     const channels = server.currentState
         .getStateEvents(EventType.SpaceChild)
-        .filter((child) => {
-            const via = child.getContent().via;
-            return Array.isArray(via) && via.length > 0;
-        })
         .map((child) => client.getRoom(child.getStateKey()))
-        .filter((room): room is Room => room?.getMyMembership() === KnownMembership.Join && !room.isSpaceRoom());
+        .filter(
+            (room): room is Room =>
+                room?.getMyMembership() === KnownMembership.Join &&
+                !room.isSpaceRoom() &&
+                isServerChannel(server, room),
+        );
     return [server, ...channels];
 }
 
@@ -128,8 +130,8 @@ export function moderatorNickname(server: Room, userId: string): string | undefi
     const event = server.currentState.getStateEvents(MEMBER_NICK_EVENT_TYPE, memberNickStateKey(userId));
     const nick = event?.getContent<MemberNickContent>().nick;
     const sender = event?.getSender();
-    if (typeof nick !== "string" || !nick.trim() || !sender || sender === userId) return undefined;
-    return mayChangeNickname(server, sender, userId) ? nick.trim().slice(0, NICKNAME_MAX_LENGTH) : undefined;
+    if (typeof nick !== "string" || !sender || sender === userId) return undefined;
+    return mayChangeNickname(server, sender, userId) ? cleanNickname(nick) || undefined : undefined;
 }
 
 /** What the user keeps in {@link SERVER_NICKNAMES_EVENT_TYPE}, read defensively. */
@@ -160,7 +162,12 @@ export async function updateServerNicknames(
  */
 export function desiredNickname(client: MatrixClient, server: Room): string | undefined {
     const me = client.getSafeUserId();
-    return moderatorNickname(server, me) ?? readServerNicknames(client).own[server.roomId];
+    const own = readServerNicknames(client).own[server.roomId];
+    return moderatorNickname(server, me) ?? (own ? cleanNickname(own) || undefined : undefined);
+}
+
+function cleanNickname(nickname: string): string {
+    return stripBidiControls(nickname).trim().slice(0, NICKNAME_MAX_LENGTH);
 }
 
 /**
@@ -168,7 +175,7 @@ export function desiredNickname(client: MatrixClient, server: Room): string | un
  * which their Aether carries out; anyone else's is the moderator's record in the server.
  */
 export async function setNickname(client: MatrixClient, server: Room, userId: string, nickname: string): Promise<void> {
-    const nick = nickname.trim().slice(0, NICKNAME_MAX_LENGTH);
+    const nick = cleanNickname(nickname);
     if (userId === client.getSafeUserId()) {
         await updateServerNicknames(client, ({ own }) => {
             if (nick) own[server.roomId] = nick;

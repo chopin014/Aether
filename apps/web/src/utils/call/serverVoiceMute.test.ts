@@ -62,6 +62,14 @@ describe("serverVoiceMute", () => {
             state(space, SERVER_VOICE_MUTE_EVENT_TYPE, content, serverVoiceMuteStateKey(userId), MOD),
         ]);
 
+    const link = (space: Room, child: string): void => {
+        space.currentState.setStateEvents([state(space, EventType.SpaceChild, { via: ["example.org"] }, child)]);
+        const room = rooms.get(child)!;
+        room.currentState.setStateEvents([
+            state(room, EventType.SpaceParent, { via: ["example.org"], canonical: true }, space.roomId),
+        ]);
+    };
+
     beforeEach(() => {
         client = stubClient();
         vi.spyOn(client, "getSafeUserId").mockReturnValue(MOD);
@@ -74,7 +82,7 @@ describe("serverVoiceMute", () => {
             [server, VOICE],
             [server, "!chat:example.org"],
         ] as const) {
-            space.currentState.setStateEvents([state(space, EventType.SpaceChild, { via: ["example.org"] }, child)]);
+            link(space, child);
         }
         vi.mocked(client.getRooms).mockImplementation(() => [...rooms.values()]);
         vi.mocked(client.getRoom).mockImplementation((roomId) => rooms.get(roomId!) ?? null);
@@ -98,7 +106,8 @@ describe("serverVoiceMute", () => {
         expect(getServerVoiceMute(client, VOICE, BOB)).toEqual({ muted: false, deafened: false });
     });
 
-    it("ignores servers that do not hold the channel", () => {
+    it("ignores servers that only list the channel as a child", () => {
+        other.currentState.setStateEvents([state(other, EventType.SpaceChild, { via: ["example.org"] }, VOICE)]);
         record(other, BOB, { deafened: true });
         expect(getServerVoiceMute(client, VOICE, BOB)).toEqual({ muted: false, deafened: false });
     });
@@ -128,7 +137,7 @@ describe("serverVoiceMute", () => {
 
     it("reads the record a moderator would change, in the server where they may mute people", () => {
         record(other, BOB, { muted: true });
-        other.currentState.setStateEvents([state(other, EventType.SpaceChild, { via: ["example.org"] }, VOICE)]);
+        link(other, VOICE);
         other.currentState.setStateEvents([
             state(other, EventType.RoomPowerLevels, { users: {}, users_default: 0, state_default: 50 }),
         ]);
@@ -140,7 +149,7 @@ describe("serverVoiceMute", () => {
     });
 
     it("lets a moderator of two servers holding the channel see and lift a mute set in either", async () => {
-        other.currentState.setStateEvents([state(other, EventType.SpaceChild, { via: ["example.org"] }, VOICE)]);
+        link(other, VOICE);
         record(other, BOB, { muted: true });
         expect(moderatedVoiceMute(client, VOICE, MOD, BOB)).toEqual({ muted: true, deafened: false });
 
@@ -168,7 +177,7 @@ describe("serverVoiceMute", () => {
     });
 
     it("lifts a deafen only where it was set, leaving the other server's records as they are", async () => {
-        other.currentState.setStateEvents([state(other, EventType.SpaceChild, { via: ["example.org"] }, VOICE)]);
+        link(other, VOICE);
         // The other server's mute was lifted by its own moderators, which has not arrived here yet: writing it again
         // would set it back.
         record(server, BOB, { muted: true, deafened: true });
@@ -184,7 +193,7 @@ describe("serverVoiceMute", () => {
     });
 
     it("lifts a deafen in one server at a time, so a stale copy of another's is never set again", async () => {
-        other.currentState.setStateEvents([state(other, EventType.SpaceChild, { via: ["example.org"] }, VOICE)]);
+        link(other, VOICE);
         // The other server's moderators lifted both, which has not arrived here yet.
         record(server, BOB, { muted: true, deafened: true });
         record(other, BOB, { muted: true, deafened: true });

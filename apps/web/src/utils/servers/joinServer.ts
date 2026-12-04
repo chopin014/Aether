@@ -12,15 +12,13 @@ import defaultDispatcher from "../../dispatcher/dispatcher";
 import { Action } from "../../dispatcher/actions";
 import { type ViewRoomPayload } from "../../dispatcher/payloads/ViewRoomPayload";
 import Modal from "../../Modal";
-import SettingsStore from "../../settings/SettingsStore";
 import { SDKContextClass } from "../../contexts/SDKContextClass";
 import { ChooseServerChannelsDialog } from "../../components/views/dialogs/ChooseServerChannelsDialog";
 import { waitForRoom } from "../room/waitForRoom";
-import { joinChannelsUntilHeldBack, listJoinableChannels, type ServerChannel } from "./serverChannels";
+import { listJoinableChannels, type ServerChannel } from "./serverChannels";
 
 /**
- * Servers with at most this many channels have them all joined at once, unless the user turned that off. Synapse
- * lets a user join 10 rooms at once by default and joining the server took one, so more would make the user wait.
+ * Servers with at most this many channels have them preselected in the channel picker.
  */
 export const JOIN_ALL_LIMIT = 9;
 
@@ -64,8 +62,7 @@ export async function openFirstChannel(
 }
 
 /**
- * After the user joins a server, join its channels as Discord does: every channel of a small server straight away,
- * or a picker for a large one. Joining a room that turns out not to be a server does nothing.
+ * After joining a server, let the user select which of its channels they want to join.
  */
 export async function onServerJoined(client: MatrixClient, spaceId: string): Promise<void> {
     const space = await waitForRoom(
@@ -86,12 +83,5 @@ export async function onServerJoined(client: MatrixClient, spaceId: string): Pro
     }
     if (channels.length === 0) return;
 
-    if (channels.length <= JOIN_ALL_LIMIT && SettingsStore.getValue("Spaces.joinAllChannels")) {
-        const outcome = await joinChannelsUntilHeldBack(client, channels);
-        // When joins are held back, the first text channel still joins first, as joins go in the server's order.
-        const joined = outcome?.joined ?? channels.map((channel) => channel.roomId);
-        await openFirstChannel(client, spaceId, channels, joined);
-        return;
-    }
     Modal.createDialog(ChooseServerChannelsDialog, { client, space, channels });
 }
