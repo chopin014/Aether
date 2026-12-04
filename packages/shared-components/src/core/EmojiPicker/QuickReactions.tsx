@@ -15,6 +15,7 @@ import { _t } from "../i18n/i18n";
 import { Toolbar, type RovingTabIndexProviderProps } from "../roving";
 import { Emoji } from "./Emoji";
 import { type ButtonEvent } from "./RovingButton";
+import { isCustomEmoji, type PickerEmoji } from "./CustomEmoji";
 import styles from "./EmojiPicker.module.css";
 import { Heading } from "@vector-im/compound-web";
 
@@ -38,7 +39,7 @@ interface IProps {
      * @param ev - The button event
      * @param emoji - The emoji that was clicked
      */
-    onClick: (ev: ButtonEvent, emoji: IEmoji) => void;
+    onClick: (ev: ButtonEvent, emoji: PickerEmoji) => void;
     /**
      * Optional function to override the default keyboard navigation mapping.
      * When omitted, a default mapping based on `KeyboardEvent.key` is used.
@@ -52,8 +53,9 @@ interface IProps {
 export const QuickReactions: React.FC<IProps> = ({ selectedEmojis, onClick, getAction }) => {
     const [hover, setHover] = useState<IEmoji | undefined>(undefined);
 
-    const onMouseEnter = useCallback((emoji: IEmoji): void => {
-        setHover(emoji);
+    // The quick reactions are all Unicode emoji.
+    const onMouseEnter = useCallback((emoji: PickerEmoji): void => {
+        setHover(isCustomEmoji(emoji) ? undefined : emoji);
     }, []);
 
     const onMouseLeave = useCallback((): void => {

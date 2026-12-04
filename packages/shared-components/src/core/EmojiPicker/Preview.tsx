@@ -8,22 +8,38 @@
  */
 
 import React from "react";
-import { type Emoji } from "@matrix-org/emojibase-bindings";
 import classNames from "classnames";
 
 import styles from "./EmojiPicker.module.css";
+import { isCustomEmoji, type PickerEmoji } from "./CustomEmoji";
 
 interface IProps {
     /**
      * The emoji to preview.
      */
-    emoji: Emoji;
+    emoji: PickerEmoji;
+    /** For a custom emoji, the name of the category it is in, shown under its shortcode. */
+    categoryName?: string;
 }
 
 /**
  * A preview of the selected emoji, showing the emoji itself, its name, and its shortcode.
  */
-export const Preview: React.FC<IProps> = ({ emoji }) => {
+export const Preview: React.FC<IProps> = ({ emoji, categoryName }) => {
+    if (isCustomEmoji(emoji)) {
+        return (
+            <div className={styles.footer}>
+                <div className={styles.previewEmoji}>
+                    <img className={styles.customImage} src={emoji.imageUrl} alt="" draggable={false} />
+                </div>
+                <div className={styles.previewText}>
+                    <div className={classNames(styles.name, styles.previewName)}>:{emoji.shortcode}:</div>
+                    {categoryName && <div className={styles.previewCategory}>{categoryName}</div>}
+                </div>
+            </div>
+        );
+    }
+
     const {
         unicode,
         label,
