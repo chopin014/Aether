@@ -2200,6 +2200,15 @@
         "locked_above": "You can only edit roles below your highest role.",
         "locked_no_permission": "You need the Manage Roles permission to edit roles.",
         "new_role": "new role",
+        "note_access_invite": {
+            "one": "%(channel)s: %(count)s person who may view this channel isn't in it, and you can't invite them. Ask an owner to update the roles.",
+            "other": "%(channel)s: %(count)s people who may view this channel aren't in it, and you can't invite them. Ask an owner to update the roles."
+        },
+        "note_access_join_rules": "%(channel)s: you can't change who may join this channel. Ask an owner to update the roles.",
+        "note_access_remove": {
+            "one": "%(channel)s: %(count)s person who may no longer view this channel is still in it, and you can't remove them. Ask an owner to update the roles.",
+            "other": "%(channel)s: %(count)s people who may no longer view this channel are still in it, and you can't remove them. Ask an owner to update the roles."
+        },
         "note_blocked": "%(channel)s: some changes need more power than you have. Ask an owner to update the roles.",
         "note_no_power": "%(channel)s: you can't change permissions in this channel. Ask an owner to update the roles.",
         "note_over_grant": {

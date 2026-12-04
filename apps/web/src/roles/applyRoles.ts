@@ -50,8 +50,15 @@ import {
     type TimeoutEventContent,
 } from "./roleEvents";
 import { type Permission } from "./permissions";
-import { channelOverwrites, creatorsOf, powerLevelsOf, readServerRoles } from "./RoleStore";
+import { channelOverwrites, creatorsOf, hasChannelOverwrites, powerLevelsOf, readServerRoles } from "./RoleStore";
 import { type ServerRoles } from "./ServerRoles";
+import {
+    type ChannelAccessPlan,
+    hasAccessWork,
+    hasBlockedAccess,
+    joinedMembersOf,
+    planChannelAccess,
+} from "./channelAccess";
 
 /** How a room is governed by roles. */
 export function roomKind(room: Room): RoomKind {
@@ -76,6 +83,16 @@ export interface RoomPlan {
      * A room whose levels haven't loaded yet would look like it has none, so it is never written.
      */
     writable: boolean;
+    /** Who has to be let in or removed for the channel's members to be who may view it; none for most rooms. */
+    access?: ChannelAccessPlan;
+}
+
+/** Choices for planning and applying roles. */
+export interface ApplyOptions {
+    /** By channel, people to invite even if they once left it on their own, because a manager just gave them access. */
+    reinvite?: ReadonlyMap<string, ReadonlySet<string>>;
+    /** Only let people in and out of private channels, leaving power levels to whoever changed the roles. */
+    accessOnly?: boolean;
 }
 
 /** Compile every room of a server the user is in from its roles, without writing anything. */
@@ -84,29 +101,58 @@ export function planServerRoles(
     space: Room,
     roles: ServerRoles = readServerRoles(space),
     now = Date.now(),
+    options: ApplyOptions = {},
 ): RoomPlan[] {
     const userId = client.getSafeUserId();
-    return roomsOfServer(client, space).map((room) => ({
-        room,
-        writable:
+    let serverMembers: Set<string> | undefined;
+    return roomsOfServer(client, space).map((room) => {
+        const overwrites = room === space ? [] : channelOverwrites(room, roles);
+        const writable =
             !!room.currentState.getStateEvents(EventType.RoomPowerLevels, "") &&
-            room.currentState.maySendStateEvent(EventType.RoomPowerLevels, userId),
-        compiled: compileRoom({
+            room.currentState.maySendStateEvent(EventType.RoomPowerLevels, userId);
+        const compiled = compileRoom({
             kind: roomKind(room),
             encrypted: room.hasEncryptionStateEvent(),
             roles,
-            overwrites: room === space ? [] : channelOverwrites(room, roles),
+            overwrites,
             current: powerLevelsOf(room),
             creators: creatorsOf(room),
             actor: { userId, level: levelIn(room, userId) },
             now,
-        }),
-    }));
+        });
+        // Members are let in and out once the levels are written, so the levels to come decide who may do it.
+        const levels = writable && !options.accessOnly ? compiled.content : powerLevelsOf(room);
+        const reinvite = options.reinvite?.get(room.roomId);
+        // The server's members are read once, and only when one of its channels has overrides.
+        const access = hasChannelOverwrites(room)
+            ? planChannelAccess(
+                  room,
+                  space,
+                  (serverMembers ??= joinedMembersOf(space)),
+                  roles,
+                  overwrites,
+                  userId,
+                  levels,
+                  reinvite,
+              )
+            : undefined;
+        return { room, writable, compiled, access };
+    });
 }
 
 /** Whether a room's levels differ from its roles in a way the user can fix. */
-export function needsWrite(plan: RoomPlan): boolean {
+function needsLevels(plan: RoomPlan): boolean {
     return plan.writable && plan.compiled.changed;
+}
+
+/** Whether a room differs from its roles in a way the user can fix: its levels, or who is in it. */
+export function needsWrite(plan: RoomPlan): boolean {
+    return needsLevels(plan) || hasAccessWork(plan.access);
+}
+
+/** Whether part of what a room needs is beyond the user's power. */
+export function isBlocked(plan: RoomPlan): boolean {
+    return plan.compiled.blocked.length > 0 || hasBlockedAccess(plan.access);
 }
 
 /** How applying the roles to a server went. */
@@ -141,36 +187,33 @@ function isTransient(error: unknown): boolean {
 }
 
 /**
- * Write one state event, giving its event ID. While the homeserver refuses it for coming too soon, it waits as long as
- * asked and tries again; `onWait` is told when that starts and ends. Network and homeserver errors are tried again a
- * few times. Anything else, such as a lack of power, fails at once.
+ * Shared by the invites into private channels, which homeservers count apart from other requests: Synapse lets a
+ * user send a burst of 10, then one every few seconds.
  */
-export async function sendRoleState(
-    client: MatrixClient,
-    roomId: string,
-    type: string,
-    content: object,
-    stateKey: string,
+export const roleInviteLimit = new RateLimitHold();
+
+/**
+ * Make one request. While the homeserver refuses it for coming too soon, it waits as long as asked and tries again;
+ * `onWait` is told when that starts and ends. Network and homeserver errors are tried again a few times. Anything
+ * else, such as a lack of power, fails at once.
+ */
+async function withRetries<T>(
+    limit: RateLimitHold,
+    request: () => Promise<T>,
     onWait?: (waiting: boolean) => void,
-): Promise<string> {
+): Promise<T> {
     let rateLimited = 0;
     let transient = 0;
     for (;;) {
-        if (roleWriteLimit.holding) {
+        if (limit.holding) {
             onWait?.(true);
-            await roleWriteLimit.wait();
+            await limit.wait();
             onWait?.(false);
         }
         try {
-            const { event_id: eventId } = await client.sendStateEvent(
-                roomId,
-                type as keyof StateEvents,
-                content as StateEvents[keyof StateEvents],
-                stateKey,
-            );
-            return eventId;
+            return await request();
         } catch (error) {
-            if (rateLimited < MAX_RATE_LIMIT_WAITS && roleWriteLimit.hold(error)) {
+            if (rateLimited < MAX_RATE_LIMIT_WAITS && limit.hold(error)) {
                 rateLimited++;
                 continue;
             }
@@ -181,6 +224,29 @@ export async function sendRoleState(
             throw error;
         }
     }
+}
+
+/** Write one state event, giving its event ID, waiting out rate limits as {@link withRetries} does. */
+export async function sendRoleState(
+    client: MatrixClient,
+    roomId: string,
+    type: string,
+    content: object,
+    stateKey: string,
+    onWait?: (waiting: boolean) => void,
+): Promise<string> {
+    const { event_id: eventId } = await withRetries(
+        roleWriteLimit,
+        () =>
+            client.sendStateEvent(
+                roomId,
+                type as keyof StateEvents,
+                content as StateEvents[keyof StateEvents],
+                stateKey,
+            ),
+        onWait,
+    );
+    return eventId;
 }
 
 /** How applying the roles to a server went. */
@@ -263,9 +329,11 @@ export function applyServerRoles(
     space: Room,
     roles?: ServerRoles,
     onProgress?: (progress: ApplyProgress) => void,
+    options: ApplyOptions = {},
 ): Promise<ApplyResult> {
     const previous = running.get(space.roomId);
-    const run = async (): Promise<ApplyResult> => applyNow(client, space, roles ?? readServerRoles(space), onProgress);
+    const run = async (): Promise<ApplyResult> =>
+        applyNow(client, space, roles ?? readServerRoles(space), onProgress, options);
     const next = previous ? previous.then(run, run) : run();
     running.set(space.roomId, next);
     const clear = (): void => {
@@ -275,14 +343,33 @@ export function applyServerRoles(
     return next;
 }
 
+/**
+ * Load the members of a server and of its channels with overrides, where the client loads them lazily: who is let in
+ * or out of a private channel depends on who is in it and in the server.
+ */
+async function loadMembers(client: MatrixClient, space: Room): Promise<void> {
+    const rooms = roomsOfServer(client, space).filter((room) => room === space || hasChannelOverwrites(room));
+    await Promise.all(
+        rooms.map((room) =>
+            room
+                .loadMembersIfNeeded()
+                .catch((error) => logger.warn(`Could not load the members of ${room.roomId}`, error)),
+        ),
+    );
+}
+
 async function applyNow(
     client: MatrixClient,
     space: Room,
     roles: ServerRoles,
     onProgress?: (progress: ApplyProgress) => void,
+    options: ApplyOptions = {},
 ): Promise<ApplyResult> {
     const userId = client.getSafeUserId();
-    const plans = planServerRoles(client, space, roles).filter(needsWrite);
+    await loadMembers(client, space);
+    const plans = planServerRoles(client, space, roles, Date.now(), options).filter((plan) =>
+        options.accessOnly ? hasAccessWork(plan.access) : needsWrite(plan),
+    );
     const result: ApplyResult = { updated: [], failed: [], partial: [] };
     if (!plans.length) return result;
 
@@ -298,15 +385,22 @@ async function applyNow(
         journal[space.roomId] = Date.now();
     });
     const write = async (plan: RoomPlan): Promise<void> => {
-        try {
-            // Keys of the current content the roles don't govern are kept as they are.
-            await sendRoleState(client, plan.room.roomId, EventType.RoomPowerLevels, plan.compiled.content, "", onWait);
-            result.updated.push(plan.room);
-            if (plan.compiled.blocked.length) result.partial.push(plan);
-        } catch (error) {
-            logger.warn(`Could not apply roles to ${plan.room.roomId}`, error);
-            result.failed.push({ room: plan.room, error });
+        let failure: unknown;
+        if (!options.accessOnly && needsLevels(plan)) {
+            try {
+                // Keys of the current content the roles don't govern are kept as they are.
+                const { content } = plan.compiled;
+                await sendRoleState(client, plan.room.roomId, EventType.RoomPowerLevels, content, "", onWait);
+            } catch (error) {
+                logger.warn(`Could not apply roles to ${plan.room.roomId}`, error);
+                failure = error;
+            }
         }
+        // Even when the levels failed, people who may no longer see a private channel are still taken out of it.
+        if (plan.access) failure ??= await applyAccess(client, plan.room, plan.access, onWait);
+        if (failure === undefined) result.updated.push(plan.room);
+        else result.failed.push({ room: plan.room, error: failure });
+        if (isBlocked(plan)) result.partial.push(plan);
         done++;
         report();
     };
@@ -323,6 +417,45 @@ async function applyNow(
         delete journal[space.roomId];
     });
     return result;
+}
+
+/**
+ * Let people in and out of a channel as its access plan says: the join rules first, so a channel being made private
+ * takes no one new, then removals, then invites. Gives the first error, or undefined when everything went through.
+ */
+async function applyAccess(
+    client: MatrixClient,
+    room: Room,
+    plan: ChannelAccessPlan,
+    onWait: (waiting: boolean) => void,
+): Promise<unknown> {
+    let failure: unknown;
+    const attempt = async (what: string, request: () => Promise<unknown>, limit = roleWriteLimit): Promise<void> => {
+        try {
+            await withRetries(limit, request, onWait);
+        } catch (error) {
+            logger.warn(`Could not ${what} in ${room.roomId}`, error);
+            failure ??= error;
+        }
+    };
+    if (plan.joinRules) {
+        const joinRules = plan.joinRules;
+        await attempt("set the join rules", () =>
+            client.sendStateEvent(
+                room.roomId,
+                EventType.RoomJoinRules,
+                joinRules as StateEvents[EventType.RoomJoinRules],
+                "",
+            ),
+        );
+        // Opening the channel up again is all a public channel needs; closing it must work before anyone is let in.
+        if (failure !== undefined && plan.isPrivate) return failure;
+    }
+    for (const userId of plan.remove) await attempt(`remove ${userId}`, () => client.kick(room.roomId, userId));
+    for (const userId of plan.invite) {
+        await attempt(`invite ${userId}`, () => client.invite(room.roomId, userId), roleInviteLimit);
+    }
+    return failure;
 }
 
 /** Write one role's event, giving its event ID. */

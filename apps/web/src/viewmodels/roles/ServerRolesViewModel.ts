@@ -73,6 +73,7 @@ const PLAN_STATE = new Set<string>([
     EventType.RoomPowerLevels,
     EventType.RoomEncryption,
     EventType.SpaceChild,
+    EventType.RoomJoinRules,
     CHANNEL_PERMISSIONS_EVENT_TYPE,
 ]);
 
@@ -408,6 +409,17 @@ export class ServerRolesViewModel
                 );
             }
             if (compiled.blocked.length > 0) notes.push(_t("roles|note_blocked", { channel }));
+        }
+        for (const { room, access } of plans) {
+            if (!access) continue;
+            const { blocked } = access;
+            if (blocked.joinRules) notes.push(_t("roles|note_access_join_rules", { channel: room.name }));
+            if (blocked.remove.length > 0) {
+                notes.push(_t("roles|note_access_remove", { channel: room.name, count: blocked.remove.length }));
+            }
+            if (blocked.invite.length > 0) {
+                notes.push(_t("roles|note_access_invite", { channel: room.name, count: blocked.invite.length }));
+            }
         }
         // Rooms whose levels this user can't write at all; a room whose levels haven't loaded yet isn't one of them.
         for (const { room, compiled, writable } of plans) {

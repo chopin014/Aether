@@ -101,6 +101,15 @@ export function channelOverwrites(room: Room, roles: ServerRoles): PermissionOve
 }
 
 /**
+ * Whether roles decide who may see a channel: it has overrides. A channel without them is left as it is, so a channel
+ * whose overrides just haven't loaded is never opened up or closed by mistake.
+ */
+export function hasChannelOverwrites(room: Room): boolean {
+    const content = room.currentState.getStateEvents(CHANNEL_PERMISSIONS_EVENT_TYPE, "")?.getContent();
+    return !!content && Object.keys(content).length > 0;
+}
+
+/**
  * When the user's timeout in the server of a room ends, or undefined when they aren't timed out there. Shown where they
  * would otherwise write, so they know why they can't and until when.
  */

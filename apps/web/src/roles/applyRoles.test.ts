@@ -13,13 +13,15 @@ import { stubClient } from "test-utils";
 
 import { type ApplyProgress, applyServerRoles, interruptedApplies, saveRole } from "./applyRoles";
 import { RoleStore } from "./RoleStore";
-import { ROLE_EVENT_TYPE, ROLE_MEMBER_EVENT_TYPE } from "./roleEvents";
+import { CHANNEL_PERMISSIONS_EVENT_TYPE, ROLE_EVENT_TYPE, ROLE_MEMBER_EVENT_TYPE } from "./roleEvents";
 
 const OWNER = "@owner:test";
 const BOB = "@bob:test";
 const SPACE = "!space:test";
 const TEXT = "!text:test";
 const VOICE = "!voice:test";
+const CAROL = "@carol:test";
+const DAVE = "@dave:test";
 
 const rateLimited = (): MatrixError =>
     new MatrixError({ errcode: "M_LIMIT_EXCEEDED", error: "Too many requests", retry_after_ms: 50 }, 429);
@@ -151,6 +153,82 @@ describe("applyServerRoles", () => {
         release();
         await applying;
         expect(interruptedApplies(OWNER)).toEqual([]);
+    });
+
+    describe("private channels", () => {
+        const membership = (roomId: string, userId: string): string | undefined =>
+            rooms.get(roomId)!.currentState.getStateEvents(EventType.RoomMember, userId)?.getContent().membership;
+        const joinRule = (): string | undefined =>
+            rooms.get(TEXT)!.currentState.getStateEvents(EventType.RoomJoinRules, "")?.getContent().join_rule;
+
+        beforeEach(() => {
+            for (const user of [CAROL, DAVE]) set(SPACE, EventType.RoomMember, { membership: "join" }, user, user);
+            set(TEXT, EventType.RoomMember, { membership: "join" }, CAROL, CAROL);
+            set(SPACE, ROLE_EVENT_TYPE, { v: 1, name: "Team", position: 2, permissions: [] }, "team", OWNER);
+            set(SPACE, ROLE_MEMBER_EVENT_TYPE, { v: 1 }, `team:${DAVE}`, OWNER);
+            vi.spyOn(client, "kick").mockImplementation(async (roomId, userId) => {
+                set(roomId, EventType.RoomMember, { membership: "leave" }, userId);
+                return {};
+            });
+            vi.spyOn(client, "invite").mockImplementation(async (roomId, userId) => {
+                set(roomId, EventType.RoomMember, { membership: "invite" }, userId);
+                return {};
+            });
+        });
+
+        it("closes a private channel, takes out who may not view it and invites who may, then opens it again", async () => {
+            set(
+                TEXT,
+                CHANNEL_PERMISSIONS_EVENT_TYPE,
+                {
+                    v: 1,
+                    overwrites: [
+                        { type: "role", id: "everyone", deny: ["view_channel"] },
+                        { type: "role", id: "team", allow: ["view_channel"] },
+                        { type: "member", id: BOB, allow: ["view_channel"] },
+                    ],
+                },
+                "",
+                OWNER,
+            );
+            const result = await applyServerRoles(client, space());
+            expect(result.failed).toEqual([]);
+            expect(joinRule()).toBe("invite");
+            expect(membership(TEXT, CAROL)).toBe("leave");
+            expect(membership(TEXT, BOB)).toBe("join");
+            expect(membership(TEXT, DAVE)).toBe("invite");
+            // The join rules go first, so nobody new gets in while the channel is being closed.
+            const order = writes.filter((w) => w.roomId === TEXT).map((w) => w.type);
+            expect(order.indexOf(EventType.RoomJoinRules)).toBeGreaterThan(order.indexOf(EventType.RoomPowerLevels));
+            expect(vi.mocked(client.kick).mock.invocationCallOrder[0]).toBeGreaterThan(
+                vi.mocked(client.sendStateEvent).mock.invocationCallOrder.at(-1)!,
+            );
+
+            set(TEXT, CHANNEL_PERMISSIONS_EVENT_TYPE, { v: 1, overwrites: [] }, "", OWNER);
+            await applyServerRoles(client, space());
+            expect(rooms.get(TEXT)!.currentState.getStateEvents(EventType.RoomJoinRules, "")?.getContent()).toEqual({
+                join_rule: "restricted",
+                allow: [{ type: "m.room_membership", room_id: SPACE }],
+            });
+            expect(vi.mocked(client.kick)).toHaveBeenCalledTimes(1);
+        });
+
+        it("lets nobody in or out when the channel couldn't be closed", async () => {
+            beforeWrite = (_roomId, type) => {
+                if (type === EventType.RoomJoinRules) throw new MatrixError({ errcode: "M_FORBIDDEN" }, 403);
+            };
+            set(
+                TEXT,
+                CHANNEL_PERMISSIONS_EVENT_TYPE,
+                { v: 1, overwrites: [{ type: "role", id: "everyone", deny: ["view_channel"] }] },
+                "",
+                OWNER,
+            );
+            const result = await applyServerRoles(client, space());
+            expect(result.failed.map(({ room }) => room.roomId)).toEqual([TEXT]);
+            expect(client.kick).not.toHaveBeenCalled();
+            expect(client.invite).not.toHaveBeenCalled();
+        });
     });
 
     it("retries role writes on the rate limit too", async () => {
