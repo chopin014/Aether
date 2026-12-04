@@ -109,6 +109,10 @@ declare module "matrix-js-sdk/src/types" {
     export interface AccountDataEvents {
         // The user's per-server nicknames, see utils/serverNickname.ts
         "io.aether.server_nicknames": ServerNicknamesContent;
+        // Emoji and sticker packs, read defensively by stores/image-packs/imagePackEvents.ts
+        "m.image_pack.rooms": { rooms?: Record<string, Record<string, object>> };
+        "im.ponies.emote_rooms": { rooms?: Record<string, Record<string, object>> };
+        "im.ponies.user_emotes": { pack?: object; images?: Record<string, object> };
         // Analytics account data event
         "im.vector.analytics": {
             id: string;
