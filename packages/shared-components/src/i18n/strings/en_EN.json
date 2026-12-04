@@ -689,6 +689,7 @@
             "add_members": "Add members",
             "apply_now": "Update now",
             "applying": "Updating channel permissions… %(done)s of %(total)s",
+            "applying_slowed": "Updating channel permissions… %(done)s of %(total)s. The homeserver asked to slow down, so this takes a little longer.",
             "clear_permissions": "Clear permissions",
             "colour": "Role colour",
             "colour_custom": "Custom colour",

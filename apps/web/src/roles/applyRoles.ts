@@ -15,15 +15,19 @@ Please see LICENSE in the repository root for full details.
  */
 
 import {
+    ConnectionError,
     EventType,
     type MatrixClient,
+    MatrixError,
     type MatrixEvent,
     type Room,
     RoomStateEvent,
     type StateEvents,
 } from "matrix-js-sdk/src/matrix";
+import { logger } from "matrix-js-sdk/src/logger";
 
 import { isVideoRoom } from "../utils/video-rooms";
+import { RateLimitHold } from "../utils/servers/serverChannels";
 import { roomsOfServer } from "../utils/serverNickname";
 import {
     capabilitiesFor,
@@ -65,6 +69,11 @@ function levelIn(room: Room, userId: string): number {
 export interface RoomPlan {
     room: Room;
     compiled: CompiledRoom;
+    /**
+     * Whether the user may write the room's levels at all: they have the power to, and the room's levels have loaded.
+     * A room whose levels haven't loaded yet would look like it has none, so it is never written.
+     */
+    writable: boolean;
 }
 
 /** Compile every room of a server the user is in from its roles, without writing anything. */
@@ -76,6 +85,9 @@ export function planServerRoles(
     const userId = client.getSafeUserId();
     return roomsOfServer(client, space).map((room) => ({
         room,
+        writable:
+            !!room.currentState.getStateEvents(EventType.RoomPowerLevels, "") &&
+            room.currentState.maySendStateEvent(EventType.RoomPowerLevels, userId),
         compiled: compileRoom({
             kind: roomKind(room),
             encrypted: room.hasEncryptionStateEvent(),
@@ -88,6 +100,11 @@ export function planServerRoles(
     }));
 }
 
+/** Whether a room's levels differ from its roles in a way the user can fix. */
+export function needsWrite(plan: RoomPlan): boolean {
+    return plan.writable && plan.compiled.changed;
+}
+
 /** How applying the roles to a server went. */
 export interface ApplyResult {
     /** Rooms whose levels were written. */
@@ -98,60 +115,216 @@ export interface ApplyResult {
     partial: RoomPlan[];
 }
 
-/** How many rooms are written at once: enough to be quick, few enough to stay under rate limits. */
+/** How many rooms are written at once: enough to be quick, few enough not to run straight into rate limits. */
 const CONCURRENCY = 3;
+
+/**
+ * Shared by every role write. Homeservers count state events against the user's allowance for messages, and saving
+ * roles on a large server writes one event per channel, so running into the limit is expected rather than an error.
+ */
+export const roleWriteLimit = new RateLimitHold();
+
+/** How many times one write waits out the rate limit before giving up, so a homeserver that never relents can't hang it. */
+const MAX_RATE_LIMIT_WAITS = 30;
+
+/** How many times a write lost to the network or a homeserver error is tried again, doubling the wait from a second. */
+const MAX_TRANSIENT_RETRIES = 3;
+
+/** Whether a failed request may well work if simply tried again. */
+function isTransient(error: unknown): boolean {
+    if (error instanceof ConnectionError) return true;
+    return error instanceof MatrixError && error.httpStatus !== undefined && error.httpStatus >= 500;
+}
+
+/**
+ * Write one state event, giving its event ID. While the homeserver refuses it for coming too soon, it waits as long as
+ * asked and tries again; `onWait` is told when that starts and ends. Network and homeserver errors are tried again a
+ * few times. Anything else, such as a lack of power, fails at once.
+ */
+export async function sendRoleState(
+    client: MatrixClient,
+    roomId: string,
+    type: string,
+    content: object,
+    stateKey: string,
+    onWait?: (waiting: boolean) => void,
+): Promise<string> {
+    let rateLimited = 0;
+    let transient = 0;
+    for (;;) {
+        if (roleWriteLimit.holding) {
+            onWait?.(true);
+            await roleWriteLimit.wait();
+            onWait?.(false);
+        }
+        try {
+            const { event_id: eventId } = await client.sendStateEvent(
+                roomId,
+                type as keyof StateEvents,
+                content as StateEvents[keyof StateEvents],
+                stateKey,
+            );
+            return eventId;
+        } catch (error) {
+            if (rateLimited < MAX_RATE_LIMIT_WAITS && roleWriteLimit.hold(error)) {
+                rateLimited++;
+                continue;
+            }
+            if (transient < MAX_TRANSIENT_RETRIES && isTransient(error)) {
+                await new Promise((resolve) => setTimeout(resolve, 1000 * 2 ** transient++));
+                continue;
+            }
+            throw error;
+        }
+    }
+}
+
+/** How applying the roles to a server went. */
+export interface ApplyResult {
+    /** Rooms whose levels were written. */
+    updated: Room[];
+    /** Rooms the homeserver refused to update, with its reason. */
+    failed: Array<{ room: Room; error: unknown }>;
+    /** Rooms updated only in part, because some levels needed more power than the user has. */
+    partial: RoomPlan[];
+}
+
+/** How far applying the roles has got. */
+export interface ApplyProgress {
+    done: number;
+    total: number;
+    /** Whether it is waiting for the homeserver's rate limit to pass. */
+    waiting: boolean;
+}
+
+/*
+ * Applies started on this device and not yet finished, so an apply cut short by the app closing is finished the next
+ * time it opens (see RoleRepair). Kept per user, as `{ [spaceId]: startedAt }`.
+ */
+const JOURNAL_KEY = "aether_roles_applying";
+
+function readJournal(userId: string): Record<string, number> {
+    try {
+        const all = JSON.parse(localStorage.getItem(JOURNAL_KEY) ?? "{}");
+        const mine = all?.[userId];
+        return mine && typeof mine === "object" ? mine : {};
+    } catch {
+        return {};
+    }
+}
+
+function writeJournal(userId: string, change: (journal: Record<string, number>) => void): void {
+    try {
+        const all = JSON.parse(localStorage.getItem(JOURNAL_KEY) ?? "{}") ?? {};
+        const mine = { ...all[userId] };
+        change(mine);
+        if (Object.keys(mine).length) all[userId] = mine;
+        else delete all[userId];
+        localStorage.setItem(JOURNAL_KEY, JSON.stringify(all));
+    } catch (error) {
+        // Without storage an interrupted apply is only found by the out-of-date check; nothing else depends on it.
+        logger.warn("Could not record the roles being applied", error);
+    }
+}
+
+/** How long an unfinished apply is remembered: past that the roles have surely been applied or changed since. */
+const JOURNAL_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** The servers whose roles this device started applying and never finished, oldest first. */
+export function interruptedApplies(userId: string): string[] {
+    const now = Date.now();
+    return Object.entries(readJournal(userId))
+        .filter(([, startedAt]) => typeof startedAt === "number" && now - startedAt < JOURNAL_MAX_AGE_MS)
+        .sort(([, a], [, b]) => a - b)
+        .map(([spaceId]) => spaceId);
+}
+
+/** Applies running now, by server, so a second one waits for the first and then only writes what is still left. */
+const running = new Map<string, Promise<ApplyResult>>();
+
+/** Whether roles are being applied to a server right now. */
+export function isApplying(spaceId: string): boolean {
+    return running.has(spaceId);
+}
 
 /**
  * Write the levels of every room of a server whose levels differ from what its roles say. The server room goes first:
  * its levels decide who may manage roles, and its stamp decides who the owners are.
+ *
+ * Applies to one server run one after another. Without `roles`, the roles are read when this apply's turn comes, so
+ * it writes what the server says by then.
  */
-export async function applyServerRoles(
+export function applyServerRoles(
     client: MatrixClient,
     space: Room,
-    roles: ServerRoles = readServerRoles(space),
-    onProgress?: (done: number, total: number) => void,
+    roles?: ServerRoles,
+    onProgress?: (progress: ApplyProgress) => void,
 ): Promise<ApplyResult> {
-    const plans = planServerRoles(client, space, roles).filter((plan) => plan.compiled.changed);
+    const previous = running.get(space.roomId);
+    const run = async (): Promise<ApplyResult> => applyNow(client, space, roles ?? readServerRoles(space), onProgress);
+    const next = previous ? previous.then(run, run) : run();
+    running.set(space.roomId, next);
+    const clear = (): void => {
+        if (running.get(space.roomId) === next) running.delete(space.roomId);
+    };
+    next.then(clear, clear);
+    return next;
+}
+
+async function applyNow(
+    client: MatrixClient,
+    space: Room,
+    roles: ServerRoles,
+    onProgress?: (progress: ApplyProgress) => void,
+): Promise<ApplyResult> {
+    const userId = client.getSafeUserId();
+    const plans = planServerRoles(client, space, roles).filter(needsWrite);
     const result: ApplyResult = { updated: [], failed: [], partial: [] };
+    if (!plans.length) return result;
+
     let done = 0;
-    onProgress?.(0, plans.length);
+    let waiting = 0;
+    const report = (): void => onProgress?.({ done, total: plans.length, waiting: waiting > 0 });
+    const onWait = (starts: boolean): void => {
+        waiting += starts ? 1 : -1;
+        report();
+    };
+    report();
+    writeJournal(userId, (journal) => {
+        journal[space.roomId] = Date.now();
+    });
     const write = async (plan: RoomPlan): Promise<void> => {
         try {
-            await client.sendStateEvent(
-                plan.room.roomId,
-                EventType.RoomPowerLevels,
-                // Keys of the current content the roles don't govern are kept as they are.
-                plan.compiled.content,
-                "",
-            );
+            // Keys of the current content the roles don't govern are kept as they are.
+            await sendRoleState(client, plan.room.roomId, EventType.RoomPowerLevels, plan.compiled.content, "", onWait);
             result.updated.push(plan.room);
             if (plan.compiled.blocked.length) result.partial.push(plan);
         } catch (error) {
+            logger.warn(`Could not apply roles to ${plan.room.roomId}`, error);
             result.failed.push({ room: plan.room, error });
         }
-        onProgress?.(++done, plans.length);
+        done++;
+        report();
     };
     const [first, ...rest] = [...plans].sort((a, b) => Number(b.room === space) - Number(a.room === space));
-    if (first) await write(first);
+    await write(first);
     const queue = [...rest];
     await Promise.all(
         Array.from({ length: Math.min(CONCURRENCY, queue.length) }, async () => {
             for (let plan = queue.shift(); plan; plan = queue.shift()) await write(plan);
         }),
     );
+    // A room the homeserver refused is still out of date; it shows on the Roles page rather than being retried here.
+    writeJournal(userId, (journal) => {
+        delete journal[space.roomId];
+    });
     return result;
 }
 
 /** Write one role's event, giving its event ID. */
 export async function saveRole(client: MatrixClient, space: Room, role: Role): Promise<string> {
     const { id, sender: _sender, unconfirmed: _unconfirmed, ...rest } = role;
-    const { event_id: eventId } = await client.sendStateEvent(
-        space.roomId,
-        ROLE_EVENT_TYPE as keyof StateEvents,
-        roleContent(rest) as StateEvents[keyof StateEvents],
-        id,
-    );
-    return eventId;
+    return sendRoleState(client, space.roomId, ROLE_EVENT_TYPE, roleContent(rest), id);
 }
 
 /**
@@ -159,13 +332,7 @@ export async function saveRole(client: MatrixClient, space: Room, role: Role): P
  */
 export async function deleteRole(client: MatrixClient, space: Room, roleId: string): Promise<string> {
     if (roleId === EVERYONE_ROLE_ID) throw new Error("The everyone role cannot be deleted");
-    const { event_id: eventId } = await client.sendStateEvent(
-        space.roomId,
-        ROLE_EVENT_TYPE as keyof StateEvents,
-        {} as never,
-        roleId,
-    );
-    return eventId;
+    return sendRoleState(client, space.roomId, ROLE_EVENT_TYPE, {}, roleId);
 }
 
 /** Where a role goes when placed between two others: halfway, so only that role's event is written. */
@@ -221,13 +388,13 @@ export async function setRoleHeld(
     userId: string,
     held: boolean,
 ): Promise<string> {
-    const { event_id: eventId } = await client.sendStateEvent(
+    return sendRoleState(
+        client,
         space.roomId,
-        ROLE_MEMBER_EVENT_TYPE as keyof StateEvents,
-        (held ? { v: ROLE_EVENTS_VERSION } : {}) as StateEvents[keyof StateEvents],
+        ROLE_MEMBER_EVENT_TYPE,
+        held ? { v: ROLE_EVENTS_VERSION } : {},
         roleMemberStateKey(roleId, userId),
     );
-    return eventId;
 }
 
 /** How long to wait for a written event to come back through sync. */
@@ -273,9 +440,8 @@ export async function giveRole(
     const next = held ? [...new Set([...current, roleId])] : current.filter((id) => id !== roleId);
     const eventId = await setRoleHeld(client, space, roleId, userId, held);
     const echoed = await waitForStateEcho(client, space, eventId);
-    return applyServerRoles(client, space, echoed ? readServerRoles(space) : roles.withMemberRoles(userId, next));
+    return applyServerRoles(client, space, echoed ? undefined : roles.withMemberRoles(userId, next));
 }
-
 
 /** What setting up roles on a server that has none will create, so nothing anyone may do today changes. */
 export interface RoleSetup {

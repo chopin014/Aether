@@ -212,6 +212,13 @@ describe("ServerRolesView", () => {
                 />,
             );
             expect(screen.getByRole("status").textContent).toMatch(/2\W* of \W*5/);
+            expect(screen.getByRole("status").textContent).not.toMatch(/slow down/);
+            rerender(
+                <ServerRolesView
+                    vm={makeVm({ status: { outOfDate: 0, notes: [], progress: { done: 2, total: 5, waiting: true } } })}
+                />,
+            );
+            expect(screen.getByRole("status").textContent).toMatch(/asked to slow down/);
             const vm = makeVm({ status: { outOfDate: 3, notes: ["A note"] } });
             rerender(<ServerRolesView vm={vm} />);
             expect(screen.getByText("3 channels don't match the roles yet.")).toBeInTheDocument();

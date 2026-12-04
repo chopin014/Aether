@@ -41,6 +41,7 @@ import {
     deleteRole,
     movedRole,
     newRole,
+    needsWrite,
     planServerRoles,
     positionBetween,
     proposeRoleSetup,
@@ -374,7 +375,7 @@ export class ServerRolesViewModel
         this.snapshot.merge({
             status: {
                 ...this.getSnapshot().status,
-                outOfDate: plans.filter((plan) => plan.compiled.changed).length,
+                outOfDate: plans.filter(needsWrite).length,
                 notes: this.notes(plans),
             },
         });
@@ -405,6 +406,12 @@ export class ServerRolesViewModel
             }
             if (compiled.blocked.length > 0) notes.push(_t("roles|note_blocked", { channel }));
         }
+        // Rooms whose levels this user can't write at all; a room whose levels haven't loaded yet isn't one of them.
+        for (const { room, compiled, writable } of plans) {
+            if (writable || !compiled.changed || !room.currentState.getStateEvents(EventType.RoomPowerLevels, ""))
+                continue;
+            notes.push(_t("roles|note_no_power", { channel: room.name }));
+        }
         return notes.slice(0, MAX_NOTES);
     }
 
@@ -423,16 +430,17 @@ export class ServerRolesViewModel
         const run = async (): Promise<void> => {
             if (this.isDisposed) return;
             const status = (): ServerRolesViewSnapshot["status"] => this.getSnapshot().status;
-            this.snapshot.merge({ status: { ...status(), error: undefined, progress: { done: 0, total: 0 } } });
+            this.snapshot.merge({
+                status: { ...status(), error: undefined, progress: { done: 0, total: 0, waiting: false } },
+            });
             let result: ApplyResult | undefined;
             try {
                 result = await applyServerRoles(
                     this.props.client,
                     this.props.space,
                     roles ?? this.roles,
-                    (done, total) => {
-                        if (!this.isDisposed)
-                            this.snapshot.merge({ status: { ...status(), progress: { done, total } } });
+                    (progress) => {
+                        if (!this.isDisposed) this.snapshot.merge({ status: { ...status(), progress } });
                     },
                 );
             } catch (error) {

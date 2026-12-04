@@ -250,6 +250,31 @@ describe("ServerRolesViewModel", () => {
             expect(vm.getSnapshot().status).toMatchObject({ outOfDate: 0, error: undefined, progress: undefined });
         });
 
+        it("tells the user about channels whose levels they can't change, and leaves them out of the count", async () => {
+            // Only owners may change the channel's levels.
+            set(
+                TEXT,
+                EventType.RoomPowerLevels,
+                {
+                    users: { [OWNER]: 100, [MOD]: 50 },
+                    state_default: 50,
+                    kick: 50,
+                    events: { [EventType.RoomPowerLevels]: 100 },
+                },
+                "",
+                OWNER,
+            );
+            me = MOD;
+            load();
+            await vi.advanceTimersByTimeAsync(600);
+            expect(vm.getSnapshot().status.notes).toContain(
+                "general: you can't change permissions in this channel. Ask an owner to update the roles.",
+            );
+            vm.applyNow();
+            await vi.advanceTimersByTimeAsync(600);
+            expect(written(EventType.RoomPowerLevels).filter((w) => w.roomId === TEXT)).toEqual([]);
+        });
+
         it("checks role icons before uploading them", async () => {
             load();
             vm.openRole("helper");

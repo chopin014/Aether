@@ -96,8 +96,8 @@ export interface RoleEditorSnapshot {
 
 /** Progress of carrying the roles into the server's rooms, and what could not be done. */
 export interface RoleApplyStatus {
-    /** Rooms done and to do, while it runs. */
-    progress?: { done: number; total: number };
+    /** Rooms done and to do while it runs, and whether it is waiting out the homeserver's rate limit. */
+    progress?: { done: number; total: number; waiting?: boolean };
     /** Rooms whose permissions don't match the roles yet. */
     outOfDate: number;
     /** Plain-language notes on how Matrix carries the roles out, such as permissions given by rank. */

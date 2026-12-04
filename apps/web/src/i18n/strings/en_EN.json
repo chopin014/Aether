@@ -2200,6 +2200,7 @@
         "locked_no_permission": "You need the Manage Roles permission to edit roles.",
         "new_role": "new role",
         "note_blocked": "%(channel)s: some changes need more power than you have. Ask an owner to update the roles.",
+        "note_no_power": "%(channel)s: you can't change permissions in this channel. Ask an owner to update the roles.",
         "note_over_grant": {
             "one": "%(channel)s: %(count)s person also gets “%(permission)s”, because Matrix gives permissions by rank.",
             "other": "%(channel)s: %(count)s people also get “%(permission)s”, because Matrix gives permissions by rank."
