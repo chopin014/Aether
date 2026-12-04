@@ -298,18 +298,22 @@ describe("<LoggedInView />", () => {
             expect(document.body).not.toHaveClass("mx_DesktopShell");
         });
 
-        it("shows Discover with its sidebar in place of the room list, loading the directory once", async () => {
+        it("shows Discover with its sidebar in place of the room list, loading the directories once", async () => {
             await SettingsStore.setValue("feature_desktop_shell", null, SettingLevel.DEVICE, true);
             mockClient.publicRooms = vi.fn().mockResolvedValue({ chunk: [] });
             const { rerender, unmount } = getComponent({ page_type: PageType.Discover });
             expect(await screen.findByRole("heading", { name: "Find your community" })).toBeInTheDocument();
             expect(screen.getByRole("navigation", { name: "Discover" })).toBeInTheDocument();
-            await waitFor(() => expect(mockClient.publicRooms).toHaveBeenCalledOnce());
+            // One request to the homeserver's directory and one to the crawler.
+            await waitFor(() => expect(mockClient.publicRooms).toHaveBeenCalledTimes(2));
+            expect(mockClient.publicRooms).toHaveBeenCalledWith(
+                expect.objectContaining({ server: "matrixrooms.info" }),
+            );
 
             rerender(<LoggedInView {...defaultProps} page_type={PageType.HomePage} />);
             expect(screen.queryByRole("navigation", { name: "Discover" })).not.toBeInTheDocument();
             rerender(<LoggedInView {...defaultProps} page_type={PageType.Discover} />);
-            expect(mockClient.publicRooms).toHaveBeenCalledOnce();
+            expect(mockClient.publicRooms).toHaveBeenCalledTimes(2);
             unmount();
         });
 
