@@ -85,7 +85,19 @@ describe("ServerVoiceMuteEnforcer", () => {
             state(EventType.SpaceChild, { via: ["example.org"] }, VOICE),
         ]);
         server.updateMyMembership(KnownMembership.Join);
-        vi.mocked(client.getRooms).mockReturnValue([server]);
+        const voice = new Room(VOICE, client, ME);
+        voice.currentState.setStateEvents([
+            new MatrixEvent({
+                type: EventType.SpaceParent,
+                state_key: server.roomId,
+                room_id: voice.roomId,
+                sender: ME,
+                content: { canonical: true, via: ["example.org"] },
+            }),
+        ]);
+        voice.updateMyMembership(KnownMembership.Join);
+        vi.mocked(client.getRooms).mockReturnValue([server, voice]);
+        vi.mocked(client.getRoom).mockImplementation((id) => (id === voice.roomId ? voice : null));
         calls = [];
         enforcer = new ServerVoiceMuteEnforcer(client, () => calls);
     });

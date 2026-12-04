@@ -35,10 +35,10 @@ test.beforeEach(async ({ pageWithCredentials: page, homeserver, config }) => {
     // Exercise the actual Electron platform bridge, substituting only the native process.
     await page.addInitScript(
         (desktopConfig) => {
-            const listeners = new Map<string, Array<(event: Event, ...args: unknown[]) => void>>();
+            const listeners = new Map<string, Array<(event: undefined, ...args: unknown[]) => void>>();
             let state: DesktopUpdateState = { status: "idle", currentVersion: "0.1.0" };
             const emit = (channel: string, payload: unknown): void => {
-                for (const listener of listeners.get(channel) ?? []) listener(new Event(channel), payload);
+                for (const listener of listeners.get(channel) ?? []) listener(undefined, payload);
             };
             const controls = {
                 checks: 0,
@@ -50,7 +50,7 @@ test.beforeEach(async ({ pageWithCredentials: page, homeserver, config }) => {
             };
             window.updateTest = controls;
             const electron = {
-                on: (channel: string, listener: (event: Event, ...args: unknown[]) => void) => {
+                on: (channel: string, listener: (event: undefined, ...args: unknown[]) => void) => {
                     listeners.set(channel, [...(listeners.get(channel) ?? []), listener]);
                 },
                 send: (channel: string, ...args: unknown[]) => {
@@ -59,16 +59,17 @@ test.beforeEach(async ({ pageWithCredentials: page, homeserver, config }) => {
                         controls.emit({ status: "checking", currentVersion: state.currentVersion });
                     } else if (channel === "install_update") {
                         controls.restarts++;
-                    } else if (channel === "ipcCall" || channel === "seshat") {
+                    } else if (channel === "ipcCall" || channel === "aether:privateIpcCall" || channel === "seshat") {
                         const request = args[0] as { id: number; name: string };
                         const values: Record<string, unknown> = {
                             getAppVersion: state.currentVersion,
                             getUpdateFeedUrl: "https://github.com/chopin014/Aether/releases",
                             getDesktopUpdateState: state,
                             supportsEventIndexing: false,
+                            getPickleKey: "desktop-updates-test-key",
                         };
                         queueMicrotask(() =>
-                            emit(channel === "ipcCall" ? "ipcReply" : "seshatReply", {
+                            emit(channel === "seshat" ? "seshatReply" : "ipcReply", {
                                 id: request.id,
                                 reply: values[request.name] ?? null,
                             }),

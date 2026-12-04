@@ -53,6 +53,18 @@ const ME = "@me:example.org";
 const BOB = "@bob:example.org";
 const ROOM_ID = "!voice:example.org";
 
+function setCanonicalParent(room: Room, server: Room): void {
+    room.currentState.setStateEvents([
+        new MatrixEvent({
+            type: EventType.SpaceParent,
+            state_key: server.roomId,
+            room_id: room.roomId,
+            sender: ME,
+            content: { canonical: true, via: ["example.org"] },
+        }),
+    ]);
+}
+
 describe("VoiceUserMenuViewModel", () => {
     let client: MatrixClient;
     let room: Room;
@@ -263,6 +275,7 @@ describe("VoiceUserMenuViewModel", () => {
             voice = serverRoom("!geral1:example.org", RoomType.UnstableCall, "Geral#1");
             const other = serverRoom("!geral2:example.org", RoomType.UnstableCall, "Geral#2");
             for (const child of [voice, other]) {
+                setCanonicalParent(child, server);
                 server.currentState.setStateEvents([
                     new MatrixEvent({
                         type: EventType.SpaceChild,
@@ -352,6 +365,7 @@ describe("VoiceUserMenuViewModel", () => {
             };
             server = make("!server:example.org", RoomType.Space, 50);
             voice = make("!geral1:example.org", RoomType.UnstableCall, 0);
+            setCanonicalParent(voice, server);
             server.currentState.setStateEvents([
                 new MatrixEvent({
                     type: EventType.SpaceChild,
@@ -419,6 +433,7 @@ describe("VoiceUserMenuViewModel", () => {
                 event(SERVER_VOICE_MUTE_EVENT_TYPE, { muted: true }, `u:${BOB}`),
             ]);
             other.updateMyMembership(KnownMembership.Join);
+            setCanonicalParent(voice, other);
             vi.mocked(client.getRooms).mockReturnValue([server, other, voice]);
 
             const vm = create();
