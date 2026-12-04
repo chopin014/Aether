@@ -15,6 +15,7 @@ import {
     type MemberInfo,
 } from "../../../viewmodels/room/timeline/event-tile/DisambiguatedProfileViewModel";
 import { useRichRowProfile } from "../../../profile/useRichProfile";
+import { useRoleAppearance } from "../../../roles/useRoleAppearance";
 import { useUserStatus } from "../../../hooks/useUserStatus";
 
 interface IProps {
@@ -38,6 +39,7 @@ export default function SenderProfile(props: IProps): JSX.Element {
     const member = props.member;
     const userStatus = useUserStatus(senderId);
     const rich = useRichRowProfile(senderId);
+    const role = useRoleAppearance(member?.roomId, senderId);
     const isEmote = props.isEmote;
     const onClick = props.onClick;
     const withTooltip = props.withTooltip;
@@ -70,6 +72,8 @@ export default function SenderProfile(props: IProps): JSX.Element {
             className="mx_DisambiguatedProfile"
             nameStyle={rich?.appearance?.nameStyle}
             tag={rich?.tag}
+            roleColours={role?.colours}
+            roleIcon={role?.icon}
         />
     );
 }
