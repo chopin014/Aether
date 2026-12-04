@@ -91,8 +91,10 @@ export class ReactionsRowButtonViewModel
             for (const reactionEvent of reactionEvents) {
                 const member = room.getMember(reactionEvent.getSender()!);
                 senders.push(member?.name || reactionEvent.getSender()!);
-                customReactionName =
-                    (customReactionImagesEnabled && REACTION_SHORTCODE_KEY.findIn(reactionEvent.getContent())) ||
+                // The first reaction naming the image names it: later ones may come from apps that don't.
+                customReactionName ??=
+                    (customReactionImagesEnabled &&
+                        REACTION_SHORTCODE_KEY.findIn<string>(reactionEvent.getContent())) ||
                     undefined;
             }
 
@@ -191,7 +193,7 @@ export class ReactionsRowButtonViewModel
     }
 
     public onClick = (): void => {
-        const { client, mxEvent, myReactionEvent, content, disabled } = this.props;
+        const { client, mxEvent, myReactionEvent, content, disabled, reactionEvents } = this.props;
         if (disabled) return;
 
         if (myReactionEvent) {
@@ -199,12 +201,24 @@ export class ReactionsRowButtonViewModel
             return;
         }
 
+        // Joining in on a custom emoji reaction carries its shortcode, so apps that can't show the image show its name.
+        let shortcode: string | undefined;
+        if (content.startsWith("mxc://")) {
+            for (const reactionEvent of reactionEvents) {
+                const name = REACTION_SHORTCODE_KEY.findIn<string>(reactionEvent.getContent());
+                if (typeof name === "string" && name) {
+                    shortcode = name;
+                    break;
+                }
+            }
+        }
         void client.sendEvent(mxEvent.getRoomId()!, EventType.Reaction, {
             "m.relates_to": {
                 rel_type: RelationType.Annotation,
                 event_id: mxEvent.getId()!,
                 key: content,
             },
+            ...(shortcode ? Object.fromEntries(REACTION_SHORTCODE_KEY.names.map((name) => [name, shortcode])) : {}),
         });
         dis.dispatch({ action: "message_sent" });
     };

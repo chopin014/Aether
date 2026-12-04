@@ -613,7 +613,8 @@
             "room_a11y": "Room Autocomplete",
             "space_a11y": "Server Autocomplete",
             "user_a11y": "User Autocomplete",
-            "user_description": "Users"
+            "user_description": "Users",
+            "your_emoji": "Your emoji"
         },
         "close_sticker_picker": "Hide stickers",
         "edit_composer_label": "Edit message",

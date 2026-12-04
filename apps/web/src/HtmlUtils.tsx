@@ -104,6 +104,10 @@ export function sanitizedHtmlNode(
     return <div dangerouslySetInnerHTML={{ __html: saneHtml }} dir="auto" className={className} />;
 }
 
+/** Finds a sanitised custom emoji (see the img transform in Linkify.ts). */
+const CUSTOM_EMOJI_TAG_REGEX = /<img [^>]*data-mx-emoticon[^>]*>/;
+const CUSTOM_EMOJI_TAGS_REGEX = new RegExp(CUSTOM_EMOJI_TAG_REGEX.source, "g");
+
 // this is the same as the above except with less rewriting
 const composerSanitizeHtmlParams: HtmlSanitizeOptions = {
     ...sanitizeHtmlParams,
@@ -305,7 +309,11 @@ function analyseEvent(content: IContent, highlights?: string[], opts: EventRende
             ...sanitizeParams,
             transformTags: {
                 ...sanitizeParams.transformTags,
-                img: (tagName) => {
+                img: (tagName, attribs) => {
+                    // A custom emoji stays readable as its `:shortcode:` text.
+                    if (attribs["data-mx-emoticon"] !== undefined && attribs.alt) {
+                        return { tagName: "span", attribs: {}, text: attribs.alt };
+                    }
                     // Remove element
                     return { tagName, attribs: {} };
                 },
@@ -409,9 +417,15 @@ export function bodyToNode(content: IContent, highlights?: string[], opts: Event
     const eventInfo = analyseEvent(content, highlights, opts);
 
     let emojiBody = false;
-    if (!opts.disableBigEmoji && eventInfo.bodyHasEmoji) {
+    const hasCustomEmoji = !!eventInfo.safeBody && CUSTOM_EMOJI_TAG_REGEX.test(eventInfo.safeBody);
+    if (!opts.disableBigEmoji && (eventInfo.bodyHasEmoji || hasCustomEmoji)) {
         const contentBody = eventInfo.safeBody ?? eventInfo.strippedBody;
         let contentBodyTrimmed = contentBody !== undefined ? contentBody.trim() : "";
+
+        // Custom emoji count as emoji: a message of only custom and Unicode emoji is drawn large too.
+        if (hasCustomEmoji) {
+            contentBodyTrimmed = contentBodyTrimmed.replace(CUSTOM_EMOJI_TAGS_REGEX, "").replace(/\s+/g, "");
+        }
 
         // Remove zero width joiner, zero width spaces and other spaces in body
         // text. This ensures that emojis with spaces in between or that are made
@@ -421,7 +435,7 @@ export function bodyToNode(content: IContent, highlights?: string[], opts: Event
 
         const match = BIGEMOJI_REGEX.exec(contentBodyTrimmed);
         emojiBody =
-            match?.[0]?.length === contentBodyTrimmed.length &&
+            ((hasCustomEmoji && contentBodyTrimmed === "") || match?.[0]?.length === contentBodyTrimmed.length) &&
             // Prevent user pills expanding for users with only emoji in
             // their username. Permalinks (links in pills) can be any URL
             // now, so we just check for an HTTP-looking thing.

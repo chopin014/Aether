@@ -121,6 +121,23 @@ describe("editor/deserialize", function () {
             expect(parts.length).toBe(1);
             expect(parts[0]).toStrictEqual({ type: "plain", text: "**bold** and _emphasized_ text" });
         });
+        it("custom emoji stay custom emoji", function () {
+            const html =
+                'gg <img data-mx-emoticon src="mxc://hs.tld/gg" alt=":gg:" title=":gg:" height="32"> ' +
+                '<img data-mx-emoticon src="mxc://hs.tld/wave" title=":wave:">';
+            const parts = normalize(parseEvent(htmlMessage(html), createPartCreator()));
+            expect(parts).toStrictEqual([
+                { type: "plain", text: "gg " },
+                { type: "custom-emoji", text: ":gg:", resourceId: "mxc://hs.tld/gg" },
+                { type: "plain", text: " " },
+                { type: "custom-emoji", text: ":wave:", resourceId: "mxc://hs.tld/wave" },
+            ]);
+        });
+        it("an emoticon image with an unusable address stays a Markdown image", function () {
+            const html = '<img data-mx-emoticon src="https://example.com/x.png" alt=":x:">';
+            const parts = normalize(parseEvent(htmlMessage(html), createPartCreator()));
+            expect(parts).toStrictEqual([{ type: "plain", text: "![:x:](https://example.com/x.png)" }]);
+        });
         it("hyperlink", function () {
             const html = 'click <a href="http://example.com/">this</a>!';
             const parts = normalize(parseEvent(htmlMessage(html), createPartCreator()));

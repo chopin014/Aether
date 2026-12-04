@@ -8,12 +8,14 @@ Please see LICENSE files in the repository root for full details.
 
 // @vitest-environment happy-dom
 
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import { stubClient, mkStubRoom } from "test-utils";
 
 import EmojiProvider from "./EmojiProvider";
 import { add } from "../emojipicker/recent";
 import { MatrixClientPeg } from "../MatrixClientPeg";
+import { ImagePackStore } from "../stores/image-packs/ImagePackStore";
+import { type ImagePack, type PackImage } from "../stores/image-packs/imagePackEvents";
 
 const EMOJI_SHORTCODES = [
     ":+1",
@@ -93,5 +95,46 @@ describe("EmojiProvider", function () {
         expect((completionsList[0]?.component?.props as CompletionComponentProps).title).toEqual(":heart:");
         expect((completionsList[1]?.component?.props as CompletionComponentProps).title).toEqual(":heartpulse:");
         expect((completionsList[2]?.component?.props as CompletionComponentProps).title).toEqual(":heart_eyes:");
+    });
+
+    describe("custom emoji", () => {
+        const image = (shortcode: string, url = `mxc://hs/${shortcode}`): PackImage => ({
+            shortcode,
+            url,
+            usage: new Set(["emoticon"]),
+        });
+        const serverPack: ImagePack = { id: "!s|", roomId: "!s", displayName: "Cats", images: [] };
+        const userPack: ImagePack = { id: "user", images: [] };
+
+        afterEach(() => vi.restoreAllMocks());
+
+        it("come first, exact before prefix before substring, carrying the image", async () => {
+            vi.spyOn(ImagePackStore.instance, "getImages").mockReturnValue([
+                { image: image("big_heart"), pack: serverPack },
+                { image: image("heartbeat_cat"), pack: serverPack },
+                { image: image("heart", "mxc://hs/mine"), pack: userPack },
+                { image: image("unrelated"), pack: serverPack },
+            ]);
+            const ep = new EmojiProvider(testRoom);
+            const completions = await ep.getCompletions(":heart", { beginning: true, start: 0, end: 6 });
+
+            expect(completions.slice(0, 3).map((c) => [c.type, c.completion, c.completionId])).toEqual([
+                ["custom-emoji", ":heart:", "mxc://hs/mine"],
+                ["custom-emoji", ":heartbeat_cat:", "mxc://hs/heartbeat_cat"],
+                ["custom-emoji", ":big_heart:", "mxc://hs/big_heart"],
+            ]);
+            // The pack is named so two emoji with one shortcode can be told apart.
+            expect((completions[0].component.props as { description: string }).description).toBe("Your emoji");
+            expect((completions[1].component.props as { description: string }).description).toBe("Cats");
+            // Unicode emoji follow.
+            expect(completions[3].type).toBeUndefined();
+        });
+
+        it("are not suggested for ASCII emoticons", async () => {
+            const getImages = vi.spyOn(ImagePackStore.instance, "getImages").mockReturnValue([]);
+            const ep = new EmojiProvider(testRoom);
+            await ep.getCompletions(";-)", { beginning: true, start: 0, end: 3 });
+            expect(getImages).not.toHaveBeenCalled();
+        });
     });
 });
