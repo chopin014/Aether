@@ -39,7 +39,7 @@ import Presence from "../../Presence";
 import { mediaFromMxc } from "../../customisations/Media";
 import { getPowerLevelRole } from "../../Roles";
 import { fetchUserStatus } from "../../utils/userStatus";
-import { formatFullDateNoTime } from "../../DateUtils";
+import { formatDate, formatFullDateNoTime } from "../../DateUtils";
 import DMRoomMap from "../../utils/DMRoomMap";
 import SettingsStore from "../../settings/SettingsStore";
 import defaultDispatcher from "../../dispatcher/dispatcher";
@@ -76,7 +76,8 @@ import { RoleStore, RoleStoreEvent } from "../../roles/RoleStore";
 import { type ServerRoles } from "../../roles/ServerRoles";
 import { type Role } from "../../roles/roleEvents";
 import { roleIconValue } from "../../roles/useRoleAppearance";
-import { giveRole } from "../../roles/applyRoles";
+import { giveRole, setMemberTimeout } from "../../roles/applyRoles";
+import { showMemberTimeoutDialog } from "../../components/views/desktop/DesktopMemberTimeoutDialog";
 
 /** One snapshot serves both the popout card and the full profile. */
 export type DesktopProfileViewSnapshot = DesktopFullProfileViewSnapshot & DesktopProfilePopoutViewSnapshot;
@@ -305,6 +306,7 @@ export class DesktopProfileViewModel
             isIgnored: client.isUserIgnored(userId),
             canModerate,
             canChangeNickname: DesktopProfileViewModel.canChangeNickname(client, room, userId),
+            ...DesktopProfileViewModel.timeoutState(props, userId),
             busy: extra.busy ?? false,
             error: extra.error ?? false,
             memberSince,
@@ -544,6 +546,37 @@ export class DesktopProfileViewModel
             (error) => logger.warn("Could not change the person's roles", error),
         );
     }
+
+    /** Whether the viewer may time the person out in the server, and until when they are timed out. */
+    private static timeoutState(
+        props: DesktopProfileViewModelProps,
+        userId: string,
+    ): { canTimeout: boolean; timedOutUntil?: string } {
+        const server = DesktopProfileViewModel.serverRoles(props);
+        if (!server) return { canTimeout: false };
+        const until = server.roles.timedOutUntil(userId, Date.now());
+        return {
+            canTimeout: server.roles.canTimeout(props.client.getSafeUserId(), userId),
+            timedOutUntil: until === undefined ? undefined : formatDate(new Date(until)),
+        };
+    }
+
+    public timeout = (): void => {
+        const server = DesktopProfileViewModel.serverRoles(this.props);
+        if (server) showMemberTimeoutDialog(this.props.client, server.space, this.props.member.userId);
+    };
+
+    public removeTimeout = (): void => {
+        const server = DesktopProfileViewModel.serverRoles(this.props);
+        const { client, member } = this.props;
+        if (!server || !server.roles.canTimeout(client.getSafeUserId(), member.userId)) return;
+        setMemberTimeout(client, server.space, server.roles, member.userId, undefined).then(
+            (result) => {
+                if (result.failed.length) logger.warn("Some channels did not take the lifted timeout", result.failed);
+            },
+            (error) => logger.warn("Could not lift the timeout", error),
+        );
+    };
 
     public addRole = (roleId: string): void => this.setRole(roleId, true);
     public removeRole = (roleId: string): void => this.setRole(roleId, false);

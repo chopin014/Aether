@@ -659,6 +659,7 @@
         "send_button_voice_message": "Send voice message",
         "send_voice_message": "Send voice message",
         "stop_voice_message": "Stop recording",
+        "timed_out_notice": "You're in timeout until %(time)s. You can read this server, but not send messages or react.",
         "voice_message_button": "Voice Message"
     },
     "console_scam_warning": "If someone told you to copy/paste something here, there is a high likelihood you're being scammed!",
@@ -2286,13 +2287,13 @@
                 "description": "Allows members to create polls.",
                 "title": "Create Polls"
             },
-            "use_soundboard": {
-                "description": "Allows members to play sounds from the soundboard in voice channels.",
-                "title": "Use Soundboard"
-            },
             "timeout_members": {
                 "description": "When you put a user in timeout they can still read the server, but can't send messages, react or join voice channels until it ends.",
                 "title": "Timeout Members"
+            },
+            "use_soundboard": {
+                "description": "Allows members to play sounds from the soundboard in voice channels.",
+                "title": "Use Soundboard"
             }
         },
         "setup_everyone": "@everyone keeps what members without a level can do today",
@@ -2300,8 +2301,11 @@
             "one": "%(name)s — %(count)s person keeps what they can do today",
             "other": "%(name)s — %(count)s people keep what they can do today"
         },
+        "tab_power_levels": "Power levels",
         "tab_title": "Roles",
-        "tab_power_levels": "Power levels"
+        "timeout_dialog_label": "Timeout member",
+        "timeout_failed": "Couldn't time this member out. Check your connection and try again.",
+        "timeout_not_allowed": "You can only time out members below your highest role, and never an administrator."
     },
     "room": {
         "3pid_invite_email_not_found_account": "This invite was sent to %(email)s which is not associated with your account",

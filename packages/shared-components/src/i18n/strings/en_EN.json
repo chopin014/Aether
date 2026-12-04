@@ -523,6 +523,7 @@
             "presence_online": "Online",
             "presence_unavailable": "Away",
             "remove_role": "Remove role %(role)s",
+            "remove_timeout": "Remove timeout",
             "roles": "Roles",
             "section": "Profile of %(name)s",
             "self_note": "This is your own profile.",
@@ -532,6 +533,8 @@
             },
             "shared_context": "Shared with this person",
             "tag_from": "Tag of %(space)s",
+            "timed_out_until": "Timed out until %(time)s",
+            "timeout": "Timeout %(name)s",
             "unignore": "Unignore",
             "verification": "Verification",
             "verified": "Verified",
@@ -984,6 +987,23 @@
             "starter": "Starter message",
             "starter_sent": "The starter was sent. Retry to send its first reply.",
             "unread": "Unread"
+        },
+        "timeout_dialog": {
+            "description": "Members in timeout can still read the server, but can't send messages, react or join voice channels until it ends.",
+            "duration": {
+                "10m": "10 minutes",
+                "1d": "1 day",
+                "1h": "1 hour",
+                "1w": "1 week",
+                "5m": "5 minutes",
+                "60s": "60 seconds"
+            },
+            "duration_label": "Duration",
+            "lift_note": "Their Aether holds them back straight away. Matrix has no timer of its own, so the app of someone online who manages roles makes the homeserver enforce it, and lifts it when it ends.",
+            "reason_label": "Reason (optional)",
+            "reason_placeholder": "Only people who can time out members see this",
+            "submit": "Timeout",
+            "title": "Timeout %(name)s"
         },
         "topic_dialog": {
             "edit": "Edit topic",

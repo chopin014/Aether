@@ -289,6 +289,37 @@ describe("DesktopProfileViewModel", () => {
         );
     });
 
+    it("lets an owner time a member out and lift it, and shows until when", async () => {
+        RoleStore.instance.stop();
+        const owner = client.getSafeUserId();
+        const space = new Room("!space:example.org", client, owner);
+        const state = (type: string, key: string, content: object): MatrixEvent =>
+            new MatrixEvent({ type, state_key: key, room_id: space.roomId, sender: owner, content });
+        space.currentState.setStateEvents([
+            state(EventType.RoomPowerLevels, "", { users: { [owner]: 100 } }),
+            state("io.aether.role", "mod", { v: 1, name: "Mod", position: 1, permissions: [] }),
+        ]);
+        expect(create({ roleSpace: space }).getSnapshot()).toMatchObject({
+            canTimeout: true,
+            timedOutUntil: undefined,
+        });
+
+        space.currentState.setStateEvents([
+            state("io.aether.member.timeout", member.userId, { v: 1, until: Date.now() + 60 * 60_000 }),
+        ]);
+        RoleStore.instance.stop();
+        expect(create({ roleSpace: space }).getSnapshot().timedOutUntil).toEqual(expect.any(String));
+
+        const sent = vi.spyOn(client, "sendStateEvent").mockImplementation(async (roomId, type, content, key) => {
+            const event = new MatrixEvent({ type, state_key: key, room_id: roomId, sender: owner, content });
+            return { event_id: event.getId() ?? "$lifted" };
+        });
+        create({ roleSpace: space }).removeTimeout();
+        await vi.waitFor(() =>
+            expect(sent).toHaveBeenCalledWith(space.roomId, "io.aether.member.timeout", {}, member.userId),
+        );
+    });
+
     it("gives a direct conversation no roles", () => {
         member.powerLevel = 100;
         vi.mocked(client.getAccountData).mockReturnValue(
