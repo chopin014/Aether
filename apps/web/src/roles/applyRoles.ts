@@ -95,7 +95,7 @@ export function planServerRoles(
             kind: roomKind(room),
             encrypted: room.hasEncryptionStateEvent(),
             roles,
-            overwrites: room === space ? [] : channelOverwrites(room),
+            overwrites: room === space ? [] : channelOverwrites(room, roles),
             current: powerLevelsOf(room),
             creators: creatorsOf(room),
             actor: { userId, level: levelIn(room, userId) },

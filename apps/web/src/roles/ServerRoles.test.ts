@@ -108,6 +108,23 @@ describe("ServerRoles", () => {
             expect(roles.channelPermissions(HELPER, overwrites).size).toBe(0);
         });
 
+        it("only takes an override's allows as far as its writer could grant them", () => {
+            const mods = server([role("mod", 2, ["manage_roles", "kick_members"])], [grant("mod", MOD)]);
+            const overwrites = [
+                {
+                    type: "member" as const,
+                    id: MOD,
+                    allow: ["kick_members" as const, "ban_members" as const, "view_channel" as const],
+                    deny: ["send_messages" as const],
+                },
+            ];
+            expect(mods.trustedOverwrites(overwrites, MOD)[0]).toMatchObject({
+                allow: ["kick_members", "view_channel"],
+                deny: ["send_messages"],
+            });
+            expect(mods.trustedOverwrites(overwrites, OWNER)).toEqual(overwrites);
+            expect(mods.trustedOverwrites(overwrites, undefined)[0].allow).toEqual([]);
+        });
     });
 
     describe("hierarchy", () => {

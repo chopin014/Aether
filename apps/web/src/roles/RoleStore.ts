@@ -94,9 +94,10 @@ export function readServerRoles(space: Room): ServerRoles {
     return ServerRoles.from({ roles, grants, timeouts, owners: ownersOf(space) });
 }
 
-/** A channel's permission overrides. */
-export function channelOverwrites(room: Room): PermissionOverwrite[] {
-    return readOverwrites(room.currentState.getStateEvents(CHANNEL_PERMISSIONS_EVENT_TYPE, "")?.getContent());
+/** A channel's permission overrides, as far as whoever wrote them could grant them (see ServerRoles). */
+export function channelOverwrites(room: Room, roles: ServerRoles): PermissionOverwrite[] {
+    const event = room.currentState.getStateEvents(CHANNEL_PERMISSIONS_EVENT_TYPE, "");
+    return roles.trustedOverwrites(readOverwrites(event?.getContent()), event?.getSender());
 }
 
 /**

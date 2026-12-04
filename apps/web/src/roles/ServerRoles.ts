@@ -332,6 +332,21 @@ export class ServerRoles {
     }
 
     /**
+     * A channel's overrides as far as whoever last wrote them could grant them. Anyone allowed to change a channel's
+     * overrides may write any, so, as in Discord, an override only allows what its writer may do across the server;
+     * owners may allow anything. Taking permissions away is never more than they could do already.
+     */
+    public trustedOverwrites(overwrites: readonly PermissionOverwrite[], sender?: string): PermissionOverwrite[] {
+        if (sender && this.isOwner(sender)) return [...overwrites];
+        // Anyone who may change the overrides may let people view the channel.
+        const grantable = sender ? new Set([...this.serverPermissions(sender), "view_channel"]) : new Set<Permission>();
+        return overwrites.map((overwrite) => ({
+            ...overwrite,
+            allow: overwrite.allow.filter((permission) => grantable.has(permission)),
+        }));
+    }
+
+    /**
      * Whether `actorId` ranks above `targetId`: owners above everyone but other owners, otherwise a strictly higher
      * highest role. Someone without roles ranks above nobody, as in Discord.
      */
