@@ -153,9 +153,10 @@ Please see LICENSE in the repository root for full details.
 
 .comment > svg {
     flex: none;
-    width: 16px;
-    height: 16px;
-    margin-block-start: 2px;
+    width: 12px;
+    height: 12px;
+    /* Centred on the first line of the comment (20px line height). */
+    margin-block-start: 4px;
     color: var(--cpd-color-icon-tertiary);
 }
 
@@ -173,8 +174,9 @@ Please see LICENSE in the repository root for full details.
     align-items: center;
     gap: var(--cpd-space-1x);
     padding: 2px var(--cpd-space-2x);
-    border: 1px solid var(--cpd-color-border-interactive-secondary);
+    border: 1px solid var(--cpd-color-alpha-gray-400);
     border-radius: var(--cpd-space-4x);
+    background: var(--cpd-color-alpha-gray-200);
     color: var(--cpd-color-text-secondary);
     font: var(--cpd-font-body-xs-medium);
 }

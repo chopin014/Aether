@@ -7,7 +7,6 @@ Please see LICENSE in the repository root for full details.
 
 import React, { type JSX, useState } from "react";
 import { Text } from "@vector-im/compound-web";
-import QuoteIcon from "@vector-im/compound-design-tokens/assets/web/icons/quote";
 
 import { useViewModel, type ViewModel } from "../../core/viewmodel";
 import { useI18n } from "../../core/i18n/i18nContext";
@@ -84,6 +83,17 @@ function TagIcon({ tag }: { tag: ProfileGameTag }): JSX.Element {
             <circle cx="5.5" cy="5" r="2.5" fill="currentColor" />
             <circle cx="11.5" cy="5.5" r="2" fill="currentColor" />
             <path d="M1 14c0-3 2-4.5 4.5-4.5S10 11 10 14zM10.8 9.6c2.4 0 4.2 1.3 4.2 4.4h-3.6" fill="currentColor" />
+        </svg>
+    );
+}
+
+/** A solid opening quote mark, which reads clearly at text size where Compound's quote icon does not. */
+function QuoteMark(): JSX.Element {
+    const mark = "M1.5 10.5C1.5 7 3 4.6 5.6 3.4l.7 1.2C4.8 5.5 4 6.6 3.8 7.6A3 3 0 1 1 1.5 10.5Z";
+    return (
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d={mark} fill="currentColor" />
+            <path d={mark} fill="currentColor" transform="translate(8 0)" />
         </svg>
     );
 }
@@ -173,7 +183,7 @@ function GameDetails({
                 </Text>
                 {game.comment && (
                     <Text as="span" size="sm" className={styles.comment}>
-                        <QuoteIcon aria-hidden="true" />
+                        <QuoteMark />
                         <span>{game.comment}</span>
                     </Text>
                 )}
