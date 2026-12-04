@@ -12,14 +12,14 @@ import defaultDispatcher from "../../dispatcher/dispatcher";
 import { Action } from "../../dispatcher/actions";
 import { type ViewRoomPayload } from "../../dispatcher/payloads/ViewRoomPayload";
 import Modal from "../../Modal";
+import SettingsStore from "../../settings/SettingsStore";
 import { SDKContextClass } from "../../contexts/SDKContextClass";
 import { ChooseServerChannelsDialog } from "../../components/views/dialogs/ChooseServerChannelsDialog";
 import { waitForRoom } from "../room/waitForRoom";
-import { listJoinableChannels, type ServerChannel } from "./serverChannels";
+import { getAutomaticChannelVia } from "./getAutomaticChannelVia";
+import { joinChannels, joinChannelsUntilHeldBack, listJoinableChannels, type ServerChannel } from "./serverChannels";
 
-/**
- * Servers with at most this many channels have them preselected in the channel picker.
- */
+/** Servers with at most this many channels can join verified channels on arrival. */
 export const JOIN_ALL_LIMIT = 9;
 
 /**
@@ -62,7 +62,8 @@ export async function openFirstChannel(
 }
 
 /**
- * After joining a server, let the user select which of its channels they want to join.
+ * After joining a small server, automatically join its verified channels. Offer a channel picker for
+ * the other rooms or when the user has disabled automatic joining.
  */
 export async function onServerJoined(client: MatrixClient, spaceId: string): Promise<void> {
     const space = await waitForRoom(
@@ -81,7 +82,37 @@ export async function onServerJoined(client: MatrixClient, spaceId: string): Pro
         logger.warn("Could not list the channels of a joined server", error);
         return;
     }
-    if (channels.length === 0) return;
-
-    Modal.createDialog(ChooseServerChannelsDialog, { client, space, channels });
+    if (!channels.length) return;
+    if (channels.length <= JOIN_ALL_LIMIT && SettingsStore.getValue("Spaces.joinAllChannels")) {
+        const candidates = await Promise.all(
+            channels.map(async (channel) => {
+                const child = space.currentState.getStateEvents(EventType.SpaceChild, channel.roomId);
+                const via = await getAutomaticChannelVia(
+                    client,
+                    spaceId,
+                    channel.roomId,
+                    child?.getContent() ?? channel.creationLink ?? {},
+                );
+                return via ? { ...channel, via } : undefined;
+            }),
+        );
+        if (space.getMyMembership() !== KnownMembership.Join) return;
+        if (SettingsStore.getValue("Spaces.joinAllChannels")) {
+            const automatic = candidates.filter((channel): channel is ServerChannel => !!channel);
+            if (automatic.length) {
+                const outcome = await joinChannelsUntilHeldBack(client, automatic, (client, channels, options) =>
+                    joinChannels(client, channels, {
+                        ...options,
+                        canJoin: () =>
+                            space.getMyMembership() === KnownMembership.Join &&
+                            SettingsStore.getValue("Spaces.joinAllChannels"),
+                    }),
+                );
+                const joined = outcome?.joined ?? automatic.map((channel) => channel.roomId);
+                void openFirstChannel(client, spaceId, automatic, joined);
+            }
+            channels = channels.filter((_channel, index) => !candidates[index]);
+        }
+    }
+    if (channels.length) Modal.createDialog(ChooseServerChannelsDialog, { client, space, channels });
 }

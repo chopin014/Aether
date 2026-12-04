@@ -9,12 +9,14 @@ import { sortBy } from "lodash";
 import { logger } from "matrix-js-sdk/src/logger";
 import {
     type HierarchyRoom,
+    type IContent,
     KnownMembership,
     type MatrixClient,
     MatrixError,
     RoomType,
 } from "matrix-js-sdk/src/matrix";
 
+import { CHANNEL_CREATION_FIELD } from "./channelCreation";
 import { getChildOrder } from "../../stores/spaces/childOrder";
 
 /** A channel of a server that the user has not joined yet. */
@@ -34,6 +36,8 @@ export interface ServerChannel {
     roomType?: string;
     /** When the channel was added to the server. */
     addedAt?: number;
+    /** Creation event data from the server's child link, if the first sync has yet to deliver that link. */
+    creationLink?: IContent;
 }
 
 /** Stop after this many hierarchy pages; channels past them can still be joined from the server's overview. */
@@ -101,6 +105,7 @@ export async function listServerChildren(client: MatrixClient, spaceId: string):
         if (client.getRoom(entry.room_id)?.getMyMembership() === KnownMembership.Join) continue;
         const isServer = entry.room_type === RoomType.Space;
         const isVoice = entry.room_type === RoomType.UnstableCall || entry.room_type === RoomType.ElementVideo;
+        const content: IContent = child.content;
         (isServer ? result.subservers : result.channels).push({
             roomId: entry.room_id,
             name: entry.name || entry.canonical_alias || entry.room_id,
@@ -112,6 +117,9 @@ export async function listServerChildren(client: MatrixClient, spaceId: string):
             avatarUrl: entry.avatar_url,
             roomType: entry.room_type,
             addedAt: child.origin_server_ts,
+            ...(content[CHANNEL_CREATION_FIELD] && {
+                creationLink: content,
+            }),
         });
     }
     return result;
@@ -160,6 +168,8 @@ export interface JoinChannelsResult {
 export interface JoinChannelsOptions {
     /** Joins sent at once. */
     concurrency?: number;
+    /** Whether an automatic join is still wanted after waiting for the homeserver. */
+    canJoin?: () => boolean;
     /** Called once, when the homeserver first makes the rest of the joins wait. */
     onRateLimited?: () => void;
 }
@@ -171,7 +181,7 @@ export interface JoinChannelsOptions {
 export async function joinChannels(
     client: MatrixClient,
     channels: ServerChannel[],
-    { concurrency = 4, onRateLimited }: JoinChannelsOptions = {},
+    { concurrency = 4, onRateLimited, canJoin }: JoinChannelsOptions = {},
 ): Promise<JoinChannelsResult> {
     const result: JoinChannelsResult = { joined: [], failed: [] };
     const queue = [...channels];
@@ -179,6 +189,7 @@ export async function joinChannels(
     const worker = async (): Promise<void> => {
         for (let channel = queue.shift(); channel; channel = queue.shift()) {
             await joinRateLimit.wait();
+            if (canJoin && !canJoin()) return;
             try {
                 await client.joinRoom(channel.roomId, { viaServers: channel.via });
                 result.joined.push(channel.roomId);

@@ -10,7 +10,7 @@ import { type IContent } from "matrix-js-sdk/src/matrix";
 /**
  * A field Aether adds to the `m.space.child` event of a channel it creates: `true` when every member of the Space can
  * join the channel straight away, `false` when they can't, such as for an invite-only channel or a nested Space.
- * Members' clients then join a new channel without first asking the server about it. Other clients ignore the field.
+ * A negative hint skips automatic joining. A positive hint still requires proof from the channel.
  */
 export const SPACE_CHILD_JOINABLE_FIELD = "io.aether.joinable";
 

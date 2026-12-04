@@ -202,6 +202,15 @@ describe("joinChannels", () => {
         expect(Date.now() - started).toBeGreaterThanOrEqual(25);
     });
 
+    it("stops before joining if automatic joins are no longer wanted", async () => {
+        const client = makeClient([]);
+        const result = await joinChannels(client, [channel("!new:x")], {
+            canJoin: () => false,
+        });
+        expect(result.joined).toEqual([]);
+        expect(client.joinRoom).not.toHaveBeenCalled();
+    });
+
     it("does nothing for no channels", async () => {
         const client = makeClient([]);
         await expect(joinChannels(client, [])).resolves.toEqual({ joined: [], failed: [] });

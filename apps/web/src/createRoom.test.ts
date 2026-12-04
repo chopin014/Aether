@@ -452,6 +452,7 @@ describe("createRoom", () => {
         await createRoom(client, { parentSpace, createOpts: { preset: Preset.PublicChat } });
 
         expect(client.createRoom).toHaveBeenCalledWith({
+            creation_content: { "io.aether.auto_join_space": parentSpace.roomId },
             preset: "public_chat",
             visibility: "private",
             initial_state: [

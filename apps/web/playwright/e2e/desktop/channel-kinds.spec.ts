@@ -7,6 +7,7 @@ Please see LICENSE in the repository root for full details.
 
 import { closeReleaseAnnouncementIfExists, rejectToastIfExists } from "@element-hq/element-web-playwright-common";
 import { type Page } from "@playwright/test";
+import type { Preset } from "matrix-js-sdk/src/matrix";
 
 import { test as base, expect } from "../../element-web-test";
 import { readSampleFileSync } from "../../sample-files";
@@ -185,3 +186,53 @@ for (const kind of ["text", "voice"] as const) {
         await expect(page.getByTestId("aether-call-stage")).toHaveCount(0);
     });
 }
+
+test("automatically joins a channel created for an existing server", async ({ page, app, bot, user }) => {
+    await settle(page);
+    const name = "Automatic channel joins";
+    const spaceId = await bot.createSpace({ name, invite: [user.userId] });
+    await app.client.joinRoom(spaceId);
+    await app.viewSpaceByName(name);
+    // Wait until the app has recorded the channels the server had when the user joined.
+    await expect
+        .poll(() =>
+            app.client.evaluate(
+                (client, roomId) => !!client.getRoom(roomId)?.getAccountData("io.aether.space.known_channels"),
+                spaceId,
+            ),
+        )
+        .toBe(true);
+
+    const roomId = await bot.createRoom({
+        name: "new-channel",
+        room_version: "12",
+        creation_content: { "io.aether.auto_join_space": spaceId },
+        initial_state: [
+            {
+                type: "m.space.parent",
+                state_key: spaceId,
+                content: { canonical: true, via: [user.homeServer] },
+            },
+        ],
+        preset: "public_chat" as Preset,
+    });
+    const { sender, origin_server_ts, content } = await bot.evaluate(
+        (client, id) => client.fetchRoomEvent(id, "$" + id.slice(1)),
+        roomId,
+    );
+    await bot.sendStateEvent(
+        spaceId,
+        "m.space.child",
+        {
+            "via": [user.homeServer],
+            "io.aether.joinable": true,
+            "io.aether.channel_creation": { sender, origin_server_ts, content },
+        },
+        roomId,
+    );
+
+    await expect
+        .poll(() => app.client.evaluate((client, id) => client.getRoom(id)?.getMyMembership(), roomId))
+        .toBe("join");
+    await expect(channel(page, "new-channel")).toBeVisible();
+});

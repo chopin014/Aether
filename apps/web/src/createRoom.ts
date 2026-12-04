@@ -36,6 +36,12 @@ import { _t, UserFriendlyError } from "./languageHandler";
 import dis from "./dispatcher/dispatcher";
 import * as Rooms from "./Rooms";
 import { getAddressType } from "./UserAddress";
+import {
+    AUTO_JOIN_SPACE_FIELD,
+    type ChannelCreation,
+    usesHashedRoomId,
+    verifiedChannelCreator,
+} from "./utils/servers/channelCreation";
 import { makeSpaceParentEvent } from "./utils/space";
 import { JitsiCall, ElementCall } from "./models/Call";
 import { Action } from "./dispatcher/actions";
@@ -275,6 +281,12 @@ export default async function createRoom(client: MatrixClient, opts: IOpts): Pro
 
     if (opts.parentSpace) {
         createOpts.initial_state.push(makeSpaceParentEvent(opts.parentSpace, true));
+        if (isJoinableBySpaceMembers(opts, createOpts)) {
+            createOpts.creation_content = {
+                ...createOpts.creation_content,
+                [AUTO_JOIN_SPACE_FIELD]: opts.parentSpace.roomId,
+            };
+        }
 
         if (opts.joinRule === JoinRule.Restricted) {
             if (!doesRoomVersionSupport(defaultRoomVersion, PreferredRoomVersions.KnockRooms)) {
@@ -494,6 +506,27 @@ async function addToParentSpace(
     suggested?: boolean,
     joinable?: boolean,
 ): Promise<void> {
+    let creation: ChannelCreation | undefined;
+    if (joinable && usesHashedRoomId(roomId)) {
+        try {
+            const event =
+                client.getRoom(roomId)?.currentState.getStateEvents(EventType.RoomCreate, "")?.event ??
+                (await client.fetchRoomEvent(roomId, "$" + roomId.slice(1)));
+            if (event.content && event.origin_server_ts !== undefined && event.sender) {
+                const proof = {
+                    content: event.content,
+                    origin_server_ts: event.origin_server_ts,
+                    sender: event.sender,
+                };
+                if ((await verifiedChannelCreator(roomId, space.roomId, proof)) === client.getSafeUserId()) {
+                    creation = proof;
+                }
+            }
+        } catch (error) {
+            // The child link is still useful to members browsing the server when the proof is unavailable.
+            logger.warn("Could not obtain the channel's creation event", error);
+        }
+    }
     for (let attempt = 1; ; attempt++) {
         try {
             await SDKContextClass.instance.spaceStore.addRoomToSpace(
@@ -502,6 +535,7 @@ async function addToParentSpace(
                 [client.getDomain()!],
                 suggested,
                 joinable,
+                creation,
             );
             return;
         } catch (error) {

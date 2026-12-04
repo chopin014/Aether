@@ -66,6 +66,7 @@ import { type AfterLeaveRoomPayload } from "../../dispatcher/payloads/AfterLeave
 import { type SDKContextClass } from "../../contexts/SDKContextClass";
 import { ModuleApi } from "../../modules/Api.ts";
 import { deferRoomEntryWork } from "../../performance/RoomEntryReady";
+import { CHANNEL_CREATION_FIELD, type ChannelCreation } from "../../utils/servers/channelCreation";
 import { SPACE_CHILD_JOINABLE_FIELD } from "./joinableChild";
 import { SpaceChildRepair } from "./SpaceChildRepair";
 
@@ -605,8 +606,8 @@ export default class SpaceStore extends AsyncStoreWithClient<EmptyObject> {
 
     /**
      * Add a room to a Space.
-     * @param joinable - whether every member of the Space can join the room, when known: their clients then join a
-     *     new channel without asking the server about it first.
+     * @param joinable - whether every member of the Space can join the room, when known.
+     * @param creation - the creation event data that establishes the room's relationship to this Space.
      */
     public addRoomToSpace(
         space: Room,
@@ -614,6 +615,7 @@ export default class SpaceStore extends AsyncStoreWithClient<EmptyObject> {
         via: string[],
         suggested = false,
         joinable?: boolean,
+        creation?: ChannelCreation,
     ): Promise<ISendEventResponse> {
         return this.matrixClient!.sendStateEvent(
             space.roomId,
@@ -622,6 +624,7 @@ export default class SpaceStore extends AsyncStoreWithClient<EmptyObject> {
                 via,
                 suggested,
                 ...(joinable === undefined ? {} : { [SPACE_CHILD_JOINABLE_FIELD]: joinable }),
+                ...(creation ? { [CHANNEL_CREATION_FIELD]: creation } : {}),
             },
             roomId,
         );
