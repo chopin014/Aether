@@ -29,6 +29,8 @@ import UserActivity from "./UserActivity";
 import Presence from "./Presence";
 import { RichProfileStore } from "./profile/RichProfileStore";
 import { AetherPresenceService } from "./presence/AetherPresenceService";
+import { DirectShareManager } from "./direct-share/DirectShareManager";
+import { watchDirectShareCalls } from "./toasts/DirectShareCallToast";
 import { ServerNicknameKeeper } from "./models/ServerNicknameKeeper";
 import dis from "./dispatcher/dispatcher";
 import DMRoomMap from "./utils/DMRoomMap";
@@ -119,6 +121,9 @@ dis.register((payload) => {
  * It is used in various of the async functions to prevent races where we initialise a client after the lock is stolen.
  */
 let sessionLockStolen = false;
+
+/** Stops the toasts about files shared in calls; set while a client runs. */
+let stopDirectShareCallToasts: (() => void) | undefined;
 
 /**
  * this is exposed solely for unit tests.
@@ -1177,6 +1182,11 @@ async function startMatrixClient(
         AetherPresenceService.instance.start(client);
     }
 
+    // Shares and downloads of files sent straight between computers pick up where they stopped.
+    DirectShareManager.instance.start(client);
+    stopDirectShareCallToasts?.();
+    stopDirectShareCallToasts = watchDirectShareCalls(client, DirectShareManager.instance);
+
     // Now that we have a MatrixClientPeg, update the Jitsi info
     Jitsi.getInstance().start();
 
@@ -1331,6 +1341,9 @@ export function stopMatrixClient(unsetClient = true): void {
     UserActivity.sharedInstance().stop();
     SDKContextClass.instance.typingStore.reset();
     AetherPresenceService.instance.stop();
+    DirectShareManager.instance.stop();
+    stopDirectShareCallToasts?.();
+    stopDirectShareCallToasts = undefined;
     ServerNicknameKeeper.instance.stop();
     Presence.stop();
     ActiveWidgetStore.instance.stop();

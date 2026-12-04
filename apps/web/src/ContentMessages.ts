@@ -9,6 +9,7 @@ Please see LICENSE files in the repository root for full details.
 */
 
 import {
+    type IContent,
     type MatrixClient,
     MsgType,
     HTTPError,
@@ -35,6 +36,7 @@ import { logger } from "matrix-js-sdk/src/logger";
 import { removeElement } from "matrix-js-sdk/src/utils";
 import type { AttachmentSend } from "@matrix-org/analytics-events/types/typescript/AttachmentSend";
 import type { AttachmentCancel } from "@matrix-org/analytics-events/types/typescript/AttachmentCancel";
+import { type DirectShareBundle } from "shared-types";
 
 import dis from "./dispatcher/dispatcher";
 import { _t } from "./languageHandler";
@@ -62,6 +64,8 @@ import { doMaybeLocalRoomAction } from "./utils/local-room";
 import { blobIsAnimated } from "./utils/Image.ts";
 import { PosthogAnalytics } from "./PosthogAnalytics.ts";
 import { cacheUploadedMedia } from "./utils/UploadedMediaCache";
+import { DirectShareManager } from "./direct-share/DirectShareManager";
+import { askDirectShareConsent, confirmDirectShareSend } from "./components/views/direct-share/DirectShareDialog";
 
 // scraped out of a macOS hidpi (5660ppm) screenshot png
 //                  5669 px (x-axis)      , 5669 px (y-axis)      , per metre
@@ -494,6 +498,11 @@ export default class ContentMessages {
         return this.mediaConfig?.["m.upload.size"] ?? null;
     }
 
+    /** The homeserver's upload limit for this account, fetching it if needed; null when there is none. */
+    public async fetchUploadLimit(matrixClient: MatrixClient): Promise<number | null> {
+        return (await this.fetchMediaConfig(matrixClient))["m.upload.size"] ?? null;
+    }
+
     /**
      * Sends a list of files to a room.
      * @param files - The files to send.
@@ -534,10 +543,13 @@ export default class ContentMessages {
             mediaConfig = fetched;
         }
 
+        // Folders, and files too big for the homeserver, can go straight from this computer instead.
+        const direct = await this.directSharesOf(files, mediaConfig);
         const tooBigFiles: File[] = [];
         const okFiles: File[] = [];
 
         for (const file of files) {
+            if (direct.has(file)) continue;
             if (isFileSizeAcceptable(file, mediaConfig)) {
                 okFiles.push(file);
             } else {
@@ -555,6 +567,10 @@ export default class ContentMessages {
             const [shouldContinue] = await finished;
             if (!shouldContinue) return;
         }
+
+        const directBundles = direct.size
+            ? await this.prepareDirectShares([...direct], mediaConfig, !!options.skipConfirmation)
+            : [];
 
         let uploadAll = !!options.skipConfirmation;
         // Promise to complete before sending next file into room, used for synchronisation of file-sending
@@ -595,6 +611,36 @@ export default class ContentMessages {
                 matrixClient,
             );
         }
+
+        if (directBundles.length && options.caption?.body.trim() && !sentFileTypes.length) {
+            // No uploaded file carries the caption, so it goes first on its own.
+            const caption = options.caption;
+            const loopPromiseBefore = promBefore;
+            promBefore = doMaybeLocalRoomAction(
+                roomId,
+                (actualRoomId) =>
+                    this.sendCaption(caption, actualRoomId, relation, matrixClient, replyToEvent, loopPromiseBefore),
+                matrixClient,
+            );
+        }
+        for (const { bundle, mimetype } of directBundles) {
+            const loopPromiseBefore = promBefore;
+            promBefore = doMaybeLocalRoomAction(
+                roomId,
+                (actualRoomId) =>
+                    this.sendDirectShare(
+                        bundle,
+                        mimetype,
+                        actualRoomId,
+                        relation,
+                        matrixClient,
+                        replyToEvent,
+                        loopPromiseBefore,
+                    ),
+                matrixClient,
+            );
+        }
+
         if (sentFileTypes.length) {
             // Find the most common type.
             const [type] = sentFileTypes.sort(
@@ -798,7 +844,197 @@ export default class ContentMessages {
                 dis.dispatch<UploadErrorPayload>({ action: Action.UploadFailed, upload, error });
             }
         } finally {
-            removeElement(this.inprogress, (e) => e.promise === upload.promise);
+            removeElement(this.inprogress, (e) => e === upload);
+        }
+    }
+
+    /** The files to share directly from this computer: folders, and files over the homeserver's upload limit. */
+    private async directSharesOf(files: File[], config: IMediaConfig): Promise<Set<File>> {
+        if (!DirectShareManager.isSupported) return new Set();
+        try {
+            const kinds = await DirectShareManager.instance.classify(files);
+            return new Set(
+                files.filter(
+                    (file, i) => kinds[i] === "folder" || (kinds[i] === "file" && !isFileSizeAcceptable(file, config)),
+                ),
+            );
+        } catch (error) {
+            logger.warn("Could not check the files for sharing directly", error);
+            return new Set();
+        }
+    }
+
+    /**
+     * Gets files ready to share directly, once the person agrees. The first time, they learn what it means first.
+     * @returns The files to share, with the type of each single file.
+     */
+    private async prepareDirectShares(
+        files: File[],
+        config: IMediaConfig,
+        reviewed: boolean,
+    ): Promise<Array<{ bundle: DirectShareBundle; mimetype?: string }>> {
+        const manager = DirectShareManager.instance;
+        let bundles: Array<DirectShareBundle | null>;
+        try {
+            bundles = await manager.addFiles(files);
+        } catch (error) {
+            logger.warn("Could not read the files to share directly", error);
+            bundles = [];
+        }
+        const ready = bundles.flatMap((bundle, i) =>
+            bundle ? [{ bundle, mimetype: files[i].type || undefined }] : [],
+        );
+        if (ready.length < files.length) {
+            const missing = files.filter((_, i) => !bundles[i]).map((file) => file.name);
+            Modal.createDialog(ErrorDialog, {
+                title: _t("upload_failed_title"),
+                description: _t("room|upload|direct_share_unreadable", { fileName: missing.join(", ") }),
+            });
+        }
+        if (!ready.length) return [];
+        // The limit explains why a big file goes this way; a folder could never be uploaded anyway.
+        const serverLimit = ready.some(({ bundle }) => bundle.kind === "file")
+            ? (config["m.upload.size"] ?? null)
+            : null;
+        return (await this.confirmDirectShares(
+            ready.map(({ bundle }) => bundle),
+            serverLimit,
+            reviewed,
+        ))
+            ? ready
+            : [];
+    }
+
+    /**
+     * Asks before sharing files directly; the first time, explains what that means. Forgets them if the answer is no.
+     * @param reviewed - Whether the person already saw what they are sending, so only the first-time explanation shows.
+     */
+    private async confirmDirectShares(
+        bundles: DirectShareBundle[],
+        serverLimit: number | null,
+        reviewed: boolean,
+    ): Promise<boolean> {
+        const items = bundles.map((bundle) => ({ name: bundle.name, kind: bundle.kind, size: bundle.size }));
+        const confirmed = reviewed
+            ? await askDirectShareConsent({ mode: "send", items }, serverLimit)
+            : await confirmDirectShareSend(items, serverLimit);
+        if (!confirmed) {
+            for (const bundle of bundles) DirectShareManager.instance.discard(bundle);
+        }
+        return confirmed;
+    }
+
+    /**
+     * Shares files already picked on this computer, such as a folder, straight from it.
+     * @param bundle - The files, from {@link DirectShareManager.pickFolder}.
+     */
+    public async shareDirectly(
+        bundle: DirectShareBundle,
+        roomId: string,
+        relation: IEventRelation | undefined,
+        replyToEvent: MatrixEvent | undefined,
+        matrixClient: MatrixClient,
+        context = TimelineRenderingType.Room,
+    ): Promise<void> {
+        if (!(await this.confirmDirectShares([bundle], null, false))) return;
+        if (replyToEvent) dis.dispatch({ action: "reply_to_event", event: null, context });
+        dis.dispatch({ action: Action.FocusSendMessageComposer, context });
+        await doMaybeLocalRoomAction(
+            roomId,
+            (actualRoomId) =>
+                this.sendDirectShare(
+                    bundle,
+                    undefined,
+                    actualRoomId,
+                    relation,
+                    matrixClient,
+                    replyToEvent,
+                    Promise.resolve(),
+                ),
+            matrixClient,
+        );
+    }
+
+    /** Sends a caption on its own, for files that are shared directly. */
+    private async sendCaption(
+        caption: MediaCaption,
+        roomId: string,
+        relation: IEventRelation | undefined,
+        matrixClient: MatrixClient,
+        replyToEvent: MatrixEvent | undefined,
+        promBefore: Promise<unknown>,
+    ): Promise<void> {
+        const content: IContent = { msgtype: MsgType.Text, body: caption.body };
+        if (caption.format && caption.formatted_body) {
+            content.format = caption.format;
+            content.formatted_body = caption.formatted_body;
+        }
+        if (caption["m.mentions"]) {
+            content["m.mentions"] = caption["m.mentions"];
+        } else {
+            attachMentions(matrixClient.getSafeUserId(), content, null, replyToEvent);
+        }
+        attachRelation(content, relation);
+        if (replyToEvent) addReplyToMessageContent(content, replyToEvent);
+        await promBefore.catch(() => {});
+        const threadId = relation?.rel_type === THREAD_RELATION_TYPE.name ? (relation.event_id ?? null) : null;
+        try {
+            await matrixClient.sendMessage(roomId, threadId, content as RoomMessageEventContent);
+        } catch (error) {
+            // The failed message stays in the timeline to resend, like any other.
+            logger.warn("Could not send the caption", error);
+        }
+    }
+
+    /** Shares files straight from this computer, showing their check in the upload bar. */
+    private async sendDirectShare(
+        bundle: DirectShareBundle,
+        mimetype: string | undefined,
+        roomId: string,
+        relation: IEventRelation | undefined,
+        matrixClient: MatrixClient,
+        replyToEvent: MatrixEvent | undefined,
+        promBefore: Promise<unknown>,
+    ): Promise<void> {
+        const upload = new RoomUpload(roomId, bundle.name, relation, bundle.size, true);
+        this.inprogress.push(upload);
+        dis.dispatch<UploadStartedPayload>({ action: Action.UploadStarted, upload });
+        const threadId = relation?.rel_type === THREAD_RELATION_TYPE.name ? (relation.event_id ?? null) : null;
+        try {
+            const eventId = await DirectShareManager.instance.share(
+                bundle,
+                roomId,
+                threadId,
+                (content) => {
+                    attachMentions(matrixClient.getSafeUserId(), content, null, replyToEvent);
+                    attachRelation(content, relation);
+                    if (replyToEvent) addReplyToMessageContent(content, replyToEvent);
+                },
+                (loaded, total) => {
+                    upload.onProgress({ loaded, total });
+                    dis.dispatch<UploadProgressPayload>({ action: Action.UploadProgress, upload });
+                },
+                () => upload.cancelled,
+                { mimetype, before: promBefore },
+            );
+            if (eventId) {
+                dis.dispatch<UploadFinishedPayload>({ action: Action.UploadFinished, upload });
+                dis.dispatch({ action: "message_sent" });
+            }
+        } catch (error) {
+            logger.warn("Could not share directly", error);
+            if (!upload.cancelled) {
+                const changed = error instanceof Error && error.message.includes("direct-share:changed");
+                Modal.createDialog(ErrorDialog, {
+                    title: _t("upload_failed_title"),
+                    description: changed
+                        ? _t("room|upload|direct_share_changed", { fileName: bundle.name })
+                        : _t("room|upload|direct_share_failed", { fileName: bundle.name }),
+                });
+                dis.dispatch<UploadErrorPayload>({ action: Action.UploadFailed, upload, error });
+            }
+        } finally {
+            removeElement(this.inprogress, (e) => e === upload);
         }
     }
 
