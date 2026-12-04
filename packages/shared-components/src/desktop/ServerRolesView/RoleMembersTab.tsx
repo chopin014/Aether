@@ -19,6 +19,7 @@ export function RoleMembersTab({ vm, editor }: { vm: ServerRolesViewModel; edito
     const holders = editor.members.filter(
         (m) => !query || m.name.toLowerCase().includes(query) || m.userId.toLowerCase().includes(query),
     );
+    const showCandidates = editor.canManageMembers && !!query && editor.candidates.length > 0;
     return (
         <div className={styles.membersTab}>
             <Form.Root onSubmit={(event) => event.preventDefault()}>
@@ -35,7 +36,7 @@ export function RoleMembersTab({ vm, editor }: { vm: ServerRolesViewModel; edito
                 />
             </Form.Root>
 
-            {editor.canManageMembers && query && editor.candidates.length > 0 && (
+            {showCandidates && (
                 <section aria-label={_t("desktop|roles|add_members")}>
                     <Text as="h3" size="sm" weight="semibold" className={styles.sectionHeading}>
                         {_t("desktop|roles|add_members")}
@@ -60,9 +61,14 @@ export function RoleMembersTab({ vm, editor }: { vm: ServerRolesViewModel; edito
 
             <section aria-label={_t("desktop|roles|tab_members", { count: editor.members.length })}>
                 {holders.length === 0 ? (
-                    <Text as="p" size="sm" className={styles.empty}>
-                        {editor.members.length === 0 ? _t("desktop|roles|no_members") : _t("desktop|roles|no_results")}
-                    </Text>
+                    // While people to add are listed, an empty filtered list needs no "No results" under them.
+                    !showCandidates && (
+                        <Text as="p" size="sm" className={styles.empty}>
+                            {editor.members.length === 0
+                                ? _t("desktop|roles|no_members")
+                                : _t("desktop|roles|no_results")}
+                        </Text>
+                    )
                 ) : (
                     <ul className={styles.memberList}>
                         {holders.map((member) => (

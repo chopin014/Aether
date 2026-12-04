@@ -293,6 +293,8 @@ describe("ServerRolesView", () => {
             render(<ServerRolesView vm={vm} />);
             await userEvent.click(screen.getByRole("button", { name: "Add" }));
             expect(vm.addMember).toHaveBeenCalledWith("@carol:example.org");
+            // Nobody holding the role matches "car", but the match to add is enough of an answer.
+            expect(screen.queryByText("No results")).not.toBeInTheDocument();
         });
 
         it("lists holders with remove buttons only where allowed", async () => {
@@ -323,6 +325,7 @@ describe("ServerRolesView", () => {
             );
             expect(screen.getByRole("note")).toHaveTextContent("You can only edit roles below your own.");
             expect(screen.getByRole("textbox", { name: /Role name/ })).toBeDisabled();
+            expect(screen.getByRole("button", { name: "Choose emoji" })).toHaveAttribute("aria-disabled", "true");
         });
 
         it("only shows permissions for the everyone role and goes back to the list", async () => {

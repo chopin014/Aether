@@ -384,7 +384,13 @@ function IconSection({
                 </span>
                 {editor.canUploadIcon && (
                     <>
-                        <Button kind="secondary" size="md" Icon={ImageIcon} onClick={() => fileInput.current?.click()}>
+                        <Button
+                            kind="secondary"
+                            size="md"
+                            Icon={ImageIcon}
+                            disabled={disabled}
+                            onClick={() => fileInput.current?.click()}
+                        >
                             {_t("desktop|roles|icon_upload")}
                         </Button>
                         <input
@@ -405,6 +411,7 @@ function IconSection({
                         kind="secondary"
                         size="md"
                         Icon={ReactionIcon}
+                        disabled={disabled}
                         onClick={() => setPicking(!picking)}
                         aria-expanded={picking}
                     >
@@ -423,7 +430,13 @@ function IconSection({
                     )}
                 </div>
                 {editor.icon && (
-                    <Button kind="tertiary" size="md" Icon={CloseIcon} onClick={() => vm.setEmojiIcon(undefined)}>
+                    <Button
+                        kind="tertiary"
+                        size="md"
+                        Icon={CloseIcon}
+                        disabled={disabled}
+                        onClick={() => vm.setEmojiIcon(undefined)}
+                    >
                         {_t("desktop|roles|icon_remove")}
                     </Button>
                 )}
