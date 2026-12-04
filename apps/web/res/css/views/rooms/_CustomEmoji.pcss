@@ -1,0 +1,56 @@
+/*
+Copyright 2026 Gabriel
+
+SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
+Please see LICENSE in the repository root for full details.
+*/
+
+/* Custom emoji from packs, in messages and in the composer. */
+
+/* In a message: as tall as the line, like a Unicode emoji. The selector outweighs `.markdown-body img`. */
+.mx_EventTile_body img[data-mx-emoticon],
+.mx_ReplyTile img[data-mx-emoticon] {
+    display: inline-block;
+    width: auto;
+    height: 1.375em;
+    max-width: 3em;
+    max-height: none;
+    margin: 0 0.05em;
+    vertical-align: -0.3em;
+    object-fit: contain;
+    object-position: center;
+}
+
+/* A message of only emoji draws them large, as Discord does. */
+.mx_EventTile_body.mx_EventTile_bigEmoji img[data-mx-emoticon] {
+    height: 48px;
+    max-width: 96px;
+    vertical-align: bottom;
+}
+
+/*
+ * In the composer the emoji keeps its `:shortcode:` text, so the caret and copying work as for any pill, and the
+ * image is drawn over it.
+ */
+.mx_CustomEmojiPill {
+    /* Set on the element to the emoji's image (see CustomEmojiPart in editor/parts.ts). */
+    --avatar-background: none;
+
+    display: inline-block;
+    box-sizing: border-box;
+    width: 1.375em;
+    height: 1.375em;
+    overflow: hidden;
+    color: transparent;
+    white-space: nowrap;
+    vertical-align: -0.3em;
+    background: var(--avatar-background) center / contain no-repeat;
+    user-select: all;
+}
+
+/* The image beside a custom emoji in the `:` suggestions. */
+.mx_Autocomplete_customEmoji {
+    width: 1.375em;
+    height: 1.375em;
+    object-fit: contain;
+}
