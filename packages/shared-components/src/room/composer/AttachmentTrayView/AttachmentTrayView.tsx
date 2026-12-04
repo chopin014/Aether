@@ -7,14 +7,20 @@ Please see LICENSE in the repository root for full details.
 
 import React, { type JSX } from "react";
 import { Tooltip } from "@vector-im/compound-web";
-import { AudioIcon, DeleteIcon, DocumentIcon, PlaySolidIcon } from "@vector-im/compound-design-tokens/assets/web/icons";
+import {
+    AudioIcon,
+    DeleteIcon,
+    DocumentIcon,
+    FolderIcon,
+    PlaySolidIcon,
+} from "@vector-im/compound-design-tokens/assets/web/icons";
 
 import { type ViewModel, useViewModel } from "../../../core/viewmodel";
 import { useI18n } from "../../../core/i18n/i18nContext";
 import styles from "./AttachmentTrayView.module.css";
 
 /** What kind of file an attachment is, which decides its preview. */
-export type PendingAttachmentKind = "image" | "video" | "audio" | "file";
+export type PendingAttachmentKind = "image" | "video" | "audio" | "file" | "folder";
 
 /** A file waiting in the composer to be sent with the next message. */
 export interface PendingAttachment {
@@ -27,6 +33,8 @@ export interface PendingAttachment {
     kind: PendingAttachmentKind;
     /** A local URL for a picture of the file, for images and videos. */
     previewUrl?: string;
+    /** Whether it will be shared straight from this computer, being a folder or too big for the server. */
+    direct?: boolean;
 }
 
 export interface AttachmentTrayViewSnapshot {
@@ -61,7 +69,7 @@ function Preview({ attachment }: Readonly<{ attachment: PendingAttachment }>): J
             </span>
         );
     }
-    const Icon = attachment.kind === "audio" ? AudioIcon : DocumentIcon;
+    const Icon = attachment.kind === "audio" ? AudioIcon : attachment.kind === "folder" ? FolderIcon : DocumentIcon;
     return (
         <span className={styles.iconFrame}>
             <Icon className={styles.icon} aria-hidden={true} />
@@ -107,6 +115,9 @@ export function AttachmentTrayView({ vm }: Readonly<AttachmentTrayViewProps>): J
                             <span className={styles.name} title={attachment.name}>
                                 {attachment.name}
                             </span>
+                            {attachment.direct && (
+                                <span className={styles.direct}>{_t("composer|attachments|direct")}</span>
+                            )}
                         </span>
                         <Tooltip label={removeLabel}>
                             <button
