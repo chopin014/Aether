@@ -651,6 +651,7 @@
         "send_button_voice_message": "Enviar uma mensagem de voz",
         "send_voice_message": "Enviar uma mensagem de voz",
         "stop_voice_message": "Parar a gravação",
+        "upload_folder": "Compartilhar uma pasta",
         "voice_message_button": "Mensagem de voz"
     },
     "console_scam_warning": "Se alguém lhe disse para copiar/colar algo aqui, há uma grande probabilidade de você estar sendo enganado!",
@@ -935,6 +936,10 @@
         "user_identity_unknown": "Desconhecido"
     },
     "dialog_close_label": "Fechar caixa de diálogo",
+    "direct_share": {
+        "call_toast_folder": "Pasta · %(size)s",
+        "call_toast_title": "%(name)s compartilhou arquivos na chamada"
+    },
     "download_completed": "Download Concluído",
     "empty_room": "Sala vazia",
     "empty_room_was_name": "Sala vazia (era %(oldName)s)",
@@ -2097,6 +2102,10 @@
         "upgrade_warning_bar_unstable": "Esta sala está executando a versão <roomVersion />, que este servidor marcou como <i>instável</i>.",
         "upgrade_warning_bar_upgraded": "Esta sala já foi atualizada.",
         "upload": {
+            "direct_share_changed": "%(fileName)s mudou enquanto o Aether o preparava. Tente compartilhar de novo.",
+            "direct_share_failed": "Não foi possível compartilhar %(fileName)s. Tente de novo.",
+            "direct_share_unreadable": "O Aether não conseguiu ler %(fileName)s.",
+            "preparing_direct_share": "Preparando %(filename)s para compartilhar",
             "uploading_multiple_file": {
                 "one": "Enviando o arquivo %(filename)s e %(count)s outros arquivos",
                 "other": "Enviando o arquivo %(filename)s e %(count)s outros arquivos"
@@ -2478,6 +2487,11 @@
         "big_emoji": "Ativar emojis grandes no bate-papo",
         "code_block_expand_default": "Expandir blocos de código por padrão",
         "code_block_line_numbers": "Mostrar o número da linha em blocos de código",
+        "direct_share": {
+            "heading": "Arquivos compartilhados diretamente",
+            "help_share": "Ajudar a compartilhar arquivos que você baixa diretamente",
+            "help_share_description": "Os arquivos que você recebe direto do computador de alguém continuam disponíveis do seu para os outros da sala enquanto o Aether estiver aberto, para que baixem mais rápido e quem enviou possa ficar offline. Nunca em salas públicas."
+        },
         "disable_historical_profile": "Mostrar a foto e o nome do perfil atual dos usuários no histórico de mensagens",
         "discovery": {
             "title": "Como encontrar você"
