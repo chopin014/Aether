@@ -108,12 +108,8 @@ Please see LICENSE in the repository root for full details.
     width: 0.75em;
     height: 0.75em;
     border-radius: 50%;
-    background: var(--cpd-color-gray-800);
-    background-size: 200% 100%;
-}
-
-.dot.twoColours,
-.dot.threeColours {
+    /* Only the colour, so the gradient image from .twoColours or .threeColours is kept. */
+    background-color: var(--cpd-color-gray-800);
     background-size: 200% 100%;
 }
 

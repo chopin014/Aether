@@ -151,6 +151,9 @@ describe("ServerRolesView", () => {
             ["Admin", "Moderator", "VIP"].forEach((name, index) =>
                 expect(within(rows[index]).getByRole("button", { name })).toBeInTheDocument(),
             );
+            // A gradient role's dot is painted with its colours, not the grey of a role without one.
+            const dot = rows[2].querySelector("[style*='--role-colour-1']")!;
+            expect(getComputedStyle(dot).backgroundImage).toMatch(/linear-gradient/);
             await userEvent.click(screen.getByRole("button", { name: "Moderator" }));
             expect(vm.openRole).toHaveBeenCalledWith("mod");
             await userEvent.click(screen.getByRole("button", { name: /Default permissions/ }));
