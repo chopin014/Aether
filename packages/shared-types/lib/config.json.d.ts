@@ -154,6 +154,8 @@ export interface WebConfigJson {
 
     room_directory?: {
         servers?: string[];
+        /** Ban-list room aliases (MSC2313) that Discover uses once the user has joined them. */
+        ban_lists?: string[];
     };
 
     posthog?: {
