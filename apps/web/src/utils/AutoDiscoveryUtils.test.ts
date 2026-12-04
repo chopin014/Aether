@@ -41,7 +41,7 @@ describe("AutoDiscoveryUtils", () => {
         const validIsConfig = {
             "m.identity_server": {
                 state: AutoDiscoveryAction.SUCCESS,
-                base_url: "identity.com",
+                base_url: "https://identity.com",
             },
         };
         const validHsConfig = {
@@ -57,7 +57,7 @@ describe("AutoDiscoveryUtils", () => {
             hsUrl: "https://matrix.org",
             isDefault: false,
             isNameResolvable: true,
-            isUrl: "identity.com",
+            isUrl: "https://identity.com",
         };
 
         it("throws an error when discovery result is falsy", async () => {
@@ -154,7 +154,22 @@ describe("AutoDiscoveryUtils", () => {
             };
             await expect(() =>
                 AutoDiscoveryUtils.buildValidatedConfigFromDiscovery(serverName, discoveryResult),
-            ).rejects.toThrow("Invalid URL");
+            ).rejects.toThrow("Invalid base_url for m.homeserver");
+        });
+
+        it("rejects plaintext homeservers and identity servers", async () => {
+            await expect(
+                AutoDiscoveryUtils.buildValidatedConfigFromDiscovery(serverName, {
+                    ...validIsConfig,
+                    "m.homeserver": { state: AutoDiscoveryAction.SUCCESS, base_url: "http://matrix.org" },
+                }),
+            ).rejects.toThrow("Invalid base_url for m.homeserver");
+            await expect(
+                AutoDiscoveryUtils.buildValidatedConfigFromDiscovery(serverName, {
+                    ...validHsConfig,
+                    "m.identity_server": { state: AutoDiscoveryAction.SUCCESS, base_url: "http://identity.com" },
+                }),
+            ).rejects.toThrow("Invalid base_url for m.identity_server");
         });
 
         it("uses hs url hostname when serverName is falsy in args and config", async () => {

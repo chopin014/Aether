@@ -51,7 +51,8 @@ import { SSO_HOMESERVER_URL_KEY, SSO_ID_SERVER_URL_KEY, SSO_IDP_ID_KEY } from ".
 import ThreepidInviteStore from "./stores/ThreepidInviteStore";
 import { PosthogAnalytics } from "./PosthogAnalytics";
 import ErrorDialog from "./components/views/dialogs/ErrorDialog";
-import { _t } from "./languageHandler";
+import { _t, UserFriendlyError } from "./languageHandler";
+import { isSecureServerUrl } from "./utils/isSecureServerUrl";
 import SessionRestoreErrorDialog from "./components/views/dialogs/SessionRestoreErrorDialog";
 import StorageEvictedDialog from "./components/views/dialogs/StorageEvictedDialog";
 import { setSentryUser } from "./sentry";
@@ -69,6 +70,7 @@ import {
     ACCESS_TOKEN_NAME,
     ACCESS_TOKEN_STORAGE_KEY,
     getFallbackStorageKey,
+    readFallbackToken,
     HAS_ACCESS_TOKEN_STORAGE_KEY,
     HAS_REFRESH_TOKEN_STORAGE_KEY,
     persistTokens,
@@ -574,62 +576,21 @@ export interface IStoredSession {
     isGuest: boolean;
 }
 
-/**
- * Retrieve a token, as stored by `persistCredentials`
- * Attempts to migrate token from localStorage to idb
- * @param storageKey key used to store the token, eg ACCESS_TOKEN_STORAGE_KEY
- * @returns Promise that resolves to token or undefined
- */
+/** Reads the newest stored token, including legacy values for migration during session restore. */
 async function getStoredToken(storageKey: string): Promise<string | AESEncryptedSecretStoragePayload | undefined> {
-    // A token at the fallback key was written because an IndexedDB write failed, and is cleared
-    // again as soon as one succeeds. It is therefore always at least as new as whatever
-    // IndexedDB holds, and must take precedence — otherwise a stale IndexedDB value shadows it
-    // forever, and a rotated refresh token is silently lost.
-    const fallbackStorageKey = getFallbackStorageKey(storageKey);
-    const fallbackToken = localStorage.getItem(fallbackStorageKey) ?? undefined;
-    if (fallbackToken) {
-        logger.warn(`Using localStorage fallback for ${storageKey}; a previous IndexedDB write failed`);
-        try {
-            // try to move the token back into IndexedDB now that it may be writable again
-            await StorageAccess.idbSave("account", storageKey, fallbackToken);
-            localStorage.removeItem(fallbackStorageKey);
-        } catch (e) {
-            logger.error(`Recovery of token ${storageKey} into IndexedDB failed`, e);
-        }
-        return fallbackToken;
-    }
+    const fallbackToken = localStorage.getItem(getFallbackStorageKey(storageKey));
+    if (fallbackToken !== null) return readFallbackToken(fallbackToken);
 
-    let token: string | AESEncryptedSecretStoragePayload | undefined;
     try {
-        token = await StorageAccess.idbLoad("account", storageKey);
-    } catch (e) {
-        logger.error(`StorageManager.idbLoad failed for account:${storageKey}`, e);
+        const token: string | AESEncryptedSecretStoragePayload | undefined = await StorageAccess.idbLoad(
+            "account",
+            storageKey,
+        );
+        if (token) return token;
+    } catch (error) {
+        logger.error(`Could not read token ${storageKey} from IndexedDB`, error);
     }
-    if (!token) {
-        // Legacy location, from before tokens were moved into IndexedDB.
-        token = localStorage.getItem(storageKey) ?? undefined;
-        if (token) {
-            try {
-                // try to migrate access token to IndexedDB if we can
-                await StorageAccess.idbSave("account", storageKey, token);
-                localStorage.removeItem(storageKey);
-            } catch (e) {
-                logger.error(`migration of token ${storageKey} to IndexedDB failed`, e);
-            }
-        }
-    }
-
-    // Note that when IndexedDB has a token we ignore any token at the primary key in localStorage,
-    // rather than treating it as a fallback. It is residue from an older version of
-    // persistTokenInStorage, whose fallback wrote there rather than to the fallback key above, and
-    // which never cleared it after a later successful write — so it may well be older than the
-    // IndexedDB copy, and preferring it could demote a working session to a dead token.
-    //
-    // We do not delete it here either. This is a read path, and the token we just loaded may yet
-    // turn out to be undecryptable (see tryDecryptToken), in which case that plaintext copy is the
-    // only way back into the account. persistTokenInStorage sweeps it up once it has successfully
-    // written a token of its own, which proves the copy is spare.
-    return token;
+    return localStorage.getItem(storageKey) ?? undefined;
 }
 
 /**
@@ -739,6 +700,8 @@ export async function restoreSessionFromStorage(opts?: { ignoreGuest?: boolean }
     }
 
     if (accessToken && userId && hsUrl) {
+        if (!isSecureServerUrl(hsUrl)) throw new UserFriendlyError("auth|autodiscovery_invalid_hs_base_url");
+        if (isUrl && !isSecureServerUrl(isUrl)) throw new UserFriendlyError("auth|autodiscovery_invalid_is_base_url");
         if (ignoreGuest && isGuest) {
             logger.log("Ignoring stored guest account: " + userId);
             return false;
@@ -755,6 +718,15 @@ export async function restoreSessionFromStorage(opts?: { ignoreGuest?: boolean }
             logger.log(`Got pickle key for ${userId}|${deviceId}`);
         } else {
             logger.log(`No pickle key available for ${userId}|${deviceId}`);
+        }
+        if (
+            !pickleKey &&
+            window.electron &&
+            deviceId &&
+            typeof accessToken === "string" &&
+            (!refreshToken || typeof refreshToken === "string")
+        ) {
+            pickleKey = (await PlatformPeg.get()?.createPickleKey(userId, deviceId)) ?? undefined;
         }
         const decryptedAccessToken = await processStoredToken(pickleKey, accessToken, ACCESS_TOKEN_NAME);
         const decryptedRefreshToken =

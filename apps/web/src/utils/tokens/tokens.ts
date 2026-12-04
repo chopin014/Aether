@@ -101,24 +101,7 @@ export async function tryDecryptToken(
     return decryptedToken;
 }
 
-/**
- * Persist a token in storage
- *
- * When pickle key is present, will attempt to encrypt the token. If encryption fails (typically because
- * WebCrypto is unavailable), the key will be stored unencrypted.
- *
- * Stores in IndexedDB, falling back to localStorage.
- *
- * @param storageKey key used to store the token. Note: not an encryption key; rather a localstorage or indexeddb key.
- * @param tokenName Name of the token. Used in logging, but also used as an input when generating the actual AES key,
- *    so the same value must be provided to {@link tryDecryptToken} when decrypting.
- * @param token the token to store. When undefined, any existing token at the `storageKey` is removed from storage.
- * @param pickleKey Pickle key: used to derive the key used to encrypt token. If `undefined`, the token will be stored
- *    unencrypted.
- * @param hasTokenStorageKey Localstorage key for an item which stores whether we expect to have a token in indexeddb,
- *    eg "mx_has_access_token".
- * @param canWrite Asked just before anything is written, after encrypting; nothing is written if it says no.
- */
+/** Persist a token in IndexedDB, with an encrypted fallback when a pickle key is available. */
 async function persistTokenInStorage(
     storageKey: string,
     tokenName: string,
@@ -127,88 +110,63 @@ async function persistTokenInStorage(
     hasTokenStorageKey: string,
     canWrite?: () => boolean,
 ): Promise<void> {
-    let valueToStore: AESEncryptedSecretStoragePayload | string | undefined = token;
+    let valueToStore: AESEncryptedSecretStoragePayload | string | undefined;
     if (pickleKey && token) {
         try {
-            // try to encrypt the access token using the pickle key
             const encrKey = await pickleKeyToAesKey(pickleKey);
-            valueToStore = await encryptAESSecretStorageItem(token, encrKey, tokenName);
-            encrKey.fill(0);
-        } catch (e) {
-            // This is likely due to the browser not having WebCrypto or somesuch.
-            // Warn about it, but fall back to storing the unencrypted token.
-            logger.warn(`Could not encrypt token for ${tokenName}`, e);
+            try {
+                valueToStore = await encryptAESSecretStorageItem(token, encrKey, tokenName);
+            } finally {
+                encrKey.fill(0);
+            }
+        } catch (error) {
+            logger.warn(`Could not encrypt ${tokenName}; it will stay in memory`, error);
         }
+    } else if (!window.electron) {
+        valueToStore = token;
     }
 
-    // Encrypting waits, and whoever stores tokens may have changed meanwhile, such as after a logout.
     if (canWrite && !canWrite()) return;
+    if (token) localStorage.setItem(hasTokenStorageKey, "true");
+    else localStorage.removeItem(hasTokenStorageKey);
 
-    // store whether we expect to find a token, to detect the case
-    // where IndexedDB is blown away
-    if (token) {
-        localStorage.setItem(hasTokenStorageKey, "true");
-    } else {
-        localStorage.removeItem(hasTokenStorageKey);
-    }
-
-    const fallbackStorageKey = getFallbackStorageKey(storageKey);
-
+    const fallbackKey = getFallbackStorageKey(storageKey);
     try {
-        // Save either the encrypted token, or the plain token if there is no token or we were
-        // unable to encrypt (e.g. if the browser doesn't have WebCrypto).
         await StorageAccess.idbSave("account", storageKey, valueToStore);
-        // Saving waits too. Storage that has since passed to another session, or been cleared, is not touched.
+    } catch (error) {
+        logger.error(`Failed to write ${tokenName} to IndexedDB`, error);
         if (canWrite && !canWrite()) return;
-        // IndexedDB is now authoritative, so drop any fallback left behind by an earlier failed
-        // write. If we left it in place, getStoredToken would keep preferring it over the value
-        // we have just written.
-        localStorage.removeItem(fallbackStorageKey);
-
-        // An older version of this function wrote its fallback to the primary key rather than to
-        // the fallback key. Nothing reads that any more, so it is just a plaintext token sitting
-        // in localStorage — exactly what the pickle key exists to avoid. Sweep it up.
-        //
-        // This has to happen here rather than on the read path: only a successful write proves we
-        // have a good token in IndexedDB, so only here can we be sure we are discarding a spare
-        // copy rather than the last recoverable one.
-        if (localStorage.getItem(storageKey) !== null) {
-            logger.warn(`Discarding unreachable plaintext ${tokenName} from localStorage`);
-            localStorage.removeItem(storageKey);
-        }
-    } catch (e) {
-        if (canWrite && !canWrite()) return;
-        // We could not save to IndexedDB, so fall back to localStorage. We store the token
-        // unencrypted since localStorage only saves strings.
-        logger.error(
-            `Failed to write ${tokenName} to IndexedDB; falling back to localStorage. ` +
-                `If this token is rotated and the fallback is not read back, the session will be lost.`,
-            e,
+        // A failed refresh must take precedence over a stale IndexedDB token on restart.
+        localStorage.setItem(
+            fallbackKey,
+            JSON.stringify(valueToStore && typeof valueToStore === "object" ? valueToStore : null),
         );
-
-        // Mirror the requested state at the fallback key: the token to fall back to, or nothing
-        // at all if the caller asked for it to be cleared.
-        if (token) {
-            localStorage.setItem(fallbackStorageKey, token);
-        } else {
-            localStorage.removeItem(fallbackStorageKey);
-            // The caller wants this token gone, so there is nothing to lose by also dropping any
-            // plaintext copy an older version left at the primary key. We cannot do this when we
-            // have a token to store, because that copy may be the only readable one if the write
-            // we just failed leaves IndexedDB holding something undecryptable.
-            localStorage.removeItem(storageKey);
-        }
-
-        // Deliberately leave whatever IndexedDB holds alone, even though it is now stale. The
-        // service worker reads the access token from IndexedDB *only* — it cannot reach
-        // localStorage, see apps/web/src/serviceworker/index.ts — so removing it would leave that
-        // reader with no token at all and send every media request out unauthenticated for the
-        // rest of the session. A stale token is no worse than none for it, and after a failure
-        // like this it is usually the very token we were trying to write.
-        //
-        // This client is unaffected either way: getStoredToken prefers the fallback key, and the
-        // next write to succeed overwrites IndexedDB and clears the fallback again.
+        localStorage.removeItem(storageKey);
+        return;
     }
+
+    if (canWrite && !canWrite()) return;
+    localStorage.removeItem(fallbackKey);
+    localStorage.removeItem(storageKey);
+}
+
+/** Reads an encrypted fallback, a tombstone, or a legacy plaintext fallback for migration. */
+export function readFallbackToken(value: string): string | AESEncryptedSecretStoragePayload | undefined {
+    if (value === "null") return;
+    if (!value.startsWith("{")) return value;
+    try {
+        const payload = JSON.parse(value);
+        if (
+            typeof payload?.ciphertext === "string" &&
+            typeof payload.iv === "string" &&
+            typeof payload.mac === "string"
+        ) {
+            return payload;
+        }
+    } catch {
+        // Old releases stored plaintext tokens. The session restore will write a new encrypted copy.
+    }
+    return value;
 }
 
 /**
@@ -216,7 +174,7 @@ async function persistTokenInStorage(
  *
  * @param tokens - The tokens to persist
  * @param pickleKey - Pickle key: used to derive the key used to encrypt token.
- *     If `undefined`, the token will be stored unencrypted.
+ *     When absent, browsers may store the token in IndexedDB. Desktop keeps it in memory.
  * @param canWrite - Asked just before each token is written; a token is not written if it says no, such as for
  *     tokens refreshed by a client whose session was replaced while they were being encrypted.
  */

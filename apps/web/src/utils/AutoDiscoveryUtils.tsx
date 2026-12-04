@@ -20,6 +20,7 @@ import { logger } from "matrix-js-sdk/src/logger";
 
 import { _t, _td, UserFriendlyError } from "../languageHandler";
 import SdkConfig from "../SdkConfig";
+import { isSecureServerUrl } from "./isSecureServerUrl";
 import { type ValidatedServerConfig } from "./ValidatedServerConfig";
 
 const LIVELINESS_DISCOVERY_ERRORS: AutoDiscoveryError[] = [
@@ -207,11 +208,19 @@ export default class AutoDiscoveryUtils {
         let authentication: Promise<{ metadata?: ValidatedAuthMetadata; error?: Error }> | undefined;
         try {
             const target = new URL(wellknownConfig["m.homeserver"]?.base_url ?? "");
-            if (target.hostname && (target.protocol === "https:" || target.protocol === "http:")) {
+            if (isSecureServerUrl(target.href)) {
                 authentication = AutoDiscoveryUtils.discoverAuthentication(`${target.origin}${target.pathname}`);
             }
         } catch {
             // Discovery below retains the existing invalid-URL error policy.
+        }
+        const homeserver = wellknownConfig["m.homeserver"]?.base_url;
+        const identityServer = wellknownConfig["m.identity_server"]?.base_url;
+        if (homeserver && !isSecureServerUrl(homeserver)) {
+            throw new UserFriendlyError("auth|autodiscovery_invalid_hs_base_url");
+        }
+        if (identityServer && !isSecureServerUrl(identityServer)) {
+            throw new UserFriendlyError("auth|autodiscovery_invalid_is_base_url");
         }
         const result = await AutoDiscovery.fromDiscoveryConfig(wellknownConfig);
 
@@ -312,6 +321,12 @@ export default class AutoDiscoveryUtils {
 
         let preferredHomeserverName = serverName ?? hsResult["server_name"];
 
+        if (!isSecureServerUrl(preferredHomeserverUrl)) {
+            throw new UserFriendlyError("auth|autodiscovery_invalid_hs_base_url");
+        }
+        if (preferredIdentityUrl && !isSecureServerUrl(preferredIdentityUrl)) {
+            throw new UserFriendlyError("auth|autodiscovery_invalid_is_base_url");
+        }
         const url = new URL(preferredHomeserverUrl);
         if (!preferredHomeserverName) preferredHomeserverName = url.hostname;
 

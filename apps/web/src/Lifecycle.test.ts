@@ -301,9 +301,8 @@ describe("Lifecycle", () => {
                     expect(await restoreSessionFromStorage()).toEqual(true);
 
                     expect(StorageAccess.idbSave).toHaveBeenCalledWith("account", "mx_access_token", accessToken);
-                    // put accessToken in localstorage at the fallback key, which takes precedence
-                    // over anything left in indexeddb
-                    expect(localStorage.getItem("mx_access_token_fallback")).toEqual(accessToken);
+                    // Record that the older IndexedDB value should be ignored.
+                    expect(localStorage.getItem("mx_access_token_fallback")).toEqual("null");
                     // but leave the indexeddb entry alone: the service worker can only read the
                     // token from there, so removing it would break authenticated media
                     await expect(StorageAccess.idbLoad("account", "mx_access_token")).resolves.toEqual(accessToken);
@@ -429,9 +428,9 @@ describe("Lifecycle", () => {
                         "mx_access_token",
                         encryptedTokenShapedObject,
                     );
-                    // put accessToken in localstorage at the fallback key. Note this is the plain
-                    // token: localStorage can only hold strings.
-                    expect(localStorage.getItem("mx_access_token_fallback")).toEqual(accessToken);
+                    expect(JSON.parse(localStorage.getItem("mx_access_token_fallback")!)).toEqual(
+                        encryptedTokenShapedObject,
+                    );
                 });
 
                 it("should create and start new matrix client with credentials", async () => {
@@ -826,8 +825,7 @@ describe("Lifecycle", () => {
 
                 expect(localStorage.removeItem).toHaveBeenCalledWith("mx_has_access_token");
                 expect(localStorage.removeItem).toHaveBeenCalledWith("mx_access_token");
-                expect(localStorage.removeItem).toHaveBeenCalledWith("mx_access_token_fallback");
-                expect(localStorage.setItem).not.toHaveBeenCalledWith("mx_access_token_fallback", expect.anything());
+                expect(localStorage.setItem).toHaveBeenCalledWith("mx_access_token_fallback", "null");
             });
 
             it("should clear stores", async () => {
@@ -898,8 +896,7 @@ describe("Lifecycle", () => {
                 vi.spyOn(encryptAESSecretStorageItemModule, "default").mockRejectedValue("MOCK REJECT ENCRYPTAES");
                 await setLoggedIn(credentials);
 
-                // persist the unencrypted token
-                expect(StorageAccess.idbSave).toHaveBeenCalledWith("account", "mx_access_token", accessToken);
+                expect(StorageAccess.idbSave).toHaveBeenCalledWith("account", "mx_access_token", undefined);
             });
 
             it("should persist token in localStorage when idb fails to save token", async () => {
@@ -911,8 +908,10 @@ describe("Lifecycle", () => {
                 });
                 await setLoggedIn(credentials);
 
-                // put plain accessToken in localstorage at the fallback key when we dont have idb
-                expect(localStorage.setItem).toHaveBeenCalledWith("mx_access_token_fallback", accessToken);
+                expect(localStorage.setItem).toHaveBeenCalledWith(
+                    "mx_access_token_fallback",
+                    expect.stringContaining('"ciphertext"'),
+                );
             });
 
             it("should remove any access token from storage when there is none in credentials and idb save fails", async () => {
@@ -930,8 +929,7 @@ describe("Lifecycle", () => {
 
                 expect(localStorage.removeItem).toHaveBeenCalledWith("mx_has_access_token");
                 expect(localStorage.removeItem).toHaveBeenCalledWith("mx_access_token");
-                expect(localStorage.removeItem).toHaveBeenCalledWith("mx_access_token_fallback");
-                expect(localStorage.setItem).not.toHaveBeenCalledWith("mx_access_token_fallback", expect.anything());
+                expect(localStorage.setItem).toHaveBeenCalledWith("mx_access_token_fallback", "null");
             });
 
             it("should create new matrix client with credentials", async () => {
