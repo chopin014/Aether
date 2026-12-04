@@ -11,7 +11,7 @@ Please see LICENSE files in the repository root for full details.
 import { vi, describe, it, expect, beforeEach, afterEach } from "vitest";
 
 import EditorModel from "./model";
-import { htmlSerializeFromMdIfNeeded, htmlSerializeIfNeeded } from "./serialize";
+import { htmlSerializeFromMdIfNeeded, htmlSerializeIfNeeded, textSerialize } from "./serialize";
 import { createPartCreator } from "./__mocks__";
 import { type IConfigOptions } from "../IConfigOptions";
 import SettingsStore from "../settings/SettingsStore";
@@ -36,6 +36,30 @@ describe("editor/serialize", function () {
             const model = new EditorModel([pc.atRoomPill("@room")], pc);
             const html = htmlSerializeIfNeeded(model, {});
             expect(html).toBeFalsy();
+        });
+        it("a custom emoji turns message into html as an emoticon image", function () {
+            const pc = createPartCreator();
+            const model = new EditorModel(
+                [pc.plain("nice "), pc.customEmoji("party_parrot", "mxc://hs.tld/abc"), pc.plain(" *wow*")],
+                pc,
+            );
+            expect(htmlSerializeIfNeeded(model, {})).toBe(
+                'nice <img data-mx-emoticon="" src="mxc://hs.tld/abc" alt=":party_parrot:" title=":party_parrot:" ' +
+                    'height="32"> <em>wow</em>',
+            );
+            expect(textSerialize(model)).toBe("nice :party_parrot: *wow*");
+        });
+        it("a message of only a custom emoji is html too", function () {
+            const pc = createPartCreator();
+            const model = new EditorModel([pc.customEmoji("gg", "mxc://hs.tld/gg")], pc);
+            expect(htmlSerializeIfNeeded(model, {})).toBe(
+                '<img data-mx-emoticon="" src="mxc://hs.tld/gg" alt=":gg:" title=":gg:" height="32">',
+            );
+        });
+        it("a typed image tag stays plain text", function () {
+            const pc = createPartCreator();
+            const model = new EditorModel([pc.plain('<img src="mxc://hs.tld/x" /> hi')], pc);
+            expect(htmlSerializeIfNeeded(model, {})).toBeUndefined();
         });
         it("any markdown turns message into html", function () {
             const pc = createPartCreator();
@@ -154,6 +178,16 @@ describe("editor/serialize", function () {
             const model = new EditorModel([pc.plain("\\*hello\\* world < hey world!")], pc);
             const html = htmlSerializeIfNeeded(model, { useMarkdown: false });
             expect(html).toBe("\\*hello\\* world &lt; hey world!");
+        });
+        it("a custom emoji is html while everything else stays escaped text", function () {
+            const pc = createPartCreator();
+            const model = new EditorModel(
+                [pc.plain("*a* <b>"), pc.customEmoji("gg", "mxc://hs.tld/gg"), pc.newline(), pc.plain("x")],
+                pc,
+            );
+            expect(htmlSerializeIfNeeded(model, { useMarkdown: false })).toBe(
+                '*a* &lt;b&gt;<img data-mx-emoticon src="mxc://hs.tld/gg" alt=":gg:" title=":gg:" height="32" /><br/>x',
+            );
         });
         it("plaintext remains plaintext even when forcing html", function () {
             const pc = createPartCreator();

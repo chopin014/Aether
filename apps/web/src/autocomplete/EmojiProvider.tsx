@@ -14,6 +14,7 @@ import React from "react";
 import { uniq, sortBy, uniqBy, type ListIteratee } from "lodash";
 import EMOTICON_REGEX from "emojibase-regex/emoticon";
 import { type Room } from "matrix-js-sdk/src/matrix";
+import { logger } from "matrix-js-sdk/src/logger";
 import { EMOJI, type Emoji, getEmojiFromUnicode } from "@matrix-org/emojibase-bindings";
 
 import { _t } from "../languageHandler";
@@ -25,8 +26,14 @@ import SettingsStore from "../settings/SettingsStore";
 import { type TimelineRenderingType } from "../contexts/RoomContext";
 import * as recent from "../emojipicker/recent";
 import { filterBoolean } from "../utils/arrays";
+import { ImagePackStore, type PackImageEntry } from "../stores/image-packs/ImagePackStore";
+import { type ImagePack } from "../stores/image-packs/imagePackEvents";
+import { emoteImageUrl } from "../stores/image-packs/emoteMedia";
 
 const LIMIT = 20;
+
+/** The most custom emoji suggested at once, listed before the Unicode ones. */
+const CUSTOM_LIMIT = 10;
 
 // Match for ascii-style ";-)" emoticons or ":wink:" shortcodes provided by emojibase
 // anchored to only match from the start of parts otherwise it'll show emoji suggestions whilst typing matrix IDs
@@ -73,7 +80,10 @@ export default class EmojiProvider extends AutocompleteProvider {
     public nameMatcher: QueryMatcher<ISortedEmoji>;
     private readonly recentlyUsed: Emoji[];
 
-    public constructor(room: Room, renderingType?: TimelineRenderingType) {
+    public constructor(
+        private readonly room: Room,
+        renderingType?: TimelineRenderingType,
+    ) {
         super({ commandRegex: EMOJI_REGEX, renderingType });
         this.matcher = new QueryMatcher<ISortedEmoji>(SORTED_EMOJI, {
             keys: [],
@@ -154,17 +164,69 @@ export default class EmojiProvider extends AutocompleteProvider {
             completions = recentlyUsedAutocomplete.concat(completions);
             completions = uniqBy(completions, "emoji");
 
-            return completions.map((c) => ({
-                completion: c.emoji.unicode,
-                component: (
-                    <PillCompletion title={`:${c.emoji.shortcodes[0]}:`} aria-label={c.emoji.unicode}>
-                        <span>{c.emoji.unicode}</span>
-                    </PillCompletion>
-                ),
-                range: range!,
-            }));
+            const typed = matchedString.trim();
+            const custom = typed.startsWith(":") ? this.customCompletions(colonsTrimmed(typed), range!) : [];
+            return custom.concat(
+                completions.map((c) => ({
+                    completion: c.emoji.unicode,
+                    component: (
+                        <PillCompletion title={`:${c.emoji.shortcodes[0]}:`} aria-label={c.emoji.unicode}>
+                            <span>{c.emoji.unicode}</span>
+                        </PillCompletion>
+                    ),
+                    range: range!,
+                })),
+            );
         }
         return [];
+    }
+
+    /**
+     * Custom emoji from the packs this room can use whose shortcode contains the query: exact matches first, then
+     * those starting with it, then the rest, each in pack order.
+     */
+    private customCompletions(query: string, range: ISelectionRange): ICompletion[] {
+        const needle = query.trim().toLowerCase();
+        if (!needle) return [];
+        let entries: PackImageEntry[];
+        try {
+            entries = ImagePackStore.instance.getImages(this.room.roomId, "emoticon");
+        } catch (error) {
+            logger.warn("Could not read the emoji packs for autocomplete", error);
+            return [];
+        }
+        const rank = (shortcode: string): number => {
+            const lower = shortcode.toLowerCase();
+            if (lower === needle) return 0;
+            if (lower.startsWith(needle)) return 1;
+            return lower.includes(needle) ? 2 : Infinity;
+        };
+        const matches = entries
+            .map((entry, order) => ({ entry, order, rank: rank(entry.image.shortcode) }))
+            .filter((match) => match.rank !== Infinity)
+            .sort((a, b) => a.rank - b.rank || a.order - b.order)
+            .slice(0, CUSTOM_LIMIT);
+        return matches.map(({ entry: { image, pack } }) => {
+            const text = `:${image.shortcode}:`;
+            return {
+                type: "custom-emoji",
+                completion: text,
+                completionId: image.url,
+                component: (
+                    <PillCompletion title={text} description={this.packName(pack)} aria-label={text}>
+                        <img className="mx_Autocomplete_customEmoji" src={emoteImageUrl(image.url) ?? ""} alt="" />
+                    </PillCompletion>
+                ),
+                range,
+            };
+        });
+    }
+
+    /** What to call a pack where several hold the same shortcode: its name, or the name of the room it is in. */
+    private packName(pack: ImagePack): string {
+        if (pack.displayName) return pack.displayName;
+        if (!pack.roomId) return _t("composer|autocomplete|your_emoji");
+        return this.room.client.getRoom(pack.roomId)?.name ?? pack.roomId;
     }
 
     public getName(): string {

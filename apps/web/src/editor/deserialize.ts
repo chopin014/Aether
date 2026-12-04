@@ -16,6 +16,7 @@ import SdkConfig from "../SdkConfig";
 import Markdown from "../Markdown";
 import { textToHtmlRainbow } from "../utils/colour";
 import { stripPlainReply } from "../utils/Reply";
+import { isSafeEmoteUrl } from "../stores/image-packs/emoteHtml";
 
 const LIST_TYPES = ["UL", "OL", "LI"];
 
@@ -102,8 +103,21 @@ function parseLink(n: Node, pc: PartCreator, opts: IParseOptions): Part[] {
 }
 
 function parseImage(n: Node, pc: PartCreator, opts: IParseOptions): Part[] {
-    const { alt, src } = n as HTMLImageElement;
-    return pc.plainWithEmoji(`![${escape(alt)}](${src})`);
+    const image = n as HTMLImageElement;
+    // Read the attribute, not the property: the property is resolved against the page's address.
+    const src = image.getAttribute("src") ?? "";
+    if (image.hasAttribute("data-mx-emoticon") && isSafeEmoteUrl(src)) {
+        // Keep a custom emoji an emoji when the message is edited or quoted.
+        const shortcode = emoteShortcode(image.getAttribute("alt")) ?? emoteShortcode(image.getAttribute("title"));
+        if (shortcode) return [pc.customEmoji(shortcode, src)];
+    }
+    return pc.plainWithEmoji(`![${escape(image.alt)}](${image.src})`);
+}
+
+/** The shortcode in an emoji's `:shortcode:` text, or undefined when it holds none. */
+function emoteShortcode(text: string | null): string | undefined {
+    const shortcode = text?.trim().replace(/^:(.*):$/, "$1");
+    return shortcode && !/[\s:]/.test(shortcode) ? shortcode : undefined;
 }
 
 function parseCodeBlock(n: Node, pc: PartCreator, opts: IParseOptions): Part[] {

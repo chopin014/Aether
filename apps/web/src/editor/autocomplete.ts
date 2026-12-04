@@ -103,6 +103,9 @@ export default class AutocompleteWrapperModel {
             case "command":
                 // command needs special handling for auto complete, but also renders as plain texts
                 return [(this.partCreator as CommandPartCreator).command(text)];
+            case "custom-emoji":
+                // The completion is `:shortcode:` and its ID the image's mxc:// URL.
+                return completionId ? [this.partCreator.customEmoji(text.slice(1, -1), completionId)] : [];
             default:
                 // used for emoji and other plain text completion replacement
                 return this.partCreator.plainWithEmoji(text);
