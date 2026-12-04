@@ -1108,7 +1108,8 @@
         "continue_with_reset": "Continuar com a redefinição",
         "create_recovery_key": "Criar chave de recuperação",
         "identity_needs_reset_description": "Você precisa redefinir sua identidade digital para garantir o acesso ao seu histórico de conversas",
-        "recovery_key_description": "Suas conversas são salvas automaticamente em um backup com criptografia de ponta a ponta. Para restaurar esse backup e manter sua identidade digital se perder o acesso a todos os seus dispositivos, você precisará da sua chave de recuperação."
+        "recovery_key_description": "Suas conversas são salvas automaticamente em um backup com criptografia de ponta a ponta. Para restaurar esse backup e manter sua identidade digital se perder o acesso a todos os seus dispositivos, você precisará da sua chave de recuperação.",
+        "recovery_kit_file": "Esta é sua chave de recuperação do Aether para %(userId)s, criada em %(date)s.\n\n%(key)s\n\nEla destranca suas mensagens se você perder este dispositivo ou entrar em outro lugar. Guarde-a onde só você alcança: quem tiver esta chave pode ler suas mensagens."
     },
     "error": {
         "admin_contact": "Por favor, <a>entre em contato com o seu administrador de serviços</a> para continuar usando este serviço.",
