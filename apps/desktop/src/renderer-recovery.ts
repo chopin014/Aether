@@ -360,20 +360,8 @@ async function askAboutHang(win: BrowserWindow, signal: AbortSignal): Promise<Ha
     return response === 1 ? "reload" : "wait";
 }
 
-/**
- * End the window's renderer process. Electron's `forcefullyCrashRenderer` asks the renderer to crash itself on Linux,
- * which a frozen renderer may never do, so the process is ended from here when its id is known.
- */
+/** Ask Electron to stop the renderer it owns. */
 function stopRenderer(win: BrowserWindow): void {
-    const pid = win.webContents.getOSProcessId();
-    if (pid > 0) {
-        try {
-            process.kill(pid, "SIGKILL");
-            return;
-        } catch (e) {
-            console.warn("renderer-recovery: could not end the renderer process", e);
-        }
-    }
     win.webContents.forcefullyCrashRenderer();
 }
 

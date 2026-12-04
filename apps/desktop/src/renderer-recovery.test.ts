@@ -95,6 +95,7 @@ function buildFakeWin(): {
             }),
             reload,
             isCrashed,
+            forcefullyCrashRenderer: vi.fn(),
         },
     } as unknown as BrowserWindow;
     return { win, handlers, reload, stopRenderer, isCrashed, isDestroyed, isVisible };
@@ -708,6 +709,14 @@ describe("setupRendererRecovery", () => {
         expect(events).toContain("render-process-gone");
         expect(events).toContain("unresponsive");
         expect(events).toContain("responsive");
+    });
+
+    it("asks Electron to discard its frozen renderer", () => {
+        const { win, handlers } = buildFakeWin();
+        const recovery = setupRendererRecovery(win);
+        handlers.unresponsive();
+        expect(recovery.discardIfHung()).toBe(true);
+        expect(win.webContents.forcefullyCrashRenderer).toHaveBeenCalledOnce();
     });
 
     it("returns the RendererRecovery instance so callers can route relaunch recovery through the cap", () => {
