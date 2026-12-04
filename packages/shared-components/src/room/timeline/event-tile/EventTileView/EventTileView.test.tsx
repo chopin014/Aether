@@ -854,7 +854,11 @@ describe("desktop channel messages", () => {
                     <EventTileView
                         {...createProps({
                             root: { ...renderState, state: { ...renderState.state, bubbleContainer: true } },
-                            slots: { body: <span>Encryption enabled</span>, receipt: <span>Read</span> },
+                            slots: {
+                                body: <span>Encryption enabled</span>,
+                                timestamp: <span>16:46</span>,
+                                receipt: <span>Read</span>,
+                            },
                         })}
                     />
                 </EventPresentationProvider>
@@ -867,6 +871,12 @@ describe("desktop channel messages", () => {
         expect(getComputedStyle(root).getPropertyValue("--event-tile-bubble-max-width").trim()).toBe(
             "min(100%, 600px)",
         );
+
+        // With no author to sit beside, the time goes in the gutter next to the bubble, not on a row of its own.
+        const time = screen.getByTestId("event-tile-slot-timestamp").getBoundingClientRect();
+        const line = screen.getByTestId("event-tile-line").getBoundingClientRect();
+        expect(time.top).toBeGreaterThanOrEqual(line.top);
+        expect(time.right).toBeLessThanOrEqual(line.left);
     });
 
     it("puts the timestamp beside the author and preserves the reply and action slots", () => {
