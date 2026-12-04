@@ -61,6 +61,7 @@
         "electron-store": "^11.0.0",
         "electron-updater": "6.8.10",
         "electron-window-state": "^5.0.3",
+        "koffi": "^2.16.4",
         "matrix-web-i18n": "catalog:",
         "minimist": "^1.2.6",
         "png-to-ico": "^3.0.0",

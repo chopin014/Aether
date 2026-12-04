@@ -109,6 +109,8 @@ allowBuilds:
     # Node-API prebuilds are packaged/rebuilt by electron-builder install-app-deps.
     uiohook-napi: false
     electron-native-screenshare: false
+    # Ships prebuilt binaries for every platform; its install script only re-checks them.
+    koffi: false
 
 patchedDependencies:
     # Report microphone activity to the sidebar without changing capture or the call UI.

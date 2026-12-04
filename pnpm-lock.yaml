@@ -410,6 +410,9 @@ importers:
       electron-window-state:
         specifier: ^5.0.3
         version: 5.0.3
+      koffi:
+        specifier: ^2.16.4
+        version: 2.16.4
       matrix-web-i18n:
         specifier: 'catalog:'
         version: 3.6.0(supports-color@10.2.2)
@@ -9753,6 +9756,9 @@ packages:
 
   known-css-properties@0.37.0:
     resolution: {integrity: sha512-JCDrsP4Z1Sb9JwG0aJ8Eo2r7k4Ou5MwmThS/6lcIe1ICyb7UBJKGRIUUdqc2ASdE/42lgz6zFUnzAIhtXnBVrQ==}
+
+  koffi@2.16.4:
+    resolution: {integrity: sha512-EE31wJCADvsUntlzrbWvSh9Eii6hRJRWYSREWqWnKT+f3j0PWt7cFp7Gzb6FKtEk/yBIJu/HxfzfDl+FcDp1Sg==}
 
   kolorist@1.8.0:
     resolution: {integrity: sha512-Y+60/zizpJ3HRH8DCss+q95yr6145JXZo46OTpFvDZWLfRCE4qChOyk1b26nMaNpfHHgxagk9dXT5OP0Tfe+dQ==}
@@ -22206,6 +22212,8 @@ snapshots:
       zod: 4.6.7
 
   known-css-properties@0.37.0: {}
+
+  koffi@2.16.4: {}
 
   kolorist@1.8.0: {}
 
