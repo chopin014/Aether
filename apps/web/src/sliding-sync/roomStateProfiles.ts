@@ -32,6 +32,12 @@ import { VOICE_STATE_EVENT_TYPE } from "../utils/call/publishedVoiceState";
 import { SERVER_VOICE_MUTE_EVENT_TYPE } from "../utils/call/serverVoiceMute";
 import { MEMBER_NICK_EVENT_TYPE } from "../utils/serverNickname";
 import { WIDGET_LAYOUT_EVENT_TYPE } from "../stores/widgets/types";
+import {
+    CHANNEL_PERMISSIONS_EVENT_TYPE,
+    ROLE_EVENT_TYPE,
+    ROLE_MEMBER_EVENT_TYPE,
+    TIMEOUT_EVENT_TYPE,
+} from "../roles/roleEvents";
 
 /** Room settings its admins choose for everyone, read by the room settings handler. */
 const ROOM_SETTINGS_EVENT_TYPE = "im.vector.web.settings";
@@ -79,19 +85,26 @@ export const CATALOG_STATE: string[][] = [
     [WIDGET_LAYOUT_EVENT_TYPE, ""], // where the room's widgets sit, beside the widgets themselves
     [EventType.RoomPinnedEvents, ""], // pinned messages, such as a server notice's or one search filters on
     [EventType.RoomServerAcl, ""], // servers banned from the room, never used to route a link to it
+    // A channel's permission overrides for roles and members. Applying a server's roles rewrites every channel's
+    // power levels from them, so they must be known for channels nobody has opened.
+    [CHANNEL_PERMISSIONS_EVENT_TYPE, ""],
     // The user's own live location shares, in both names a share may be sent under. This device keeps sending its
     // location to a share until the room's state says the share stopped, whether or not the room is open.
     ...M_BEACON_INFO.names.map((type) => [type, MSC3575_STATE_KEY_ME]),
 ];
 
 /**
- * What a server's moderators decided about its members: who is muted or deafened in its voice channels, and the
- * nicknames they gave. Each member's own app carries these out whichever Space is open, so every Space asks for them.
- * The Spaces list has no history, so without asking for them they would never arrive.
+ * What a server's moderators decided about its members: who is muted or deafened in its voice channels, the
+ * nicknames they gave, and the server's roles and who holds them, which colour names everywhere. Each member's own
+ * app carries these out whichever Space is open, so every Space asks for them. The Spaces list has no history, so
+ * without asking for them they would never arrive.
  */
 const SERVER_MEMBER_STATE: string[][] = [
     [SERVER_VOICE_MUTE_EVENT_TYPE, MSC3575_WILDCARD],
     [MEMBER_NICK_EVENT_TYPE, MSC3575_WILDCARD],
+    [ROLE_EVENT_TYPE, MSC3575_WILDCARD],
+    [ROLE_MEMBER_EVENT_TYPE, MSC3575_WILDCARD],
+    [TIMEOUT_EVENT_TYPE, MSC3575_WILDCARD],
 ];
 
 /**

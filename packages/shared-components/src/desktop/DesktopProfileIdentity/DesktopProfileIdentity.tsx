@@ -16,8 +16,9 @@ import React, {
     useState,
 } from "react";
 import classNames from "classnames";
-import { Avatar, Text, useIdColorHash } from "@vector-im/compound-web";
+import { Avatar, Menu, MenuItem, Text, useIdColorHash } from "@vector-im/compound-web";
 import VolumeOnIcon from "@vector-im/compound-design-tokens/assets/web/icons/volume-on";
+import { CloseIcon, PlusIcon } from "@vector-im/compound-design-tokens/assets/web/icons";
 
 import { useI18n } from "../../core/i18n/i18nContext";
 import { type UserStatus } from "../../core/userStatus";
@@ -34,6 +35,7 @@ import {
     useImageColour,
     useProfileMotion,
 } from "../ProfileAppearance";
+import { RoleDot, RoleIcon, type RoleColoursValue, type RoleIconValue } from "../RoleAppearance";
 import styles from "./DesktopProfileIdentity.module.css";
 
 /** Presence shown on a profile; the host maps unknown status to offline. */
@@ -43,6 +45,12 @@ export type DesktopProfilePresence = "online" | "unavailable" | "busy" | "offlin
 export interface DesktopProfileRole {
     key: string;
     label: string;
+    /** The role's colours, drawn as the chip's dot. */
+    colours?: RoleColoursValue;
+    /** The role's icon, drawn in place of the dot. */
+    icon?: RoleIconValue;
+    /** Whether the viewer may take this role from the person. */
+    removable?: boolean;
 }
 
 /** A link the person added to their own profile. Nothing has verified that they own it. */
@@ -105,6 +113,8 @@ export interface DesktopProfileIdentitySnapshot {
     avatarPreviewUrl?: string;
     presence?: DesktopProfilePresence;
     roles: DesktopProfileRole[];
+    /** Roles of the server the viewer may give the person, when they may manage roles. */
+    assignableRoles?: DesktopProfileRole[];
     /** The user's extended-profile status, when the server provides one. */
     status?: UserStatus;
     /** How the person chose to present their profile. */
@@ -378,22 +388,87 @@ export function DesktopProfileNames({ identity, nameId, renderName, large }: Des
 
 interface DesktopProfileRolesProps {
     roles: DesktopProfileRole[];
+    /** Roles the viewer may give the person, offered behind a "+" chip. */
+    assignable?: DesktopProfileRole[];
+    onAdd?: (key: string) => void;
+    /** Take a role from the person; offered on chips marked removable. */
+    onRemove?: (key: string) => void;
 }
 
-/** The person's role chips. */
-export function DesktopProfileRoles({ roles }: DesktopProfileRolesProps): JSX.Element | null {
+/**
+ * The person's role chips, as in Discord: each with its colour (or icon), a "×" over the dot for roles the viewer may
+ * take away, and a "+" to give more.
+ */
+export function DesktopProfileRoles({
+    roles,
+    assignable,
+    onAdd,
+    onRemove,
+}: DesktopProfileRolesProps): JSX.Element | null {
     const { translate: _t } = useI18n();
-    if (!roles.length) return null;
+    const [adding, setAdding] = useState(false);
+    const canAdd = !!onAdd && !!assignable?.length;
+    if (!roles.length && !canAdd) return null;
     return (
         <ul className={styles.roles} aria-label={_t("desktop|profile|roles")}>
             {roles.map((role) => (
                 <li key={role.key} className={styles.role}>
-                    <span className={styles.roleDot} aria-hidden="true" />
+                    {role.removable && onRemove ? (
+                        <button
+                            type="button"
+                            className={styles.roleRemove}
+                            aria-label={_t("desktop|profile|remove_role", { role: role.label })}
+                            title={_t("desktop|profile|remove_role", { role: role.label })}
+                            onClick={() => onRemove(role.key)}
+                        >
+                            <RoleChipMark role={role} />
+                            <CloseIcon className={styles.roleRemoveIcon} aria-hidden="true" />
+                        </button>
+                    ) : (
+                        <RoleChipMark role={role} />
+                    )}
                     {role.label}
                 </li>
             ))}
+            {canAdd && (
+                <li>
+                    <Menu
+                        open={adding}
+                        onOpenChange={setAdding}
+                        title={_t("desktop|profile|add_role")}
+                        showTitle={false}
+                        side="bottom"
+                        align="start"
+                        trigger={
+                            <button
+                                type="button"
+                                className={classNames(styles.role, styles.roleAdd)}
+                                aria-label={_t("desktop|profile|add_role")}
+                                title={_t("desktop|profile|add_role")}
+                            >
+                                <PlusIcon aria-hidden="true" />
+                            </button>
+                        }
+                    >
+                        {assignable.map((role) => (
+                            <MenuItem
+                                key={role.key}
+                                label={role.label}
+                                Icon={() => <RoleChipMark role={role} />}
+                                onSelect={() => onAdd(role.key)}
+                            />
+                        ))}
+                    </Menu>
+                </li>
+            )}
         </ul>
     );
+}
+
+/** A role chip's dot in the role's colours, or its icon. */
+function RoleChipMark({ role }: { role: DesktopProfileRole }): JSX.Element {
+    if (role.icon) return <RoleIcon icon={role.icon} roleName={role.label} size={14} />;
+    return <RoleDot colours={role.colours} className={styles.roleDot} />;
 }
 
 const LINK = /(https?:\/\/[^\s<>"']+[^\s<>"'.,;:!?)\]}])/g;

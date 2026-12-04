@@ -659,6 +659,7 @@
         "send_button_voice_message": "Send voice message",
         "send_voice_message": "Send voice message",
         "stop_voice_message": "Stop recording",
+        "timed_out_notice": "You're in timeout until %(time)s. You can read this server, but not send messages or react.",
         "voice_message_button": "Voice Message"
     },
     "console_scam_warning": "If someone told you to copy/paste something here, there is a high likelihood you're being scammed!",
@@ -2172,6 +2173,139 @@
         "video_room_chat": {
             "title": "Chat"
         }
+    },
+    "roles": {
+        "category": {
+            "advanced": "Advanced permissions",
+            "general": "General server permissions",
+            "membership": "Membership permissions",
+            "text": "Text channel permissions",
+            "voice": "Voice channel permissions"
+        },
+        "copy_name": "%(name)s (copy)",
+        "error_above_own": "You can only move roles below your highest role.",
+        "error_apply": {
+            "one": "Couldn't update the permissions of %(count)s channel.",
+            "other": "Couldn't update the permissions of %(count)s channels."
+        },
+        "error_icon_size": "Role icons must be smaller than 256 KB.",
+        "error_icon_type": "Role icons must be images.",
+        "error_icon_upload": "Couldn't upload the icon. Try again.",
+        "error_name_required": "Give the role a name.",
+        "error_save": "Couldn't save the role. Check your connection and try again.",
+        "error_too_many": "This server has reached the limit of 250 roles.",
+        "error_write": "The homeserver didn't accept the change. Check your connection and try again.",
+        "lock_not_held": "You can only grant or remove permissions you have yourself.",
+        "lock_self_lockout": "Turning this off would take it away from you too.",
+        "locked_above": "You can only edit roles below your highest role.",
+        "locked_no_permission": "You need the Manage Roles permission to edit roles.",
+        "new_role": "new role",
+        "note_blocked": "%(channel)s: some changes need more power than you have. Ask an owner to update the roles.",
+        "note_no_power": "%(channel)s: you can't change permissions in this channel. Ask an owner to update the roles.",
+        "note_over_grant": {
+            "one": "%(channel)s: %(count)s person also gets “%(permission)s”, because Matrix gives permissions by rank.",
+            "other": "%(channel)s: %(count)s people also get “%(permission)s”, because Matrix gives permissions by rank."
+        },
+        "note_under_grant": {
+            "one": "%(channel)s: %(count)s person can't use “%(permission)s” there, because they are denied something everyone else may do.",
+            "other": "%(channel)s: %(count)s people can't use “%(permission)s” there, because they are denied something everyone else may do."
+        },
+        "permission": {
+            "add_reactions": {
+                "description": "Allows members to add new emoji reactions to a message.",
+                "title": "Add Reactions"
+            },
+            "administrator": {
+                "description": "Members with this permission will have every permission and will also bypass all channel-specific permissions. This is a dangerous permission to grant.",
+                "title": "Administrator"
+            },
+            "attach_files": {
+                "description": "Allows members to upload files or media in text channels.",
+                "title": "Attach Files"
+            },
+            "ban_members": {
+                "description": "Allows members to permanently ban and unban other members from this server.",
+                "title": "Ban Members"
+            },
+            "connect": {
+                "description": "Allows members to join voice channels and hear others.",
+                "title": "Connect"
+            },
+            "create_invite": {
+                "description": "Allows members to invite new people to this server.",
+                "title": "Create Invite"
+            },
+            "kick_members": {
+                "description": "Allows members to remove other members from this server. Kicked members can rejoin if they have an invite or the server is public.",
+                "title": "Kick Members"
+            },
+            "manage_channels": {
+                "description": "Allows members to create, edit, or delete channels and categories.",
+                "title": "Manage Channels"
+            },
+            "manage_expressions": {
+                "description": "Allows members to add or remove soundboard sounds in this server.",
+                "title": "Manage Expressions"
+            },
+            "manage_messages": {
+                "description": "Allows members to delete messages by other members.",
+                "title": "Manage Messages"
+            },
+            "manage_nicknames": {
+                "description": "Allows members to change the nicknames of other members.",
+                "title": "Manage Nicknames"
+            },
+            "manage_roles": {
+                "description": "Allows members to create new roles and edit or delete roles lower than their highest role, and to give those roles to people. They can only grant permissions they have themselves.",
+                "title": "Manage Roles"
+            },
+            "manage_server": {
+                "description": "Allows members to change this server's name, icon, description, address and who can join.",
+                "title": "Manage Server"
+            },
+            "mention_everyone": {
+                "description": "Allows members to use @room to notify everyone in a channel, and to mention roles even when \"Allow anyone to @mention this role\" is off.",
+                "title": "Mention @everyone, @here, and All Roles"
+            },
+            "move_members": {
+                "description": "Allows members to disconnect or move other members between voice channels they have access to.",
+                "title": "Move Members"
+            },
+            "mute_members": {
+                "description": "Allows members to mute other members in voice channels for everyone.",
+                "title": "Mute Members"
+            },
+            "pin_messages": {
+                "description": "Allows members to pin or unpin any message.",
+                "title": "Pin Messages"
+            },
+            "send_messages": {
+                "description": "Allows members to send messages in text channels.",
+                "title": "Send Messages"
+            },
+            "send_polls": {
+                "description": "Allows members to create polls.",
+                "title": "Create Polls"
+            },
+            "timeout_members": {
+                "description": "When you put a user in timeout they can still read the server, but can't send messages, react or join voice channels until it ends.",
+                "title": "Timeout Members"
+            },
+            "use_soundboard": {
+                "description": "Allows members to play sounds from the soundboard in voice channels.",
+                "title": "Use Soundboard"
+            }
+        },
+        "setup_everyone": "@everyone keeps what members without a level can do today",
+        "setup_role": {
+            "one": "%(name)s — %(count)s person keeps what they can do today",
+            "other": "%(name)s — %(count)s people keep what they can do today"
+        },
+        "tab_power_levels": "Power levels",
+        "tab_title": "Roles",
+        "timeout_dialog_label": "Timeout member",
+        "timeout_failed": "Couldn't time this member out. Check your connection and try again.",
+        "timeout_not_allowed": "You can only time out members below your highest role, and never an administrator."
     },
     "room": {
         "3pid_invite_email_not_found_account": "This invite was sent to %(email)s which is not associated with your account",

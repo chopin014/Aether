@@ -1,0 +1,130 @@
+/*
+Copyright 2026 Gabriel
+
+SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
+Please see LICENSE in the repository root for full details.
+*/
+
+.solidName {
+    /* The colour is set inline: one per role. */
+}
+
+/*
+ * A gradient name is a 100px tile that starts and ends on the first colour, painted through the letters, so names
+ * wider than the tile repeat it without a seam and scrolling it by exactly one tile loops forever.
+ */
+.gradientName {
+    display: inline-grid;
+    max-width: 100%;
+    min-width: 0;
+    position: relative;
+    isolation: isolate;
+}
+
+.gradientText {
+    grid-area: 1 / 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    background-size: 100px auto;
+    background-clip: text;
+    -webkit-background-clip: text;
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+}
+
+.twoColours {
+    background-image: linear-gradient(to right, var(--role-colour-1), var(--role-colour-2), var(--role-colour-1));
+}
+
+.threeColours {
+    background-image: linear-gradient(
+        to right,
+        var(--role-colour-1),
+        var(--role-colour-2),
+        var(--role-colour-3),
+        var(--role-colour-1)
+    );
+}
+
+/* A blurred copy behind the name that only shows while the gradient moves. */
+.glow {
+    filter: blur(4px);
+    opacity: 0;
+    z-index: -1;
+    transition: opacity 0.1s ease-in-out;
+    user-select: none;
+}
+
+.glow[data-animate="true"] {
+    opacity: 0.7;
+}
+
+/*
+ * In chat and member lists the gradient moves while its message or row is hovered, as in Discord. Those rows are drawn
+ * by the app, so they are matched by their class names.
+ */
+:global(.mx_EventTile:hover) .glow,
+:global(.mx_MemberTileView:hover) .glow {
+    opacity: 0.7;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .gradientText[data-animate="true"],
+    :global(.mx_EventTile:hover) .gradientText,
+    :global(.mx_MemberTileView:hover) .gradientText {
+        animation: roleGradientScroll 1.5s linear infinite;
+    }
+}
+
+@keyframes roleGradientScroll {
+    from {
+        background-position: 0 center;
+    }
+    to {
+        background-position: 100px center;
+    }
+}
+
+/* Light themes darken gradients a little, so pale blends stay readable on white. */
+:global(.cpd-theme-light) .gradientText {
+    filter: brightness(0.85);
+}
+
+:global(.cpd-theme-light) .glow {
+    filter: brightness(0.85) blur(4px);
+}
+
+.dotName {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--cpd-space-1x);
+    min-width: 0;
+}
+
+.dot {
+    display: inline-block;
+    flex: none;
+    width: 0.75em;
+    height: 0.75em;
+    border-radius: 50%;
+    /* Only the colour, so the gradient image from .twoColours or .threeColours is kept. */
+    background-color: var(--cpd-color-gray-800);
+    background-size: 200% 100%;
+}
+
+.icon {
+    flex: none;
+    width: var(--role-icon-size);
+    height: var(--role-icon-size);
+    object-fit: contain;
+    vertical-align: middle;
+}
+
+.emojiIcon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: calc(var(--role-icon-size) * 0.85);
+    line-height: 1;
+}

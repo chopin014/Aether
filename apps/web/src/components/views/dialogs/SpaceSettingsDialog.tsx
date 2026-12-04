@@ -12,6 +12,7 @@ import {
     AdminIcon,
     AdvancedSettingsIcon,
     SettingsSolidIcon,
+    ShieldIcon,
     VisibilityOnIcon,
 } from "@vector-im/compound-design-tokens/assets/web/icons";
 
@@ -26,6 +27,7 @@ import SettingsStore from "../../../settings/SettingsStore";
 import { UIFeature } from "../../../settings/UIFeature";
 import AdvancedRoomSettingsTab from "../settings/tabs/room/AdvancedRoomSettingsTab";
 import RolesRoomSettingsTab from "../settings/tabs/room/RolesRoomSettingsTab";
+import { ServerRolesTab } from "../spaces/ServerRolesTab";
 import { Action } from "../../../dispatcher/actions";
 import { type NonEmptyArray } from "../../../@types/common";
 import { SlidingSyncManager } from "../../../SlidingSyncManager";
@@ -33,6 +35,7 @@ import { SlidingSyncManager } from "../../../SlidingSyncManager";
 export enum SpaceSettingsTab {
     General = "SPACE_GENERAL_TAB",
     Visibility = "SPACE_VISIBILITY_TAB",
+    ServerRoles = "SPACE_SERVER_ROLES_TAB",
     Roles = "SPACE_ROLES_TAB",
     Advanced = "SPACE_ADVANCED_TAB",
 }
@@ -64,6 +67,12 @@ const SpaceSettingsDialog: React.FC<IProps> = ({ matrixClient: cli, space, onFin
                 <SpaceSettingsGeneralTab key={SpaceSettingsTab.General} matrixClient={cli} space={space} />,
             ),
             new Tab(
+                SpaceSettingsTab.ServerRoles,
+                _td("roles|tab_title"),
+                <ShieldIcon key={SpaceSettingsTab.ServerRoles} />,
+                <ServerRolesTab key={SpaceSettingsTab.ServerRoles} client={cli} space={space} />,
+            ),
+            new Tab(
                 SpaceSettingsTab.Visibility,
                 _td("room_settings|visibility|title"),
                 <VisibilityOnIcon key={SpaceSettingsTab.Visibility} />,
@@ -76,7 +85,8 @@ const SpaceSettingsDialog: React.FC<IProps> = ({ matrixClient: cli, space, onFin
             ),
             new Tab(
                 SpaceSettingsTab.Roles,
-                _td("room_settings|permissions|title"),
+                // Matrix's own levels, kept for what roles don't cover and for servers without roles.
+                _td("roles|tab_power_levels"),
                 <AdminIcon key={SpaceSettingsTab.Roles} />,
                 <RolesRoomSettingsTab key={SpaceSettingsTab.Roles} room={space} />,
             ),

@@ -13,6 +13,7 @@ import { type ViewModel, useViewModel } from "../../../../../core/viewmodel";
 import { useEventPresentationAttributes } from "../../../EventPresentation/EventPresentationContext";
 import { ProfileName, type ProfileNameStyle } from "../../../../../desktop/ProfileAppearance";
 import { DesktopProfileTagChip, type DesktopProfileTag } from "../../../../../desktop/DesktopProfileIdentity";
+import { RoleIcon, RoleName, type RoleColoursValue, type RoleIconValue } from "../../../../../desktop/RoleAppearance";
 import styles from "./DisambiguatedProfile.module.css";
 
 /**
@@ -87,6 +88,15 @@ interface DisambiguatedProfileViewProps {
      * The Space tag the person wears beside their name.
      */
     tag?: DesktopProfileTag;
+    /**
+     * The colours of the person's highest coloured role in the server, which colour their name unless they chose a
+     * colour of their own. A gradient moves while the row or message is hovered.
+     */
+    roleColours?: RoleColoursValue;
+    /**
+     * The icon of the person's highest role with one, shown after their name.
+     */
+    roleIcon?: { icon: RoleIconValue; roleName: string };
 }
 
 /**
@@ -104,13 +114,17 @@ export function DisambiguatedProfileView({
     className,
     nameStyle,
     tag,
+    roleColours,
+    roleIcon,
 }: Readonly<DisambiguatedProfileViewProps>): JSX.Element {
     const eventPresentationAttributes = useEventPresentationAttributes();
     const { displayName, colorClass, displayIdentifier, title, emphasizeDisplayName, userStatus } = useViewModel(vm);
 
     const userStatusEmoji = userStatus && userStatus.emoji;
 
-    const displayNameClasses = classNames(colorClass, {
+    // A colour the person chose for their own name wins over their role's, which wins over the colour from their ID.
+    const showRoleColour = !!roleColours && !nameStyle?.colour;
+    const displayNameClasses = classNames(showRoleColour ? undefined : colorClass, {
         [styles.disambiguatedProfile_displayName]: emphasizeDisplayName,
         mx_DisambiguatedProfile_displayName: emphasizeDisplayName,
     });
@@ -136,8 +150,19 @@ export function DisambiguatedProfileView({
             {...eventPresentationAttributes}
         >
             <span className={displayNameClasses} dir="auto">
-                {nameStyle ? <ProfileName nameStyle={nameStyle}>{displayName}</ProfileName> : displayName}
+                {showRoleColour ? (
+                    <RoleName colours={roleColours}>
+                        {nameStyle ? <ProfileName nameStyle={nameStyle}>{displayName}</ProfileName> : displayName}
+                    </RoleName>
+                ) : nameStyle ? (
+                    <ProfileName nameStyle={nameStyle}>{displayName}</ProfileName>
+                ) : (
+                    displayName
+                )}
             </span>
+            {roleIcon && (
+                <RoleIcon icon={roleIcon.icon} roleName={roleIcon.roleName} size={18} className={styles.roleIcon} />
+            )}
             {tag && <DesktopProfileTagChip tag={tag} className={styles.tag} />}
             {userStatus && (
                 <Tooltip description={userStatus.text} maxWidth="30ch" maxLines={1}>

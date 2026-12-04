@@ -30,6 +30,9 @@ import Presence from "./Presence";
 import { RichProfileStore } from "./profile/RichProfileStore";
 import { AetherPresenceService } from "./presence/AetherPresenceService";
 import { ServerNicknameKeeper } from "./models/ServerNicknameKeeper";
+import { RoleStore } from "./roles/RoleStore";
+import { RoleRepair } from "./roles/RoleRepair";
+import { TimeoutKeeper } from "./roles/TimeoutKeeper";
 import dis from "./dispatcher/dispatcher";
 import DMRoomMap from "./utils/DMRoomMap";
 import { NewChannelJoiner } from "./stores/spaces/NewChannelJoiner";
@@ -1170,6 +1173,12 @@ async function startMatrixClient(
 
     // Per-server nicknames are written into the user's memberships by their own app.
     if (SettingsStore.getValue("feature_desktop_shell")) ServerNicknameKeeper.instance.start(client);
+    // Servers' roles colour names everywhere, so they are followed from the start.
+    RoleStore.instance.watch(client);
+    // A save cut short when the app closed is finished once it opens again.
+    RoleRepair.instance.start(client);
+    // Matrix can't end a timeout by itself, so moderators' apps lift them when they end.
+    TimeoutKeeper.instance.start(client);
 
     // Similarly, don't start sending presence updates until we've started the client
     if (!SettingsStore.getValue("lowBandwidth")) {
@@ -1332,6 +1341,9 @@ export function stopMatrixClient(unsetClient = true): void {
     SDKContextClass.instance.typingStore.reset();
     AetherPresenceService.instance.stop();
     ServerNicknameKeeper.instance.stop();
+    RoleRepair.instance.stop();
+    TimeoutKeeper.instance.stop();
+    RoleStore.instance.stop();
     Presence.stop();
     ActiveWidgetStore.instance.stop();
     IntegrationManagers.sharedInstance().stopWatching();

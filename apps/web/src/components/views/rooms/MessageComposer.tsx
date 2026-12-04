@@ -61,7 +61,8 @@ import {
     useMatrixClientContext,
 } from "../../../contexts/MatrixClientContext";
 import { UIFeature } from "../../../settings/UIFeature";
-import { formatTimeLeft } from "../../../DateUtils";
+import { formatDate, formatTimeLeft } from "../../../DateUtils";
+import { myTimeoutEnd } from "../../../roles/RoleStore";
 import RoomReplacedSvg from "../../../../res/img/room_replaced.svg";
 import { MessageComposerUrlPreviewWrapper } from "./MessageComposerUrlPreview";
 import { MessageComposerUrlPreviewViewModel } from "../../../viewmodels/composer/MessageComposerUrlPreviewViewModel";
@@ -691,9 +692,12 @@ export class MessageComposer extends React.Component<IProps, IState> {
                 </div>,
             );
         } else {
+            const timeoutEnd = myTimeoutEnd(MatrixClientPeg.safeGet(), this.props.room);
             controls.push(
                 <div key="controls_error" className="mx_MessageComposer_noperm_error">
-                    {_t("composer|no_perms_notice")}
+                    {timeoutEnd === undefined
+                        ? _t("composer|no_perms_notice")
+                        : _t("composer|timed_out_notice", { time: formatDate(new Date(timeoutEnd)) })}
                 </div>,
             );
         }
