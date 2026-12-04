@@ -78,7 +78,9 @@ function setup(): {
         requestOwnUserVerification: vi.fn(async () => request),
         getCrossSigningKeyId: vi.fn(async () => null),
     };
-    const client = { getCrypto: () => crypto } as unknown as MatrixClient;
+    const client = Object.assign(new TypedEventEmitter<string, Record<string, () => void>>(), {
+        getCrypto: () => crypto,
+    }) as unknown as MatrixClient;
     const onFinished = vi.fn();
     const vm = new ArrivalUnlockViewModel({
         client,
@@ -182,6 +184,30 @@ describe("ArrivalUnlockViewModel", () => {
         request.move(VerificationPhase.Done);
         store.set(Phase.Done);
         expect(vm.getSnapshot().step).toBe("unlocked");
+    });
+
+    it("keeps looking for the account's keys after the devices agree", async () => {
+        vi.useFakeTimers();
+        try {
+            const { vm, store, request, crypto } = setup();
+            store.set(Phase.Intro);
+            await vm.useDevice();
+            request.move(VerificationPhase.Ready);
+            await Promise.resolve();
+            await Promise.resolve();
+            vm.confirmEmoji();
+            request.move(VerificationPhase.Done);
+            await vi.advanceTimersByTimeAsync(2000);
+            // The devices agreed, but the account's keys haven't come yet.
+            expect(vm.getSnapshot().step).toBe("unlocking");
+
+            crypto.getCrossSigningKeyId.mockResolvedValue("master");
+            await vi.advanceTimersByTimeAsync(1000);
+            expect(vm.getSnapshot().step).toBe("unlocked");
+            expect(vi.getTimerCount()).toBe(0);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it("stops when the emoji don't match", async () => {

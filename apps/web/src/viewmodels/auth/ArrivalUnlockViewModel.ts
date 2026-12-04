@@ -8,6 +8,7 @@ Please see LICENSE in the repository root for full details.
 import { logger } from "matrix-js-sdk/src/logger";
 import { type MatrixClient } from "matrix-js-sdk/src/matrix";
 import {
+    CryptoEvent,
     type ShowSasCallbacks,
     type VerificationRequest,
     type Verifier,
@@ -27,6 +28,9 @@ import SdkConfig from "../../SdkConfig";
 import Modal from "../../Modal";
 import { ResetIdentityDialog } from "../../components/views/dialogs/ResetIdentityDialog";
 import dispatcher from "../../dispatcher/dispatcher";
+
+/** How often to look again for the account's keys once the devices have agreed. */
+const TRUST_CHECK_MS = 1000;
 
 export interface ArrivalUnlockViewModelProps {
     client: MatrixClient;
@@ -53,6 +57,7 @@ export class ArrivalUnlockViewModel
     private readonly doneWith = new WeakSet<VerificationRequest>();
     private startingSas = false;
     private ended = false;
+    private trustTimer: ReturnType<typeof setInterval> | null = null;
 
     public constructor(props: ArrivalUnlockViewModelProps) {
         super(props, {
@@ -70,6 +75,7 @@ export class ArrivalUnlockViewModel
             this.store.off("update", this.onStoreUpdate);
             this.leaveRequest(true);
             this.store.stop();
+            this.stopWatchingTrust();
         });
         this.onStoreUpdate();
     }
@@ -157,7 +163,7 @@ export class ArrivalUnlockViewModel
             this.followVerifier(request.verifier);
         } else if (request.phase === VerificationPhase.Done) {
             this.snapshot.merge({ step: "unlocking" });
-            void this.checkTrusted();
+            this.watchTrust();
         } else if (request.phase === VerificationPhase.Cancelled) {
             const mismatch = request.cancellationCode === "m.mismatched_sas";
             this.leaveRequest(false);
@@ -183,16 +189,40 @@ export class ArrivalUnlockViewModel
         this.snapshot.merge({ step: "compare", emoji });
     };
 
-    /** Verification finished: the store moves on once the new trust arrives; check in case it already has. */
-    private async checkTrusted(): Promise<void> {
+    /**
+     * The devices agreed: wait for the account's keys to arrive and be trusted. The store only notices a change in
+     * trust, which can come before the keys do, and doesn't follow requests made from here, so look again on every
+     * change in trust and every second until it's done.
+     */
+    private watchTrust(): void {
+        if (this.trustTimer || this.isDisposed) return;
+        this.trustTimer = setInterval(this.checkTrusted, TRUST_CHECK_MS);
+        this.props.client.on(CryptoEvent.UserTrustStatusChanged, this.checkTrusted);
+        void this.checkTrusted();
+    }
+
+    private stopWatchingTrust(): void {
+        if (!this.trustTimer) return;
+        clearInterval(this.trustTimer);
+        this.trustTimer = null;
+        this.props.client.off(CryptoEvent.UserTrustStatusChanged, this.checkTrusted);
+    }
+
+    private readonly checkTrusted = async (): Promise<void> => {
+        if (this.isDisposed || this.snapshot.current.step !== "unlocking") {
+            this.stopWatchingTrust();
+            return;
+        }
         const trusted = await this.props.client.getCrypto()?.getCrossSigningKeyId();
         if (trusted && !this.isDisposed && this.snapshot.current.step === "unlocking") {
+            this.stopWatchingTrust();
             this.snapshot.merge({ step: "unlocked" });
         }
-    }
+    };
 
     public confirmEmoji = (): void => {
         this.snapshot.merge({ step: "unlocking" });
+        this.watchTrust();
         this.sas?.confirm().catch((error) => {
             logger.warn("Arrival: confirming the emoji failed", error);
         });
