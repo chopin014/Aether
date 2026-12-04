@@ -24,7 +24,7 @@ Please see LICENSE in the repository root for full details.
  */
 
 import { type Permission } from "./permissions";
-import { type ServerRoles } from "./ServerRoles";
+import { ANY_MEMBER, type ServerRoles } from "./ServerRoles";
 import {
     CHANNEL_PERMISSIONS_EVENT_TYPE,
     type PermissionOverwrite,
@@ -137,10 +137,13 @@ const TIMELINE_EVENTS = new Set([
     "io.aether.soundboard.play",
 ]);
 
-/** The actions roles govern in every channel. */
-function channelCapabilities(kind: "text" | "voice", encrypted: boolean): Capability[] {
+/**
+ * The actions roles govern in every channel. In a private channel an invite lets someone in who may not otherwise
+ * join, so only people who may change who sees it can send one: Create Invite is for inviting people to the server.
+ */
+function channelCapabilities(kind: "text" | "voice", encrypted: boolean, isPrivate: boolean): Capability[] {
     const capabilities: Capability[] = [
-        top("invite", "create_invite"),
+        top("invite", isPrivate ? "manage_roles" : "create_invite"),
         top("kick", "kick_members", true),
         top("ban", "ban_members", true),
         top("redact", "manage_messages", true),
@@ -175,8 +178,8 @@ function channelCapabilities(kind: "text" | "voice", encrypted: boolean): Capabi
 }
 
 /** The actions roles govern in a room of this kind. */
-export function capabilitiesFor(kind: RoomKind, encrypted: boolean): Capability[] {
-    return kind === "server" ? SERVER_CAPABILITIES : channelCapabilities(kind, encrypted);
+export function capabilitiesFor(kind: RoomKind, encrypted: boolean, isPrivate = false): Capability[] {
+    return kind === "server" ? SERVER_CAPABILITIES : channelCapabilities(kind, encrypted, isPrivate);
 }
 
 /** A permission someone gets in a room only because of where their profile sits, or loses for the same reason. */
@@ -220,9 +223,6 @@ export interface CompileRoomInput {
     now: number;
 }
 
-/** Someone with no roles and no overrides: whatever the everyone role and overrides grant. */
-const NOBODY = "\u0000everyone";
-
 interface Profile {
     capabilities: Set<string>;
     users: string[];
@@ -237,7 +237,11 @@ interface Profile {
  */
 export function compileRoom(input: CompileRoomInput): CompiledRoom {
     const { roles, kind, overwrites, current, creators, actor, now } = input;
-    const capabilities = capabilitiesFor(kind, input.encrypted);
+    const capabilities = capabilitiesFor(
+        kind,
+        input.encrypted,
+        kind !== "server" && roles.isPrivateChannel(overwrites),
+    );
     // A timed-out member may do nothing, so they sit below everyone: the homeserver then refuses whatever they send.
     const permissionsOf = (userId: string): Set<Permission> => {
         if (roles.timedOutUntil(userId, now) !== undefined) return new Set();
@@ -257,7 +261,7 @@ export function compileRoom(input: CompileRoomInput): CompiledRoom {
     for (const creator of creators) people.delete(creator);
 
     const levels = new Map<string, number>();
-    const everyone = capabilitiesOf(permissionsOf(NOBODY));
+    const everyone = capabilitiesOf(permissionsOf(ANY_MEMBER));
     const above = new Map<string, Profile>();
     const below = new Map<string, Profile>();
     const underGrants = new Map<Permission, Set<string>>();

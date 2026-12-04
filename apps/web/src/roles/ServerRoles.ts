@@ -37,6 +37,12 @@ export interface TimeoutInput {
     sender?: string;
 }
 
+/**
+ * Someone with no roles and no overrides of their own, for asking what the everyone role and a channel's overrides
+ * allow by themselves. No user ID can take this form.
+ */
+export const ANY_MEMBER = "\u0000everyone";
+
 /** What a server's roles are read from. */
 export interface ServerRolesInput {
     roles: RoleEventInput[];
@@ -280,7 +286,8 @@ export class ServerRoles {
     /**
      * What a member may do in one channel, as Discord computes it: the server permissions, then the channel's override
      * for everyone, then its overrides for all the member's roles together (an allow from one role beats a deny from
-     * another), then the override for the member alone. Owners and administrators skip the overrides.
+     * another), then the override for the member alone. Owners and administrators skip the overrides. Someone who may
+     * not view the channel may do nothing there.
      */
     public channelPermissions(
         userId: string,
@@ -289,6 +296,8 @@ export class ServerRoles {
     ): Set<Permission> {
         const permissions = this.serverPermissions(userId, asRoles);
         if (permissions.has("administrator")) return permissions;
+        // Viewing a channel is only ever taken away channel by channel, so a role can't hide the whole server.
+        permissions.add("view_channel");
         const apply = (allow: Iterable<Permission>, deny: Iterable<Permission>): void => {
             for (const permission of deny) permissions.delete(permission);
             for (const permission of allow) permissions.add(permission);
@@ -308,7 +317,18 @@ export class ServerRoles {
         if (own) apply(own.allow, own.deny);
         // Administrator only counts from the server's roles: a channel cannot make someone an administrator.
         permissions.delete("administrator");
+        if (!permissions.has("view_channel")) return new Set();
         return permissions;
+    }
+
+    /** Whether a member may see a channel and be in it. */
+    public canViewChannel(userId: string, overwrites: readonly PermissionOverwrite[]): boolean {
+        return this.channelPermissions(userId, overwrites).has("view_channel");
+    }
+
+    /** Whether a channel is private: its overrides take Viewing the channel away from everyone. */
+    public isPrivateChannel(overwrites: readonly PermissionOverwrite[]): boolean {
+        return !this.canViewChannel(ANY_MEMBER, overwrites);
     }
 
     /**

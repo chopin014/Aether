@@ -110,6 +110,22 @@ describe("compileRoom", () => {
         expect(overGrants).toEqual([{ permission: "send_messages", userIds: [MOD] }]);
     });
 
+    it("keeps a private channel's actions to the people who may view it, and its invites to role managers", () => {
+        const overwrites: PermissionOverwrite[] = [
+            { type: "role", id: "everyone", allow: [], deny: ["view_channel"] },
+            { type: "role", id: "helper", allow: ["view_channel"], deny: [] },
+            { type: "member", id: MOD, allow: ["view_channel"], deny: [] },
+        ];
+        const { content } = compileRoom(input({ overwrites }));
+        // Anyone who got into the channel without being allowed to view it can't post there.
+        expect(content.events?.["m.room.message"]).toBe(content.users?.[HELPER]);
+        expect(content.users?.[HELPER]).toBeGreaterThan(0);
+        expect(content.users?.[MUTED]).toBeUndefined();
+        // Only someone who may change who sees the channel can let someone in.
+        expect(content.invite).toBe(content.users?.[MOD]);
+        expect(compileRoom(input()).content.invite).toBe(0);
+    });
+
     it("reports what a restricted moderator loses by sitting below everyone", () => {
         const roles = community.withMemberRoles(MOD, ["mod", "muted"]);
         const overwrites: PermissionOverwrite[] = [{ type: "role", id: "muted", allow: [], deny: ["send_messages"] }];

@@ -76,6 +76,9 @@ const PLAN_STATE = new Set<string>([
     CHANNEL_PERMISSIONS_EVENT_TYPE,
 ]);
 
+/** The permissions a role can grant: the rest are only set channel by channel. */
+const ROLE_PERMISSIONS = PERMISSIONS.filter((permission) => !PERMISSION_INFO[permission].channelOnly);
+
 /** A copy of a role that can be changed without touching the original. */
 function cloneRole(role: Role): Role {
     return {
@@ -280,27 +283,27 @@ export class ServerRolesViewModel
         const permissionGroups: RolePermissionGroup[] = PERMISSION_CATEGORIES.map((category) => ({
             id: category.id,
             title: _t(category.title),
-            permissions: PERMISSIONS.filter((permission) => PERMISSION_INFO[permission].category === category.id).map(
-                (permission) => {
-                    const info = PERMISSION_INFO[permission];
-                    const lock = canEdit ? roles.permissionLock(me, draft, permission) : undefined;
-                    return {
-                        id: permission,
-                        title: _t(info.title),
-                        description: _t(info.description),
-                        enabled: draft.permissions.has(permission),
-                        enforcement: info.enforcement,
-                        elevated: !!info.elevated,
-                        lockedReason:
-                            lock === "not_held"
-                                ? _t("roles|lock_not_held")
-                                : lock === "self_lockout"
-                                  ? _t("roles|lock_self_lockout")
-                                  : undefined,
-                        unconfirmed: !!original.unconfirmed?.has(permission) && !draft.permissions.has(permission),
-                    };
-                },
-            ),
+            permissions: ROLE_PERMISSIONS.filter(
+                (permission) => PERMISSION_INFO[permission].category === category.id,
+            ).map((permission) => {
+                const info = PERMISSION_INFO[permission];
+                const lock = canEdit ? roles.permissionLock(me, draft, permission) : undefined;
+                return {
+                    id: permission,
+                    title: _t(info.title),
+                    description: _t(info.description),
+                    enabled: draft.permissions.has(permission),
+                    enforcement: info.enforcement,
+                    elevated: !!info.elevated,
+                    lockedReason:
+                        lock === "not_held"
+                            ? _t("roles|lock_not_held")
+                            : lock === "self_lockout"
+                              ? _t("roles|lock_self_lockout")
+                              : undefined,
+                    unconfirmed: !!original.unconfirmed?.has(permission) && !draft.permissions.has(permission),
+                };
+            }),
         }));
 
         const canManageMembers = !isEveryone && roles.canManageRole(me, original);
@@ -717,7 +720,7 @@ export class ServerRolesViewModel
 
     public togglePermission = (permission: string, enabled: boolean): void => {
         const draft = this.draft;
-        if (!draft || !PERMISSIONS.includes(permission as Permission)) return;
+        if (!draft || !ROLE_PERMISSIONS.includes(permission as Permission)) return;
         if (this.roles.permissionLock(this.me, draft, permission as Permission)) return;
         this.edit((role) => {
             if (enabled) role.permissions.add(permission as Permission);

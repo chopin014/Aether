@@ -2294,6 +2294,10 @@
             "use_soundboard": {
                 "description": "Allows members to play sounds from the soundboard in voice channels.",
                 "title": "Use Soundboard"
+            },
+            "view_channel": {
+                "description": "Allows members to see this channel. Members who can't are kept out of it, so they don't see its messages.",
+                "title": "View Channel"
             }
         },
         "setup_everyone": "@everyone keeps what members without a level can do today",
