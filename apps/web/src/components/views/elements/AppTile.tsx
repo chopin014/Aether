@@ -44,7 +44,7 @@ import PersistedElement, { getPersistKey } from "./PersistedElement";
 import { WidgetType } from "../../../widgets/WidgetType";
 import { ElementWidget, WidgetMessaging, WidgetMessagingEvent } from "../../../stores/widgets/WidgetMessaging";
 import WidgetAvatar from "../avatars/WidgetAvatar";
-import { type IApp, isAppWidget } from "../../../stores/WidgetStore";
+import { type IApp, isAppWidget, isVirtualWidget } from "../../../stores/WidgetStore";
 import { OwnProfileStore } from "../../../stores/OwnProfileStore";
 import { UPDATE_EVENT } from "../../../stores/AsyncStore";
 import WidgetUtils from "../../../utils/WidgetUtils";
@@ -70,8 +70,7 @@ const sandboxFlags =
 
 // Additional iframe feature permissions
 // (see - https://sites.google.com/a/chromium.org/dev/Home/chromium-security/deprecating-permissions-in-cross-origin-iframes and https://wicg.github.io/feature-policy/)
-const iframeFeatures =
-    "microphone; camera; encrypted-media; autoplay; display-capture; clipboard-write; clipboard-read;";
+const iframeFeatures = "encrypted-media; autoplay;";
 
 interface IProps {
     app: IWidget | IApp;
@@ -147,7 +146,7 @@ export default class AppTile extends React.Component<IProps, IState> {
         showLayoutButtons: true,
     };
 
-    private readonly widget: ElementWidget;
+    private widget: ElementWidget;
     private contextMenuButton = createRef<any>();
     private iframeParent: HTMLElement | null = null; // parent div of the iframe
     private allowedWidgetsWatchRef?: string;
@@ -165,7 +164,9 @@ export default class AppTile extends React.Component<IProps, IState> {
         this.persistKey = getPersistKey(WidgetUtils.getWidgetUid(this.props.app));
 
         this.widget = new ElementWidget(props.app);
-        this.messaging = WidgetMessagingStore.instance.getMessaging(this.widget, props.room?.roomId);
+        if (!WidgetType.JITSI.matches(this.widget.type) || this.widget.jitsiOrigin) {
+            this.messaging = WidgetMessagingStore.instance.getMessaging(this.widget, props.room?.roomId);
+        }
         if (this.messaging === undefined) {
             try {
                 this.messaging = new WidgetMessaging(this.widget, props);
@@ -193,14 +194,12 @@ export default class AppTile extends React.Component<IProps, IState> {
      * Synchronous permission check (fast path).
      *
      * Returns true when the widget can be loaded immediately, based on:
-     *  - local (Jitsi) widgets,
      *  - account-level (user) widgets (no room),
      *  - the **legacy** module API ({@link WidgetLifecycle.PreLoadRequest}),
      *  - explicit user consent stored in the `allowedWidgets` setting,
      *  - the current user being the widget creator.
      */
     private hasPermissionToLoadSync = (props: IProps): boolean => {
-        if (this.usingLocalWidget()) return true;
         if (!props.room) return true; // user widgets always have permissions
 
         const currentlyAllowedWidgets = SettingsStore.getValue("allowedWidgets", props.room.roomId);
@@ -208,7 +207,9 @@ export default class AppTile extends React.Component<IProps, IState> {
             isAppWidget(props.app) &&
             props.app.eventId !== undefined &&
             (currentlyAllowedWidgets[props.app.eventId] ?? false);
-        return allowed || props.userId === props.creatorUserId;
+        const userId = props.userId ?? this.context?.client?.getUserId();
+        const creatorUserId = props.creatorUserId ?? props.app.creatorUserId;
+        return allowed || (!!userId && userId === creatorUserId);
     };
 
     /**
@@ -227,7 +228,9 @@ export default class AppTile extends React.Component<IProps, IState> {
      */
     private async resolvePermissionToLoad(props: IProps): Promise<boolean> {
         // Phase 1 – synchronous checks (legacy module API, settings, creator)
+        if (WidgetType.JITSI.matches(this.widget.type) && !this.widget.jitsiOrigin) return false;
         if (this.hasPermissionToLoadSync(props)) return true;
+        if (WidgetType.JITSI.matches(this.widget.type)) return false;
 
         // Phase 2 – async new module API
         if (!props.room) return false; // only room widgets go through the async path
@@ -314,8 +317,9 @@ export default class AppTile extends React.Component<IProps, IState> {
     }
 
     private onAllowedWidgetsChange = (): void => {
+        const widget = this.widget;
         void this.resolvePermissionToLoad(this.props).then((hasPermissionToLoad) => {
-            if (this.unmounted) return;
+            if (this.unmounted || widget !== this.widget) return;
 
             if (this.state.hasPermissionToLoad && !hasPermissionToLoad) {
                 // Force the widget to be non-persistent (able to be deleted/forgotten)
@@ -373,8 +377,9 @@ export default class AppTile extends React.Component<IProps, IState> {
             // Sync check already approved — start immediately, no need to re-check.
             this.startWidget();
         } else {
+            const widget = this.widget;
             void this.resolvePermissionToLoad(this.props).then((hasPermissionToLoad) => {
-                if (this.unmounted) return;
+                if (this.unmounted || widget !== this.widget) return;
                 this.setState({ hasPermissionToLoad });
                 if (hasPermissionToLoad) {
                     this.startWidget();
@@ -454,7 +459,7 @@ export default class AppTile extends React.Component<IProps, IState> {
         widgetApi.off("capabilitiesNotified", this.updateRequiresClient);
     };
 
-    private resetWidget(newProps: IProps): void {
+    private resetWidget(newProps: IProps, start = this.state.hasPermissionToLoad): void {
         this.messaging?.stop();
         this.stopMessagingListeners();
 
@@ -463,7 +468,7 @@ export default class AppTile extends React.Component<IProps, IState> {
             this.messaging = new WidgetMessaging(this.widget, newProps);
             WidgetMessagingStore.instance.storeMessaging(this.widget, this.props.room?.roomId, this.messaging);
             this.setupMessagingListeners();
-            this.startWidget();
+            if (start) this.startWidget();
         } catch (e) {
             logger.error("Failed to construct widget", e);
             this.messaging = undefined;
@@ -471,8 +476,9 @@ export default class AppTile extends React.Component<IProps, IState> {
     }
 
     private startWidget(): void {
-        void this.messaging?.prepare().then(() => {
-            if (this.unmounted) return;
+        const messaging = this.messaging;
+        void messaging?.prepare().then(() => {
+            if (this.unmounted || this.messaging !== messaging) return;
             this.setState({ initialising: false });
         });
     }
@@ -508,7 +514,17 @@ export default class AppTile extends React.Component<IProps, IState> {
             // messaging to restart (lose its state) without also killing the widget
             const iframe = document.createElement("iframe");
             iframe.title = WidgetUtils.getWidgetName(this.props.app);
-            iframe.allow = iframeFeatures;
+            const generatedCall =
+                WidgetType.CALL.matches(this.widget.type) &&
+                isAppWidget(this.props.app) &&
+                isVirtualWidget(this.props.app);
+            const browserJitsi = !window.electron && WidgetType.JITSI.matches(this.widget.type);
+            const allowMedia = generatedCall || browserJitsi;
+            iframe.allow =
+                iframeFeatures +
+                (allowMedia ? " microphone; camera;" : " microphone 'none'; camera 'none';") +
+                (allowMedia && !window.electron ? " display-capture;" : " display-capture 'none';") +
+                " clipboard-read 'none'; clipboard-write 'none';";
             iframe.src = this.messaging.embedUrl;
             iframe.allowFullscreen = true;
             iframe.sandbox = sandboxFlags;
@@ -530,12 +546,17 @@ export default class AppTile extends React.Component<IProps, IState> {
     };
 
     public componentDidUpdate(prevProps: IProps): void {
-        if (prevProps.app.url !== this.props.app.url) {
-            this.getNewState(this.props);
-            if (this.state.hasPermissionToLoad) {
-                this.resetWidget(this.props);
-            }
-        }
+        const previous = prevProps.app;
+        const current = this.props.app;
+        const eventChanged = isAppWidget(previous) && isAppWidget(current) && previous.eventId !== current.eventId;
+        if (previous.url === current.url && !eventChanged) return;
+
+        const widget = new ElementWidget(current);
+        this.widget = widget;
+        this.iframeParent?.querySelector("iframe")?.remove();
+        PersistedElement.destroyElement(this.persistKey);
+        this.resetWidget(this.props, false);
+        this.setState({ ...this.getNewState(this.props), hasPermissionToLoad: false }, this.onAllowedWidgetsChange);
     }
 
     /**
@@ -623,15 +644,6 @@ export default class AppTile extends React.Component<IProps, IState> {
             appTileName = this.props.app.name.trim();
         }
         return appTileName;
-    }
-
-    /**
-     * Whether we're using a local version of the widget rather than loading the
-     * actual widget URL
-     * @returns {bool} true If using a local version of the widget
-     */
-    private usingLocalWidget(): boolean {
-        return WidgetType.JITSI.matches(this.props.app.type);
     }
 
     private getTileTitle(): JSX.Element {
@@ -734,7 +746,7 @@ export default class AppTile extends React.Component<IProps, IState> {
             </div>
         );
 
-        if (this.messaging === null) {
+        if (!this.messaging) {
             appTileBody = (
                 <div className={appTileBodyClass} style={appTileBodyStyles}>
                     <AppWarning errorMsg={_t("widget|error_loading")} />
@@ -747,8 +759,8 @@ export default class AppTile extends React.Component<IProps, IState> {
                 <div className={appTileBodyClass} style={appTileBodyStyles}>
                     <AppPermission
                         roomId={this.props.room.roomId}
-                        creatorUserId={this.props.creatorUserId}
-                        url={this.messaging.embedUrl}
+                        creatorUserId={this.props.creatorUserId ?? this.props.app.creatorUserId}
+                        url={this.widget.jitsiOrigin ?? this.messaging.embedUrl}
                         isRoomEncrypted={isEncrypted}
                         onPermissionGranted={this.grantWidgetPermission}
                     />

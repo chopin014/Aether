@@ -10,6 +10,7 @@ import { logger } from "matrix-js-sdk/src/logger";
 import { ClientEvent, type IClientWellKnown } from "matrix-js-sdk/src/matrix";
 
 import SdkConfig from "../SdkConfig";
+import { jitsiConferenceOrigin } from "../utils/jitsiConferenceOrigin";
 import { MatrixClientPeg } from "../MatrixClientPeg";
 
 const JITSI_WK_PROPERTY_LEGACY = "im.vector.riot.jitsi";
@@ -24,11 +25,10 @@ export interface JitsiWidgetData {
 export class Jitsi {
     private static instance: Jitsi;
 
-    private domain?: string;
     private _useFor1To1Calls = false;
 
     public get preferredDomain(): string {
-        return this.domain || "meet.element.io";
+        return SdkConfig.getObject("jitsi")?.get("preferred_domain") || "meet.element.io";
     }
 
     public get useFor1To1Calls(): boolean {
@@ -67,17 +67,9 @@ export class Jitsi {
     }
 
     private update = async (discoveryResponse?: IClientWellKnown): Promise<any> => {
-        // Start with a default of the config's domain
-        let domain = SdkConfig.getObject("jitsi")?.get("preferred_domain") || "meet.element.io";
-
         logger.log("Attempting to get Jitsi conference information from homeserver");
         const wkJitsiConfig = discoveryResponse?.[JITSI_WK_PROPERTY] ?? discoveryResponse?.[JITSI_WK_PROPERTY_LEGACY];
 
-        const wkPreferredDomain = wkJitsiConfig?.["preferredDomain"];
-        if (wkPreferredDomain) domain = wkPreferredDomain;
-
-        // Put the result into memory for us to use later
-        this.domain = domain;
         logger.log("Jitsi conference domain:", this.preferredDomain);
         this._useFor1To1Calls = wkJitsiConfig?.["useFor1To1Calls"] || false;
         logger.log("Jitsi use for 1:1 calls:", this.useFor1To1Calls);
@@ -91,12 +83,12 @@ export class Jitsi {
      */
     public parsePreferredConferenceUrl(url: string): JitsiWidgetData | null {
         const parsed = new URL(url);
-        if (parsed.hostname !== this.preferredDomain) return null; // invalid
+        if (parsed.origin !== jitsiConferenceOrigin(this.preferredDomain, this.preferredDomain)) return null;
         return {
             // URL pathnames always contain a leading slash.
             // Remove it to be left with just the conference name.
             conferenceId: parsed.pathname.substring(1),
-            domain: parsed.hostname,
+            domain: parsed.host,
             isAudioOnly: false,
         };
     }

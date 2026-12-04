@@ -668,9 +668,11 @@ export class ElementWidgetDriver extends WidgetDriver {
 
     public async askOpenID(observer: SimpleObservable<IOpenIDUpdate>): Promise<void> {
         // Try the new module API first, then fall back to legacy path
-        const approved = await ModuleApi.instance.widgetLifecycle.preapproveIdentity(
-            toWidgetDescriptor(this.forWidget, this.inRoomId),
-        );
+        const approved =
+            !WidgetType.JITSI.matches(this.forWidget.type) &&
+            (await ModuleApi.instance.widgetLifecycle.preapproveIdentity(
+                toWidgetDescriptor(this.forWidget, this.inRoomId),
+            ));
 
         if (approved) {
             return observer.update({

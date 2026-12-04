@@ -500,7 +500,7 @@ export default class WidgetUtils {
             "language=$org.matrix.msc2873.client_language",
         ];
         if (opts.auth) {
-            queryStringParts.push(`auth=${opts.auth}`);
+            queryStringParts.push(`auth=${encodeURIComponent(opts.auth)}`);
         }
         const queryString = queryStringParts.join("&");
 

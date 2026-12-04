@@ -339,6 +339,35 @@ describe("AppTile", () => {
         expect(ActiveWidgetStore.instance.isLive("1", "r1")).toBe(true);
     });
 
+    it("shows the configured conference destination when a room member adds a Jitsi widget", async () => {
+        const app: IApp = {
+            ...app1,
+            type: MatrixWidgetType.JitsiMeet,
+            creatorUserId: "@someone:example.org",
+            data: { domain: "meet.element.io", conferenceId: "a-call" },
+        };
+        const { findByText } = render(
+            <AppTile app={app} room={r1} userId={cli.getSafeUserId()} creatorUserId={app.creatorUserId} />,
+            clientAndSDKContextRenderOptions(cli, sdkContext),
+        );
+        expect(await findByText("meet.element.io", { exact: false })).toBeInTheDocument();
+        expect(document.querySelector("iframe")).toBeNull();
+    });
+
+    it("refuses a Jitsi widget whose conference host is outside the deployment configuration", async () => {
+        const app: IApp = {
+            ...app1,
+            type: MatrixWidgetType.JitsiMeet,
+            data: { domain: "other.example.org", conferenceId: "a-call" },
+        };
+        const { findByText } = render(
+            <AppTile app={app} room={r1} />,
+            clientAndSDKContextRenderOptions(cli, sdkContext),
+        );
+        expect(await findByText("Error loading Widget")).toBeInTheDocument();
+        expect(document.querySelector("iframe")).toBeNull();
+    });
+
     it("should hangup Jitsi call when room is left", async () => {
         const app: IApp = {
             id: "3",

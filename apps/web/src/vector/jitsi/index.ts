@@ -31,6 +31,7 @@ import { ElementWidgetActions } from "../../stores/widgets/ElementWidgetActions"
 import { type IConfigOptions } from "../../IConfigOptions";
 import { SnakedObject } from "../../utils/SnakedObject";
 import { ElementWidgetCapabilities } from "../../stores/widgets/ElementWidgetCapabilities";
+import { jitsiConferenceOrigin } from "../../utils/jitsiConferenceOrigin";
 import { getVectorConfig } from "../getconfig";
 
 // We have to trick webpack into loading our CSS for us.
@@ -72,6 +73,7 @@ const JITSI_OPENIDTOKEN_JWT_AUTH = "openidtoken-jwt";
 declare let JitsiMeetExternalAPI: JitsiMeetExternalAPIConstructor;
 
 let inConference = false;
+let trustedConference = false;
 
 // Jitsi params
 let jitsiDomain: string;
@@ -249,6 +251,12 @@ const setupCompleted = (async (): Promise<string | void> => {
 
         // We've reached the point where we have to wait for the config, so do that then parse it.
         const instanceConfig = new SnakedObject<IConfigOptions>((await configPromise) ?? <IConfigOptions>{});
+        const configuredJitsi = instanceConfig.get("jitsi");
+        const preferredDomain = configuredJitsi ? new SnakedObject(configuredJitsi).get("preferred_domain") : undefined;
+        const conferenceOrigin = jitsiConferenceOrigin(jitsiDomain, preferredDomain ?? "meet.element.io");
+        if (!conferenceOrigin) throw new Error("Untrusted Jitsi conference domain");
+        jitsiDomain = new URL(conferenceOrigin).host;
+        trustedConference = true;
         const jitsiConfig = instanceConfig.get("jitsi_widget");
         if (jitsiConfig) {
             skipOurWelcomeScreen = new SnakedObject(jitsiConfig).get("skip_built_in_welcome_screen") ?? false;
@@ -385,6 +393,7 @@ function mapLanguage(language: string): string {
 // and a non-nullish input specifies the label of a specific device to use.
 // Same for video inputs.
 async function joinConference(audioInput?: string | null, videoInput?: string | null): Promise<void> {
+    if (!trustedConference) return;
     let jwt: string | undefined;
     if (jitsiAuth === JITSI_OPENIDTOKEN_JWT_AUTH) {
         // See https://github.com/matrix-org/prosody-mod-auth-matrix-user-verification

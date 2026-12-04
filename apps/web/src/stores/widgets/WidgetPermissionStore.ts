@@ -10,6 +10,7 @@ import { type Widget, WidgetKind } from "matrix-widget-api";
 
 import SettingsStore from "../../settings/SettingsStore";
 import { SettingLevel } from "../../settings/SettingLevel";
+import { getWidgetPermissionUrl } from "../../utils/jitsiConferenceOrigin";
 import { type SDKContextClass } from "../../contexts/SDKContextClass";
 
 export enum OIDCState {
@@ -35,7 +36,7 @@ export class WidgetPermissionStore {
             throw new Error("Failed to determine a location to check the widget's OIDC state with");
         }
 
-        return encodeURIComponent(`${location}::${widget.templateUrl}`);
+        return encodeURIComponent(`${location}::${getWidgetPermissionUrl(widget)}`);
     }
 
     public getOIDCState(widget: Widget, kind: WidgetKind, roomId?: string): OIDCState {

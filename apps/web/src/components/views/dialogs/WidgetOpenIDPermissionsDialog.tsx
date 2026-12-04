@@ -7,6 +7,8 @@ SPDX-License-Identifier: AGPL-3.0-only OR GPL-3.0-only OR LicenseRef-Element-Com
 Please see LICENSE files in the repository root for full details.
 */
 
+import { getWidgetPermissionUrl } from "../../../utils/jitsiConferenceOrigin";
+
 import React, { type ChangeEventHandler } from "react";
 import { type Widget, type WidgetKind } from "matrix-widget-api";
 import { logger } from "matrix-js-sdk/src/logger";
@@ -77,7 +79,7 @@ export default class WidgetOpenIDPermissionsDialog extends React.PureComponent<I
                     <p>{_t("widget|open_id_permissions_dialog|starting_text")}</p>
                     <p className="text-muted">
                         {/* cheap trim to just get the path */}
-                        {this.props.widget.templateUrl.split("?")[0].split("#")[0]}
+                        {getWidgetPermissionUrl(this.props.widget).split("?")[0].split("#")[0]}
                     </p>
                 </div>
                 <DialogButtons

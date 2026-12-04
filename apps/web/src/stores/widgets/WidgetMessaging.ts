@@ -68,6 +68,8 @@ import ErrorDialog from "../../components/views/dialogs/ErrorDialog";
 import { SDKContextClass } from "../../contexts/SDKContextClass";
 import { UPDATE_EVENT } from "../AsyncStore";
 import { SlidingSyncManager } from "../../SlidingSyncManager";
+import { jitsiConferenceOrigin } from "../../utils/jitsiConferenceOrigin";
+import { Jitsi } from "../../widgets/Jitsi";
 import { MAX_SELECTORS_PER_DEMAND, type RoomStateDemand } from "../../sliding-sync/RoomStateDemands";
 
 // TODO: Purge this code of its overgrown hacks and compatibility shims.
@@ -79,8 +81,16 @@ export class ElementWidget extends Widget {
         super(rawDefinition);
     }
 
+    /** The conference receives the user's media and OpenID token. */
+    public get jitsiOrigin(): string | undefined {
+        if (!WidgetType.JITSI.matches(this.type)) return;
+        const domain = super.rawData["domain"] ?? "meet.element.io";
+        return jitsiConferenceOrigin(domain, Jitsi.getInstance().preferredDomain);
+    }
+
     public get templateUrl(): string {
         if (WidgetType.JITSI.matches(this.type)) {
+            if (!this.jitsiOrigin) throw new Error("Untrusted Jitsi conference domain");
             return WidgetUtils.getLocalJitsiWrapperUrl({
                 forLocalRender: true,
                 auth: super.rawData?.auth as string, // this.rawData can call templateUrl, do this to prevent looping
@@ -91,6 +101,7 @@ export class ElementWidget extends Widget {
 
     public get popoutTemplateUrl(): string {
         if (WidgetType.JITSI.matches(this.type)) {
+            if (!this.jitsiOrigin) throw new Error("Untrusted Jitsi conference domain");
             return WidgetUtils.getLocalJitsiWrapperUrl({
                 forLocalRender: false, // The only important difference between this and templateUrl()
                 auth: super.rawData?.auth as string,
@@ -106,11 +117,7 @@ export class ElementWidget extends Widget {
             const parsedUrl = new URL(super.templateUrl); // use super to get the raw widget URL
             conferenceId = parsedUrl.searchParams.get("confId");
         }
-        let domain = super.rawData["domain"];
-        if (domain === undefined) {
-            // v1 widgets default to meet.element.io regardless of user settings
-            domain = "meet.element.io";
-        }
+        const domain = this.jitsiOrigin ? new URL(this.jitsiOrigin).host : undefined;
 
         let theme = new ThemeWatcher().getEffectiveTheme();
         if (theme.startsWith("custom-")) {
@@ -212,6 +219,9 @@ export class WidgetMessaging extends TypedEventEmitter<WidgetMessagingEvent, Wid
         options: WidgetMessagingOptions,
     ) {
         super();
+        if (WidgetType.JITSI.matches(widget.type) && !widget.jitsiOrigin) {
+            throw new Error("Untrusted Jitsi conference domain");
+        }
         this.client = MatrixClientPeg.safeGet();
         this.roomId = options.room?.roomId;
         this.kind = options.userWidget ? WidgetKind.Account : WidgetKind.Room; // probably
