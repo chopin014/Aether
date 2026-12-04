@@ -46,6 +46,8 @@ import {
     roleContent,
     roleMemberStateKey,
     ROLE_EVENTS_VERSION,
+    TIMEOUT_EVENT_TYPE,
+    type TimeoutEventContent,
 } from "./roleEvents";
 import { type Permission } from "./permissions";
 import { channelOverwrites, creatorsOf, powerLevelsOf, readServerRoles } from "./RoleStore";
@@ -81,6 +83,7 @@ export function planServerRoles(
     client: MatrixClient,
     space: Room,
     roles: ServerRoles = readServerRoles(space),
+    now = Date.now(),
 ): RoomPlan[] {
     const userId = client.getSafeUserId();
     return roomsOfServer(client, space).map((room) => ({
@@ -96,6 +99,7 @@ export function planServerRoles(
             current: powerLevelsOf(room),
             creators: creatorsOf(room),
             actor: { userId, level: levelIn(room, userId) },
+            now,
         }),
     }));
 }
@@ -406,7 +410,7 @@ const ECHO_TIMEOUT_MS = 10_000;
  */
 export function waitForStateEcho(client: MatrixClient, room: Room, eventId: string): Promise<boolean> {
     const seen = (): boolean =>
-        [ROLE_EVENT_TYPE, ROLE_MEMBER_EVENT_TYPE].some((type) =>
+        [ROLE_EVENT_TYPE, ROLE_MEMBER_EVENT_TYPE, TIMEOUT_EVENT_TYPE].some((type) =>
             room.currentState.getStateEvents(type).some((event) => event.getId() === eventId),
         );
     if (seen()) return Promise.resolve(true);
@@ -441,6 +445,28 @@ export async function giveRole(
     const eventId = await setRoleHeld(client, space, roleId, userId, held);
     const echoed = await waitForStateEcho(client, space, eventId);
     return applyServerRoles(client, space, echoed ? undefined : roles.withMemberRoles(userId, next));
+}
+
+/**
+ * Time a member out until `until`, or lift their timeout with undefined, then carry it into the server's rooms: while
+ * it lasts they sit below everyone there, so the homeserver refuses their messages, reactions and calls. `onRecorded`
+ * is called once the server has recorded it, before the rooms are updated.
+ */
+export async function setMemberTimeout(
+    client: MatrixClient,
+    space: Room,
+    roles: ServerRoles,
+    userId: string,
+    until: number | undefined,
+    reason?: string,
+    onRecorded?: () => void,
+): Promise<ApplyResult> {
+    const content: TimeoutEventContent | Record<string, never> =
+        until === undefined ? {} : { v: ROLE_EVENTS_VERSION, until, ...(reason ? { reason } : {}) };
+    const eventId = await sendRoleState(client, space.roomId, TIMEOUT_EVENT_TYPE, content, userId);
+    onRecorded?.();
+    const echoed = await waitForStateEcho(client, space, eventId);
+    return applyServerRoles(client, space, echoed ? undefined : roles.withTimeout(userId, until));
 }
 
 /** What setting up roles on a server that has none will create, so nothing anyone may do today changes. */

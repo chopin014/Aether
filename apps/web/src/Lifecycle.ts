@@ -32,6 +32,7 @@ import { AetherPresenceService } from "./presence/AetherPresenceService";
 import { ServerNicknameKeeper } from "./models/ServerNicknameKeeper";
 import { RoleStore } from "./roles/RoleStore";
 import { RoleRepair } from "./roles/RoleRepair";
+import { TimeoutKeeper } from "./roles/TimeoutKeeper";
 import dis from "./dispatcher/dispatcher";
 import DMRoomMap from "./utils/DMRoomMap";
 import { NewChannelJoiner } from "./stores/spaces/NewChannelJoiner";
@@ -1176,6 +1177,8 @@ async function startMatrixClient(
     RoleStore.instance.watch(client);
     // A save cut short when the app closed is finished once it opens again.
     RoleRepair.instance.start(client);
+    // Matrix can't end a timeout by itself, so moderators' apps lift them when they end.
+    TimeoutKeeper.instance.start(client);
 
     // Similarly, don't start sending presence updates until we've started the client
     if (!SettingsStore.getValue("lowBandwidth")) {
@@ -1339,6 +1342,7 @@ export function stopMatrixClient(unsetClient = true): void {
     AetherPresenceService.instance.stop();
     ServerNicknameKeeper.instance.stop();
     RoleRepair.instance.stop();
+    TimeoutKeeper.instance.stop();
     RoleStore.instance.stop();
     Presence.stop();
     ActiveWidgetStore.instance.stop();

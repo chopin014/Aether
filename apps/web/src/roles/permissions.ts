@@ -28,6 +28,7 @@ export const PERMISSIONS = [
     "manage_nicknames",
     "kick_members",
     "ban_members",
+    "timeout_members",
     // Text
     "send_messages",
     "add_reactions",
@@ -139,6 +140,14 @@ export const PERMISSION_INFO: Record<Permission, PermissionInfo> = {
         enforcement: "server",
         title: _td("roles|permission|ban_members|title"),
         description: _td("roles|permission|ban_members|description"),
+        elevated: true,
+        channel: false,
+    },
+    timeout_members: {
+        category: "membership",
+        enforcement: "server",
+        title: _td("roles|permission|timeout_members|title"),
+        description: _td("roles|permission|timeout_members|description"),
         elevated: true,
         channel: false,
     },

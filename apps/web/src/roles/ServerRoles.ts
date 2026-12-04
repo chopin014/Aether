@@ -29,10 +29,20 @@ export interface RoleGrantInput {
     sender?: string;
 }
 
+/** A member's timeout, as it stands in the server's state. */
+export interface TimeoutInput {
+    userId: string;
+    /** When it ends, in milliseconds since the epoch. */
+    until: number;
+    sender?: string;
+}
+
 /** What a server's roles are read from. */
 export interface ServerRolesInput {
     roles: RoleEventInput[];
     grants: RoleGrantInput[];
+    /** Members' timeouts, including ones already over. */
+    timeouts?: TimeoutInput[];
     /**
      * The server's owners: the people Matrix itself puts above everything (the Space's creators where they outrank
      * everyone, and everyone at the owner level). They have every permission and are trusted, as Discord's owner is.
@@ -58,11 +68,20 @@ export class ServerRoles {
     private readonly byId: Map<string, Role>;
     /** Each member's roles, from the highest to the lowest. */
     private readonly memberRoles: Map<string, Role[]>;
+    /** When each timed-out member's timeout ends, including ones already over. */
+    private readonly timeouts: ReadonlyMap<string, number>;
 
-    private constructor(roles: Role[], everyone: Role, grants: Map<string, Set<string>>, owners: ReadonlySet<string>) {
+    private constructor(
+        roles: Role[],
+        everyone: Role,
+        grants: Map<string, Set<string>>,
+        owners: ReadonlySet<string>,
+        timeouts: ReadonlyMap<string, number> = new Map(),
+    ) {
         this.roles = [...roles].sort(compareRoles);
         this.everyone = everyone;
         this.owners = owners;
+        this.timeouts = timeouts;
         this.byId = new Map(this.roles.map((role) => [role.id, role]));
         this.memberRoles = new Map();
         for (const [userId, ids] of grants) {
@@ -77,7 +96,12 @@ export class ServerRoles {
     }
 
     /** Read a server's roles, honouring only the changes their senders were allowed to make. */
-    public static from({ roles: roleEvents, grants: grantEvents, owners }: ServerRolesInput): ServerRoles {
+    public static from({
+        roles: roleEvents,
+        grants: grantEvents,
+        timeouts = [],
+        owners,
+    }: ServerRolesInput): ServerRoles {
         // Sorted, so every app reads the same state the same way whatever order it arrived in.
         const byId = (a: { id: string }, b: { id: string }): number => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
         const grantKey = (g: RoleGrantInput): string => `${g.roleId}:${g.userId}`;
@@ -169,7 +193,15 @@ export class ServerRoles {
             });
             if (!changed) break;
         }
-        return snapshot();
+        // A timeout counts when whoever set it may time that member out under the roles just worked out.
+        const roles = snapshot();
+        const trustedTimeouts = new Map<string, number>();
+        for (const timeout of [...timeouts].sort((a, b) => byId({ id: a.userId }, { id: b.userId }))) {
+            if (timeout.sender && roles.canTimeout(timeout.sender, timeout.userId)) {
+                trustedTimeouts.set(timeout.userId, timeout.until);
+            }
+        }
+        return trustedTimeouts.size ? roles.withTimeouts(trustedTimeouts) : roles;
     }
 
     /** A role by ID, including the everyone role. */
@@ -294,6 +326,36 @@ export class ServerRoles {
     }
 
     /**
+     * When a member's timeout ends, or undefined when they aren't timed out at `now`. While it lasts they may do nothing
+     * but read, as in Discord.
+     */
+    public timedOutUntil(userId: string, now: number): number | undefined {
+        const until = this.timeouts.get(userId);
+        return until !== undefined && until > now ? until : undefined;
+    }
+
+    /** The members timed out at `now`. */
+    public timedOutMembers(now: number): string[] {
+        return [...this.timeouts].filter(([, until]) => until > now).map(([userId]) => userId);
+    }
+
+    /** When the next timeout after `now` ends, so it can be lifted then. */
+    public nextTimeoutEnd(now: number): number | undefined {
+        const ends = [...this.timeouts.values()].filter((until) => until > now);
+        return ends.length ? Math.min(...ends) : undefined;
+    }
+
+    /**
+     * Whether `actorId` may time out `targetId`, or lift their timeout: they need Timeout Members and to rank above
+     * them, as in Discord. Owners and administrators can't be timed out.
+     */
+    public canTimeout(actorId: string, targetId: string): boolean {
+        if (!this.outranks(actorId, targetId)) return false;
+        if (this.serverPermissions(targetId).has("administrator")) return false;
+        return this.serverPermissions(actorId).has("timeout_members");
+    }
+
+    /**
      * Whether `actorId` may give, take, edit or delete a role: owners any role; others need Manage Roles and a highest
      * role above it. The everyone role can never be given or taken.
      */
@@ -349,10 +411,12 @@ export class ServerRoles {
     public withRole(role: Role): ServerRoles {
         const grants = new Map<string, Set<string>>();
         for (const [userId, roles] of this.memberRoles) grants.set(userId, new Set(roles.map((r) => r.id)));
-        if (role.id === EVERYONE_ROLE_ID) return new ServerRoles([...this.roles], role, grants, this.owners);
+        if (role.id === EVERYONE_ROLE_ID) {
+            return new ServerRoles([...this.roles], role, grants, this.owners, this.timeouts);
+        }
         const roles = this.roles.filter((r) => r.id !== role.id);
         roles.push(role);
-        return new ServerRoles(roles, this.everyone, grants, this.owners);
+        return new ServerRoles(roles, this.everyone, grants, this.owners, this.timeouts);
     }
 
     /** These roles without one role, as after deleting it. For previews and checks. */
@@ -364,6 +428,7 @@ export class ServerRoles {
             this.everyone,
             grants,
             this.owners,
+            this.timeouts,
         );
     }
 
@@ -372,7 +437,22 @@ export class ServerRoles {
         const grants = new Map<string, Set<string>>();
         for (const [member, roles] of this.memberRoles) grants.set(member, new Set(roles.map((r) => r.id)));
         grants.set(userId, new Set(roleIds));
-        return new ServerRoles([...this.roles], this.everyone, grants, this.owners);
+        return new ServerRoles([...this.roles], this.everyone, grants, this.owners, this.timeouts);
+    }
+
+    /** These roles with one member's timeout set to end at `until`, or lifted. For previews and checks. */
+    public withTimeout(userId: string, until: number | undefined): ServerRoles {
+        const timeouts = new Map(this.timeouts);
+        if (until === undefined) timeouts.delete(userId);
+        else timeouts.set(userId, until);
+        return this.withTimeouts(timeouts);
+    }
+
+    /** These roles with members' timeouts replaced. For previews and checks. */
+    public withTimeouts(timeouts: ReadonlyMap<string, number>): ServerRoles {
+        const grants = new Map<string, Set<string>>();
+        for (const [member, roles] of this.memberRoles) grants.set(member, new Set(roles.map((r) => r.id)));
+        return new ServerRoles([...this.roles], this.everyone, grants, this.owners, timeouts);
     }
 
     private heldRoles(userId: string, asRoles?: readonly string[]): readonly Role[] {

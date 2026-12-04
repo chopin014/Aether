@@ -30,6 +30,7 @@ import {
     type PermissionOverwrite,
     ROLE_EVENT_TYPE,
     ROLE_MEMBER_EVENT_TYPE,
+    TIMEOUT_EVENT_TYPE,
 } from "./roleEvents";
 
 /** What a room is, which decides the actions its roles govern. */
@@ -117,6 +118,7 @@ const SERVER_CAPABILITIES: Capability[] = [
     event(ROLE_EVENT_TYPE, "manage_roles", true),
     event(ROLE_MEMBER_EVENT_TYPE, "manage_roles", true),
     event("m.room.power_levels", "manage_roles", true),
+    event(TIMEOUT_EVENT_TYPE, "timeout_members", true),
     event("io.aether.member.nick", "manage_nicknames"),
     event("io.aether.voice.server_mute", "mute_members"),
     event("io.aether.soundboard.sound", "manage_expressions"),
@@ -214,6 +216,8 @@ export interface CompileRoomInput {
     creators: ReadonlySet<string>;
     /** Who applies the roles, and their level in this room (Infinity for a creator). */
     actor: { userId: string; level: number };
+    /** The time to compile for, in milliseconds since the epoch: it decides whose timeouts still last. */
+    now: number;
 }
 
 /** Someone with no roles and no overrides: whatever the everyone role and overrides grant. */
@@ -232,16 +236,20 @@ interface Profile {
  * compiling the same roles writes the same levels, and an unchanged room is left alone.
  */
 export function compileRoom(input: CompileRoomInput): CompiledRoom {
-    const { roles, kind, overwrites, current, creators, actor } = input;
+    const { roles, kind, overwrites, current, creators, actor, now } = input;
     const capabilities = capabilitiesFor(kind, input.encrypted);
-    const permissionsOf = (userId: string): Set<Permission> =>
-        kind === "server" ? roles.serverPermissions(userId) : roles.channelPermissions(userId, overwrites);
+    // A timed-out member may do nothing, so they sit below everyone: the homeserver then refuses whatever they send.
+    const permissionsOf = (userId: string): Set<Permission> => {
+        if (roles.timedOutUntil(userId, now) !== undefined) return new Set();
+        return kind === "server" ? roles.serverPermissions(userId) : roles.channelPermissions(userId, overwrites);
+    };
     const capabilitiesOf = (permissions: Set<Permission>): Set<string> =>
         new Set(capabilities.filter((c) => permissions.has(c.permission)).map((c) => c.id));
 
     // Everyone the roles say something about in this room, and everyone the room's levels name today.
     const people = new Set<string>([
         ...roles.membersWithRoles,
+        ...roles.timedOutMembers(now),
         ...roles.owners,
         ...Object.keys(current.users ?? {}),
         ...overwrites.filter((o) => o.type === "member").map((o) => o.id),

@@ -32,7 +32,12 @@ import { VOICE_STATE_EVENT_TYPE } from "../utils/call/publishedVoiceState";
 import { SERVER_VOICE_MUTE_EVENT_TYPE } from "../utils/call/serverVoiceMute";
 import { MEMBER_NICK_EVENT_TYPE } from "../utils/serverNickname";
 import { WIDGET_LAYOUT_EVENT_TYPE } from "../stores/widgets/types";
-import { CHANNEL_PERMISSIONS_EVENT_TYPE, ROLE_EVENT_TYPE, ROLE_MEMBER_EVENT_TYPE } from "../roles/roleEvents";
+import {
+    CHANNEL_PERMISSIONS_EVENT_TYPE,
+    ROLE_EVENT_TYPE,
+    ROLE_MEMBER_EVENT_TYPE,
+    TIMEOUT_EVENT_TYPE,
+} from "../roles/roleEvents";
 
 /** Room settings its admins choose for everyone, read by the room settings handler. */
 const ROOM_SETTINGS_EVENT_TYPE = "im.vector.web.settings";
@@ -99,6 +104,7 @@ const SERVER_MEMBER_STATE: string[][] = [
     [MEMBER_NICK_EVENT_TYPE, MSC3575_WILDCARD],
     [ROLE_EVENT_TYPE, MSC3575_WILDCARD],
     [ROLE_MEMBER_EVENT_TYPE, MSC3575_WILDCARD],
+    [TIMEOUT_EVENT_TYPE, MSC3575_WILDCARD],
 ];
 
 /**

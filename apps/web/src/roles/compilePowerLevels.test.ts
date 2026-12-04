@@ -45,6 +45,7 @@ const input = (overrides: Partial<CompileRoomInput> = {}): CompileRoomInput => (
     current: { users: { [OWNER]: 100 }, users_default: 0, events_default: 0, state_default: 50 },
     creators: new Set(),
     actor: { userId: OWNER, level: 100 },
+    now: 1000,
     ...overrides,
 });
 
@@ -64,6 +65,20 @@ describe("compileRoom", () => {
         expect(overGrants).toEqual([]);
         expect(underGrants).toEqual([]);
         expect(blocked).toEqual([]);
+    });
+
+    it("puts a timed-out member below everyone until the timeout ends, and back after", () => {
+        const roles = community.withTimeout(ALICE, 5000).withTimeout(HELPER, 5000);
+        const during = compileRoom(input({ roles }));
+        // Below everyone: the homeserver refuses their messages and reactions, and the helper loses pinning too.
+        expect(during.content.users?.[ALICE]).toBeLessThan(0);
+        expect(during.content.users?.[HELPER]).toBeLessThan(0);
+        expect(during.content.events?.["m.room.message"]).toBe(0);
+        expect(during.content.events?.["m.reaction"]).toBe(0);
+
+        const after = compileRoom(input({ roles, current: during.content, now: 5000 }));
+        expect(after.content.users?.[ALICE]).toBeUndefined();
+        expect(after.content.users?.[HELPER]).toBe(1);
     });
 
     it("leaves a room alone once it matches its roles", () => {

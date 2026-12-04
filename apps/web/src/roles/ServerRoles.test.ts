@@ -7,7 +7,7 @@ Please see LICENSE in the repository root for full details.
 
 import { describe, expect, it } from "vitest";
 
-import { ServerRoles, type RoleEventInput, type RoleGrantInput } from "./ServerRoles";
+import { ServerRoles, type RoleEventInput, type RoleGrantInput, type TimeoutInput } from "./ServerRoles";
 import { DEFAULT_EVERYONE_PERMISSIONS, PERMISSIONS } from "./permissions";
 
 const OWNER = "@owner:example.org";
@@ -200,5 +200,28 @@ describe("ServerRoles", () => {
         const roles = server([role("mod", 2, ["kick_members"])], []);
         expect(roles.serverPermissions(OWNER, ["mod"]).has("kick_members")).toBe(true);
         expect(roles.serverPermissions(OWNER, ["mod"]).has("ban_members")).toBe(false);
+    });
+
+    it("only honours timeouts set by someone allowed to time that member out", () => {
+        const roles = [
+            role("admin", 3, ["administrator"]),
+            role("mod", 2, ["timeout_members"]),
+            role("helper", 1, ["timeout_members"]),
+        ];
+        const grants = [grant("admin", HELPER), grant("mod", MOD)];
+        const timeout = (userId: string, sender: string, until = 5000): TimeoutInput => ({ userId, sender, until });
+        const read = (timeouts: TimeoutInput[]): ServerRoles =>
+            ServerRoles.from({ roles, grants, timeouts, owners: new Set([OWNER]) });
+
+        // A moderator may time out a member, until the timeout ends.
+        expect(read([timeout(ALICE, MOD)]).timedOutUntil(ALICE, 1000)).toBe(5000);
+        expect(read([timeout(ALICE, MOD)]).timedOutUntil(ALICE, 5000)).toBeUndefined();
+        // Nobody may time out an administrator or an owner, and a member without the permission may time out nobody.
+        expect(read([timeout(HELPER, MOD)]).timedOutUntil(HELPER, 1000)).toBeUndefined();
+        expect(read([timeout(OWNER, MOD)]).timedOutUntil(OWNER, 1000)).toBeUndefined();
+        expect(read([timeout(MOD, ALICE)]).timedOutUntil(MOD, 1000)).toBeUndefined();
+        // Owners may time out anyone below them.
+        expect(read([timeout(MOD, OWNER)]).timedOutUntil(MOD, 1000)).toBe(5000);
+        expect(read([timeout(MOD, OWNER), timeout(ALICE, MOD, 3000)]).nextTimeoutEnd(1000)).toBe(3000);
     });
 });

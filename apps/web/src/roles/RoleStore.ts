@@ -22,10 +22,12 @@ import {
     parseRoleMemberStateKey,
     type PermissionOverwrite,
     readOverwrites,
+    readTimeoutUntil,
     ROLE_EVENT_TYPE,
     ROLE_MEMBER_EVENT_TYPE,
+    TIMEOUT_EVENT_TYPE,
 } from "./roleEvents";
-import { type RoleGrantInput, type RoleEventInput, ServerRoles } from "./ServerRoles";
+import { type RoleGrantInput, type RoleEventInput, ServerRoles, type TimeoutInput } from "./ServerRoles";
 import { serverOfRoom } from "../utils/serverNickname";
 
 export enum RoleStoreEvent {
@@ -39,6 +41,7 @@ type EventHandlerMap = { [RoleStoreEvent.Changed]: (spaceId: string) => void };
 const ROLE_STATE = new Set<string>([
     ROLE_EVENT_TYPE,
     ROLE_MEMBER_EVENT_TYPE,
+    TIMEOUT_EVENT_TYPE,
     EventType.RoomPowerLevels,
     EventType.RoomCreate,
 ]);
@@ -83,12 +86,27 @@ export function readServerRoles(space: Room): ServerRoles {
         const key = parseRoleMemberStateKey(event.getStateKey() ?? "");
         if (key && holdsRole(event.getContent())) grants.push({ ...key, sender: event.getSender() });
     }
-    return ServerRoles.from({ roles, grants, owners: ownersOf(space) });
+    const timeouts: TimeoutInput[] = [];
+    for (const event of space.currentState.getStateEvents(TIMEOUT_EVENT_TYPE)) {
+        const until = readTimeoutUntil(event.getContent());
+        if (until !== undefined) timeouts.push({ userId: event.getStateKey()!, until, sender: event.getSender() });
+    }
+    return ServerRoles.from({ roles, grants, timeouts, owners: ownersOf(space) });
 }
 
 /** A channel's permission overrides. */
 export function channelOverwrites(room: Room): PermissionOverwrite[] {
     return readOverwrites(room.currentState.getStateEvents(CHANNEL_PERMISSIONS_EVENT_TYPE, "")?.getContent());
+}
+
+/**
+ * When the user's timeout in the server of a room ends, or undefined when they aren't timed out there. Shown where they
+ * would otherwise write, so they know why they can't and until when.
+ */
+export function myTimeoutEnd(client: MatrixClient, room: Room): number | undefined {
+    const space = serverOfRoom(client, room);
+    if (!space) return undefined;
+    return RoleStore.instance.rolesOf(space).timedOutUntil(client.getSafeUserId(), Date.now());
 }
 
 /**
@@ -152,7 +170,7 @@ export class RoleStore extends TypedEventEmitter<RoleStoreEvent, EventHandlerMap
         const roomId = event.getRoomId();
         if (!roomId || !this.cache.has(roomId)) {
             // Nothing was read yet, but listeners may hold an empty answer from before the state arrived.
-            if (roomId && (event.getType() === ROLE_EVENT_TYPE || event.getType() === ROLE_MEMBER_EVENT_TYPE)) {
+            if (roomId && [ROLE_EVENT_TYPE, ROLE_MEMBER_EVENT_TYPE, TIMEOUT_EVENT_TYPE].includes(event.getType())) {
                 this.emit(RoleStoreEvent.Changed, roomId);
             }
             return;

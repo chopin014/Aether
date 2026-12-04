@@ -44,6 +44,7 @@ describe("roomStateProfiles", () => {
             expect(requiredState).toContainEqual(["io.aether.member.nick", MSC3575_WILDCARD]);
             expect(requiredState).toContainEqual(["io.aether.role", MSC3575_WILDCARD]);
             expect(requiredState).toContainEqual(["io.aether.role.member", MSC3575_WILDCARD]);
+            expect(requiredState).toContainEqual(["io.aether.member.timeout", MSC3575_WILDCARD]);
         }
         expect(SPACE_SUBSCRIPTION.timeline_limit).toBe(0);
     });

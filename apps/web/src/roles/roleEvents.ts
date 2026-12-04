@@ -23,10 +23,32 @@ export const ROLE_EVENT_TYPE = "io.aether.role";
  * content takes the role away.
  *
  * One event per pair, rather than one list per member, keeps who gave each role: the homeserver records the sender of
- * every state event, and Aether only honours a role given by someone allowed to give it (see roleTrust.ts). A shared
+ * every state event, and Aether only honours a role given by someone allowed to give it (see ServerRoles.ts). A shared
  * list would carry the last editor's name for roles other people gave.
  */
 export const ROLE_MEMBER_EVENT_TYPE = "io.aether.role.member";
+
+/**
+ * That a member is timed out: Space state keyed by their user ID, with `until`, the time it ends in milliseconds since
+ * the epoch, and an optional `reason`. Content without a future `until` lifts it.
+ */
+export const TIMEOUT_EVENT_TYPE = "io.aether.member.timeout";
+
+/** The longest timeout, as in Discord. */
+export const MAX_TIMEOUT_MS = 28 * 24 * 60 * 60 * 1000;
+
+/** The content of a timeout event. */
+export interface TimeoutEventContent {
+    v: number;
+    until: number;
+    reason?: string;
+}
+
+/** When a timeout event says the timeout ends, or undefined when it says nothing usable. */
+export function readTimeoutUntil(content: unknown): number | undefined {
+    const until = (content as Partial<TimeoutEventContent> | undefined)?.until;
+    return typeof until === "number" && Number.isFinite(until) ? until : undefined;
+}
 
 /** A channel's permission overrides for roles and members: channel state with an empty state key. */
 export const CHANNEL_PERMISSIONS_EVENT_TYPE = "io.aether.channel.permissions";
