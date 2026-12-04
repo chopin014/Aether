@@ -130,6 +130,24 @@ function usePrefersReducedMotion(): boolean {
 }
 
 /**
+ * Makes the page beside the arrival inert while it covers the window, so the keyboard, clicks and screen readers
+ * can't reach the app underneath. Each sibling gets back the state it had before.
+ */
+function useInertSiblings(ref: React.RefObject<HTMLElement | null>, active: boolean): void {
+    useEffect(() => {
+        const parent = ref.current?.parentElement;
+        if (!active || !parent) return;
+        const siblings = [...parent.children].filter(
+            (el): el is HTMLElement => el instanceof HTMLElement && el !== ref.current && !el.inert,
+        );
+        for (const el of siblings) el.inert = true;
+        return () => {
+            for (const el of siblings) el.inert = false;
+        };
+    }, [ref, active]);
+}
+
+/**
  * The stage whose content is on screen. When the stage changes, the old content first plays its exit, then the
  * new content enters.
  */
@@ -271,6 +289,9 @@ export function ArrivalView({ vm, unlock, setup }: Readonly<ArrivalViewProps>): 
     const previousStage = useRef<ArrivalStage | null>(null);
     // Whether the opening has played: going back to the welcome later sweeps round to it instead.
     const openedRef = useRef(false);
+    const rootRef = useRef<HTMLDivElement>(null);
+    // The app takes the keyboard back as soon as the arrival starts to dissolve.
+    useInertSiblings(rootRef, stage !== "leaving");
 
     // The sky. Created once; the stage effect below moves its camera.
     useLayoutEffect(() => {
@@ -557,6 +578,7 @@ export function ArrivalView({ vm, unlock, setup }: Readonly<ArrivalViewProps>): 
 
     return (
         <div
+            ref={rootRef}
             className={classNames(styles.root, {
                 [styles.leaving]: stage === "leaving",
                 [styles.reduced]: reduced,
