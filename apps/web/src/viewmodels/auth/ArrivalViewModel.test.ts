@@ -206,6 +206,33 @@ describe("ArrivalViewModel", () => {
             expect(loadArrivalSession()).toBeNull();
         });
 
+        it("asks the person to unlock their messages on a new device before welcoming them", () => {
+            const vm = makeVm({ stage: "returning", intent: "signin" });
+            vm.unlock();
+            expect(vm.stage).toBe("unlock");
+            // Progress belongs to signing in, which is over.
+            vm.setProgress("syncing");
+            expect(vm.getSnapshot().progress).toBe("signing_in");
+            vm.arrive("Maya");
+            expect(vm.getSnapshot()).toMatchObject({ stage: "arrived", displayName: "Maya" });
+            // Unlocking only follows signing in.
+            vm.unlock();
+            expect(vm.stage).toBe("arrived");
+        });
+
+        it("lets a new person make Aether theirs before fading into the app", () => {
+            const vm = makeVm({ stage: "returning" });
+            expect(vm.intent).toBe("create");
+            vm.offerSetup();
+            vm.arrive("Maya");
+            vm.leave();
+            expect(vm.stage).toBe("setup");
+            vm.leave();
+            expect(vm.stage).toBe("setup");
+            vm.finishSetup();
+            expect(vm.stage).toBe("leaving");
+        });
+
         it("goes back to the welcome with what went wrong", () => {
             saveArrivalSession({ clockOrigin: 1, intent: "create" });
             const vm = makeVm({ stage: "returning" });

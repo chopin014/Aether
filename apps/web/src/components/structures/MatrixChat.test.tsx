@@ -752,6 +752,18 @@ describe("<MatrixChat />", () => {
                 expect(screen.queryByRole("heading", { level: 1, name: "Talk in another orbit" })).toBeNull();
             }, 15000);
 
+            it("asks someone signing in on a new device to unlock their messages, in its own sky", async () => {
+                vi.spyOn(loginClient.getCrypto()!, "userHasCrossSigningKeys").mockResolvedValue(true);
+                getComponent({ urlParams });
+
+                defaultDispatcher.dispatch({ action: Action.WillStartClient });
+                await expect(
+                    screen.findByRole("heading", { name: "Unlock your messages" }, { timeout: 5000 }),
+                ).resolves.toBeInTheDocument();
+                // Element's own screen for this stays out of sight.
+                expect(screen.queryByText("Confirm your digital identity")).toBeNull();
+            }, 15000);
+
             it("goes back to its welcome with what went wrong when signing in fails", async () => {
                 vi.mocked(OAuth2.prototype.completeAuthorizationCodeGrant).mockRejectedValue(
                     new Error(OAuth2Error.CodeExchangeFailed),

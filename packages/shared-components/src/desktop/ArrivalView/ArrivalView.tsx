@@ -13,6 +13,9 @@ import { useViewModel, type ViewModel } from "../../core/viewmodel";
 import { useI18n } from "../../core/i18n/i18nContext";
 import { ArrivalScene, ease } from "./scene/ArrivalScene";
 import { ArrivalSound } from "./scene/arrivalSound";
+import { ArrowIcon, OrbitSpinner } from "./ArrivalParts";
+import { ArrivalUnlockPanel, type ArrivalUnlockViewModel } from "./ArrivalUnlockPanel";
+import { ArrivalSetupPanel, type ArrivalSetupStep, type ArrivalSetupViewModel } from "./ArrivalSetupPanel";
 import styles from "./ArrivalView.module.css";
 
 /**
@@ -20,10 +23,12 @@ import styles from "./ArrivalView.module.css";
  * - `welcome`: the opening, with the promise and the way in.
  * - `browser`: their browser is open on the sign-in or sign-up page; Aether waits.
  * - `returning`: back from the browser; signing in and loading.
+ * - `unlock`: signed in on a new device; the person confirms it's them to unlock their messages.
  * - `arrived`: signed in; a short welcome.
+ * - `setup`: a new account; the person makes Aether theirs, one step at a time.
  * - `leaving`: the arrival fades into the app.
  */
-export type ArrivalStage = "welcome" | "browser" | "returning" | "arrived" | "leaving";
+export type ArrivalStage = "welcome" | "browser" | "returning" | "unlock" | "arrived" | "setup" | "leaving";
 
 /** Whether the person is making an account or signing in to one they have. */
 export type ArrivalIntent = "create" | "signin";
@@ -87,6 +92,10 @@ export type ArrivalViewModel = ViewModel<ArrivalViewSnapshot, ArrivalViewActions
 
 interface ArrivalViewProps {
     vm: ArrivalViewModel;
+    /** Unlocking messages, shown on the `unlock` stage. */
+    unlock?: ArrivalUnlockViewModel;
+    /** Making Aether yours, shown on the `setup` stage. */
+    setup?: ArrivalSetupViewModel;
 }
 
 /** How long content takes to leave before the next stage's content arrives, in ms. */
@@ -102,7 +111,7 @@ const ARRIVED_HOLD_MS = 2300;
 /** How long the fade into the app takes. */
 const LEAVE_MS = 1100;
 /** How long each stage's words wait after the previous words have gone, in ms, while the camera moves. */
-const STAGE_AT_MS: Partial<Record<ArrivalStage, number>> = { browser: 1100 };
+const STAGE_AT_MS: Partial<Record<ArrivalStage, number>> = { browser: 1100, unlock: 500, setup: 350 };
 /** After this long waiting for the browser, explain how to get back. */
 const BROWSER_HINT_AFTER_MS = 25000;
 
@@ -121,6 +130,24 @@ function usePrefersReducedMotion(): boolean {
 }
 
 /**
+ * Makes the page beside the arrival inert while it covers the window, so the keyboard, clicks and screen readers
+ * can't reach the app underneath. Each sibling gets back the state it had before.
+ */
+function useInertSiblings(ref: React.RefObject<HTMLElement | null>, active: boolean): void {
+    useEffect(() => {
+        const parent = ref.current?.parentElement;
+        if (!active || !parent) return;
+        const siblings = [...parent.children].filter(
+            (el): el is HTMLElement => el instanceof HTMLElement && el !== ref.current && !el.inert,
+        );
+        for (const el of siblings) el.inert = true;
+        return () => {
+            for (const el of siblings) el.inert = false;
+        };
+    }, [ref, active]);
+}
+
+/**
  * The stage whose content is on screen. When the stage changes, the old content first plays its exit, then the
  * new content enters.
  */
@@ -128,7 +155,8 @@ function useShownStage(stage: ArrivalStage, reduced: boolean): { shown: ArrivalS
     const [shown, setShown] = useState(stage);
     const [exiting, setExiting] = useState(false);
     useEffect(() => {
-        if (stage === shown) return;
+        // Leaving fades everything out together, so the words on screen stay until they have gone.
+        if (stage === shown || stage === "leaving") return;
         setExiting(true);
         const timer = window.setTimeout(
             () => {
@@ -229,32 +257,6 @@ function TitleLine({
     );
 }
 
-/** A small planet with a light going round it: the arrival's "working on it". */
-function OrbitSpinner(): JSX.Element {
-    return (
-        <span className={styles.orbitSpinner} aria-hidden="true">
-            <span className={styles.orbitSpinnerPlanet} />
-            <span className={styles.orbitSpinnerPath}>
-                <span className={styles.orbitSpinnerMoon} />
-            </span>
-        </span>
-    );
-}
-
-function ArrowIcon(): JSX.Element {
-    return (
-        <svg className={styles.arrow} width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path
-                d="M5 12h13m0 0-5.5-5.5M18 12l-5.5 5.5"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-            />
-        </svg>
-    );
-}
-
 function GlobeIcon(): JSX.Element {
     return (
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -272,7 +274,7 @@ function GlobeIcon(): JSX.Element {
  * Aether's arrival: the first thing a new person sees, and the bridge through signing in. A live sky fills the
  * window; the words and buttons sit over it and change with the {@link ArrivalStage}.
  */
-export function ArrivalView({ vm }: Readonly<ArrivalViewProps>): JSX.Element {
+export function ArrivalView({ vm, unlock, setup }: Readonly<ArrivalViewProps>): JSX.Element {
     const snapshot = useViewModel(vm);
     const { translate: _t } = useI18n();
     const reduced = usePrefersReducedMotion();
@@ -287,6 +289,9 @@ export function ArrivalView({ vm }: Readonly<ArrivalViewProps>): JSX.Element {
     const previousStage = useRef<ArrivalStage | null>(null);
     // Whether the opening has played: going back to the welcome later sweeps round to it instead.
     const openedRef = useRef(false);
+    const rootRef = useRef<HTMLDivElement>(null);
+    // The app takes the keyboard back as soon as the arrival starts to dissolve.
+    useInertSiblings(rootRef, stage !== "leaving");
 
     // The sky. Created once; the stage effect below moves its camera.
     useLayoutEffect(() => {
@@ -390,6 +395,8 @@ export function ArrivalView({ vm }: Readonly<ArrivalViewProps>): JSX.Element {
             }
         } else if (stage === "returning") {
             if (from !== "browser") scene?.cut("orbit");
+        } else if (stage === "unlock") {
+            void scene?.moveTo("unlock", 2.8, ease.inOut);
         } else if (stage === "arrived") {
             scene?.dockSatellite(1.6);
             later(500, () => scene?.pulseRing(2.4));
@@ -404,6 +411,17 @@ export function ArrivalView({ vm }: Readonly<ArrivalViewProps>): JSX.Element {
         // Each stage starts its own choreography once.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [stage]);
+
+    // Each step of making Aether yours carries the camera on round the planet.
+    const setupStepRef = useRef<ArrivalSetupStep | null>(null);
+    const onSetupStep = (step: ArrivalSetupStep): void => {
+        const first = setupStepRef.current === null;
+        if (setupStepRef.current === step) return;
+        setupStepRef.current = step;
+        void sceneRef.current?.moveTo(step, first ? 3 : 2.4, ease.inOut);
+        const sound = soundRef.current;
+        if (!first && snapshot.sound && sound) void sound.resume().then((ok) => ok && sound.tap());
+    };
 
     // Explain how to come back if the browser trip takes a while.
     useEffect(() => {
@@ -512,7 +530,7 @@ export function ArrivalView({ vm }: Readonly<ArrivalViewProps>): JSX.Element {
                 </div>
             </div>
         );
-    } else if (shown === "returning") {
+    } else if (shown === "returning" || (shown === "unlock" && !unlock)) {
         const progress = {
             signing_in: _t("desktop|arrival|progress_signing_in"),
             syncing: _t("desktop|arrival|progress_syncing"),
@@ -538,6 +556,10 @@ export function ArrivalView({ vm }: Readonly<ArrivalViewProps>): JSX.Element {
                 </p>
             </div>
         );
+    } else if (shown === "unlock" && unlock) {
+        content = <ArrivalUnlockPanel vm={unlock} />;
+    } else if (shown === "setup" && setup) {
+        content = <ArrivalSetupPanel vm={setup} onStep={onSetupStep} />;
     } else {
         // `arrived`, and `leaving`, which keeps the same words while everything fades.
         content = (
@@ -556,6 +578,7 @@ export function ArrivalView({ vm }: Readonly<ArrivalViewProps>): JSX.Element {
 
     return (
         <div
+            ref={rootRef}
             className={classNames(styles.root, {
                 [styles.leaving]: stage === "leaving",
                 [styles.reduced]: reduced,

@@ -157,6 +157,9 @@ import { LegacyCryptoUnsupportedViewModel } from "../../viewmodels/crypto/legacy
 import { ArrivalViewModel } from "../../viewmodels/auth/ArrivalViewModel.ts";
 import { type ArrivalSession, loadArrivalSession } from "../../viewmodels/auth/arrivalSession.ts";
 import { arrivalStepFor } from "../../viewmodels/auth/arrivalStep.ts";
+import { ArrivalUnlockViewModel } from "../../viewmodels/auth/ArrivalUnlockViewModel.ts";
+import { isNewAccount } from "../../viewmodels/auth/isNewAccount";
+import { ArrivalSetupViewModel } from "../../viewmodels/auth/ArrivalSetupViewModel.ts";
 import { OwnProfileStore } from "../../stores/OwnProfileStore";
 
 const AUTH_SCREENS = ["register", "mobile_register", "login", "forgot_password", "start_sso", "start_cas", "welcome"];
@@ -228,6 +231,10 @@ interface IState {
      * browser while signing in.
      */
     arrival?: ArrivalViewModel;
+    /** Unlocking messages on a new device, inside the arrival. */
+    arrivalUnlock?: ArrivalUnlockViewModel;
+    /** Making Aether yours after making an account, inside the arrival. */
+    arrivalSetup?: ArrivalSetupViewModel;
 }
 
 export default class MatrixChat extends React.PureComponent<IProps, IState> {
@@ -511,6 +518,7 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
 
         void initSentry(SdkConfig.get("sentry"));
         window.addEventListener("resize", this.onWindowResized);
+        InitialCryptoSetupStore.sharedInstance().on("update", this.onInitialCryptoSetupUpdate);
 
         // Once we start loading the MatrixClient, we can't stop, even if MatrixChat gets unmounted (as it does
         // in React's Strict Mode). So, start loading the session now, but only if this MatrixChat was not previously
@@ -545,6 +553,9 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
 
     public componentWillUnmount(): void {
         this.state.arrival?.dispose();
+        this.state.arrivalUnlock?.dispose();
+        this.state.arrivalSetup?.dispose();
+        InitialCryptoSetupStore.sharedInstance().off("update", this.onInitialCryptoSetupUpdate);
         markArrivalOnBody(false);
         Lifecycle.stopMatrixClient();
         dis.unregister(this.dispatcherRef);
@@ -606,14 +617,24 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
     }
 
     private dismissArrival = (): void => {
-        const arrival = this.state.arrival;
+        const { arrival, arrivalUnlock, arrivalSetup } = this.state;
         if (!arrival) return;
-        this.setState({ arrival: undefined }, () => arrival.dispose());
+        this.setState({ arrival: undefined, arrivalUnlock: undefined, arrivalSetup: undefined }, () => {
+            arrival.dispose();
+            arrivalUnlock?.dispose();
+            arrivalSetup?.dispose();
+        });
+    };
+
+    /** Encryption setup for a new account changed; the arrival may need to step aside to show an error. */
+    private onInitialCryptoSetupUpdate = (): void => {
+        if (this.state.arrival) this.followArrival();
     };
 
     /**
      * Keeps the arrival in step with the app: it greets signed-out people, and while someone comes back from the
-     * browser it shows how far signing in has got, then welcomes them once the app can be shown.
+     * browser it shows how far signing in has got, asks them to unlock their messages on a new device, and then
+     * welcomes them once the app can be shown.
      */
     private followArrival(): void {
         const { arrival, view } = this.state;
@@ -624,30 +645,62 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
             }
             return;
         }
-        if (arrival.stage !== "returning") {
+        const stage = arrival.stage;
+        if (stage === "welcome" || stage === "browser") {
             // The app has gone to a screen of its own, such as a sign-in form: the arrival steps aside.
             if (view !== Views.WELCOME && view !== Views.LOADING) this.dismissArrival();
             return;
         }
+        // Once the person has arrived, the arrival finishes by itself.
+        if (stage !== "returning" && stage !== "unlock") return;
         const step = arrivalStepFor({
             view,
             ready: this.state.ready,
             hasPage: !!this.state.page_type,
             pendingInitialSync: !!this.state.pendingInitialSync,
+            cryptoSetupFailed: InitialCryptoSetupStore.sharedInstance().getStatus() === "error",
         });
+        const cli = MatrixClientPeg.get();
         if (step.kind === "progress") {
             arrival.setProgress(step.progress);
+        } else if (step.kind === "unlock") {
+            if (cli && !this.state.arrivalUnlock) {
+                this.setState({
+                    arrivalUnlock: new ArrivalUnlockViewModel({
+                        client: cli,
+                        onFinished: this.onCompleteSecurityE2eSetupFinished,
+                    }),
+                });
+            }
+            arrival.unlock();
         } else if (step.kind === "arrive") {
-            const cli = MatrixClientPeg.get();
-            const userId = cli?.getUserId();
-            arrival.arrive(
-                OwnProfileStore.instance.displayName || (userId && cli?.getUser(userId)?.displayName) || undefined,
-            );
+            this.arrive(arrival);
         } else if (step.kind === "fail") {
             arrival.fail(_t("auth|arrival_sign_in_failed"));
         } else {
             this.dismissArrival();
         }
+    }
+
+    /** Signed in and ready: "You're in", and for a new account, the steps that make Aether theirs. */
+    private arrive(arrival: ArrivalViewModel): void {
+        const cli = MatrixClientPeg.get();
+        const userId = cli?.getUserId();
+        const unlock = this.state.arrivalUnlock;
+        if (unlock) this.setState({ arrivalUnlock: undefined }, () => unlock.dispose());
+        // A new account, or as good as: help the person make it theirs.
+        if (cli && isNewAccount(cli) && !this.state.arrivalSetup) {
+            arrival.offerSetup();
+            this.setState({
+                arrivalSetup: new ArrivalSetupViewModel({
+                    client: cli,
+                    onFinished: () => this.state.arrival?.finishSetup(),
+                }),
+            });
+        }
+        arrival.arrive(
+            OwnProfileStore.instance.displayName || (userId && cli?.getUser(userId)?.displayName) || undefined,
+        );
     }
 
     private getServerProperties(): { serverConfig: ValidatedServerConfig } {
@@ -2425,6 +2478,8 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
                     />
                 );
             case Views.COMPLETE_SECURITY:
+                // The arrival asks the person to unlock their messages in its own sky.
+                if (this.state.arrival) return <div className="mx_MatrixChat_arrivalVoid" />;
                 return <CompleteSecurity onFinished={this.onCompleteSecurityE2eSetupFinished} />;
             case Views.E2E_SETUP:
                 return <E2eSetup onCancelled={this.onCompleteSecurityE2eSetupFinished} />;
@@ -2534,7 +2589,13 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
                         <LinkedTextContext.Provider value={LinkedTextConfiguration}>
                             <TooltipProvider>
                                 {view}
-                                {this.state.arrival && <ArrivalView vm={this.state.arrival} />}
+                                {this.state.arrival && (
+                                    <ArrivalView
+                                        vm={this.state.arrival}
+                                        unlock={this.state.arrivalUnlock}
+                                        setup={this.state.arrivalSetup}
+                                    />
+                                )}
                             </TooltipProvider>
                         </LinkedTextContext.Provider>
                     </SDKContext.Provider>

@@ -88,6 +88,31 @@ describe("ArrivalView", () => {
         expect(container.firstElementChild?.className).toContain("noScene");
     });
 
+    it("keeps the keyboard and screen readers off the app underneath until it leaves", () => {
+        const vm = makeVm({ stage: "setup" });
+        const page = (arrival: boolean): React.JSX.Element => (
+            <>
+                <button type="button">Behind</button>
+                <div inert>Already inert</div>
+                {arrival && <ArrivalView vm={vm} />}
+            </>
+        );
+        const { rerender } = render(page(true));
+        const behind = screen.getByRole("button", { name: "Behind", hidden: true });
+        const alreadyInert = screen.getByText("Already inert");
+        expect(behind.closest("[inert]")).not.toBeNull();
+
+        act(() => vm.update({ stage: "leaving" }));
+        expect(behind.closest("[inert]")).toBeNull();
+        expect(alreadyInert).toHaveAttribute("inert");
+
+        act(() => vm.update({ stage: "setup" }));
+        expect(behind.closest("[inert]")).not.toBeNull();
+        rerender(page(false));
+        expect(behind.closest("[inert]")).toBeNull();
+        expect(alreadyInert).toHaveAttribute("inert");
+    });
+
     it("lets people pick their language", async () => {
         const vm = makeVm();
         render(<ArrivalView vm={vm} />);

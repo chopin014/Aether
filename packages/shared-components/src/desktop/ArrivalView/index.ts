@@ -6,3 +6,5 @@ Please see LICENSE in the repository root for full details.
 */
 
 export * from "./ArrivalView";
+export * from "./ArrivalUnlockPanel";
+export * from "./ArrivalSetupPanel";
