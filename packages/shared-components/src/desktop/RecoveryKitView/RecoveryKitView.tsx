@@ -11,7 +11,6 @@ import React, {
     type KeyboardEvent,
     useEffect,
     useId,
-    useLayoutEffect,
     useMemo,
     useRef,
     useState,
@@ -141,32 +140,6 @@ function AetherMark({ className }: { className?: string }): JSX.Element {
     );
 }
 
-/** The mark in a slow orbit: the kit's emblem. When recovery is on, the orbit closes with a check. */
-function Emblem({ done }: { done?: boolean }): JSX.Element {
-    return (
-        <div className={classNames(styles.emblem, { [styles.emblemDone]: done })} aria-hidden="true">
-            <span className={styles.emblemHalo} />
-            <span className={styles.emblemOrbit}>
-                <span className={styles.emblemMoon} />
-            </span>
-            {done ? (
-                <svg className={styles.emblemCheck} viewBox="0 0 24 24" fill="none">
-                    <path
-                        d="M6 12.5l4 4 8-9"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                    />
-                </svg>
-            ) : (
-                <AetherMark className={styles.emblemMark} />
-            )}
-            {done && <span className={styles.emblemFlash} />}
-        </div>
-    );
-}
-
 /** A small planet with a light going round it: "working on it". */
 function OrbitSpinner(): JSX.Element {
     return (
@@ -290,61 +263,100 @@ function scrambled(text: string, settled: number): string {
     return out;
 }
 
-/** The keepsake: the key on a card with the account and the day it was made. */
+/** What the card shows: blank before the key is made, the key itself, or put away once recovery is on. */
+type CardFace = "blank" | "making" | "key" | "sealing" | "sealed";
+
+function cardFaceOf(step: RecoveryKitStep, hasKey: boolean): CardFace {
+    if (step === "creating") return "making";
+    if (step === "confirming") return "sealing";
+    if (step === "done") return "sealed";
+    return hasKey && step === "kit" ? "key" : "blank";
+}
+
+/** Twelve groups of four quiet dots: the place the key will take. */
+function KeyPlaceholder(): JSX.Element {
+    return (
+        <span className={styles.keyGroups} aria-hidden="true">
+            {Array.from({ length: 12 }, (_, i) => (
+                <span key={i} className={styles.keyGroupBlank} style={{ "--i": i } as CSSProperties}>
+                    {"····"}
+                </span>
+            ))}
+        </span>
+    );
+}
+
+/**
+ * The keepsake card. It stays on screen from the offer to the end: blank at first, the key settles onto it once
+ * made, a light runs round its edge while recovery turns on, and it is put away with a check when recovery is on.
+ */
 function KeyCard({
+    face,
     recoveryKey,
     userId,
     dateLabel,
     reduced,
-    sealing,
 }: {
-    recoveryKey: string;
+    face: CardFace;
+    recoveryKey?: string;
     userId: string;
     dateLabel: string;
     reduced: boolean;
-    sealing: boolean;
 }): JSX.Element {
     const { translate: _t } = useI18n();
-    const groups = useMemo(() => recoveryKey.split(/\s+/).filter(Boolean), [recoveryKey]);
+    const groups = useMemo(() => recoveryKey?.split(/\s+/).filter(Boolean) ?? [], [recoveryKey]);
+    const showsKey = (face === "key" || face === "sealing") && groups.length > 0;
     return (
-        <figure
-            className={classNames(styles.card, styles.reveal, { [styles.cardSealing]: sealing })}
-            style={{ "--at": "120ms" } as CSSProperties}
-        >
-            {/* A planet in its rings, low in the corner behind the key, like a watermark. */}
+        <figure className={classNames(styles.card, styles[`card_${face}`])}>
             <svg
                 className={styles.cardOrbits}
-                viewBox="0 0 460 260"
+                viewBox="0 0 460 290"
                 preserveAspectRatio="xMaxYMax slice"
                 aria-hidden="true"
             >
-                <circle cx="400" cy="232" r="74" />
-                <ellipse cx="400" cy="232" rx="196" ry="56" transform="rotate(-16 400 232)" />
-                <ellipse cx="400" cy="232" rx="150" ry="40" transform="rotate(-16 400 232)" />
+                <circle cx="404" cy="262" r="70" />
+                <ellipse cx="404" cy="262" rx="190" ry="52" transform="rotate(-16 404 262)" />
             </svg>
             <div className={styles.cardTop}>
                 <span className={styles.cardBrand}>
                     <AetherMark className={styles.cardMark} />
                     <span className={styles.cardLabel}>{_t("desktop|recovery_kit|card_label")}</span>
                 </span>
-                <span className={styles.cardDate}>{dateLabel}</span>
+                {face === "sealed" ? (
+                    <span className={styles.cardSeal} aria-hidden="true">
+                        <CheckIcon />
+                    </span>
+                ) : (
+                    <span className={styles.cardDate}>{dateLabel}</span>
+                )}
             </div>
-            <p
-                className={styles.key}
-                aria-label={_t("desktop|recovery_kit|card_aria", { key: groups.join(" ") })}
-                data-testid="recoveryKey"
-            >
-                <KeyGroups groups={groups} settle={!reduced} />
-            </p>
+            {showsKey ? (
+                <p
+                    className={styles.key}
+                    aria-label={_t("desktop|recovery_kit|card_aria", { key: groups.join(" ") })}
+                    data-testid="recoveryKey"
+                >
+                    <KeyGroups groups={groups} settle={!reduced} />
+                </p>
+            ) : (
+                <p className={styles.key}>
+                    <KeyPlaceholder />
+                </p>
+            )}
             <figcaption className={styles.cardBottom}>
                 <span className={styles.cardHandle}>{userId}</span>
                 <span className={styles.cardWordmark} aria-hidden="true">
                     Aether
                 </span>
             </figcaption>
-            {!reduced && <span className={styles.cardSheen} aria-hidden="true" />}
+            {showsKey && !reduced && <span className={styles.cardSheen} aria-hidden="true" />}
         </figure>
     );
+}
+
+/** Gives each line of a screen its moment to arrive. */
+function at(ms: number): CSSProperties {
+    return { "--at": `${ms}ms` } as CSSProperties;
 }
 
 /**
@@ -360,27 +372,12 @@ export function RecoveryKitView({ vm }: Readonly<RecoveryKitViewProps>): JSX.Ele
     const { shown, exiting } = useShownScreen(step, reduced);
     const rootRef = useRef<HTMLElement>(null);
 
-    const contentRef = useRef<HTMLDivElement>(null);
-    const [contentHeight, setContentHeight] = useState<number>();
-
     // Bring focus into the kit as each screen arrives, so the keyboard and screen readers follow along. The kit
     // itself takes focus, rather than a button, so no focus ring shouts over the words.
     useEffect(() => {
         if (exiting) return;
         rootRef.current?.focus({ preventScroll: true });
     }, [shown, exiting]);
-
-    // The kit grows and shrinks smoothly to fit each screen, instead of jumping.
-    useLayoutEffect(() => {
-        const content = contentRef.current;
-        if (!content) return;
-        const measure = (): void => setContentHeight(content.offsetHeight);
-        measure();
-        if (typeof ResizeObserver === "undefined") return;
-        const observer = new ResizeObserver(measure);
-        observer.observe(content);
-        return () => observer.disconnect();
-    }, [shown]);
 
     const onKeyDown = (e: KeyboardEvent): void => {
         if (e.key !== "Escape" || !CAN_LEAVE.has(step)) return;
@@ -389,33 +386,29 @@ export function RecoveryKitView({ vm }: Readonly<RecoveryKitViewProps>): JSX.Ele
         vm.remindLater();
     };
 
-    let content: JSX.Element;
+    const face = cardFaceOf(step, !!snapshot.recoveryKey);
+    const confirming = step === "confirming";
+    const showTools = shown === "kit" && !exiting;
+
+    let words: JSX.Element;
     if (shown === "intro") {
         // Still busy while this screen leaves for the next one, so the button does not flick back.
         const creating = step !== "intro";
-        content = (
+        words = (
             <>
-                <div className={styles.reveal} style={{ "--at": "0ms" } as CSSProperties}>
-                    <Emblem />
-                </div>
-                <p className={classNames(styles.reveal, styles.kicker)} style={{ "--at": "90ms" } as CSSProperties}>
+                <p className={classNames(styles.reveal, styles.kicker)} style={at(0)}>
                     {_t("desktop|recovery_kit|kicker")}
                 </p>
-                <Heading
-                    as="h2"
-                    id={headingId}
-                    className={classNames(styles.reveal, styles.heading)}
-                    style={{ "--at": "150ms" }}
-                >
+                <Heading as="h2" id={headingId} className={classNames(styles.reveal, styles.heading)} style={at(60)}>
                     {_t("desktop|recovery_kit|intro_title")}
                 </Heading>
-                <p className={classNames(styles.reveal, styles.body)} style={{ "--at": "220ms" } as CSSProperties}>
+                <p className={classNames(styles.reveal, styles.body)} style={at(130)}>
                     {_t("desktop|recovery_kit|intro_body")}
                 </p>
-                <p className={classNames(styles.reveal, styles.note)} style={{ "--at": "280ms" } as CSSProperties}>
+                <p className={classNames(styles.reveal, styles.note)} style={at(190)}>
                     {_t("desktop|recovery_kit|intro_note")}
                 </p>
-                <div className={classNames(styles.reveal, styles.actions)} style={{ "--at": "360ms" } as CSSProperties}>
+                <div className={classNames(styles.reveal, styles.actions)} style={at(260)}>
                     <button
                         type="button"
                         className={classNames(styles.primary, { [styles.busy]: creating })}
@@ -423,14 +416,10 @@ export function RecoveryKitView({ vm }: Readonly<RecoveryKitViewProps>): JSX.Ele
                         disabled={creating}
                         aria-busy={creating}
                     >
-                        {creating ? (
-                            <>
-                                <OrbitSpinner />
-                                <span>{_t("desktop|recovery_kit|creating")}</span>
-                            </>
-                        ) : (
-                            <span>{_t("desktop|recovery_kit|make_key")}</span>
-                        )}
+                        {creating && <OrbitSpinner />}
+                        <span>
+                            {creating ? _t("desktop|recovery_kit|creating") : _t("desktop|recovery_kit|make_key")}
+                        </span>
                     </button>
                     <button type="button" className={styles.quiet} onClick={vm.remindLater} disabled={creating}>
                         {_t("desktop|recovery_kit|remind_later")}
@@ -439,59 +428,15 @@ export function RecoveryKitView({ vm }: Readonly<RecoveryKitViewProps>): JSX.Ele
             </>
         );
     } else if (shown === "kit") {
-        const confirming = step !== "kit";
-        content = (
+        words = (
             <>
-                <Heading
-                    as="h2"
-                    id={headingId}
-                    className={classNames(styles.reveal, styles.heading)}
-                    style={{ "--at": "0ms" }}
-                >
+                <Heading as="h2" id={headingId} className={classNames(styles.reveal, styles.heading)} style={at(60)}>
                     {_t("desktop|recovery_kit|kit_title")}
                 </Heading>
-                <p className={classNames(styles.reveal, styles.body)} style={{ "--at": "60ms" } as CSSProperties}>
+                <p className={classNames(styles.reveal, styles.body)} style={at(130)}>
                     {_t("desktop|recovery_kit|kit_body")}
                 </p>
-                {snapshot.recoveryKey && (
-                    <KeyCard
-                        recoveryKey={snapshot.recoveryKey}
-                        userId={snapshot.userId}
-                        dateLabel={snapshot.dateLabel}
-                        reduced={reduced}
-                        sealing={confirming}
-                    />
-                )}
-                <div className={classNames(styles.reveal, styles.tools)} style={{ "--at": "900ms" } as CSSProperties}>
-                    <button
-                        type="button"
-                        className={classNames(styles.ghost, { [styles.ghostDone]: snapshot.copied })}
-                        onClick={vm.copy}
-                        disabled={confirming}
-                    >
-                        {snapshot.copied ? <CheckIcon /> : <CopyIcon />}
-                        <span aria-live="polite">
-                            {snapshot.copied ? _t("desktop|recovery_kit|copied") : _t("desktop|recovery_kit|copy")}
-                        </span>
-                    </button>
-                    <button
-                        type="button"
-                        className={classNames(styles.ghost, { [styles.ghostDone]: snapshot.savedFile })}
-                        onClick={vm.saveFile}
-                        disabled={confirming}
-                    >
-                        {snapshot.savedFile ? <CheckIcon /> : <SaveIcon />}
-                        <span>
-                            {snapshot.savedFile
-                                ? _t("desktop|recovery_kit|saved_file")
-                                : _t("desktop|recovery_kit|save_file")}
-                        </span>
-                    </button>
-                </div>
-                <div
-                    className={classNames(styles.reveal, styles.actions)}
-                    style={{ "--at": "1000ms" } as CSSProperties}
-                >
+                <div className={classNames(styles.reveal, styles.actions)} style={at(900)}>
                     <button
                         type="button"
                         className={classNames(styles.primary, { [styles.busy]: confirming })}
@@ -499,14 +444,10 @@ export function RecoveryKitView({ vm }: Readonly<RecoveryKitViewProps>): JSX.Ele
                         disabled={confirming}
                         aria-busy={confirming}
                     >
-                        {confirming ? (
-                            <>
-                                <OrbitSpinner />
-                                <span>{_t("desktop|recovery_kit|confirming")}</span>
-                            </>
-                        ) : (
-                            <span>{_t("desktop|recovery_kit|confirm")}</span>
-                        )}
+                        {confirming && <OrbitSpinner />}
+                        <span>
+                            {confirming ? _t("desktop|recovery_kit|confirming") : _t("desktop|recovery_kit|confirm")}
+                        </span>
                     </button>
                     <button type="button" className={styles.quiet} onClick={vm.remindLater} disabled={confirming}>
                         {_t("desktop|recovery_kit|remind_later")}
@@ -515,23 +456,15 @@ export function RecoveryKitView({ vm }: Readonly<RecoveryKitViewProps>): JSX.Ele
             </>
         );
     } else if (shown === "done") {
-        content = (
+        words = (
             <>
-                <div className={styles.reveal} style={{ "--at": "0ms" } as CSSProperties}>
-                    <Emblem done />
-                </div>
-                <Heading
-                    as="h2"
-                    id={headingId}
-                    className={classNames(styles.reveal, styles.heading, styles.afterEmblem)}
-                    style={{ "--at": "200ms" }}
-                >
+                <Heading as="h2" id={headingId} className={classNames(styles.reveal, styles.heading)} style={at(0)}>
                     {_t("desktop|recovery_kit|done_title")}
                 </Heading>
-                <p className={classNames(styles.reveal, styles.body)} style={{ "--at": "280ms" } as CSSProperties}>
+                <p className={classNames(styles.reveal, styles.body)} style={at(80)}>
                     {_t("desktop|recovery_kit|done_body")}
                 </p>
-                <div className={classNames(styles.reveal, styles.actions)} style={{ "--at": "380ms" } as CSSProperties}>
+                <div className={classNames(styles.reveal, styles.actions)} style={at(180)}>
                     <button type="button" className={styles.primary} onClick={vm.close}>
                         <span>{_t("desktop|recovery_kit|done")}</span>
                     </button>
@@ -539,24 +472,15 @@ export function RecoveryKitView({ vm }: Readonly<RecoveryKitViewProps>): JSX.Ele
             </>
         );
     } else {
-        content = (
+        words = (
             <>
-                <Heading
-                    as="h2"
-                    id={headingId}
-                    className={classNames(styles.reveal, styles.heading)}
-                    style={{ "--at": "0ms" }}
-                >
+                <Heading as="h2" id={headingId} className={classNames(styles.reveal, styles.heading)} style={at(0)}>
                     {_t("desktop|recovery_kit|error_title")}
                 </Heading>
-                <p
-                    className={classNames(styles.reveal, styles.body)}
-                    style={{ "--at": "70ms" } as CSSProperties}
-                    role="alert"
-                >
+                <p className={classNames(styles.reveal, styles.body)} style={at(70)} role="alert">
                     {_t("desktop|recovery_kit|error_body")}
                 </p>
-                <div className={classNames(styles.reveal, styles.actions)} style={{ "--at": "160ms" } as CSSProperties}>
+                <div className={classNames(styles.reveal, styles.actions)} style={at(160)}>
                     <button type="button" className={styles.primary} onClick={vm.retry}>
                         <span>{_t("desktop|recovery_kit|try_again")}</span>
                     </button>
@@ -571,16 +495,53 @@ export function RecoveryKitView({ vm }: Readonly<RecoveryKitViewProps>): JSX.Ele
     return (
         <section
             ref={rootRef}
-            className={classNames(styles.root, { [styles.reduced]: reduced, [styles.wide]: shown === "kit" })}
+            className={classNames(styles.root, { [styles.reduced]: reduced })}
             tabIndex={-1}
             role="dialog"
             aria-modal="true"
             aria-labelledby={headingId}
             onKeyDown={onKeyDown}
         >
-            <div className={styles.sizer} style={{ height: contentHeight }}>
-                <div ref={contentRef} className={classNames(styles.content, { [styles.exiting]: exiting })} key={shown}>
-                    {content}
+            <div className={styles.words}>
+                <div className={classNames(styles.content, { [styles.exiting]: exiting })} key={shown}>
+                    {words}
+                </div>
+            </div>
+            <div className={styles.stage}>
+                <KeyCard
+                    face={face}
+                    recoveryKey={snapshot.recoveryKey}
+                    userId={snapshot.userId}
+                    dateLabel={snapshot.dateLabel}
+                    reduced={reduced}
+                />
+                <div className={classNames(styles.tools, { [styles.toolsShown]: showTools })} aria-hidden={!showTools}>
+                    <button
+                        type="button"
+                        className={classNames(styles.tool, { [styles.toolDone]: snapshot.copied })}
+                        onClick={vm.copy}
+                        disabled={confirming || !showTools}
+                        tabIndex={showTools ? 0 : -1}
+                    >
+                        {snapshot.copied ? <CheckIcon /> : <CopyIcon />}
+                        <span aria-live="polite">
+                            {snapshot.copied ? _t("desktop|recovery_kit|copied") : _t("desktop|recovery_kit|copy")}
+                        </span>
+                    </button>
+                    <button
+                        type="button"
+                        className={classNames(styles.tool, { [styles.toolDone]: snapshot.savedFile })}
+                        onClick={vm.saveFile}
+                        disabled={confirming || !showTools}
+                        tabIndex={showTools ? 0 : -1}
+                    >
+                        {snapshot.savedFile ? <CheckIcon /> : <SaveIcon />}
+                        <span>
+                            {snapshot.savedFile
+                                ? _t("desktop|recovery_kit|saved_file")
+                                : _t("desktop|recovery_kit|save_file")}
+                        </span>
+                    </button>
                 </div>
             </div>
         </section>

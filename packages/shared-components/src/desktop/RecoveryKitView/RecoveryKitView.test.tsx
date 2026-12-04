@@ -65,6 +65,10 @@ describe("RecoveryKitView", () => {
 
         expect(screen.getByRole("dialog", { name: "Keep your messages yours, for good" })).toBeInTheDocument();
         expect(screen.getByText(/A recovery key unlocks them again/)).toBeInTheDocument();
+        // The card is already there, blank until the key is made, and copying waits for the key.
+        expect(screen.getByText("@maya:matrix.org")).toBeInTheDocument();
+        expect(screen.queryByTestId("recoveryKey")).toBeNull();
+        expect(screen.queryByRole("button", { name: "Copy" })).toBeNull();
 
         await userEvent.click(screen.getByRole("button", { name: "Make my recovery key" }));
         expect(vm.makeKey).toHaveBeenCalled();
@@ -153,6 +157,8 @@ describe("RecoveryKitView", () => {
         const vm = makeVm({ step: "done", recoveryKey: KEY });
         render(<RecoveryKitView vm={vm} />);
         expect(screen.getByRole("heading", { name: "You're all set" })).toBeInTheDocument();
+        // Recovery is on: the key is put away.
+        expect(screen.queryByTestId("recoveryKey")).toBeNull();
         await userEvent.click(screen.getByRole("button", { name: "Done" }));
         expect(vm.close).toHaveBeenCalled();
         await userEvent.keyboard("{Escape}");
