@@ -923,6 +923,22 @@ export default class BasicMessageEditor extends React.Component<IProps, IState> 
         this.focus();
     }
 
+    /**
+     * Insert a custom emoji at the caret, as a pill.
+     * @param shortcode - The emoji's shortcode, without colons.
+     * @param url - The emoji's `mxc://` URL.
+     */
+    public insertCustomEmoji(shortcode: string, url: string): void {
+        this.modifiedFlag = true;
+        const { model } = this.props;
+        const caret = this.getCaret();
+        const position = model.positionForOffset(caret.offset, caret.atNodeEnd);
+        void model.transform(() => {
+            const addedLen = model.insert([model.partCreator.customEmoji(shortcode, url)], position);
+            return model.positionForOffset(caret.offset + addedLen, true);
+        });
+    }
+
     public insertPlaintext(text: string): void {
         this.modifiedFlag = true;
         const { model } = this.props;
