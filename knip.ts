@@ -98,6 +98,8 @@ export default {
                 "src/preload.cts!",
                 // Started as a separate process by seshat.ts with utilityProcess.fork.
                 "src/seshat-host.ts!",
+                // Started as a separate process by activities/setupActivities.ts with utilityProcess.fork.
+                "src/activities/activities-host.ts!",
                 "electron-builder.ts!",
                 "scripts/**",
             ],

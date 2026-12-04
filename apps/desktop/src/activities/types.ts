@@ -89,14 +89,3 @@ export interface DetectionOverrides {
     /** Games the user removed or turned detection off for. */
     disabled: string[];
 }
-
-/** What this machine can do, so the UI can explain gaps honestly. */
-export interface DetectionEnvironment {
-    platform: NodeJS.Platform;
-    detection: boolean;
-    wayland: boolean;
-    richPresence: boolean;
-    media: boolean;
-    /** Size of the loaded game list, 0 when it could not be loaded. */
-    knownGames: number;
-}
