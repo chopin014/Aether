@@ -157,6 +157,17 @@
             "title_label": "Activity"
         },
         "more": "More options",
+        "panel": {
+            "join_voice_to_stream": "Join a voice channel to stream %(game)s",
+            "just_played": "Just played",
+            "label": "%(game)s activity",
+            "live": "LIVE",
+            "not_sharing": "Not sharing",
+            "playing_for": "Playing for %(time)s",
+            "stop_streaming": "Stop streaming",
+            "stream_game": "Stream %(game)s",
+            "streaming_for": "Streaming for %(time)s"
+        },
         "party": "%(size)s in group",
         "party_of": "%(size)s of %(max)s",
         "paused_summary": "Sharing is paused. Only you can see this.",

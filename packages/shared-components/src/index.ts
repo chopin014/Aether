@@ -178,3 +178,4 @@ export * from "./activities/MemberListActivityView";
 export * from "./activities/ActiveNowView";
 export * from "./activities/ActivityPrivacyView";
 export * from "./activities/RegisteredGamesView";
+export * from "./activities/ActivityPanelView";

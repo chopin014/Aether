@@ -1798,6 +1798,17 @@
             "streaming": "Transmitindo %(name)s",
             "voice": "Em voz: %(name)s",
             "watching": "Assistindo %(name)s"
+        },
+        "panel": {
+            "not_sharing": "Não compartilhando",
+            "playing_for": "Jogando há %(time)s",
+            "streaming_for": "Transmitindo há %(time)s",
+            "just_played": "Jogou agora há pouco",
+            "stop_streaming": "Parar transmissão",
+            "join_voice_to_stream": "Entre em um canal de voz para transmitir %(game)s",
+            "stream_game": "Transmitir %(game)s",
+            "label": "Atividade: %(game)s",
+            "live": "AO VIVO"
         }
     }
 }
