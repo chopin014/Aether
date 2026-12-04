@@ -12,6 +12,10 @@ import {
     PROFILE_NAME_EFFECTS,
     PROFILE_NAME_FONTS,
     PROFILE_NAMEPLATES,
+    PROFILE_GAME_TAGS,
+    PROFILE_GAME_TAG_GROUPS,
+    MAX_GAME_COMMENT_LENGTH,
+    type ProfileGameTag,
     type ProfileDecorationId,
     type ProfileEffectId,
     type ProfileNameEffect,
@@ -92,19 +96,36 @@ export interface RichProfile {
     board: RichBoardItem[];
     /** The Space whose tag is worn. Only ever trusted after checking that Space's own state. */
     tagSpaceId?: string;
-    /** Favourite games, chosen by hand (never detected). */
+    /** Games they like ("Games I like"), chosen by hand (never detected). */
     games?: RichGame[];
+    /** The one game they love most, with why. */
+    favouriteGame?: RichGameEntry;
+    /** Games they play these days, each with an optional comment and tags. */
+    rotation?: RichGameEntry[];
+    /** Games they would like to play. */
+    wantToPlay?: RichGame[];
 }
 
-/** A favourite game on the profile ("Game collection"): its game-list id when picked from the list, and an icon. */
+/** A game on the profile: its game-list id when picked from the list, an icon and a portrait cover. */
 export interface RichGame {
     id?: string;
     name: string;
+    /** Square icon. */
     mxc?: string;
+    /** Portrait cover art (2:3). */
+    cover?: string;
 }
 
-/** How many favourite games a profile shows, as Discord's game widgets. */
+/** A game shown with what the person says about it: the favourite game, or one in rotation. */
+export interface RichGameEntry extends RichGame {
+    comment?: string;
+    tags?: ProfileGameTag[];
+}
+
+/** How many games each list holds. Discord's favourite game widget holds one game. */
 export const MAX_FAVOURITE_GAMES = 12;
+export const MAX_ROTATION_GAMES = 4;
+export const MAX_WANT_TO_PLAY_GAMES = 12;
 export const MAX_GAME_NAME_LENGTH = 80;
 
 /** A profile with nothing set. */
@@ -252,16 +273,41 @@ function parseBoard(value: unknown): Pick<RichProfile, "boardTitle" | "board"> {
     return { boardTitle: text(value.title, MAX_BOARD_TITLE_LENGTH), board };
 }
 
-function parseGames(value: unknown): RichGame[] | undefined {
+function parseGame(entry: unknown): RichGame | undefined {
+    if (!isObject(entry)) return undefined;
+    const name = text(entry.name, MAX_GAME_NAME_LENGTH);
+    if (!name) return undefined;
+    const id = typeof entry.id === "string" && /^[A-Za-z0-9:._-]{1,64}$/.test(entry.id) ? entry.id : undefined;
+    return {
+        name,
+        ...(id ? { id } : {}),
+        ...(isMxc(entry.mxc) ? { mxc: entry.mxc } : {}),
+        ...(isMxc(entry.cover) ? { cover: entry.cover } : {}),
+    };
+}
+
+/** Tags of the one group where a game can only have one (skill level). */
+const SKILL_TAGS = new Set<ProfileGameTag>(PROFILE_GAME_TAG_GROUPS.find((group) => !group.multiple)!.tags);
+
+function parseGameEntry(entry: unknown): RichGameEntry | undefined {
+    const game = parseGame(entry);
+    if (!game || !isObject(entry)) return undefined;
+    const comment = text(entry.comment, MAX_GAME_COMMENT_LENGTH);
+    // Known tags only, each once, in display order; one skill level at most.
+    const given = Array.isArray(entry.tags) ? new Set(entry.tags) : new Set();
+    const tags = PROFILE_GAME_TAGS.filter((tag) => given.has(tag)).filter(
+        (tag, _i, all) => !SKILL_TAGS.has(tag) || all.find((other) => SKILL_TAGS.has(other)) === tag,
+    );
+    return { ...game, ...(comment ? { comment } : {}), ...(tags.length ? { tags } : {}) };
+}
+
+function parseList<T>(value: unknown, max: number, parse: (entry: unknown) => T | undefined): T[] | undefined {
     if (!Array.isArray(value)) return undefined;
-    const games: RichGame[] = [];
+    const games: T[] = [];
     for (const entry of value) {
-        if (games.length >= MAX_FAVOURITE_GAMES) break;
-        if (!isObject(entry)) continue;
-        const name = text(entry.name, MAX_GAME_NAME_LENGTH);
-        if (!name) continue;
-        const id = typeof entry.id === "string" && /^[A-Za-z0-9:._-]{1,64}$/.test(entry.id) ? entry.id : undefined;
-        games.push({ name, ...(id ? { id } : {}), ...(isMxc(entry.mxc) ? { mxc: entry.mxc } : {}) });
+        if (games.length >= max) break;
+        const game = parse(entry);
+        if (game) games.push(game);
     }
     return games.length ? games : undefined;
 }
@@ -312,7 +358,10 @@ export function parseRichProfile(raw: Record<string, unknown>): RichProfile {
         links: parseLinks(own.links),
         ...parseBoard(own.board),
         tagSpaceId: typeof own.tag === "string" && ROOM_ID.test(own.tag) ? own.tag : undefined,
-        games: parseGames(own.games),
+        games: parseList(own.games, MAX_FAVOURITE_GAMES, parseGame),
+        favouriteGame: parseGameEntry(own.favourite_game),
+        rotation: parseList(own.rotation, MAX_ROTATION_GAMES, parseGameEntry),
+        wantToPlay: parseList(own.want_to_play, MAX_WANT_TO_PLAY_GAMES, parseGame),
     };
 }
 
@@ -361,6 +410,9 @@ export function serialiseRichField(profile: RichProfile, existing?: unknown): Re
             : undefined,
         tag: profile.tagSpaceId,
         games: profile.games?.slice(0, MAX_FAVOURITE_GAMES).map((game) => compact({ ...game })),
+        favourite_game: profile.favouriteGame ? compact({ ...profile.favouriteGame }) : undefined,
+        rotation: profile.rotation?.slice(0, MAX_ROTATION_GAMES).map((game) => compact({ ...game })),
+        want_to_play: profile.wantToPlay?.slice(0, MAX_WANT_TO_PLAY_GAMES).map((game) => compact({ ...game })),
     });
     for (const key of [
         "v",
@@ -376,6 +428,9 @@ export function serialiseRichField(profile: RichProfile, existing?: unknown): Re
         "board",
         "tag",
         "games",
+        "favourite_game",
+        "rotation",
+        "want_to_play",
     ]) {
         delete preserved[key];
     }
