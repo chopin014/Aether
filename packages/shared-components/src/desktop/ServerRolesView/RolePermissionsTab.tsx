@@ -132,7 +132,7 @@ function PermissionRow({
 }
 
 /** Where a permission is enforced: by the homeserver for everyone, or only by Aether apps. */
-function EnforcementBadge({ enforcement }: { enforcement: RoleEnforcement }): JSX.Element {
+export function EnforcementBadge({ enforcement }: { enforcement: RoleEnforcement }): JSX.Element {
     const label: Record<RoleEnforcement, string> = {
         server: _t("desktop|roles|enforced_server"),
         server_unencrypted: _t("desktop|roles|enforced_unencrypted"),

@@ -10,7 +10,7 @@ import { Button, InlineSpinner, Text } from "@vector-im/compound-web";
 import { ErrorSolidIcon, InfoSolidIcon } from "@vector-im/compound-design-tokens/assets/web/icons";
 
 import { _t } from "../../core/i18n/i18n";
-import { type RoleApplyStatus, type ServerRolesViewModel } from "./ServerRolesView";
+import { type RoleApplyStatus } from "./ServerRolesView";
 import styles from "./ServerRolesView.module.css";
 
 /**
@@ -21,7 +21,8 @@ export function RoleApplyBanner({
     vm,
     status,
 }: {
-    vm: ServerRolesViewModel;
+    /** Carries the roles into the channels left behind. */
+    vm: { applyNow: () => void };
     status: RoleApplyStatus;
 }): JSX.Element | null {
     if (status.progress) {
