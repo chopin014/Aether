@@ -30,6 +30,7 @@ import Presence from "./Presence";
 import { RichProfileStore } from "./profile/RichProfileStore";
 import { AetherPresenceService } from "./presence/AetherPresenceService";
 import { ServerNicknameKeeper } from "./models/ServerNicknameKeeper";
+import { RecoveryKitPrompter } from "./models/RecoveryKitPrompter";
 import dis from "./dispatcher/dispatcher";
 import DMRoomMap from "./utils/DMRoomMap";
 import { NewChannelJoiner } from "./stores/spaces/NewChannelJoiner";
@@ -1171,6 +1172,9 @@ async function startMatrixClient(
     // Per-server nicknames are written into the user's memberships by their own app.
     if (SettingsStore.getValue("feature_desktop_shell")) ServerNicknameKeeper.instance.start(client);
 
+    // Aether's recovery kit offers a recovery key after the person's first conversation.
+    if (SettingsStore.getValue("feature_desktop_shell")) RecoveryKitPrompter.instance.start(client);
+
     // Similarly, don't start sending presence updates until we've started the client
     if (!SettingsStore.getValue("lowBandwidth")) {
         void Presence.start(createPresenceHints(CallStore.instance));
@@ -1332,6 +1336,7 @@ export function stopMatrixClient(unsetClient = true): void {
     SDKContextClass.instance.typingStore.reset();
     AetherPresenceService.instance.stop();
     ServerNicknameKeeper.instance.stop();
+    RecoveryKitPrompter.instance.stop();
     Presence.stop();
     ActiveWidgetStore.instance.stop();
     IntegrationManagers.sharedInstance().stopWatching();
