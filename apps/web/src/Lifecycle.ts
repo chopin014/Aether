@@ -31,6 +31,7 @@ import { RichProfileStore } from "./profile/RichProfileStore";
 import { AetherPresenceService } from "./presence/AetherPresenceService";
 import { ServerNicknameKeeper } from "./models/ServerNicknameKeeper";
 import { RoleStore } from "./roles/RoleStore";
+import { RoleRepair } from "./roles/RoleRepair";
 import dis from "./dispatcher/dispatcher";
 import DMRoomMap from "./utils/DMRoomMap";
 import { NewChannelJoiner } from "./stores/spaces/NewChannelJoiner";
@@ -1173,6 +1174,8 @@ async function startMatrixClient(
     if (SettingsStore.getValue("feature_desktop_shell")) ServerNicknameKeeper.instance.start(client);
     // Servers' roles colour names everywhere, so they are followed from the start.
     RoleStore.instance.watch(client);
+    // A save cut short when the app closed is finished once it opens again.
+    RoleRepair.instance.start(client);
 
     // Similarly, don't start sending presence updates until we've started the client
     if (!SettingsStore.getValue("lowBandwidth")) {
@@ -1335,6 +1338,7 @@ export function stopMatrixClient(unsetClient = true): void {
     SDKContextClass.instance.typingStore.reset();
     AetherPresenceService.instance.stop();
     ServerNicknameKeeper.instance.stop();
+    RoleRepair.instance.stop();
     RoleStore.instance.stop();
     Presence.stop();
     ActiveWidgetStore.instance.stop();
