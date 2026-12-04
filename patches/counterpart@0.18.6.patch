@@ -1,0 +1,16 @@
+diff --git a/index.js b/index.js
+--- a/index.js
++++ b/index.js
+@@ -40 +40,2 @@
+-    if (isPlainObject(result) && hasOwnProp(result, key)) {
++    if (key !== "__proto__" && key !== "constructor" && key !== "prototype" &&
++        isPlainObject(result) && hasOwnProp(result, key)) {
+@@ -58 +59 @@
+-    normalizedKeys: {},
++    normalizedKeys: Object.create(null),
+@@ -148 +149 @@
+-  var translations = {};
++  var translations = Object.create(null);
+@@ -317 +318 @@
+-  this._registry.normalizedKeys[separator] = this._registry.normalizedKeys[separator] || {};
++  this._registry.normalizedKeys[separator] = this._registry.normalizedKeys[separator] || Object.create(null);
