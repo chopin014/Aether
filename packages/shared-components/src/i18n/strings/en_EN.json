@@ -78,6 +78,14 @@
             }
         },
         "clear_history": "Clear history",
+        "collection": {
+            "heading": "Game collection",
+            "more": {
+                "one": "%(count)s more game",
+                "other": "%(count)s more games"
+            },
+            "playing": "%(name)s, playing now"
+        },
         "elapsed": "%(time)s elapsed",
         "games": {
             "add": "Add game",
@@ -157,6 +165,17 @@
             "title_label": "Activity"
         },
         "more": "More options",
+        "panel": {
+            "join_voice_to_stream": "Join a voice channel to stream %(game)s",
+            "just_played": "Just played",
+            "label": "%(game)s activity",
+            "live": "LIVE",
+            "not_sharing": "Not sharing",
+            "playing_for": "Playing for %(time)s",
+            "stop_streaming": "Stop streaming",
+            "stream_game": "Stream %(game)s",
+            "streaming_for": "Streaming for %(time)s"
+        },
         "party": "%(size)s in group",
         "party_of": "%(size)s of %(max)s",
         "paused_summary": "Sharing is paused. Only you can see this.",
@@ -239,6 +258,40 @@
             "streaming": "Streaming %(name)s",
             "voice": "In voice: %(name)s",
             "watching": "Watching %(name)s"
+        },
+        "widgets": {
+            "favourite": "Favourite game",
+            "group_looking_for": "Looking for",
+            "group_rating": "Rating",
+            "group_skill": "Skill level",
+            "in_common_favourite": "One of your games too",
+            "in_common_liked": "You like it too",
+            "in_common_rotation": "You play it too",
+            "in_common_short": "You too",
+            "in_common_want": "You want to play it too",
+            "liked": "Games I like",
+            "playing": "Playing",
+            "rotation": "Games in rotation",
+            "show_less": "Show less",
+            "show_more": {
+                "one": "Show %(count)s more",
+                "other": "Show %(count)s more"
+            },
+            "tag_better_than_you": "Better than you",
+            "tag_casual": "Casual",
+            "tag_expert": "Expert",
+            "tag_intermediate": "Intermediate",
+            "tag_kind_of_hate_it": "Kind of hate it",
+            "tag_kind_of_love_it": "Kind of love it",
+            "tag_looking_for_group": "Looking for a group",
+            "tag_looking_for_tips": "Looking for tips",
+            "tag_looking_to_discuss": "Up for a chat about it",
+            "tag_love_it": "Love it",
+            "tag_obsessed": "Obsessed",
+            "tag_open_to_play": "Up for a match",
+            "tag_open_to_teach": "Happy to teach",
+            "tag_rage_quitting": "Rage quitting",
+            "want_to_play": "Want to play"
         }
     },
     "common": {
@@ -798,6 +851,21 @@
                 "script": "Script",
                 "slab": "Slab"
             },
+            "games": "Games on your profile",
+            "games_add_typed": "Add “%(name)s”",
+            "games_comment": "Comment on %(name)s",
+            "games_comment_placeholder": "Let people know why you love it",
+            "games_favourite": "Favourite game",
+            "games_favourite_hint": "One game, and why you love it.",
+            "games_hint": "Shown on your board with cover art. Pick from the game list or type any name.",
+            "games_liked": "Games I like",
+            "games_liked_hint": "Up to %(max)s.",
+            "games_remove": "Remove %(name)s",
+            "games_rotation": "In rotation",
+            "games_rotation_hint": "What you play these days. Up to %(max)s.",
+            "games_search": "Search for a game",
+            "games_want": "Want to play",
+            "games_want_hint": "Up to %(max)s.",
             "link_label": "Name",
             "link_url": "Address",
             "links": "Links",

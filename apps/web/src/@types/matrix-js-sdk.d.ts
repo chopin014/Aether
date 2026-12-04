@@ -21,6 +21,7 @@ import type { PublishedVoiceStateContent } from "../utils/call/publishedVoiceSta
 import type { VoiceMoveContent } from "../utils/call/voiceMove";
 import type { ServerVoiceMuteContent } from "../utils/call/serverVoiceMute";
 import type { MemberNickContent, ServerNicknamesContent } from "../utils/serverNickname";
+import type { ActivitySettingsContent } from "../activities/MatrixActivitySource";
 
 // Extend Matrix JS SDK types via Typescript declaration merging to support unspecced event fields and types
 declare module "matrix-js-sdk/src/@types/state_events" {
@@ -109,6 +110,8 @@ declare module "matrix-js-sdk/src/types" {
     export interface AccountDataEvents {
         // The user's per-server nicknames, see utils/serverNickname.ts
         "io.aether.server_nicknames": ServerNicknamesContent;
+        // The user's activity sharing choices, see activities/MatrixActivitySource.ts
+        "io.aether.activity_settings": ActivitySettingsContent;
         // Analytics account data event
         "im.vector.analytics": {
             id: string;

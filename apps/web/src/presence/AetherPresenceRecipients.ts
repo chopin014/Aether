@@ -10,8 +10,8 @@ import { KnownMembership } from "matrix-js-sdk/src/types";
 
 import { MAX_RECIPIENTS, MAX_ROOM_MEMBERS } from "./aetherPresence";
 
-/** Whether the room is a DM according to the `m.direct` account data, and with whom. */
-function directPartners(client: MatrixClient): Set<string> {
+/** People with a joined DM according to the `m.direct` account data (Aether's friends). */
+export function directPartners(client: MatrixClient): Set<string> {
     const partners = new Set<string>();
     const direct = client.getAccountData(EventType.Direct)?.getContent<Record<string, string[]>>() ?? {};
     for (const [userId, roomIds] of Object.entries(direct)) {

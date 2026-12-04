@@ -32,6 +32,9 @@ function makeVm(snapshot: Partial<DesktopProfileEditorViewSnapshot> = {}) {
                 links: [],
                 boardTitle: "",
                 board: [],
+                games: [],
+                rotation: [],
+                wantToPlay: [],
             },
             preview: { userId: "@robin:example.org", displayName: "Robin", roles: [] },
             hasBanner: false,
@@ -45,6 +48,10 @@ function makeVm(snapshot: Partial<DesktopProfileEditorViewSnapshot> = {}) {
             tooLarge: false,
             maxLinks: 2,
             maxBoardItems: 2,
+            maxGames: 12,
+            maxRotation: 4,
+            maxWantToPlay: 12,
+            gameResults: [],
             ...snapshot,
         }),
         {
@@ -61,6 +68,11 @@ function makeVm(snapshot: Partial<DesktopProfileEditorViewSnapshot> = {}) {
             addBoardItem: vi.fn(),
             updateBoardItem: vi.fn(),
             removeBoardItem: vi.fn(),
+            searchGames: vi.fn(),
+            addGame: vi.fn(),
+            removeGame: vi.fn(),
+            setGameComment: vi.fn(),
+            toggleGameTag: vi.fn(),
             save: vi.fn(),
             reset: vi.fn(),
         } satisfies DesktopProfileEditorViewActions,
@@ -194,5 +206,47 @@ describe("DesktopProfileEditorView", () => {
         await new Promise((resolve) => setTimeout(resolve, 120));
         expect(vi.mocked(vm.update).mock.calls.length).toBeLessThan(5);
         expect(vm.update).toHaveBeenLastCalledWith({ theme: expect.objectContaining({ primary: steps.at(-1) }) });
+    });
+
+    it("picks games for a list from search results or by typing a name, and removes them", async () => {
+        const vm = makeVm({
+            draft: { ...makeVm().getSnapshot().draft, games: [{ id: "Q1", name: "Hades" }] },
+            gameSearchList: "liked",
+            gameResults: [
+                { id: "Q1", name: "Hades" },
+                { id: "Q2", name: "Hades II", steamAppId: "1145350" },
+            ],
+        });
+        render(<DesktopProfileEditorView vm={vm} />);
+        const search = screen.getByRole("textbox", { name: "Games I like" });
+        await userEvent.type(search, "ha");
+        expect(vm.searchGames).toHaveBeenLastCalledWith("ha", "liked");
+        // Already chosen games are not offered again, and other pickers do not show these results.
+        expect(screen.queryByRole("button", { name: "Hades" })).toBeNull();
+        expect(screen.getAllByRole("listbox")).toHaveLength(1);
+        await userEvent.click(screen.getByRole("button", { name: "Hades II" }));
+        expect(vm.addGame).toHaveBeenLastCalledWith({ id: "Q2", name: "Hades II", steamAppId: "1145350" }, "liked");
+        await userEvent.type(screen.getByRole("textbox", { name: "Want to play" }), "My indie game");
+        await userEvent.click(screen.getByRole("button", { name: "Add “My indie game”" }));
+        expect(vm.addGame).toHaveBeenLastCalledWith({ name: "My indie game" }, "want");
+        await userEvent.click(screen.getByRole("button", { name: "Remove Hades" }));
+        expect(vm.removeGame).toHaveBeenCalledWith(0, "liked");
+    });
+
+    it("edits the favourite game's comment and tags", async () => {
+        const vm = makeVm({
+            draft: {
+                ...makeVm().getSnapshot().draft,
+                favouriteGame: { name: "Factorio", comment: "", tags: ["expert"] },
+            },
+        });
+        render(<DesktopProfileEditorView vm={vm} />);
+        await userEvent.type(screen.getByRole("textbox", { name: "Comment on Factorio" }), "G");
+        expect(vm.setGameComment).toHaveBeenLastCalledWith("favourite", 0, "G");
+        expect(screen.getByRole("button", { name: "Expert", pressed: true })).toBeVisible();
+        await userEvent.click(screen.getByRole("button", { name: "Obsessed", pressed: false }));
+        expect(vm.toggleGameTag).toHaveBeenLastCalledWith("favourite", 0, "obsessed");
+        // With a favourite chosen, its picker is gone.
+        expect(screen.queryByRole("textbox", { name: "Favourite game" })).toBeNull();
     });
 });

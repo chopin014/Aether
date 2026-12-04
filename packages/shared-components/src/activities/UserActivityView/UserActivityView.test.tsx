@@ -14,7 +14,7 @@ import { fn } from "storybook/test";
 
 import * as stories from "./UserActivityView.stories";
 
-const { Popout, FullProfile, OwnProfile, OwnProfilePaused } = composeStories(stories);
+const { Popout, FullProfile, OwnProfile, OwnProfilePaused, PopoutWithCollection } = composeStories(stories);
 
 describe("UserActivityView", () => {
     it("shows only current activity in the popout", async () => {
@@ -66,5 +66,17 @@ describe("UserActivityView", () => {
     it("renders nothing when there is nothing to show", () => {
         const { container } = render(<Popout activities={[]} />);
         expect(container.querySelector("[data-variant]")).toBeNull();
+    });
+
+    it("shows four games and +N in the popout, and leaves them to the board on the full profile", () => {
+        const { unmount } = render(<PopoutWithCollection />);
+        expect(screen.getByRole("heading", { name: "Game collection" })).toBeVisible();
+        expect(screen.getByLabelText("2 more games")).toHaveTextContent("+2");
+        expect(screen.getByTitle("VALORANT, playing now")).toBeVisible();
+        expect(screen.getByTitle("Hades")).toBeVisible();
+        expect(screen.queryByTitle("Minecraft")).toBeNull();
+        unmount();
+        render(<PopoutWithCollection variant="profile" activities={[]} />);
+        expect(screen.queryByRole("heading", { name: "Game collection" })).toBeNull();
     });
 });

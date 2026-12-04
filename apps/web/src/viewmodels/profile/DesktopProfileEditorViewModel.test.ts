@@ -19,6 +19,7 @@ vi.mock("../../customisations/Media", () => ({
     mediaFromMxc: (mxc: string) => ({
         srcHttp: `http://media/${mxc}`,
         getThumbnailOfSourceHttp: () => `http://thumb/${mxc}`,
+        getThumbnailHttp: () => `http://thumb/${mxc}`,
     }),
 }));
 
@@ -591,5 +592,118 @@ describe("DesktopProfileEditorViewModel", () => {
         await vm.chooseBanner(new File(["x"], "b.png", { type: "image/png" }));
         vm.dispose();
         expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:preview");
+    });
+});
+
+describe("favourite games", () => {
+    beforeEach(() => {
+        window.localStorage.clear();
+    });
+
+    it("searches, adds without duplicates, and saves games with the icons Aether already uploaded", async () => {
+        const client = makeClient({ displayname: "Me" });
+        const searchGames = vi.fn(async () => [{ id: "Q1", name: "Hades" }]);
+        const vm = new DesktopProfileEditorViewModel({
+            client,
+            searchGames,
+            gameIcon: (id) => (id === "Q1" ? "mxc://example.org/hades" : undefined),
+        });
+        await vi.waitFor(() => expect(vm.getSnapshot().state).not.toBe("loading"));
+
+        vm.searchGames("had");
+        await vi.waitFor(() => expect(vm.getSnapshot().gameResults).toEqual([{ id: "Q1", name: "Hades" }]));
+        vm.addGame({ id: "Q1", name: "Hades" });
+        vm.addGame({ id: "Q1", name: "Hades" });
+        vm.addGame({ name: "My indie game" });
+        expect(vm.getSnapshot().draft.games).toEqual([{ id: "Q1", name: "Hades" }, { name: "My indie game" }]);
+        expect(vm.getSnapshot().dirty).toBe(true);
+
+        await vm.save();
+        await vi.waitFor(() =>
+            expect(client.setExtendedProfileProperty).toHaveBeenCalledWith(
+                RICH_PROFILE_FIELD,
+                expect.objectContaining({
+                    games: [{ id: "Q1", name: "Hades", mxc: "mxc://example.org/hades" }, { name: "My indie game" }],
+                }),
+            ),
+        );
+        // The saved games come back in another key order; that is not an unsaved change.
+        expect(vm.getSnapshot().dirty).toBe(false);
+        vm.removeGame(0);
+        expect(vm.getSnapshot().draft.games).toEqual([{ name: "My indie game" }]);
+        vm.dispose();
+    });
+    it("keeps a favourite game with its comment and tags, and games in rotation and to play", async () => {
+        const client = makeClient({ displayname: "Me" });
+        const vm = new DesktopProfileEditorViewModel({ client });
+        await vi.waitFor(() => expect(vm.getSnapshot().state).not.toBe("loading"));
+
+        vm.addGame({ id: "Q1", name: "Heroes III" }, "favourite");
+        vm.setGameComment("favourite", 0, "  Hot-seat every Sunday  ");
+        vm.toggleGameTag("favourite", 0, "casual");
+        vm.toggleGameTag("favourite", 0, "expert");
+        vm.toggleGameTag("favourite", 0, "obsessed");
+        vm.addGame({ name: "Factorio" }, "rotation");
+        vm.toggleGameTag("rotation", 0, "looking_for_group");
+        vm.addGame({ name: "Silksong" }, "want");
+        vm.addGame({ name: "silksong " }, "want");
+        expect(vm.getSnapshot().draft.wantToPlay).toEqual([{ name: "Silksong" }]);
+
+        await vm.save();
+        await vi.waitFor(() =>
+            expect(client.setExtendedProfileProperty).toHaveBeenCalledWith(
+                RICH_PROFILE_FIELD,
+                expect.objectContaining({
+                    favourite_game: {
+                        id: "Q1",
+                        name: "Heroes III",
+                        comment: "Hot-seat every Sunday",
+                        tags: ["expert", "obsessed"],
+                    },
+                    rotation: [{ name: "Factorio", tags: ["looking_for_group"] }],
+                    want_to_play: [{ name: "Silksong" }],
+                }),
+            ),
+        );
+        // What was saved comes back as the draft, so nothing is left to save.
+        expect(vm.getSnapshot().draft.favouriteGame).toEqual({
+            id: "Q1",
+            name: "Heroes III",
+            comment: "Hot-seat every Sunday",
+            tags: ["expert", "obsessed"],
+        });
+        expect(vm.getSnapshot().dirty).toBe(false);
+        vm.removeGame(0, "favourite");
+        expect(vm.getSnapshot().draft.favouriteGame).toBeUndefined();
+        vm.dispose();
+    });
+
+    it("fetches a picked game's cover, shows it at once and uploads it with the save", async () => {
+        const client = makeClient({ displayname: "Me" });
+        const gameCover = vi.fn(async () => "data:image/jpeg;base64,/9j/4AAQ");
+        const vm = new DesktopProfileEditorViewModel({ client, gameCover });
+        await vi.waitFor(() => expect(vm.getSnapshot().state).not.toBe("loading"));
+
+        vm.addGame({ id: "Q2", name: "Hades", steamAppId: "1145360" }, "liked");
+        expect(gameCover).toHaveBeenCalledWith({ steamAppId: "1145360" });
+        await vi.waitFor(() =>
+            expect(vm.getSnapshot().draft.games).toEqual([
+                { id: "Q2", name: "Hades", coverUrl: "data:image/jpeg;base64,/9j/4AAQ" },
+            ]),
+        );
+
+        await vm.save();
+        expect(client.uploadContent).toHaveBeenCalledWith(expect.any(Blob), { type: "image/jpeg", name: "cover.jpg" });
+        const blob = vi.mocked(client.uploadContent).mock.calls[0][0] as Blob;
+        expect(new Uint8Array(await blob.arrayBuffer())).toEqual(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]));
+        expect(client.setExtendedProfileProperty).toHaveBeenCalledWith(
+            RICH_PROFILE_FIELD,
+            expect.objectContaining({ games: [{ id: "Q2", name: "Hades", cover: "mxc://example.org/uploaded" }] }),
+        );
+        // The same game added to another list reuses the uploaded cover instead of fetching it again.
+        vm.addGame({ id: "Q2", name: "Hades", steamAppId: "1145360" }, "want");
+        expect(gameCover).toHaveBeenCalledTimes(1);
+        expect(vm.getSnapshot().draft.wantToPlay[0].coverUrl).toContain("uploaded");
+        vm.dispose();
     });
 });

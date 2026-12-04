@@ -6,3 +6,4 @@ Please see LICENSE in the repository root for full details.
 */
 
 export * from "./DesktopProfileEditorView";
+export * from "./ProfileGamesEditor";

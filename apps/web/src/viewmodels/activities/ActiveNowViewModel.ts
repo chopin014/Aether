@@ -24,7 +24,7 @@ import { type ViewRoomPayload } from "../../dispatcher/payloads/ViewRoomPayload"
 import { type ViewUserPayload } from "../../dispatcher/payloads/ViewUserPayload";
 import { mediaFromMxc } from "../../customisations/Media";
 import DMRoomMap from "../../utils/DMRoomMap";
-import { cardKind, groupKey, nextActivityExpiry, primaryActivity } from "./activityPresentation";
+import { activityImageUrl, cardKind, groupKey, nextActivityExpiry, primaryActivity } from "./activityPresentation";
 import { listFriendIds } from "./activityContext";
 
 /** Where a friend's voice channel is, as Active Now needs it. */
@@ -128,7 +128,7 @@ export class ActiveNowViewModel extends BaseViewModel<ActiveNowViewSnapshot, Pro
             kind: cardKind(activity.kind),
             name: activity.name,
             details: activity.details,
-            imageUrl: activity.assets?.largeImageUrl ?? activity.game?.iconUrl,
+            imageUrl: activityImageUrl(activity.assets?.largeImageUrl ?? activity.game?.iconUrl),
             startedAt: activity.startedAt,
         };
     }

@@ -12,6 +12,8 @@ import { type MatrixClient } from "matrix-js-sdk/src/matrix";
 import { OWN_SETTINGS_CHANGED } from "../../../activities/presence/ActivitySource";
 import { getActivitySource } from "../../../activities/presence/currentActivitySource";
 import { UserActivityViewModel } from "../../../viewmodels/activities/UserActivityViewModel";
+import { RichProfileStore } from "../../../profile/RichProfileStore";
+import type { RichGame, RichProfile } from "../../../profile/richProfile";
 import { _t } from "../../../languageHandler";
 
 interface Props {
@@ -24,6 +26,19 @@ interface Props {
     onClose?: () => void;
     /** Told whether anything is shown, so the profile can show its own empty state otherwise. */
     onHasContent?: (has: boolean) => void;
+}
+
+/** The games for the popout strip: the favourite first, then the games they like, each once. */
+export function profileGames(profile: RichProfile | undefined): RichGame[] | undefined {
+    const games = [profile?.favouriteGame, ...(profile?.games ?? [])].filter((g): g is RichGame => !!g);
+    const seen = new Set<string>();
+    const unique = games.filter((game) => {
+        const key = game.id ?? game.name.trim().toLowerCase();
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+    });
+    return unique.length ? unique : undefined;
 }
 
 /** A person's activity cards inside their profile, owning the view model for as long as the profile is open. */
@@ -45,10 +60,21 @@ export function UserActivitySlot({
                 source: getActivitySource(),
                 message,
                 onClose,
+                // The popout's game strip; the full profile shows these games on its board instead.
+                ...(variant === "popout"
+                    ? {
+                          favourites: () => profileGames(RichProfileStore.forClient(client).get(userId)),
+                          subscribeFavourites: (listener: () => void) =>
+                              RichProfileStore.forClient(client).subscribe(userId, listener),
+                      }
+                    : {}),
             }),
     );
-    const { activities, recent, isMe } = useViewModel(vm);
-    const has = activities.length > 0 || (variant === "profile" && recent !== undefined && (recent.length > 0 || isMe));
+    const { activities, recent, isMe, collection } = useViewModel(vm);
+    const has =
+        activities.length > 0 ||
+        !!collection?.length ||
+        (variant === "profile" && recent !== undefined && (recent.length > 0 || isMe));
     useEffect(() => onHasContent?.(has), [has, onHasContent]);
     return <UserActivityView vm={vm} variant={variant} />;
 }

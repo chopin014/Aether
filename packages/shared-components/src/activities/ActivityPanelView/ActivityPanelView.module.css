@@ -1,0 +1,72 @@
+/*
+Copyright 2026 Aether contributors
+
+SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
+Please see LICENSE in the repository root for full details.
+*/
+
+.panel {
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-2x);
+    padding: var(--cpd-space-2x) var(--cpd-space-2x) var(--cpd-space-2x) var(--cpd-space-3x);
+    border-block-end: var(--cpd-border-width-1) solid var(--cpd-color-border-interactive-secondary);
+}
+
+.art {
+    position: relative;
+    flex: none;
+    display: flex;
+}
+
+/* A small LIVE label over the icon while the game is being streamed, as Discord shows it. */
+.live {
+    position: absolute;
+    inset-inline: 50% auto;
+    inset-block-end: calc(-1 * var(--cpd-space-1x));
+    transform: translateX(-50%);
+    padding: 0 var(--cpd-space-1x);
+    border-radius: var(--cpd-space-1x);
+    background: var(--cpd-color-bg-critical-primary);
+    color: var(--cpd-color-text-on-solid-primary);
+    font: var(--cpd-font-body-xs-semibold);
+    font-size: 9px;
+    letter-spacing: 0.04em;
+    line-height: 12px;
+}
+
+.text {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.name,
+.status {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.status {
+    color: var(--cpd-color-text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+.notSharing {
+    align-self: flex-start;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--cpd-color-text-secondary);
+    font: var(--cpd-font-body-xs-regular);
+    cursor: pointer;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.notSharing:hover,
+.notSharing:focus-visible {
+    color: var(--cpd-color-text-primary);
+}

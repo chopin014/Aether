@@ -1,0 +1,179 @@
+/*
+Copyright 2026 Aether contributors
+
+SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
+Please see LICENSE in the repository root for full details.
+*/
+
+import { ClientEvent } from "matrix-js-sdk/src/matrix";
+import type { DesktopActivitiesApi, DesktopActivitiesState } from "shared-types";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { makeFakeClient, makeFakeCrypto } from "../test/test-utils/aetherPresence";
+import { ACTIVITY_SETTINGS_TYPE, MatrixActivitySource } from "./MatrixActivitySource";
+import { ActivityKind } from "./presence/UserActivity";
+
+const ME = "@me:example.org";
+const FRIEND = "@friend:example.org";
+
+const running: DesktopActivitiesState = {
+    games: [
+        {
+            key: "Q16972008",
+            gameId: "Q16972008",
+            name: "Factorio",
+            pid: 11,
+            exePath: "/s/steamapps/common/Factorio/bin/x64/factorio",
+            startedAt: 1000,
+            platform: "steam",
+            source: "launcher-env",
+            store: { distributor: "steam", id: "427520" },
+        },
+    ],
+    candidates: [{ pid: 20, name: "indie", exePath: "/home/a/Games/Indie/indie", platform: "native" }],
+    richPresence: [],
+    media: null,
+    environment: { platform: "linux", detection: true, wayland: true, richPresence: true, media: true, knownGames: 9 },
+};
+
+function memoryStorage(): Pick<Storage, "getItem" | "setItem"> {
+    const map = new Map<string, string>();
+    return { getItem: (k) => map.get(k) ?? null, setItem: (k, v) => void map.set(k, v) };
+}
+
+function setup() {
+    let listener: ((state: DesktopActivitiesState) => void) | undefined;
+    const desktop = {
+        configure: vi.fn(async () => undefined),
+        getState: vi.fn(async () => null),
+        onState: vi.fn((l: (state: DesktopActivitiesState) => void) => {
+            listener = l;
+            return () => (listener = undefined);
+        }),
+        searchGames: vi.fn(async () => []),
+        gameIcon: vi.fn(async () => "data:image/png;base64,iVBORw0KGgo="),
+        gameCover: vi.fn(async () => null),
+        prepareStream: vi.fn(async () => null),
+    } satisfies DesktopActivitiesApi;
+    const accountData = new Map<string, unknown>();
+    const crypto = makeFakeCrypto();
+    const client = makeFakeClient({
+        direct: { [FRIEND]: ["!dm"] },
+        rooms: [{ id: "!dm", members: [ME, FRIEND] }],
+        crypto,
+    });
+    Object.assign(client, {
+        getAccountData: (type: string) =>
+            type === "m.direct"
+                ? { getContent: () => ({ [FRIEND]: ["!dm"] }) }
+                : accountData.has(type)
+                  ? { getContent: () => accountData.get(type) }
+                  : undefined,
+        setAccountData: vi.fn(async (type: string, content: unknown) => {
+            accountData.set(type, content);
+        }),
+        uploadContent: vi.fn(async () => ({ content_uri: "mxc://example.org/icon" })),
+    });
+    const source = new MatrixActivitySource({ client, desktop, storage: memoryStorage(), now: () => 5000 });
+    return { source, desktop, client, crypto, accountData, push: (state: DesktopActivitiesState) => listener?.(state) };
+}
+
+describe("MatrixActivitySource", () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async () => ({ blob: async () => new Blob(["x"], { type: "image/png" }) })),
+        );
+    });
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+    });
+
+    it("does nothing until started", () => {
+        const { desktop, crypto } = setup();
+        expect(desktop.configure).not.toHaveBeenCalled();
+        expect(desktop.onState).not.toHaveBeenCalled();
+        expect(crypto.encryptToDeviceMessages).not.toHaveBeenCalled();
+    });
+
+    it("turns detection into the person's activity, sends it to friends and uploads the game icon once", async () => {
+        const { source, desktop, crypto, client, push } = setup();
+        source.start();
+        expect(desktop.configure).toHaveBeenLastCalledWith(
+            expect.objectContaining({ enabled: true, richPresence: true, media: true }),
+        );
+        push(running);
+        expect(source.getActivities(ME)).toEqual([
+            expect.objectContaining({ kind: ActivityKind.Playing, name: "Factorio", startedAt: 1000 }),
+        ]);
+        expect(source.getActiveUserIds()).toEqual([ME]);
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(client.uploadContent).toHaveBeenCalledTimes(1);
+        expect(source.getActivities(ME)[0].game?.iconUrl).toBe("mxc://example.org/icon");
+        expect(crypto.encryptToDeviceMessages).toHaveBeenCalled();
+        const payload = crypto.encryptToDeviceMessages.mock.calls.at(-1)![2] as { activities: { name: string }[] };
+        expect(payload.activities.map((a) => a.name)).toEqual(["Factorio"]);
+        push(running);
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(client.uploadContent).toHaveBeenCalledTimes(1);
+        await source.stop();
+        expect(desktop.configure).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: false }));
+    });
+
+    it("saves choices in account data and hands detection changes to the desktop", async () => {
+        const { source, desktop, client, push } = setup();
+        source.start();
+        push(running);
+        source.addCandidate(20, "My Indie Game");
+        source.updateGame("Q16972008", { name: "Factorio (modded)", sharing: false });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(client.setAccountData).toHaveBeenLastCalledWith(ACTIVITY_SETTINGS_TYPE, {
+            added: { "exe:/home/a/games/indie/indie": "My Indie Game" },
+            games: { Q16972008: { name: "Factorio (modded)", sharing: false } },
+        });
+        expect(desktop.configure).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+                overrides: {
+                    added: { "exe:/home/a/games/indie/indie": "My Indie Game" },
+                    renamed: { Q16972008: "Factorio (modded)" },
+                    disabled: [],
+                },
+            }),
+        );
+        // Not shared any more: still a registered game, no longer an activity.
+        expect(source.getActivities(ME)).toEqual([]);
+        expect(source.getRegisteredGames().find((g) => g.id === "Q16972008")).toMatchObject({
+            name: "Factorio (modded)",
+            sharing: false,
+            playing: true,
+        });
+
+        source.setPrivacy({ sharing: false });
+        expect(desktop.configure).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: false }));
+        await source.stop();
+    });
+
+    it("follows settings changed on another device", async () => {
+        const { source, accountData, client, push } = setup();
+        source.start();
+        push(running);
+        accountData.set(ACTIVITY_SETTINGS_TYPE, { games: { Q16972008: { sharing: false } } });
+        client.emit(ClientEvent.AccountData, { getType: () => ACTIVITY_SETTINGS_TYPE });
+        expect(source.getActivities(ME)).toEqual([]);
+        await source.stop();
+    });
+
+    it("keeps recent activity on this device and lets it be cleared", async () => {
+        const { source, push } = setup();
+        source.start();
+        push(running);
+        expect(source.getRecent(ME)?.map((e) => e.name)).toEqual(["Factorio"]);
+        source.removeRecent();
+        expect(source.getRecent(ME)).toEqual([]);
+        source.setPrivacy({ keepHistory: false });
+        expect(source.getRecent(ME)).toEqual([]);
+        await source.stop();
+    });
+});

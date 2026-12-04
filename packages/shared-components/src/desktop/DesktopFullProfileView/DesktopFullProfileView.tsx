@@ -92,6 +92,10 @@ interface DesktopFullProfileViewProps {
     hasActivitySlotContent?: boolean;
     /** More entries for the ⋯ menu, such as hiding the viewer's activity from this person. */
     extraMenuItems?: DesktopProfileMenuItem[];
+    /** The games the person shows on their board (favourite game, games they like…), above the pictures. */
+    gamesSlot?: ReactNode;
+    /** Whether {@link gamesSlot} has anything in it, so the Board tab is offered for games alone. */
+    hasGamesSlotContent?: boolean;
 }
 
 type TabId = "board" | "activity" | "rooms" | "spaces";
@@ -131,6 +135,8 @@ export function DesktopFullProfileView({
     activitySlot,
     hasActivitySlotContent = false,
     extraMenuItems,
+    gamesSlot,
+    hasGamesSlotContent = false,
 }: DesktopFullProfileViewProps): JSX.Element {
     const { translate: _t } = useI18n();
     const snapshot = useViewModel(vm);
@@ -141,7 +147,9 @@ export function DesktopFullProfileView({
     const { displayName, mutualRooms, mutualSpaces, board } = snapshot;
 
     const tabs: { id: TabId; label: string }[] = [];
-    if (board?.items.length) tabs.push({ id: "board", label: board.title || _t("desktop|profile|board") });
+    if (board?.items.length || hasGamesSlotContent) {
+        tabs.push({ id: "board", label: board?.title || _t("desktop|profile|board") });
+    }
     // Like Discord's, the Activity tab is always there for someone else; on your own profile only while you are busy.
     if (!snapshot.isMe || snapshot.activity || hasActivitySlotContent)
         tabs.push({ id: "activity", label: _t("desktop|profile|activity") });
@@ -164,6 +172,7 @@ export function DesktopFullProfileView({
         tabs.find((tab) => tab.id !== "activity") ??
         tabs[0];
     const active = tabs.find((tab) => tab.id === selected) ?? preferred;
+    const activityShown = active?.id === "activity" && (!!snapshot.activity || hasActivitySlotContent);
 
     const onTabKeyDown = (event: KeyboardEvent): void => {
         const index = tabs.findIndex((tab) => tab.id === active?.id);
@@ -383,25 +392,30 @@ export function DesktopFullProfileView({
                                     </div>
                                 )
                             ) : active.id === "board" ? (
-                                <ul className={styles.board}>
-                                    {board?.items.map((item) => (
-                                        <li key={item.id} className={styles.boardItem}>
-                                            {item.imageUrl ? (
-                                                <img src={item.imageUrl} alt="" loading="lazy" />
-                                            ) : (
-                                                <div className={styles.boardPlaceholder} aria-hidden="true" />
-                                            )}
-                                            <Text as="span" size="sm" weight="semibold">
-                                                {item.title}
-                                            </Text>
-                                            {item.caption && (
-                                                <Text as="span" size="xs" className={styles.boardCaption}>
-                                                    {item.caption}
-                                                </Text>
-                                            )}
-                                        </li>
-                                    ))}
-                                </ul>
+                                <div className={styles.boardPanel}>
+                                    {gamesSlot}
+                                    {board?.items.length ? (
+                                        <ul className={styles.board}>
+                                            {board?.items.map((item) => (
+                                                <li key={item.id} className={styles.boardItem}>
+                                                    {item.imageUrl ? (
+                                                        <img src={item.imageUrl} alt="" loading="lazy" />
+                                                    ) : (
+                                                        <div className={styles.boardPlaceholder} aria-hidden="true" />
+                                                    )}
+                                                    <Text as="span" size="sm" weight="semibold">
+                                                        {item.title}
+                                                    </Text>
+                                                    {item.caption && (
+                                                        <Text as="span" size="xs" className={styles.boardCaption}>
+                                                            {item.caption}
+                                                        </Text>
+                                                    )}
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    ) : null}
+                                </div>
                             ) : active.id === "rooms" ? (
                                 mutualRooms.state === "loading" ? (
                                     <Text as="p" role="status" className={styles.empty}>
@@ -432,6 +446,9 @@ export function DesktopFullProfileView({
                         {_t("desktop|profile|self_note")}
                     </Text>
                 )}
+                {/* Slots stay mounted out of sight while their tab is not showing them, so they can report content. */}
+                {!activityShown && activitySlot && <div hidden>{activitySlot}</div>}
+                {active?.id !== "board" && gamesSlot && <div hidden>{gamesSlot}</div>}
             </section>
         </DesktopProfileSurface>
     );
