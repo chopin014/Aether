@@ -29,10 +29,12 @@ export function RoleApplyBanner({
             <div className={styles.banner} role="status">
                 <InlineSpinner />
                 <Text as="span" size="sm">
-                    {_t(status.progress.waiting ? "desktop|roles|applying_slowed" : "desktop|roles|applying", {
-                        done: status.progress.done,
-                        total: status.progress.total,
-                    })}
+                    {status.progress.waiting
+                        ? _t("desktop|roles|applying_slowed", {
+                              done: status.progress.done,
+                              total: status.progress.total,
+                          })
+                        : _t("desktop|roles|applying", { done: status.progress.done, total: status.progress.total })}
                 </Text>
             </div>
         );
