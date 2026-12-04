@@ -128,7 +128,14 @@ const config: Omit<Writable<Configuration>, "electronFuses"> & {
         enableEmbeddedAsarIntegrityValidation: true,
     },
     files: ["package.json", "lib/**"],
-    extraResources: ["build/icon.*", "webapp.asar"],
+    extraResources: [
+        "build/icon.*",
+        "webapp.asar",
+        // The game list for activity detection, when this build fetched one (see scripts/fetch-game-index.ts).
+        ...(fs.existsSync("game-index/detect-index.json.gz")
+            ? [{ from: "game-index", to: "game-index", filter: ["detect-index.json.gz"] }]
+            : []),
+    ],
     extraMetadata: {
         name: variant.name,
         productName: variant.productName,
@@ -145,6 +152,8 @@ const config: Omit<Writable<Configuration>, "electronFuses"> & {
         category: "Network;InstantMessaging;Chat",
         icon: "icon.png",
         executableName: variant.name, // element-desktop or element-desktop-nightly
+        // koffi only binds Win32 for game detection; Linux reads /proc.
+        files: ["!**/node_modules/koffi/**"],
         // Name the desktop file after desktopName and set its StartupWMClass to match
         syncDesktopName: true,
     },
@@ -169,6 +178,8 @@ const config: Omit<Writable<Configuration>, "electronFuses"> & {
     mac: {
         target: ["dmg", "zip"],
         category: "public.app-category.social-networking",
+        // koffi only binds Win32 for game detection; macOS uses ps.
+        files: ["!**/node_modules/koffi/**"],
         darkModeSupport: true,
         hardenedRuntime: true,
         gatekeeperAssess: true,
@@ -185,6 +196,8 @@ const config: Omit<Writable<Configuration>, "electronFuses"> & {
     },
     win: {
         target: ["squirrel", "msi"],
+        // koffi ships binaries for every platform; keep the Windows ones (about 1.6 MB each instead of 26 MB).
+        files: ["!**/node_modules/koffi/build/koffi/!(win32_*)/**", "!**/node_modules/koffi/{src,vendor,doc}/**"],
         signtoolOptions: {
             signingHashAlgorithms: ["sha256"],
         },
