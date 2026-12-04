@@ -158,6 +158,11 @@ export interface WebConfigJson {
         ban_lists?: string[];
     };
 
+    /** Discover page. `featured` replaces Aether's hand-picked communities. */
+    discover?: {
+        featured?: Array<{ alias: string; category?: string; language?: string }>;
+    };
+
     posthog?: {
         project_api_key?: string;
         api_host?: string; // hostname
