@@ -215,6 +215,11 @@ export class ServerRoles {
         return id === EVERYONE_ROLE_ID ? this.everyone : this.byId.get(id);
     }
 
+    /** Whether the server's roles have been set up, so its rooms' levels follow them. */
+    public get isSetUp(): boolean {
+        return this.hasRoles || this.everyone.sender !== undefined;
+    }
+
     /** Whether the server has any roles besides the everyone role. */
     public get hasRoles(): boolean {
         return this.roles.length > 0;

@@ -38,8 +38,11 @@ import {
     thresholdValue,
 } from "./compilePowerLevels";
 import {
+    CHANNEL_PERMISSIONS_EVENT_TYPE,
+    type ChannelPermissionsEventContent,
     EVERYONE_ROLE_ID,
     newRoleId,
+    type PermissionOverwrite,
     type Role,
     ROLE_EVENT_TYPE,
     ROLE_MEMBER_EVENT_TYPE,
@@ -543,7 +546,7 @@ const ECHO_TIMEOUT_MS = 10_000;
  */
 export function waitForStateEcho(client: MatrixClient, room: Room, eventId: string): Promise<boolean> {
     const seen = (): boolean =>
-        [ROLE_EVENT_TYPE, ROLE_MEMBER_EVENT_TYPE, TIMEOUT_EVENT_TYPE].some((type) =>
+        [ROLE_EVENT_TYPE, ROLE_MEMBER_EVENT_TYPE, TIMEOUT_EVENT_TYPE, CHANNEL_PERMISSIONS_EVENT_TYPE].some((type) =>
             room.currentState.getStateEvents(type).some((event) => event.getId() === eventId),
         );
     if (seen()) return Promise.resolve(true);
@@ -600,6 +603,33 @@ export async function setMemberTimeout(
     onRecorded?.();
     const echoed = await waitForStateEcho(client, space, eventId);
     return applyServerRoles(client, space, echoed ? undefined : roles.withTimeout(userId, until));
+}
+
+/**
+ * Write a channel's overrides, then carry them into the channel: its levels, and for a private channel who is in it.
+ * `added` are members just given access by name, who are invited back even if they once left the channel.
+ * `onRecorded` is called once the homeserver has recorded the overrides, before the channel is updated.
+ */
+export async function setChannelOverwrites(
+    client: MatrixClient,
+    space: Room,
+    room: Room,
+    overwrites: readonly PermissionOverwrite[],
+    added: ReadonlySet<string> = new Set(),
+    onProgress?: (progress: ApplyProgress) => void,
+    onRecorded?: () => void,
+): Promise<ApplyResult> {
+    const content: ChannelPermissionsEventContent = {
+        v: ROLE_EVENTS_VERSION,
+        overwrites: overwrites
+            .filter((overwrite) => overwrite.allow.length > 0 || overwrite.deny.length > 0)
+            .map(({ type, id, allow, deny }) => ({ type, id, allow: [...allow], deny: [...deny] })),
+    };
+    const eventId = await sendRoleState(client, room.roomId, CHANNEL_PERMISSIONS_EVENT_TYPE, content, "");
+    onRecorded?.();
+    // Who is let in or out is read from the channel's state, so the overrides have to be there first.
+    await waitForStateEcho(client, room, eventId);
+    return applyServerRoles(client, space, undefined, onProgress, { reinvite: new Map([[room.roomId, added]]) });
 }
 
 /** What setting up roles on a server that has none will create, so nothing anyone may do today changes. */

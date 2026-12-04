@@ -151,8 +151,7 @@ export class ServerRolesViewModel
 
     /** Whether the server's roles have been set up, so its levels follow them. */
     private get rolesInUse(): boolean {
-        const roles = this.roles;
-        return roles.hasRoles || roles.everyone.sender !== undefined;
+        return this.roles.isSetUp;
     }
 
     private get canManage(): boolean {
