@@ -371,8 +371,8 @@ export class MatrixActivitySource implements ActivitySource {
     private saveSettings(settings: ActivitySettingsContent): void {
         // Apply at once; the account data echo from the server confirms it later.
         this.settings = settings;
-        void this.opts.client
-            .setAccountData(ACTIVITY_SETTINGS_TYPE, settings)
+        void Promise.resolve()
+            .then(() => this.opts.client.setAccountData(ACTIVITY_SETTINGS_TYPE, settings))
             .catch((e) => logger.warn("Could not save activity settings", e));
         void this.configureDesktop();
         this.recompose();

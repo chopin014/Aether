@@ -25,6 +25,8 @@ export interface ActivityDevtools {
 }
 
 let current: ActivitySource | undefined;
+/** A source set with {@link setActivitySource} (tests, other hosts) wins over the automatic choice. */
+let override: ActivitySource | undefined;
 let matrixSource: MatrixActivitySource | undefined;
 let flagWatcher: string | undefined;
 
@@ -62,6 +64,7 @@ function demoTarget(source: ActivitySource): DemoTarget {
  * (tests, stories) it is an in-memory source.
  */
 export function getActivitySource(): ActivitySource {
+    if (override) return override;
     const client = MatrixClientPeg.get();
     if (client && matrixSource?.client !== client) {
         // A new session (login, account switch): stop the old one so it sends a last empty update.
@@ -103,7 +106,7 @@ export function getActivitySource(): ActivitySource {
  * @public
  */
 export function setActivitySource(source: ActivitySource | undefined): void {
-    current = source;
+    override = source;
 }
 
 const NO_ACTIVITIES: UserActivity[] = [];

@@ -127,6 +127,7 @@ describe("MatrixActivitySource", () => {
         push(running);
         source.addCandidate(20, "My Indie Game");
         source.updateGame("Q16972008", { name: "Factorio (modded)", sharing: false });
+        await vi.advanceTimersByTimeAsync(0);
         expect(client.setAccountData).toHaveBeenLastCalledWith(ACTIVITY_SETTINGS_TYPE, {
             added: { "exe:/home/a/games/indie/indie": "My Indie Game" },
             games: { Q16972008: { name: "Factorio (modded)", sharing: false } },
