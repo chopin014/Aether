@@ -162,6 +162,8 @@
         "account_clash": "Your new account (%(newAccountId)s) is registered, but you're already logged into a different account (%(loggedInUserId)s).",
         "account_clash_previous_account": "Continue with previous account",
         "account_deactivated": "This account has been deactivated.",
+        "arrival_browser_failed": "Aether couldn't open the %(server)s page. Check your connection and try again.",
+        "arrival_sign_in_failed": "Signing in didn't finish. Please try again.",
         "autodiscovery_generic_failure": "Failed to get autodiscovery configuration from server",
         "autodiscovery_hs_incompatible": "Your homeserver is too old and does not support the minimum API version required. Please contact your account provider, or upgrade your server.",
         "autodiscovery_invalid": "Invalid homeserver discovery response",

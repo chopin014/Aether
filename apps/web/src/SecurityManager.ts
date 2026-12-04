@@ -166,6 +166,55 @@ export async function withSecretStorageKeyCache<T>(func: () => Promise<T>): Prom
     }
 }
 
+/** Thrown when the recovery key or passphrase someone typed does not open their secret storage. */
+export class WrongSecretStorageKeyError extends Error {
+    public constructor() {
+        super("The recovery key or passphrase does not match secret storage");
+    }
+}
+
+/**
+ * Reads what someone typed as their recovery key, or as their recovery passphrase if it isn't a key and the
+ * account has one.
+ */
+function typedKeyParams(typed: string, keyInfo: SecretStorage.SecretStorageKeyDescription): KeyParams {
+    try {
+        decodeRecoveryKey(typed);
+        return { recoveryKey: typed, passphrase: "" };
+    } catch {
+        return keyInfo.passphrase ? { passphrase: typed, recoveryKey: "" } : { recoveryKey: typed, passphrase: "" };
+    }
+}
+
+/**
+ * Like {@link accessSecretStorage}, with the recovery key or passphrase the person has already typed, so they are
+ * not asked for it again in a dialog.
+ *
+ * @param typed - The recovery key, or the recovery passphrase.
+ * @param func - An operation to perform once secret storage has been bootstrapped.
+ * @throws {@link WrongSecretStorageKeyError} if what was typed does not open secret storage.
+ */
+export async function accessSecretStorageWithTypedKey(
+    typed: string,
+    func = async (): Promise<void> => {},
+): Promise<void> {
+    await withSecretStorageKeyCache(async () => {
+        const cli = MatrixClientPeg.safeGet();
+        const found = await cli.secretStorage.getKey();
+        if (!found) throw new Error("Secret storage has not been created yet.");
+        const [keyId, keyInfo] = found;
+        let key: Uint8Array<ArrayBuffer>;
+        try {
+            key = await makeInputToKey(keyInfo)(typedKeyParams(typed, keyInfo));
+        } catch {
+            throw new WrongSecretStorageKeyError();
+        }
+        if (!(await cli.secretStorage.checkKey(key, keyInfo))) throw new WrongSecretStorageKeyError();
+        cacheSecretStorageKey(keyId, keyInfo, key);
+        await doAccessSecretStorage(func, {});
+    });
+}
+
 export interface AccessSecretStorageOpts {
     /**
      * Reset secret storage even if it's already set up.

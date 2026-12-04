@@ -117,6 +117,7 @@ export * from "./core/viewmodel";
 
 export * from "./desktop/DesktopAccountDockView";
 
+export * from "./desktop/ArrivalView";
 export * from "./desktop/DesktopContactsView";
 export * from "./desktop/DiscoverView";
 
