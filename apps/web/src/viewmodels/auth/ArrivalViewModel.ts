@@ -66,6 +66,8 @@ export class ArrivalViewModel
 {
     /** The app's client id with the server's sign-in service, fetched while the person reads the welcome. */
     private clientId: Promise<string> | null = null;
+    /** After "You're in", the person makes Aether theirs before the arrival fades into the app. */
+    private setupNext = false;
 
     public constructor(props: ArrivalViewModelProps) {
         const language = getCurrentLanguage();
@@ -172,7 +174,8 @@ export class ArrivalViewModel
     };
 
     public leave = (): void => {
-        if (this.snapshot.current.stage === "arrived") this.snapshot.merge({ stage: "leaving" });
+        if (this.snapshot.current.stage === "arrived")
+            this.snapshot.merge({ stage: this.setupNext ? "setup" : "leaving" });
     };
 
     public finished = (): void => {
@@ -185,15 +188,31 @@ export class ArrivalViewModel
         if (this.snapshot.current.stage === "returning") this.snapshot.merge({ progress });
     }
 
+    /** Signed in on a new device: the person confirms it's them, to unlock their messages here. */
+    public unlock(): void {
+        if (this.snapshot.current.stage === "returning") this.snapshot.merge({ stage: "unlock" });
+    }
+
     /** Signed in and ready: welcome the person, then fade into the app. */
     public arrive(displayName?: string): void {
         const { stage } = this.snapshot.current;
-        if (stage === "arrived" || stage === "leaving") return;
+        if (stage !== "returning" && stage !== "unlock") return;
         this.snapshot.merge({ stage: "arrived", displayName });
+    }
+
+    /** After "You're in", show the steps that make Aether the person's own before fading into the app. */
+    public offerSetup(): void {
+        this.setupNext = true;
+    }
+
+    /** The person has made Aether theirs: fade into the app. */
+    public finishSetup(): void {
+        if (this.snapshot.current.stage === "setup") this.snapshot.merge({ stage: "leaving" });
     }
 
     /** Signing in failed after the browser: back to the welcome, with what went wrong. */
     public fail(error: string): void {
+        this.setupNext = false;
         clearArrivalSession();
         this.snapshot.merge({ stage: "welcome", browserOpened: false, error });
     }
@@ -201,5 +220,10 @@ export class ArrivalViewModel
     /** The stage the arrival is on. */
     public get stage(): ArrivalStage {
         return this.snapshot.current.stage;
+    }
+
+    /** Whether the person set out to make an account or to sign in. */
+    public get intent(): ArrivalIntent {
+        return this.snapshot.current.intent;
     }
 }
