@@ -27,7 +27,7 @@ import { type TimelineRenderingType } from "../contexts/RoomContext";
 import * as recent from "../emojipicker/recent";
 import { filterBoolean } from "../utils/arrays";
 import { ImagePackStore, type PackImageEntry } from "../stores/image-packs/ImagePackStore";
-import { type ImagePack } from "../stores/image-packs/imagePackEvents";
+import { packName } from "../stores/image-packs/packName";
 import { emoteImageUrl } from "../stores/image-packs/emoteMedia";
 
 const LIMIT = 20;
@@ -213,20 +213,13 @@ export default class EmojiProvider extends AutocompleteProvider {
                 completion: text,
                 completionId: image.url,
                 component: (
-                    <PillCompletion title={text} description={this.packName(pack)} aria-label={text}>
+                    <PillCompletion title={text} description={packName(pack, this.room.client)} aria-label={text}>
                         <img className="mx_Autocomplete_customEmoji" src={emoteImageUrl(image.url) ?? ""} alt="" />
                     </PillCompletion>
                 ),
                 range,
             };
         });
-    }
-
-    /** What to call a pack where several hold the same shortcode: its name, or the name of the room it is in. */
-    private packName(pack: ImagePack): string {
-        if (pack.displayName) return pack.displayName;
-        if (!pack.roomId) return _t("composer|autocomplete|your_emoji");
-        return this.room.client.getRoom(pack.roomId)?.name ?? pack.roomId;
     }
 
     public getName(): string {
