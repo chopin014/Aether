@@ -24,6 +24,7 @@ import type SpaceStore from "../../stores/spaces/SpaceStore";
 import { SDKContextClass } from "../../contexts/SDKContextClass";
 import { createServer as defaultCreateServer } from "../../utils/servers/createServer";
 import { parseServerInvite } from "../../utils/servers/parseServerInvite";
+import { showServerNotListedToast } from "../../toasts/ServerNotListedToast";
 
 interface Props {
     client: MatrixClient;
@@ -126,6 +127,7 @@ export class CreateServerViewModel
                 });
             });
             (this.props.spaceStore ?? SDKContextClass.instance.spaceStore).setActiveSpace(server.spaceId, false);
+            if (server.listing === "refused") showServerNotListedToast(client, server.spaceId, name.trim());
             defaultDispatcher.dispatch<ViewRoomPayload>({
                 action: Action.ViewRoom,
                 room_id: server.textChannelId,
