@@ -26,10 +26,17 @@ import GenericElementContextMenu from "../context_menus/GenericElementContextMen
 import { UPDATE_EVENT } from "../../../stores/AsyncStore";
 import StickerpackPlaceholder from "../../../../res/img/stickerpack-placeholder.png";
 import { SDKContext } from "../../../contexts/SDKContext.ts";
+import { ImagePackStore } from "../../../stores/image-packs/ImagePackStore";
+import { StickerPickerViewModel } from "../../../viewmodels/composer/StickerPickerViewModel";
+import { PackStickerPicker } from "./PackStickerPicker";
 
 // This should be below the dialog level (4000), but above the rest of the UI (1000-2000).
 // We sit in a context menu, so this should be given to the context menu.
 const STICKERPICKER_Z_INDEX = 3500;
+
+// The size of the picker for stickers from packs: three stickers to a row beside the packs, as in Discord's.
+const PACK_PICKER_WIDTH = 360;
+const PACK_PICKER_HEIGHT = 420;
 
 // Key to store the widget's AppTile under in PersistedElement
 const PERSISTED_ELEMENT_KEY = "stickerPicker";
@@ -333,8 +340,44 @@ export default class Stickerpicker extends React.PureComponent<IProps, IState> {
             ?.open(this.props.room, `type_${WidgetType.STICKERPICKER.preferred}`, this.state.widgetId ?? undefined);
     };
 
+    /** Whether the room has stickers from emoji and sticker packs, which then take the place of the sticker widget. */
+    private hasPackStickers(): boolean {
+        try {
+            return StickerPickerViewModel.hasStickers(ImagePackStore.instance, this.props.room.roomId);
+        } catch {
+            // Without a client there are no packs.
+            return false;
+        }
+    }
+
     public render(): React.ReactNode {
         if (!this.props.isStickerPickerOpen) return null;
+
+        if (this.hasPackStickers()) {
+            return (
+                <ContextMenu
+                    chevronFace={ChevronFace.Bottom}
+                    menuWidth={PACK_PICKER_WIDTH}
+                    menuHeight={PACK_PICKER_HEIGHT}
+                    onFinished={this.onFinished}
+                    menuPaddingTop={0}
+                    menuPaddingLeft={0}
+                    menuPaddingRight={0}
+                    zIndex={STICKERPICKER_Z_INDEX}
+                    mountAsChild={true}
+                    focusLock
+                    {...this.props.menuPosition}
+                >
+                    <div style={{ width: PACK_PICKER_WIDTH, height: PACK_PICKER_HEIGHT }}>
+                        <PackStickerPicker
+                            room={this.props.room}
+                            threadId={this.props.threadId ?? null}
+                            onFinished={this.onFinished}
+                        />
+                    </div>
+                </ContextMenu>
+            );
+        }
 
         return (
             <ContextMenu
