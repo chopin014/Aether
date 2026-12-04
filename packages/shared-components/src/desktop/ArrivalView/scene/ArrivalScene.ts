@@ -137,6 +137,26 @@ const PLANET_ANGLE = Math.asin(1 / WELCOME_DISTANCE);
 const RING_OPEN = 3 * DEG;
 
 /** The named shots of the arrival. */
+/** The camera for one step of making Aether yours: the planet on the right, a little further round each time. */
+function setupShot(step: number): ArrivalShot {
+    return {
+        azimuth: (12 + step * 13) * DEG,
+        elevation: (7 + (step % 2) * 4) * DEG,
+        distance: 7.3 + (step % 2) * 0.3,
+        shiftX: 0.74,
+        shiftY: -0.04,
+        roll: 0,
+        tanFov: 0.44,
+        exposure: 1.05,
+        stars: 0.5,
+        nebula: 1,
+        atmosphere: 1.05,
+        satellite: 1,
+        flare: 0,
+        rings: 1,
+    };
+}
+
 export const ARRIVAL_SHOTS = {
     /** First frame: black, the planet unlit, the sun still behind it. */
     dawn: {
@@ -202,6 +222,28 @@ export const ARRIVAL_SHOTS = {
         flare: 0,
         rings: 1,
     },
+    /** Unlocking messages: the camera drifts a little higher and closer while the person confirms it's them. */
+    unlock: {
+        azimuth: -6 * DEG,
+        elevation: 13 * DEG,
+        distance: 7.9,
+        shiftX: 0.8,
+        shiftY: -0.04,
+        roll: 0,
+        tanFov: 0.44,
+        exposure: 1,
+        stars: 0.55,
+        nebula: 1,
+        atmosphere: 1,
+        satellite: 1,
+        flare: 0,
+        rings: 1,
+    },
+    /** Making it yours, step by step: each step carries the camera a little further round the day side. */
+    profile: setupShot(0),
+    look: setupShot(1),
+    sound: setupShot(2),
+    people: setupShot(3),
     /** Into the app: through the light. */
     through: {
         azimuth: -4 * DEG,

@@ -564,6 +564,7 @@ select {
     line-height: 1.08;
     letter-spacing: -0.03em;
     color: var(--nevoa);
+    text-wrap: balance;
 }
 
 .body {
@@ -571,6 +572,7 @@ select {
     font-size: 16px;
     line-height: 1.6;
     color: var(--texto);
+    text-wrap: pretty;
 }
 
 .status {
