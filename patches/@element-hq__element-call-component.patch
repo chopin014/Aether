@@ -1,9 +1,9 @@
 diff --git a/dist/aether-screen-share.js b/dist/aether-screen-share.js
 new file mode 100644
-index 0000000..201f68f
+index 0000000..caf7d02
 --- /dev/null
 +++ b/dist/aether-screen-share.js
-@@ -0,0 +1,329 @@
+@@ -0,0 +1,540 @@
 +/*
 +Copyright 2026 Gabriel
 +
@@ -39,14 +39,65 @@ index 0000000..201f68f
 +    });
 +}
 +
++const failedCodecsKey = "aether.screenShare.failedCodecs";
++const failedCodecLifetimeMs = 7 * 24 * 60 * 60 * 1000;
++
++function codecMemory() {
++    try {
++        return globalThis.localStorage ?? undefined;
++    } catch {
++        // Storage can be blocked; recovery then only lasts for the current share.
++        return undefined;
++    }
++}
++
++/** Saved failures for this app build, dropping expired or malformed entries. */
++function savedCodecFailures(now) {
++    try {
++        const saved = JSON.parse(codecMemory()?.getItem(failedCodecsKey) ?? "null");
++        if (!saved || saved.build !== globalThis.navigator?.userAgent || typeof saved.codecs !== "object") return {};
++        return Object.fromEntries(
++            Object.entries(saved.codecs).filter(
++                ([, at]) => typeof at === "number" && at <= now && now - at < failedCodecLifetimeMs,
++            ),
++        );
++    } catch {
++        return {};
++    }
++}
++
++/**
++ * Codecs that viewers recently could not see from this device. Entries are tied to the user agent, which carries the
++ * app and Chromium versions, so an update tries hardware encoding again.
++ */
++export function aetherRememberedScreenCodecFailures(encrypted, now = Date.now()) {
++    const mode = encrypted ? "encrypted" : "plain";
++    return Object.keys(savedCodecFailures(now))
++        .filter((key) => key.endsWith(`:${mode}`))
++        .map((key) => key.slice(0, -mode.length - 1));
++}
++
++/** Remember a codec that failed after publication, so the next share starts on one that works. */
++export function aetherRememberScreenCodecFailure(codec, encrypted, now = Date.now()) {
++    const memory = codecMemory();
++    if (!memory) return;
++    try {
++        const codecs = { ...savedCodecFailures(now), [`${codec}:${encrypted ? "encrypted" : "plain"}`]: now };
++        memory.setItem(failedCodecsKey, JSON.stringify({ build: globalThis.navigator?.userAgent, codecs }));
++    } catch {
++        // A full or blocked storage only loses the memory, not the recovery itself.
++    }
++}
++
 +/** Prefer hardware WebRTC encoders, without mistaking WebCodecs support for RTP encoding support. */
 +export async function aetherChooseScreenCodec(track, quality, participant, excluded = []) {
 +    const capabilities = globalThis.navigator?.mediaCapabilities;
 +    const codecs = globalThis.RTCRtpSender?.getCapabilities?.("video")?.codecs ?? [];
 +    const allowed = participant.enabledPublishVideoCodecs;
 +    const settings = track.mediaStreamTrack.getSettings?.() ?? {};
++    const failed = [...excluded, ...aetherRememberedScreenCodecFailures(!!participant.isE2EEEnabled)];
 +    for (const codec of ["av1", "h264"]) {
-+        if (excluded.includes(codec)) continue;
++        if (failed.includes(codec)) continue;
 +        // The bundled LiveKit frame cryptor cannot encrypt AV1 yet. Keep encrypted calls on hardware H.264.
 +        if (codec === "av1" && participant.isE2EEEnabled) continue;
 +        const mime = `video/${codec}`;
@@ -72,6 +123,98 @@ index 0000000..201f68f
 +        }
 +    }
 +    return "vp8";
++}
++
++/** Seconds of sender statistics kept to tell a lasting failure from a burst after viewers join. */
++const healthWindowSeconds = 8;
++
++/**
++ * Classify a screen video sender from one `getStats()` report per second.
++ *
++ * Returns "encoder-stalled" when captured frames stop coming out of the encoder for five seconds, and
++ * "viewers-cannot-decode" when viewers ask for a new keyframe in five of the last eight seconds while frames are being
++ * sent: a viewer that can decode stops asking once a keyframe arrives. The media server forwards about one request a
++ * second. Joins, lost packets, paused layers and network
++ * limits give short bursts or no encoder output at all, so they never reach either threshold.
++ */
++export function aetherCreateScreenShareHealth() {
++    let previous;
++    let stalled = 0;
++    const requests = [];
++    const reset = () => {
++        stalled = 0;
++        requests.length = 0;
++        return "healthy";
++    };
++    return (stats) => {
++        let framesEncoded = 0;
++        let keyframeRequests = 0;
++        let sourceFrames;
++        let active = false;
++        let limited = false;
++        stats.forEach((item) => {
++            if (item.type === "outbound-rtp" && (item.kind ?? item.mediaType) === "video") {
++                framesEncoded += item.framesEncoded ?? 0;
++                keyframeRequests += (item.pliCount ?? 0) + (item.firCount ?? 0);
++                if (item.active !== false) active = true;
++                if (item.qualityLimitationReason === "bandwidth" || item.targetBitrate === 0) limited = true;
++            } else if (item.type === "media-source" && item.kind === "video" && typeof item.frames === "number") {
++                sourceFrames = item.frames;
++            }
++        });
++        const last = previous;
++        previous = { framesEncoded, keyframeRequests, sourceFrames };
++        // Layers are paused while nobody watches, and counters restart when the sender is renegotiated.
++        if (!last || !active) return reset();
++        const encoded = framesEncoded - last.framesEncoded;
++        const captured =
++            sourceFrames !== undefined && last.sourceFrames !== undefined ? sourceFrames - last.sourceFrames : 0;
++        if (encoded < 0 || captured < 0 || keyframeRequests < last.keyframeRequests) return reset();
++        stalled = captured > 0 && encoded === 0 && !limited ? stalled + 1 : 0;
++        requests.push(encoded > 0 && keyframeRequests > last.keyframeRequests);
++        if (requests.length > healthWindowSeconds) requests.shift();
++        if (stalled >= 5) return "encoder-stalled";
++        if (requests.filter(Boolean).length >= 5) return "viewers-cannot-decode";
++        return "healthy";
++    };
++}
++
++/**
++ * Sample a published screen video's sender once a second and report its first lasting failure once. Returns a
++ * function that stops watching. Does nothing where timers are unavailable.
++ */
++export function aetherWatchScreenShareVideo(track, onFailure, intervalMs = 1000) {
++    if (typeof globalThis.setInterval !== "function") return () => {};
++    let classify;
++    let watched;
++    let stopped = false;
++    let pending = false;
++    const stop = () => {
++        stopped = true;
++        globalThis.clearInterval(timer);
++    };
++    const timer = globalThis.setInterval(async () => {
++        const sender = track.sender;
++        if (stopped || pending || !sender?.getStats) return;
++        // A reconnect republishes on a new sender with fresh counters.
++        if (sender !== watched) {
++            watched = sender;
++            classify = aetherCreateScreenShareHealth();
++        }
++        pending = true;
++        try {
++            const verdict = classify(await sender.getStats());
++            if (!stopped && verdict !== "healthy") {
++                stop();
++                onFailure(verdict);
++            }
++        } catch {
++            // A sender closed during sampling belongs to a publication that is being replaced or stopped.
++        } finally {
++            pending = false;
++        }
++    }, intervalMs);
++    return stop;
 +}
 +
 +const senderLayerLimits = new WeakMap();
@@ -129,12 +272,15 @@ index 0000000..201f68f
 +    let requested = false;
 +    let queue = Promise.resolve();
 +    const owned = new Set();
++    let stopWatching = () => {};
++    let recovering = false;
 +    const enqueue = (operation) => {
 +        const result = queue.then(operation);
 +        queue = result.catch(() => {});
 +        return result;
 +    };
 +    const release = async () => {
++        stopWatching();
 +        const tracks = new Set(owned);
 +        const results = await Promise.allSettled(
 +            Array.from(tracks, async (track) => {
@@ -194,6 +340,89 @@ index 0000000..201f68f
 +            }
 +        });
 +    };
++    const publishOptions = (codec, quality) => {
++        const lowerBitrate = Math.min(750000, quality.maxBitrate / 10);
++        return {
++            videoCodec: codec,
++            degradationPreference: "maintain-framerate",
++            scalabilityMode: codec === "av1" ? "L1T3" : "L1T1",
++            screenShareEncoding: {
++                maxBitrate: codec === "av1" ? quality.maxBitrate : quality.maxBitrate - lowerBitrate,
++                maxFramerate: quality.frameRate,
++            },
++            // AV1 uses temporal layers; VP8/H.264 offer a bounded, full-framerate lower spatial layer.
++            simulcast: codec !== "av1",
++            screenShareSimulcastLayers: [{
++                width: Math.round((Math.min(360, quality.resolutionHeight / 2) * 16) / 9),
++                height: Math.min(360, quality.resolutionHeight / 2),
++                encoding: { maxBitrate: lowerBitrate, maxFramerate: quality.frameRate },
++            }],
++            backupCodec: false,
++        };
++    };
++    /** Publish video with the best codec not in `failed`, adding codecs that fail to publish. Returns the codec used. */
++    const publishVideo = async (video, quality, ticket, failed) => {
++        let codec = await aetherChooseScreenCodec(video, quality, participant, failed);
++        for (;;) {
++            if (disposed || !requested || ticket !== generation) return;
++            try {
++                await participant.publishTrack(video, publishOptions(codec, quality));
++                return codec;
++            } catch (error) {
++                if (codec === "vp8" || disposed || ticket !== generation) throw error;
++                // Try the remaining hardware codecs before using the software encoder.
++                failed.push(codec);
++                codec = await aetherChooseScreenCodec(video, quality, participant, failed);
++            }
++        }
++    };
++    const watch = (video, codec, ticket, failed) => {
++        stopWatching();
++        stopWatching = aetherWatchScreenShareVideo(video, (problem) => {
++            void enqueue(() => recover(video, codec, problem, ticket, failed)).catch(onError);
++        });
++    };
++    /**
++     * Move a published share that viewers cannot see to the next codec, down to software VP8, keeping the same capture
++     * and its sound. Viewers see the share restart once.
++     */
++    const recover = async (video, codec, problem, ticket, failed) => {
++        if (disposed || !requested || ticket !== generation) return;
++        if (participant.getTrackPublication(sources.video)?.track !== video) return;
++        aetherRememberScreenCodecFailure(codec, !!participant.isE2EEEnabled);
++        if (codec === "vp8") {
++            const error = new Error(
++                problem === "encoder-stalled"
++                    ? "the video encoder stopped. Try sharing another screen or window"
++                    : "viewers cannot decode it. Try sharing another screen or window",
++            );
++            error.name = "ScreenShareUnhealthyError";
++            throw error;
++        }
++        failed.push(codec);
++        recovering = true;
++        try {
++            await participant.unpublishTrack(video, false);
++            const quality = current;
++            const next = await publishVideo(video, quality, ticket, failed);
++            if (next && !disposed && requested && ticket === generation) {
++                await aetherConstrainScreenSenders(video, quality);
++                recovering = false;
++                watch(video, next, ticket, failed);
++                return;
++            }
++            recovering = false;
++            return release();
++        } catch (error) {
++            // The capture is no longer published, so end it rather than leave the screen captured for nobody.
++            recovering = false;
++            await release();
++            if (disposed || ticket !== generation) return;
++            requested = false;
++            ++generation;
++            throw error;
++        }
++    };
 +    const capture = async (ticket) => {
 +        const captureQuality = desired;
 +        let tracks = [];
@@ -231,72 +460,49 @@ index 0000000..201f68f
 +            const next = desired;
 +            const video = tracks.find((track) => track.source === sources.video);
 +            if (!video) throw Error("Screen capture returned no video track");
-+            const audio = tracks.find((track) => track.source === sources.audio);
-+            if (next.includeSystemAudio && !audio) throw Error("Screen capture returned no audio track");
++            let audio = tracks.find((track) => track.source === sources.audio);
++            // Sound is an addition to the share: without it, the picture is still shared and the user is told.
++            let audioProblem = next.includeSystemAudio && !audio;
 +            if (!next.includeSystemAudio && audio) {
 +                audio.stop();
 +                owned.delete(audio);
-+                tracks = tracks.filter((track) => track !== audio);
++                audio = undefined;
 +            }
 +            video.mediaStreamTrack.addEventListener(
 +                "ended",
 +                () => {
 +                    requested = false;
 +                    ++generation;
++                    stopWatching();
 +                    void enqueue(release).catch(onError);
 +                },
 +                { once: true },
 +            );
 +            await aetherConstrainScreenTrack(video, next);
-+            let codec = await aetherChooseScreenCodec(video, next, participant);
-+            for (const track of tracks) {
-+                if (disposed || !requested || ticket !== generation) break;
-+                const lowerBitrate = Math.min(750000, next.maxBitrate / 10);
-+                const options = {
-+                    videoCodec: codec,
-+                    degradationPreference: "maintain-framerate",
-+                    scalabilityMode: codec === "av1" ? "L1T3" : "L1T1",
-+                    screenShareEncoding: {
-+                        maxBitrate: codec === "av1" ? next.maxBitrate : next.maxBitrate - lowerBitrate,
-+                        maxFramerate: next.frameRate,
-+                    },
-+                    // AV1 uses temporal layers; VP8/H.264 offer a bounded, full-framerate lower spatial layer.
-+                    simulcast: codec !== "av1",
-+                    screenShareSimulcastLayers: [{
-+                        width: Math.round((Math.min(360, next.resolutionHeight / 2) * 16) / 9),
-+                        height: Math.min(360, next.resolutionHeight / 2),
-+                        encoding: { maxBitrate: lowerBitrate, maxFramerate: next.frameRate },
-+                    }],
-+                    backupCodec: false,
-+                };
-+                const failed = [];
-+                for (;;) {
-+                    try {
-+                        await participant.publishTrack(track, {
-+                            ...options,
-+                            videoCodec: codec,
-+                            simulcast: codec !== "av1",
-+                            scalabilityMode: codec === "av1" ? "L1T3" : "L1T1",
-+                            screenShareEncoding: {
-+                                maxBitrate: codec === "av1" ? next.maxBitrate : next.maxBitrate - lowerBitrate,
-+                                maxFramerate: next.frameRate,
-+                            },
-+                        });
-+                        break;
-+                    } catch (error) {
-+                        if (track !== video || codec === "vp8" || disposed || ticket !== generation) throw error;
-+                        // Try the remaining hardware codecs before using the software encoder.
-+                        failed.push(codec);
-+                        codec = await aetherChooseScreenCodec(video, next, participant, failed);
-+                        if (disposed || !requested || ticket !== generation) break;
-+                    }
++            const failed = [];
++            const codec = await publishVideo(video, next, ticket, failed);
++            if (codec && audio && !disposed && requested && ticket === generation) {
++                try {
++                    await participant.publishTrack(audio);
++                } catch {
++                    audio.stop();
++                    owned.delete(audio);
++                    audioProblem = true;
 +                }
 +            }
-+            if (disposed || !requested || ticket !== generation) return release();
++            if (!codec || disposed || !requested || ticket !== generation) return release();
 +            await aetherConstrainScreenSenders(video, next);
 +            if (disposed || !requested || ticket !== generation) return release();
-+            current = next;
-+            commit(next);
++            const applied = audioProblem ? { ...next, includeSystemAudio: false } : next;
++            current = applied;
++            if (desired === next) desired = applied;
++            commit(applied);
++            watch(video, codec, ticket, failed);
++            if (audioProblem) {
++                const error = new Error("sound is unavailable for this source, so only the picture is being shared");
++                error.name = "ScreenShareAudioUnavailableError";
++                onError(error);
++            }
 +            return true;
 +        } catch (error) {
 +            for (const track of tracks) track.stop();
@@ -323,10 +529,15 @@ index 0000000..201f68f
 +        get requested() {
 +            return requested;
 +        },
++        /** True while a share moves to another codec, when it is briefly unpublished but still shared. */
++        get recovering() {
++            return recovering;
++        },
 +        dispose: () => {
 +            disposed = true;
 +            requested = false;
 +            ++generation;
++            stopWatching();
 +            // Stop acquired tracks immediately, even while a publisher operation is pending.
 +            for (const track of owned) track.stop();
 +            return enqueue(release);
@@ -334,7 +545,7 @@ index 0000000..201f68f
 +    };
 +}
 diff --git a/dist/element-call.js b/dist/element-call.js
-index e597a18..01bf89e 100644
+index e597a18..f370f4c 100644
 --- a/dist/element-call.js
 +++ b/dist/element-call.js
 @@ -1,3 +1,4 @@
@@ -941,11 +1152,14 @@ index e597a18..01bf89e 100644
  	e.reconcile(e.behavior(Lk([S, h])), async ([e, t]) => {
  		if (e?.delegationSupported && t !== null) try {
  			await kX(c, m, e.transport.livekit_service_url, d, {
-@@ -42416,7 +42767,39 @@ var x4 = /* @__PURE__ */ function(e) {
+@@ -42415,8 +42766,41 @@ var x4 = /* @__PURE__ */ function(e) {
+ 			_.info(`Pausing ${t} track (uncertain MatrixRTC connection)`), e.track.pauseUpstream().catch((e) => _.error(`Failed to pause ${t} track after entering uncertain MatrixRTC connection`, e));
  		}
  	});
- 	let de = e.behavior(ue.pipe(wA((e) => e === null ? Ck(!1) : E4(e)))), fe = new Rt(null), pe = null;
+-	let de = e.behavior(ue.pipe(wA((e) => e === null ? Ck(!1) : E4(e)))), fe = new Rt(null), pe = null;
 -	return "getDisplayMedia" in (navigator.mediaDevices ?? {}) && !f && (pe = () => {
++	// Aether: a share moving to another codec is unpublished for a moment; it has not stopped.
++	let de = e.behavior(ue.pipe(wA((e) => e === null ? Ck(!1) : E4(e).pipe(F((enabled) => enabled || aetherActiveScreenShareState?.controller?.recovering === true))))), fe = new Rt(null), pe = null;
 +    let controller = null, controllerParticipant = null;
 +    const report = (error) => {
 +        if (error?.name !== "ScreenShareCancelledError") fe.next(error instanceof Error ? error : Error(String(error)));
@@ -982,7 +1196,7 @@ index e597a18..01bf89e 100644
  		let e = {
  			audio: {
  				autoGainControl: !1,
-@@ -42452,6 +42835,16 @@ var x4 = /* @__PURE__ */ function(e) {
+@@ -42452,6 +42836,16 @@ var x4 = /* @__PURE__ */ function(e) {
  		_.info(`toggleScreenSharing called. Switching ${n ? "On" : "Off"}`);
  		let r = ue.value;
  		r && T4(r.setScreenShareEnabled(n, e, t), n, _, (e) => fe.next(e));
@@ -999,7 +1213,7 @@ index e597a18..01bf89e 100644
  	}), {
  		startTracks: D,
  		requestJoinAndPublish: k,
-@@ -42490,6 +42883,7 @@ function D4(e, t, n, { encryptMedia: r, matrixRTCMode: i, delayedLeaveTimings: a
+@@ -42490,6 +42884,7 @@ function D4(e, t, n, { encryptMedia: r, matrixRTCMode: i, delayedLeaveTimings: a
  		delayedLeaveEventRestartLocalTimeoutMs: a.restart_timeout_ms,
  		networkErrorRetryMs: l.network_error_retry_ms,
  		membershipEventExpiryMs: l.membership_event_expiry_ms,
@@ -1007,7 +1221,7 @@ index e597a18..01bf89e 100644
  		keyRotationParticipantLimit: l.key_rotation_participant_limit,
  		unstableSendStickyEvents: i === x.Matrix_2_0,
  		maximumNetworkErrorRetryCount: f
-@@ -42497,6 +42891,11 @@ function D4(e, t, n, { encryptMedia: r, matrixRTCMode: i, delayedLeaveTimings: a
+@@ -42497,6 +42892,11 @@ function D4(e, t, n, { encryptMedia: r, matrixRTCMode: i, delayedLeaveTimings: a
  }
  //#endregion
  //#region src/state/CallViewModel/localMember/RtcTransportAutoDiscovery.ts
@@ -1019,7 +1233,7 @@ index e597a18..01bf89e 100644
  var O4 = class {
  	constructor({ client: e, resolvedConfig: t, logger: n }) {
  		this.client = e, this.resolvedConfig = t, this.logger = n.getChild("[RtcTransportAutoDiscovery]");
-@@ -42504,6 +42903,12 @@ var O4 = class {
+@@ -42504,6 +42904,12 @@ var O4 = class {
  	async discoverPreferredTransport() {
  		let e = await this.tryBackendTransports();
  		if (e) return this.logger.info(`Found backend transport: ${e.livekit_service_url}`), e;
@@ -1032,7 +1246,7 @@ index e597a18..01bf89e 100644
  		let t = this.tryConfigTransport();
  		return t ? (this.logger.info(`Found app config transport: ${t.livekit_service_url}`), t) : null;
  	}
-@@ -42511,7 +42916,8 @@ var O4 = class {
+@@ -42511,7 +42917,8 @@ var O4 = class {
  		let e = this.client;
  		this.logger.info("First try to use getRTCTransports end point ...");
  		try {
@@ -1042,7 +1256,7 @@ index e597a18..01bf89e 100644
  			if (n) return n;
  			this.logger.info("No livekit transport found in getRTCTransports end point", t);
  		} catch (e) {
-@@ -42532,7 +42938,92 @@ var O4 = class {
+@@ -42532,7 +42939,92 @@ var O4 = class {
  function k4(e) {
  	return "transport" in e && "sfuConfig" in e;
  }
@@ -1136,7 +1350,7 @@ index e597a18..01bf89e 100644
  	let i = V.getChild("[LocalTransport]"), a = new O4({
  		client: t,
  		resolvedConfig: ce.get(),
-@@ -42548,7 +43039,30 @@ async function A4({ ownMembershipIdentity: e, client: t, roomId: n, matrixRTCMod
+@@ -42548,7 +43040,30 @@ async function A4({ ownMembershipIdentity: e, client: t, roomId: n, matrixRTCMod
  		throw i.error(`Failed to authenticate to transport ${s.livekit_service_url}`, e), M4(e);
  	}
  }
@@ -1167,7 +1381,7 @@ index e597a18..01bf89e 100644
  	return {
  		transport: e,
  		sfuConfig: await kX(i, n, e.livekit_service_url, r, { matrixRTCMode: t }, a)
-@@ -42571,7 +43085,7 @@ var N4 = (e, t) => {
+@@ -42571,7 +43086,7 @@ var N4 = (e, t) => {
  		membershipsWithTransport$: n,
  		transports$: e.behavior(n.pipe(SL((e) => e.flatMap(({ transport: e }) => e ? [e] : []))))
  	};
@@ -1176,7 +1390,7 @@ index e597a18..01bf89e 100644
  function R4(e) {
  	let t;
  	try {
-@@ -42634,6 +43148,33 @@ function H4() {
+@@ -42634,6 +43149,33 @@ function H4() {
  }
  //#endregion
  //#region src/state/CallViewModel/remoteMembers/ConnectionFactory.ts
@@ -1210,7 +1424,7 @@ index e597a18..01bf89e 100644
  var U4 = class {
  	constructor(e, t, n, r, i, a, o) {
  		this.client = e, this.roomId = t, this.devices = n, this.processorState$ = r, this.controlledAudioDevices = a;
-@@ -42647,7 +43188,11 @@ var U4 = class {
+@@ -42647,7 +43189,11 @@ var U4 = class {
  				},
  				controlledAudioDevices: this.controlledAudioDevices
  			});
@@ -1223,7 +1437,7 @@ index e597a18..01bf89e 100644
  		};
  		this.livekitRoomFactory = o ?? s;
  	}
-@@ -42699,7 +43244,7 @@ function W4({ devices: e, processorState: t, e2eeLivekitOptions: n, controlledAu
+@@ -42699,7 +43245,7 @@ function W4({ devices: e, processorState: t, e2eeLivekitOptions: n, controlledAu
  			autoGainControl: b.getValue()
  		},
  		audioOutput: { deviceId: r ? void 0 : e.audioOutput.selected$.value?.id },
@@ -1232,7 +1446,7 @@ index e597a18..01bf89e 100644
  	};
  }
  //#endregion
-@@ -42895,7 +43440,8 @@ var c3 = class {
+@@ -42895,7 +43441,8 @@ var c3 = class {
  	constructor(e, t, n, r, i, a) {
  		this.connection = e, this.muteStates = n, this.logger = i, this.shouldPublish = !1, this.scope = new yL();
  		let o = e.livekitRoom;
@@ -1242,7 +1456,7 @@ index e597a18..01bf89e 100644
  			this.logger.error("Failed to set E2EE enabled on room", e);
  		}), this.observeTrackProcessors(this.scope, o, r), this.observeMediaDevices(this.scope, t, a), this.workaroundRestartAudioInputTrackChrome(t, this.scope), this.connection.livekitRoom.localParticipant.on(J.LocalTrackPublished, this.onLocalTrackPublished.bind(this));
  	}
-@@ -42935,6 +43481,21 @@ var c3 = class {
+@@ -42935,6 +43482,21 @@ var c3 = class {
  		let e = this.connection.livekitRoom;
  		this.observeMuteStates();
  		let t = this.muteStates.audio.enabled$.value, n = this.muteStates.video.enabled$.value;
@@ -1264,7 +1478,7 @@ index e597a18..01bf89e 100644
  		return t && n ? e.localParticipant.enableCameraAndMicrophone() : t ? e.localParticipant.setMicrophoneEnabled(!0) : n && e.localParticipant.setCameraEnabled(!0), Promise.resolve();
  	}
  	async pauseUpstreams(e, t) {
-@@ -43118,6 +43679,462 @@ function _3(e, t) {
+@@ -43118,6 +43680,462 @@ function _3(e, t) {
  }
  //#endregion
  //#region src/state/media/UserMediaViewModel.ts
@@ -1727,7 +1941,7 @@ index e597a18..01bf89e 100644
  function v3(e, { rtcBackendIdentity: t, handRaised$: n, reaction$: r, statsType: i, ...a }) {
  	let { participant$: o } = a, s = e.behavior(o.pipe(wA((e) => (e && aL(e)) ?? Ck(void 0)))), c = new He(), l = new Rt(NaN), u = (e, t) => e.behavior(Lk([o, Et.value$]).pipe(wA(([e, n]) => e && n ? p3(e, t, i) : Ck(void 0))));
  	return {
-@@ -43127,6 +44144,7 @@ function v3(e, { rtcBackendIdentity: t, handRaised$: n, reaction$: r, statsType:
+@@ -43127,6 +44145,7 @@ function v3(e, { rtcBackendIdentity: t, handRaised$: n, reaction$: r, statsType:
  			videoSource: Z.Source.Camera
  		}),
  		type: "user",
@@ -1735,7 +1949,7 @@ index e597a18..01bf89e 100644
  		speaking$: e.behavior(o.pipe(wA((e) => e ? iL(e, J.IsSpeakingChanged).pipe(F((e) => e.isSpeaking)) : Ck(!1)))),
  		audioEnabled$: e.behavior(s.pipe(F((e) => e?.microphoneTrack?.isMuted === !1))),
  		videoEnabled$: e.behavior(s.pipe(F((e) => e?.cameraTrack?.isMuted === !1))),
-@@ -43153,7 +44171,7 @@ function y3(e, { mediaDevices: t, ...n }) {
+@@ -43153,7 +44172,7 @@ function y3(e, { mediaDevices: t, ...n }) {
  	return {
  		...r,
  		local: !0,
@@ -1744,7 +1958,7 @@ index e597a18..01bf89e 100644
  		alwaysShow$: se.value$,
  		setAlwaysShow: se.setValue,
  		switchCamera$: e.behavior(Wt === "desktop" ? Ck(null) : i.pipe(F((e) => {
-@@ -43209,7 +44227,7 @@ function x3(e, { pretendToBeDisconnected$: t, ...n }) {
+@@ -43209,7 +44228,7 @@ function x3(e, { pretendToBeDisconnected$: t, ...n }) {
  		...r,
  		...b3(e, {
  			pretendToBeDisconnected$: t,
@@ -1753,7 +1967,7 @@ index e597a18..01bf89e 100644
  		}),
  		local: !1,
  		speaking$: e.behavior(t.pipe(wA((e) => e ? Ck(!1) : r.speaking$))),
-@@ -43234,6 +44252,7 @@ function S3(e, t) {
+@@ -43234,6 +44253,7 @@ function S3(e, t) {
  function C3(e, t) {
  	return {
  		...S3(e, t),
@@ -1761,7 +1975,7 @@ index e597a18..01bf89e 100644
  		local: !0
  	};
  }
-@@ -43244,7 +44263,7 @@ function w3(e, { pretendToBeDisconnected$: t, ...n }) {
+@@ -43244,7 +44264,7 @@ function w3(e, { pretendToBeDisconnected$: t, ...n }) {
  		...S3(e, n),
  		...b3(e, {
  			pretendToBeDisconnected$: t,
@@ -1770,7 +1984,7 @@ index e597a18..01bf89e 100644
  		}),
  		local: !1,
  		videoEnabled$: e.behavior(t.pipe(F((e) => !e))),
-@@ -43344,7 +44363,7 @@ function k3(e, t, n, r, i, a, o, s, c) {
+@@ -43344,7 +44364,7 @@ function k3(e, t, n, r, i, a, o, s, c) {
  		}
  	}), A = w4({
  		scope: e,
@@ -1779,7 +1993,7 @@ index e597a18..01bf89e 100644
  		muteStates: i,
  		joinMatrixRTC: (e, n) => D4(t, E, e, {
  			encryptMedia: b !== void 0,
-@@ -43611,7 +44630,112 @@ function k3(e, t, n, r, i, a, o, s, c) {
+@@ -43611,7 +44631,112 @@ function k3(e, t, n, r, i, a, o, s, c) {
  		let t = {};
  		return e instanceof hX ? { transportError: e } : e === C4.Waiting ? null : (e.matrix instanceof hX && (t.matrixError = e.matrix), e.media instanceof hX ? t.publishError = e.media : typeof e.media == "object" && e.media.connection instanceof hX && (t.connectionError = e.media.connection), t);
  	})), null);
@@ -1892,7 +2106,7 @@ index e597a18..01bf89e 100644
  		autoLeave$: ie,
  		ringingVm$: de,
  		ringingStatusLocation: h === Ut.AppBar ? "app_bar" : "tile",
-@@ -45408,18 +46532,31 @@ function J8(e, t, n, r, i) {
+@@ -45408,18 +46533,31 @@ function J8(e, t, n, r, i) {
  		s?.abort(), await a, await o;
  	};
  }
@@ -1927,7 +2141,7 @@ index e597a18..01bf89e 100644
  		};
  	}, c = [e.sounds, e.latencyHint], t[0] = e.latencyHint, t[1] = e.sounds, t[2] = s, t[3] = c) : (s = t[2], c = t[3]), z(s, c);
  	let l = P(XL().audioOutput.selected$)?.id, { controlledAudioDevices: u } = k(), d, f;
-@@ -45955,7 +47092,7 @@ var k5 = (e) => {
+@@ -45955,7 +47093,7 @@ var k5 = (e) => {
  		n
  	], t[30] = u, t[31] = e.client, t[32] = e.e2eeSystem, t[33] = e.matrixRoom, t[34] = e.muteStates, t[35] = e.onLeft, t[36] = e.rtcSession, t[37] = d, t[38] = c, t[39] = n, t[40] = g) : g = t[40], z(h, g), n === null || i === null || o === null) return null;
  	let _;
@@ -1936,7 +2150,7 @@ index e597a18..01bf89e 100644
  		...e,
  		vm: n,
  		footerVm: i,
-@@ -45967,6 +47104,315 @@ var k5 = (e) => {
+@@ -45967,6 +47105,315 @@ var k5 = (e) => {
  		rtcSession: e.rtcSession,
  		children: _
  	}), t[46] = e.rtcSession, t[47] = _, t[48] = n, t[49] = v) : v = t[49], v;
@@ -2252,7 +2466,7 @@ index e597a18..01bf89e 100644
  }, A5 = ({ client: e, vm: t, footerVm: n, developerSettingsVm: r, matrixInfo: i, matrixRoom: a, muteStates: o, onShareClick: s }) => {
  	let c = V.getChild("[InCallView]"), { t: l } = Je(), u = pe(), { sendReaction: d, toggleRaisedHand: f } = rZ();
  	N2();
-@@ -47656,6 +49102,8 @@ var L5 = /* @__PURE__ */ c(((e, t) => {
+@@ -47656,6 +49103,8 @@ var L5 = /* @__PURE__ */ c(((e, t) => {
  	}) }), t[23] = n.localisedTitle, t[24] = a, t[25] = c, t[26] = u, t[27] = d, t[28] = f, t[29] = p) : p = t[29], p;
  }, v7 = (e) => {
  	let t = I(8), { recoveryActionHandler: n, onError: r, children: i } = e, a;
@@ -2261,7 +2475,7 @@ index e597a18..01bf89e 100644
  	t[0] === n ? a = t[1] : (a = (e) => {
  		let { error: t, resetError: r } = e, i = t instanceof hX ? t : new xX(t instanceof Error ? t : /* @__PURE__ */ Error());
  		return /* @__PURE__ */ H(_7, {
-@@ -47692,8 +49140,14 @@ var b7 = async (e) => Promise.resolve(e), x7 = class {
+@@ -47692,8 +49141,14 @@ var b7 = async (e) => Promise.resolve(e), x7 = class {
  	unsetHandler() {
  		this.handler$.next(b7);
  	}
@@ -2278,7 +2492,7 @@ index e597a18..01bf89e 100644
  			if (V.info(`MuteState: canControlDevices: ${e}, enabled by default: ${this.enabledByDefault}`), !e) return V.info(`MuteState: devices connected: ${e}, disabling`), this.handler$.value(!1).catch((e) => {
  				V.error("MuteState-disable: handler error", e);
  			}), {
-@@ -47737,7 +49191,7 @@ var b7 = async (e) => Promise.resolve(e), x7 = class {
+@@ -47737,7 +49192,7 @@ var b7 = async (e) => Promise.resolve(e), x7 = class {
  			if (!t?.id) return !1;
  			let n = e.get(t.id);
  			return V.info("MuteStates: selected audio output device:", n), n?.type === "earpiece";
@@ -2287,7 +2501,7 @@ index e597a18..01bf89e 100644
  		let i = Lk([this.audio.enabled$, this.video.enabled$], (e, t) => ({
  			audio_enabled: e,
  			video_enabled: t
-@@ -47874,8 +49328,8 @@ var T7 = (e) => {
+@@ -47874,8 +49329,8 @@ var T7 = (e) => {
  		s
  	]);
  	let [ee, te] = B(!1), ne = st(), M = nn((e) => {
@@ -2298,7 +2512,7 @@ index e597a18..01bf89e 100644
  			case "allOthersLeft":
  				r = g.current?.playSound("left", 0);
  				break;
-@@ -47925,7 +49379,8 @@ var T7 = (e) => {
+@@ -47925,7 +49380,8 @@ var T7 = (e) => {
  		a
  	]);
  	let ie = F5(_), [ae, oe] = B(!1), se = nn(() => oe(!1), [oe]), ce = nn(() => oe(!0), [oe]), le = ie === Hn.Public ? ce : null;
@@ -2308,7 +2522,7 @@ index e597a18..01bf89e 100644
  	let ue = /* @__PURE__ */ H(g7, {
  		room: _,
  		open: ae,
-@@ -47940,9 +49395,26 @@ var T7 = (e) => {
+@@ -47940,9 +49396,26 @@ var T7 = (e) => {
  		participantCount: D,
  		onShareClick: le
  	})] }), fe;
@@ -2336,7 +2550,7 @@ index e597a18..01bf89e 100644
  		client: e,
  		matrixInfo: E,
  		rtcSession: a,
-@@ -47950,6 +49422,7 @@ var T7 = (e) => {
+@@ -47950,6 +49423,7 @@ var T7 = (e) => {
  		onLeft: M,
  		muteStates: c,
  		e2eeSystem: T,
@@ -2344,7 +2558,7 @@ index e597a18..01bf89e 100644
  		onShareClick: le
  	})] }) : ee && !m ? t || tt.instance.isEnabled() ? /* @__PURE__ */ H(sQ, {
  		endedCallId: a.room.roomId,
-@@ -47964,7 +49437,10 @@ var T7 = (e) => {
+@@ -47964,7 +49438,10 @@ var T7 = (e) => {
  			}));
  		},
  		onError: (e) => {
@@ -2356,7 +2570,7 @@ index e597a18..01bf89e 100644
  		},
  		children: fe
  	});
-@@ -48021,7 +49497,9 @@ function j7(e, t, n) {
+@@ -48021,7 +49498,9 @@ function j7(e, t, n) {
  		themeChange$: new FO(1),
  		join$: new He(),
  		hangUp$: new He(),
@@ -2367,7 +2581,7 @@ index e597a18..01bf89e 100644
  	}));
  	z(() => {
  		n !== void 0 && i.themeChange$.next({
-@@ -48045,6 +49523,28 @@ function j7(e, t, n) {
+@@ -48045,6 +49524,28 @@ function j7(e, t, n) {
  		notifyDeviceMute: async (e) => {
  			await r.current.notifyDeviceMute?.(e);
  		},
@@ -2396,7 +2610,7 @@ index e597a18..01bf89e 100644
  		get close() {
  			let e = r.current.close;
  			return e === void 0 ? void 0 : async () => await e();
-@@ -48061,7 +49561,20 @@ function j7(e, t, n) {
+@@ -48061,7 +49562,20 @@ function j7(e, t, n) {
  	return on(t, () => ({
  		join: async (e) => await A7(i.join$, "join a call", e),
  		hangUp: async () => await A7(i.hangUp$, "hang up", {}),
@@ -2418,7 +2632,7 @@ index e597a18..01bf89e 100644
  	}), [i]), a;
  }
  //#endregion
-@@ -48173,7 +49686,7 @@ var I7 = (e) => {
+@@ -48173,7 +49687,7 @@ var I7 = (e) => {
  		children: /* @__PURE__ */ H(dt, {
  			value: m,
  			children: /* @__PURE__ */ H(oo, {
@@ -2427,7 +2641,7 @@ index e597a18..01bf89e 100644
  				onError: () => void d.setAlwaysOnScreen(!1),
  				children: /* @__PURE__ */ H(I7, { children: /* @__PURE__ */ H(zn, { children: /* @__PURE__ */ H(Mt, {
  					client: n,
-@@ -48219,6 +49732,6 @@ function z7(e) {
+@@ -48219,6 +49733,6 @@ function z7(e) {
  	return /* @__PURE__ */ H(S, { error: e });
  }
  //#endregion
