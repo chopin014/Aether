@@ -30,6 +30,7 @@ import Presence from "./Presence";
 import { RichProfileStore } from "./profile/RichProfileStore";
 import { AetherPresenceService } from "./presence/AetherPresenceService";
 import { ServerNicknameKeeper } from "./models/ServerNicknameKeeper";
+import { RoleStore } from "./roles/RoleStore";
 import dis from "./dispatcher/dispatcher";
 import DMRoomMap from "./utils/DMRoomMap";
 import { NewChannelJoiner } from "./stores/spaces/NewChannelJoiner";
@@ -1170,6 +1171,8 @@ async function startMatrixClient(
 
     // Per-server nicknames are written into the user's memberships by their own app.
     if (SettingsStore.getValue("feature_desktop_shell")) ServerNicknameKeeper.instance.start(client);
+    // Servers' roles colour names everywhere, so they are followed from the start.
+    RoleStore.instance.watch(client);
 
     // Similarly, don't start sending presence updates until we've started the client
     if (!SettingsStore.getValue("lowBandwidth")) {
@@ -1332,6 +1335,7 @@ export function stopMatrixClient(unsetClient = true): void {
     SDKContextClass.instance.typingStore.reset();
     AetherPresenceService.instance.stop();
     ServerNicknameKeeper.instance.stop();
+    RoleStore.instance.stop();
     Presence.stop();
     ActiveWidgetStore.instance.stop();
     IntegrationManagers.sharedInstance().stopWatching();
