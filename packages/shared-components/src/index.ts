@@ -141,6 +141,8 @@ export * from "./desktop/DesktopThreadBrowserView";
 export * from "./desktop/DesktopThreadCreateView";
 export * from "./desktop/ProfileAppearance";
 export * from "./desktop/DesktopProfileIdentity";
+export * from "./desktop/RoleAppearance";
+export * from "./desktop/ServerRolesView";
 export * from "./desktop/DesktopProfilePopoutView";
 export * from "./desktop/DesktopFullProfileView";
 export * from "./desktop/DesktopProfileEditorView";

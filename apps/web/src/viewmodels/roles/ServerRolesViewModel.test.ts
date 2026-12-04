@@ -1,0 +1,268 @@
+/*
+Copyright 2026 Gabriel
+
+SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
+Please see LICENSE in the repository root for full details.
+*/
+
+// @vitest-environment happy-dom
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EventType, MatrixEvent, Room, RoomStateEvent, type MatrixClient } from "matrix-js-sdk/src/matrix";
+import { stubClient } from "test-utils";
+
+import { ServerRolesViewModel } from "./ServerRolesViewModel";
+import { RoleStore } from "../../roles/RoleStore";
+import { ROLE_EVENT_TYPE, ROLE_MEMBER_EVENT_TYPE } from "../../roles/roleEvents";
+
+const OWNER = "@owner:test";
+const MOD = "@mod:test";
+const BOB = "@bob:test";
+const SPACE = "!space:test";
+const TEXT = "!text:test";
+
+describe("ServerRolesViewModel", () => {
+    let client: MatrixClient;
+    let rooms: Map<string, Room>;
+    let me: string;
+    let vm: ServerRolesViewModel;
+    let writes: Array<{ roomId: string; type: string; key: string; content: Record<string, unknown> }>;
+    let nextId = 0;
+
+    function set(roomId: string, type: string, content: object, key = "", sender = me): MatrixEvent {
+        const event = new MatrixEvent({
+            type,
+            state_key: key,
+            room_id: roomId,
+            sender,
+            content,
+            event_id: `$${++nextId}`,
+        });
+        const room = rooms.get(roomId)!;
+        room.currentState.setStateEvents([event]);
+        client.emit(RoomStateEvent.Events, event, room.currentState, null);
+        return event;
+    }
+
+    function makeRoom(roomId: string, space: boolean, name: string): void {
+        const room = new Room(roomId, client, me);
+        rooms.set(roomId, room);
+        set(roomId, EventType.RoomCreate, { room_version: "11", ...(space ? { type: "m.space" } : {}) }, "", OWNER);
+        for (const user of [OWNER, MOD, BOB]) set(roomId, EventType.RoomMember, { membership: "join" }, user, user);
+        set(
+            roomId,
+            EventType.RoomPowerLevels,
+            { users: { [OWNER]: 100, [MOD]: 50 }, state_default: 50, kick: 50 },
+            "",
+            OWNER,
+        );
+        room.name = name;
+        room.updateMyMembership("join");
+    }
+
+    function roleEvent(id: string, content: object, sender = OWNER): void {
+        set(SPACE, ROLE_EVENT_TYPE, { v: 1, ...content }, id, sender);
+    }
+
+    function give(roleId: string, userId: string, sender = OWNER): void {
+        set(SPACE, ROLE_MEMBER_EVENT_TYPE, { v: 1 }, `${roleId}:${userId}`, sender);
+    }
+
+    function load(): void {
+        vm = new ServerRolesViewModel({ client, space: rooms.get(SPACE)! });
+    }
+
+    const written = (type: string): typeof writes => writes.filter((w) => w.type === type);
+    const levels = (roomId: string): Record<string, unknown> =>
+        rooms.get(roomId)!.currentState.getStateEvents(EventType.RoomPowerLevels, "")!.getContent();
+
+    beforeEach(() => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        client = stubClient();
+        me = OWNER;
+        rooms = new Map();
+        writes = [];
+        vi.spyOn(client, "getSafeUserId").mockImplementation(() => me);
+        vi.spyOn(client, "getRoom").mockImplementation((id) => (id ? (rooms.get(id) ?? null) : null));
+        vi.spyOn(client, "getRooms").mockImplementation(() => [...rooms.values()]);
+        makeRoom(SPACE, true, "Server");
+        makeRoom(TEXT, false, "general");
+        set(SPACE, EventType.SpaceChild, { via: ["test"] }, TEXT, OWNER);
+        vi.spyOn(client, "sendStateEvent").mockImplementation(async (roomId, type, content, key = "") => {
+            writes.push({ roomId, type, key, content: content as Record<string, unknown> });
+            return { event_id: set(roomId, type, content as object, key).getId()! };
+        });
+    });
+
+    afterEach(() => {
+        vm?.dispose();
+        RoleStore.instance.stop();
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    });
+
+    it("offers to set up roles from today's power levels, keeping what everyone may do", async () => {
+        load();
+        expect(vm.getSnapshot()).toMatchObject({ canManage: true, canSetUp: true, roles: [] });
+        expect(vm.getSnapshot().setupSummary[0]).toMatch(/Moderator/);
+
+        vm.setUpRoles();
+        await vi.waitFor(() => expect(vm.getSnapshot().busy).toBe(false));
+        expect(vm.getSnapshot().canSetUp).toBe(false);
+        expect(vm.getSnapshot().roles.map((r) => r.name)).toEqual(["Moderator"]);
+        // The moderator keeps their level, now given by their role.
+        expect((levels(TEXT).users as Record<string, number>)[MOD]).toBe(50);
+        expect(levels(TEXT).kick).toBe(50);
+        expect(vm.getSnapshot().status.outOfDate).toBe(0);
+    });
+
+    it("hides setup and management from people who can't manage roles", () => {
+        me = BOB;
+        load();
+        expect(vm.getSnapshot()).toMatchObject({ canManage: false, canSetUp: false });
+    });
+
+    describe("with roles", () => {
+        beforeEach(() => {
+            roleEvent("everyone", { name: "", position: 0, permissions: ["send_messages", "connect"] });
+            roleEvent("mod", { name: "Mod", position: 2, permissions: ["manage_roles", "kick_members"], hoist: true });
+            roleEvent("helper", {
+                name: "Helper",
+                position: 1,
+                permissions: ["pin_messages"],
+                colours: { primary: "#2ecc71" },
+            });
+            give("mod", MOD);
+        });
+
+        it("lists roles highest first with their members", () => {
+            load();
+            expect(vm.getSnapshot().roles).toMatchObject([
+                { id: "mod", name: "Mod", memberCount: 1, editable: true },
+                { id: "helper", name: "Helper", memberCount: 0, colours: { primary: "#2ecc71" } },
+            ]);
+        });
+
+        it("edits and saves a role, then carries it into the channels", async () => {
+            load();
+            vm.openRole("helper");
+            expect(vm.getSnapshot().editor).toMatchObject({ roleId: "helper", tab: "display", dirty: false });
+            vm.setName("Helpers");
+            vm.setStyle("gradient");
+            vm.togglePermission("kick_members", true);
+            expect(vm.getSnapshot().editor).toMatchObject({
+                dirty: true,
+                style: "gradient",
+                colours: { primary: "#9e6bff", secondary: "#9fc1ff" },
+            });
+
+            // Leaving with unsaved changes is refused, with a nudge.
+            vm.closeEditor();
+            expect(vm.getSnapshot().editor).toMatchObject({ roleId: "helper", nag: 1 });
+
+            vm.save();
+            await vi.waitFor(() => expect(vm.getSnapshot().status.progress).toBeUndefined());
+            await vi.waitFor(() => expect(written(EventType.RoomPowerLevels).length).toBeGreaterThan(0));
+            const saved = written(ROLE_EVENT_TYPE).at(-1)!;
+            expect(saved).toMatchObject({ key: "helper", content: { name: "Helpers", position: 1 } });
+            expect(saved.content.permissions).toEqual(expect.arrayContaining(["pin_messages", "kick_members"]));
+            expect(vm.getSnapshot().editor).toMatchObject({ dirty: false, name: "Helpers" });
+
+            vm.addMember(BOB);
+            await vi.waitFor(() => expect((levels(TEXT).users as Record<string, number>)[BOB]).toBeGreaterThan(0));
+            expect(written(ROLE_MEMBER_EVENT_TYPE).at(-1)).toMatchObject({ key: `helper:${BOB}`, content: { v: 1 } });
+        });
+
+        it("resets unsaved changes and refuses empty names", () => {
+            load();
+            vm.openRole("helper");
+            vm.setName("  ");
+            vm.save();
+            expect(vm.getSnapshot().editor?.error).toBe("Give the role a name.");
+            vm.reset();
+            expect(vm.getSnapshot().editor).toMatchObject({ name: "Helper", dirty: false, error: undefined });
+        });
+
+        it("creates a role at the bottom and duplicates one just above it", async () => {
+            load();
+            vm.createRole();
+            await vi.waitFor(() => expect(vm.getSnapshot().editor?.name).toBe("new role"));
+            const created = written(ROLE_EVENT_TYPE).at(-1)!;
+            expect(created.content.position).toBeGreaterThan(0);
+            expect(created.content.position).toBeLessThan(1);
+            vm.closeEditor();
+
+            vm.duplicateRole("helper");
+            await vi.waitFor(() => expect(written(ROLE_EVENT_TYPE).at(-1)!.content.name).toBe("Helper (copy)"));
+            expect(written(ROLE_EVENT_TYPE).at(-1)!.content.position).toBe(1.5);
+        });
+
+        it("moves only the dragged role, halfway between its new neighbours", async () => {
+            roleEvent("vip", { name: "VIP", position: 0.5, permissions: [] });
+            load();
+            vm.reorderRoles(["mod", "vip", "helper"]);
+            await vi.waitFor(() => expect(written(ROLE_EVENT_TYPE)).toHaveLength(1));
+            expect(written(ROLE_EVENT_TYPE)[0]).toMatchObject({ key: "vip", content: { position: 1.5 } });
+        });
+
+        it("deletes a role and closes its editor", async () => {
+            load();
+            vm.openRole("helper");
+            vm.deleteRole("helper");
+            await vi.waitFor(() => expect(vm.getSnapshot().roles.map((r) => r.id)).toEqual(["mod"]));
+            expect(written(ROLE_EVENT_TYPE).at(-1)).toMatchObject({ key: "helper", content: {} });
+            expect(vm.getSnapshot().editor).toBeUndefined();
+        });
+
+        it("limits a moderator to roles below their own and permissions they hold", async () => {
+            me = MOD;
+            load();
+            expect(vm.getSnapshot()).toMatchObject({ canManage: true, canSetUp: false });
+            expect(vm.getSnapshot().roles.map((r) => r.editable)).toEqual([false, true]);
+
+            vm.openRole("mod");
+            expect(vm.getSnapshot().editor?.lockedReason).toBe("You can only edit roles below your highest role.");
+            vm.setName("Boss");
+            expect(vm.getSnapshot().editor?.dirty).toBe(false);
+            vm.openRole("helper");
+            const permissions = vm.getSnapshot().editor!.permissionGroups.flatMap((g) => g.permissions);
+            expect(permissions.find((p) => p.id === "kick_members")).toMatchObject({ lockedReason: undefined });
+            expect(permissions.find((p) => p.id === "ban_members")?.lockedReason).toBe(
+                "You can only grant or remove permissions you have yourself.",
+            );
+            vm.togglePermission("ban_members", true);
+            expect(vm.getSnapshot().editor?.dirty).toBe(false);
+
+            // Lifting a role above their own is refused without writing anything.
+            vm.reorderRoles(["helper", "mod"]);
+            expect(vm.getSnapshot().status.error).toBe("You can only move roles below your highest role.");
+            expect(written(ROLE_EVENT_TYPE)).toHaveLength(0);
+        });
+
+        it("reports channels whose levels don't match the roles and brings them up to date", async () => {
+            load();
+            await vi.advanceTimersByTimeAsync(600);
+            // The roles were written straight to state, so the channels still have their old levels.
+            expect(vm.getSnapshot().status.outOfDate).toBeGreaterThan(0);
+            vm.applyNow();
+            await vi.waitFor(() => expect(written(EventType.RoomPowerLevels).length).toBeGreaterThan(0));
+            await vi.advanceTimersByTimeAsync(600);
+            expect(vm.getSnapshot().status).toMatchObject({ outOfDate: 0, error: undefined, progress: undefined });
+        });
+
+        it("checks role icons before uploading them", async () => {
+            load();
+            vm.openRole("helper");
+            vm.uploadIcon(new File(["x"], "icon.txt", { type: "text/plain" }));
+            expect(vm.getSnapshot().editor?.error).toBe("Role icons must be images.");
+            vm.uploadIcon(new File([new Uint8Array(300 * 1024)], "big.png", { type: "image/png" }));
+            expect(vm.getSnapshot().editor?.error).toBe("Role icons must be smaller than 256 KB.");
+            vi.spyOn(client, "uploadContent").mockResolvedValue({ content_uri: "mxc://test/icon" });
+            vm.uploadIcon(new File(["png"], "icon.png", { type: "image/png" }));
+            await vi.waitFor(() => expect(vm.getSnapshot().editor?.icon).toBeDefined());
+            expect(vm.getSnapshot().editor?.dirty).toBe(true);
+            vm.setEmojiIcon("🛡️");
+            expect(vm.getSnapshot().editor?.icon).toEqual({ emoji: "🛡️" });
+        });
+    });
+});
