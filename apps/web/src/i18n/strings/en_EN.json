@@ -2732,6 +2732,11 @@
         },
         "code_block_expand_default": "Expand code blocks by default",
         "code_block_line_numbers": "Show line numbers in code blocks",
+        "direct_share": {
+            "heading": "Files shared directly",
+            "help_share": "Help share files you download directly",
+            "help_share_description": "Files you get straight from someone's computer stay available to others in the room from yours while Aether is open, so they download faster and the sender can go offline. Never in public rooms."
+        },
         "disable_historical_profile": "Show current profile picture and name for users in message history",
         "discovery": {
             "title": "How to find you"
