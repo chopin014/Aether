@@ -35,6 +35,7 @@ const CHANNELS = [
     "check_updates",
     "install_update",
     "ipcCall",
+    "aether:privateIpcCall",
     "ipcReply",
     "loudNotification",
     "preferences",
@@ -46,19 +47,18 @@ const CHANNELS = [
     "userDownloadAction",
     "openDesktopCapturerSourcePicker",
     "openMatrixLink",
-    "userAccessToken",
-    "homeserverUrl",
+    "mediaCredentials",
     "serverSupportedVersions",
     "showToast",
 ];
 
 contextBridge.exposeInMainWorld("electron", {
-    on(channel: string, listener: (event: IpcRendererEvent, ...args: any[]) => void): void {
+    on(channel: string, listener: (event: undefined, ...args: any[]) => void): void {
         if (!CHANNELS.includes(channel)) {
             console.error(`Unknown IPC channel ${channel} ignored`);
             return;
         }
-        ipcRenderer.on(channel, listener);
+        ipcRenderer.on(channel, (_event, ...args) => listener(undefined, ...args));
     },
     send(channel: string, ...args: any[]): void {
         if (!CHANNELS.includes(channel)) {
@@ -78,7 +78,6 @@ contextBridge.exposeInMainWorld("electron", {
          */
         supportsBadgeOverlay: boolean;
     }> {
-        ipcRenderer.emit("initialise");
         const [{ protocol, sessionId }, config, supportedSettings] = await Promise.all([
             ipcRenderer.invoke("getProtocol"),
             ipcRenderer.invoke("getConfig"),

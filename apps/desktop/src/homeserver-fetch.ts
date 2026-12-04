@@ -5,6 +5,8 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
+import { APP_ORIGIN, assertAppSender, isAppSender } from "./app-frame.js";
+
 import { ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, type Session } from "electron";
 import type { HomeserverFetchRequest, HomeserverFetchResponse } from "shared-types";
 
@@ -210,8 +212,8 @@ export function setupHomeserverFetch(): void {
         HOMESERVER_FETCH,
         async (event: IpcMainInvokeEvent, request: HomeserverFetchRequest): Promise<HomeserverFetchResponse> => {
             // Only the app itself, not a frame it shows.
-            if (event.senderFrame !== event.sender.mainFrame) throw new Error("Not available to this frame");
-            const requester = event.senderFrame.origin;
+            assertAppSender(event);
+            const requester = APP_ORIGIN;
             const url = new URL(request.url);
             const method = String(request.method).toUpperCase();
             if (!isAllowedUrl(url) || !METHODS.has(method)) throw new Error("Request not allowed");
@@ -269,6 +271,6 @@ export function setupHomeserverFetch(): void {
     );
 
     ipcMain.on(HOMESERVER_FETCH_ABORT, (event: IpcMainEvent, id: string) => {
-        inFlight.get(`${event.sender.id} ${id}`)?.abort();
+        if (isAppSender(event)) inFlight.get(`${event.sender.id} ${id}`)?.abort();
     });
 }

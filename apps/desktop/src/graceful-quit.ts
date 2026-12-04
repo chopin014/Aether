@@ -5,6 +5,8 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
+import { isAppSender } from "./app-frame.js";
+
 import { app, ipcMain, type BrowserWindow, type Event, type IpcMainEvent } from "electron";
 
 /**
@@ -32,7 +34,7 @@ export function setupGracefulQuit(
     };
     const onReady = (event: IpcMainEvent): void => {
         const window = getWindow();
-        if (window && event.sender === window.webContents && event.senderFrame === event.sender.mainFrame) finish();
+        if (window && isAppSender(event, window.webContents)) finish();
     };
     app.on("before-quit", (event: Event) => {
         if (ready) return;

@@ -5,6 +5,8 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
+import { assertAppSender } from "./app-frame.js";
+
 import { createRequire } from "node:module";
 import { ipcMain, type WebContents } from "electron";
 import type { DesktopAudioPacket } from "shared-types";
@@ -109,7 +111,7 @@ export function setupDesktopAudio(owner: WebContents, native?: NativeCapture): v
     captureOwner = owner;
     playbackReferenceRequestedAt = null;
     const assertOwner = (event: Electron.IpcMainInvokeEvent): void => {
-        if (event.sender !== owner || event.senderFrame !== owner.mainFrame) throw new Error("Invalid audio sender");
+        assertAppSender(event, owner);
     };
     ipcMain.removeHandler("aether:desktop-audio-prepare");
     ipcMain.handle("aether:desktop-audio-prepare", (event, audio: boolean) => {

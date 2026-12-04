@@ -14,7 +14,12 @@ import { setupGracefulQuit } from "./graceful-quit.js";
 vi.mock("electron", () => ({ app: new EventEmitter(), ipcMain: new EventEmitter() }));
 
 describe("graceful quit", () => {
-    const contents = { send: vi.fn(), isDestroyed: vi.fn(() => false), isCrashed: vi.fn(() => false), mainFrame: {} };
+    const contents = {
+        send: vi.fn(),
+        isDestroyed: vi.fn(() => false),
+        isCrashed: vi.fn(() => false),
+        mainFrame: { url: "vector://vector/webapp/" },
+    };
     const window = { isDestroyed: vi.fn(() => false), webContents: contents } as unknown as BrowserWindow;
     const event = (): Event => ({ preventDefault: vi.fn() }) as unknown as Event;
     let quit: ReturnType<typeof vi.fn>;

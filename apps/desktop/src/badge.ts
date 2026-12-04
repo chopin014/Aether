@@ -5,6 +5,8 @@ SPDX-License-Identifier: AGPL-3.0-only OR GPL-3.0-only OR LicenseRef-Element-Com
 Please see LICENSE files in the repository root for full details.
 */
 
+import { isAppSender } from "./app-frame.js";
+
 import { app, ipcMain, type IpcMainEvent, nativeImage } from "electron";
 
 import { _t } from "./language-helper.js";
@@ -19,6 +21,7 @@ if (process.platform === "win32") {
     ipcMain.on(
         "setBadgeCount",
         function (_ev: IpcMainEvent, count: number, imageBuffer?: Buffer, isError?: boolean): void {
+            if (!isAppSender(_ev)) return;
             if (count === 0) {
                 // Flash frame is set to true in ipc.ts "loudNotification"
                 global.mainWindow?.flashFrame(false);
@@ -40,6 +43,7 @@ if (process.platform === "win32") {
     // has some Windows support too, and in some Windows environments this leads to two badges rendering atop
     // each other. See https://github.com/vector-im/element-web/issues/16942
     ipcMain.on("setBadgeCount", function (_ev: IpcMainEvent, count: number): void {
+        if (!isAppSender(_ev)) return;
         if (count === 0) {
             // Flash frame is set to true in ipc.ts "loudNotification"
             global.mainWindow?.flashFrame(false);

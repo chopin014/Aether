@@ -78,7 +78,7 @@ describe("preload x509 ipc", () => {
         api.send("aether:update-state", state);
 
         expect(eventChannel).toBe("aether:update-state");
-        expect(listener).toHaveBeenCalledExactlyOnceWith(expect.anything(), state);
+        expect(listener).toHaveBeenCalledExactlyOnceWith(undefined, state);
         expect(ipcRenderer.send).toHaveBeenCalledWith("aether:update-state", state);
     });
 

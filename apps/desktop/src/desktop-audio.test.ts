@@ -128,7 +128,11 @@ describe("DesktopAudioCapture", () => {
     });
 
     it("uses the audio preference sent before a Wayland portal capture, once", () => {
-        const owner = { on: vi.fn(), mainFrame: {}, isDestroyed: () => false } as unknown as WebContents;
+        const owner = {
+            on: vi.fn(),
+            mainFrame: { url: "vector://vector/webapp/" },
+            isDestroyed: () => false,
+        } as unknown as WebContents;
         const native = fixture().native;
         setupDesktopAudio(owner, native);
         const event = { sender: owner, senderFrame: owner.mainFrame };
@@ -156,12 +160,14 @@ describe("DesktopAudioCapture", () => {
     });
 
     it("restricts audio IPC to the owning main frame", () => {
-        const owner = { on: vi.fn(), mainFrame: {} } as unknown as WebContents;
+        const owner = { on: vi.fn(), mainFrame: { url: "vector://vector/webapp/" } } as unknown as WebContents;
         setupDesktopAudio(owner);
         for (const channel of ["prepare", "start", "stop"]) {
             const handler = handlers.get(`aether:desktop-audio-${channel}`)!;
-            expect(() => handler({ sender: {}, senderFrame: owner.mainFrame }, "one")).toThrow("Invalid audio sender");
-            expect(() => handler({ sender: owner, senderFrame: {} }, "one")).toThrow("Invalid audio sender");
+            expect(() => handler({ sender: {}, senderFrame: owner.mainFrame }, "one")).toThrow(
+                "Invalid desktop IPC sender",
+            );
+            expect(() => handler({ sender: owner, senderFrame: {} }, "one")).toThrow("Invalid desktop IPC sender");
         }
         const event = { sender: owner, senderFrame: owner.mainFrame };
         handlers.get("aether:desktop-audio-prepare")!(event, true);
@@ -182,7 +188,11 @@ describe("DesktopAudioCapture", () => {
 
 describe("answerPlaybackReferenceRequest", () => {
     function setup() {
-        const owner = { on: vi.fn(), mainFrame: {}, isDestroyed: () => false } as unknown as WebContents;
+        const owner = {
+            on: vi.fn(),
+            mainFrame: { url: "vector://vector/webapp/" },
+            isDestroyed: () => false,
+        } as unknown as WebContents;
         setupDesktopAudio(owner);
         const prepare = (): unknown =>
             handlers.get("aether:playback-reference-prepare")!(
@@ -237,6 +247,6 @@ describe("answerPlaybackReferenceRequest", () => {
         const { owner } = setup();
         expect(() =>
             handlers.get("aether:playback-reference-prepare")!({ sender: {}, senderFrame: owner.mainFrame }, undefined),
-        ).toThrow("Invalid audio sender");
+        ).toThrow("Invalid desktop IPC sender");
     });
 });

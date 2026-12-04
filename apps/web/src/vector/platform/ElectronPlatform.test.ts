@@ -212,19 +212,25 @@ describe("ElectronPlatform", () => {
             res = r;
         });
         // @ts-ignore mock
-        vi.spyOn(plat.ipc, "call").mockImplementation(() => {
+        vi.spyOn(plat.ipc, "callOnChannel").mockImplementation(() => {
             res();
         });
 
         const [event, handler] = getElectronEventHandlerCall("openDesktopCapturerSourcePicker")!;
-        handler();
+        handler(undefined, "picker-id");
 
         await waitForIPCSend;
 
         expect(event).toBeTruthy();
         expect(Modal.createDialog).toHaveBeenCalledWith(DesktopCapturerSourcePicker);
         // @ts-ignore mock
-        expect(plat.ipc.call).toHaveBeenCalledWith("callDisplayMediaCallback", "source", expect.any(Boolean));
+        expect(plat.ipc.callOnChannel).toHaveBeenCalledWith(
+            "aether:privateIpcCall",
+            "callDisplayMediaCallback",
+            "picker-id",
+            "source",
+            expect.any(Boolean),
+        );
     });
 
     it("should abort display capture when the source picker is cancelled", async () => {
@@ -234,12 +240,18 @@ describe("ElectronPlatform", () => {
             typeof Modal.createDialog
         >);
         // @ts-expect-error Mock the private IPC bridge to observe picker cancellation.
-        const call = vi.spyOn(plat.ipc, "call").mockResolvedValue(null);
+        const call = vi.spyOn(plat.ipc, "callOnChannel").mockResolvedValue(null);
 
         const [, handler] = getElectronEventHandlerCall("openDesktopCapturerSourcePicker")!;
-        await handler();
+        await handler(undefined, "picker-id");
 
-        expect(call).toHaveBeenCalledWith("callDisplayMediaCallback", null, false);
+        expect(call).toHaveBeenCalledWith(
+            "aether:privateIpcCall",
+            "callDisplayMediaCallback",
+            "picker-id",
+            null,
+            false,
+        );
     });
 
     it("should show a toast when showToast is fired", async () => {
@@ -643,15 +655,12 @@ describe("ElectronPlatform", () => {
 
             new ElectronPlatform();
 
-            const userAccessTokenCall = mockElectron.on.mock.calls.find((call) => call[0] === "userAccessToken");
-            userAccessTokenCall![1]({} as any);
-            const userAccessTokenResponse = mockElectron.send.mock.calls.find((call) => call[0] === "userAccessToken");
-            expect(userAccessTokenResponse![1]).toBe("access_token");
-
-            const homeserverUrlCall = mockElectron.on.mock.calls.find((call) => call[0] === "homeserverUrl");
-            homeserverUrlCall![1]({} as any);
-            const homeserverUrlResponse = mockElectron.send.mock.calls.find((call) => call[0] === "homeserverUrl");
-            expect(homeserverUrlResponse![1]).toBe("homeserver_url");
+            const [, respond] = getElectronEventHandlerCall("mediaCredentials")!;
+            respond(undefined);
+            expect(mockElectron.send).toHaveBeenCalledWith("mediaCredentials", {
+                homeserver: "homeserver_url",
+                token: "access_token",
+            });
 
             const serverSupportedVersionsCall = mockElectron.on.mock.calls.find(
                 (call) => call[0] === "serverSupportedVersions",

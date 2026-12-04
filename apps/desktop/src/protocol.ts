@@ -6,6 +6,8 @@ SPDX-License-Identifier: AGPL-3.0-only OR GPL-3.0-only OR LicenseRef-Element-Com
 Please see LICENSE files in the repository root for full details.
 */
 
+import { assertAppSender } from "./app-frame.js";
+
 import { app, ipcMain } from "electron";
 import { URL } from "node:url";
 import path from "node:path";
@@ -97,7 +99,8 @@ export default class ProtocolHandler {
         }
     }
 
-    private readonly onGetProtocol = (): { protocol: string; sessionId: string } => {
+    private readonly onGetProtocol = (event: Electron.IpcMainInvokeEvent): { protocol: string; sessionId: string } => {
+        assertAppSender(event);
         return {
             protocol: this.protocol,
             sessionId: this.sessionId,
@@ -107,7 +110,8 @@ export default class ProtocolHandler {
     private handleDeeplink(url: string): boolean {
         if (!global.mainWindow) return false;
 
-        const parsed = new URL(url);
+        const parsed = URL.parse(url);
+        if (!parsed) return false;
         // sanity check: we only register for the one protocol, so we shouldn't
         // be getting anything else unless the user is forcing a URL to open
         // with the Element app.
@@ -126,8 +130,7 @@ export default class ProtocolHandler {
         urlToLoad.search = parsed.search;
         urlToLoad.hash = parsed.hash;
 
-        console.log("Opening URL: ", urlToLoad.href);
-        void global.mainWindow.loadURL(urlToLoad.href);
+        void global.mainWindow.loadURL(urlToLoad.href).catch(() => console.warn("Could not open desktop deep link"));
         return true;
     }
 
@@ -199,7 +202,8 @@ export default class ProtocolHandler {
         // check if we are passed a profile in the SSO callback url
         const deeplinkUrl = args.find(this.checkArgIsUrl);
         if (deeplinkUrl?.includes(SEARCH_PARAM)) {
-            const parsedUrl = new URL(deeplinkUrl);
+            const parsedUrl = URL.parse(deeplinkUrl);
+            if (!parsedUrl) return;
             if (this.isOwnScheme(parsedUrl)) {
                 const store = this.readStore();
                 let sessionId = parsedUrl.searchParams.get(SEARCH_PARAM);
@@ -220,7 +224,7 @@ export default class ProtocolHandler {
                 }
 
                 if (!sessionId) {
-                    console.warn("Unable to read session ID in deeplink url:", deeplinkUrl);
+                    console.warn("Unable to read session ID in deep link");
                     return undefined;
                 }
 

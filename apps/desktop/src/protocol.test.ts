@@ -112,7 +112,7 @@ describe("ProtocolHandler", () => {
     it.each(["darwin", "linux", "win32"] as const)("should handle deeplink on %s", (platform) => {
         vi.spyOn(process, "platform", "get").mockReturnValue(platform);
         vi.stubGlobal("mainWindow", {
-            loadURL: vi.fn(),
+            loadURL: vi.fn().mockResolvedValue(undefined),
         });
 
         const handler = new ProtocolHandler(TEST_PROTOCOL);
@@ -130,9 +130,33 @@ describe("ProtocolHandler", () => {
         expect(global.mainWindow!.loadURL).toHaveBeenCalledWith(expectedUri);
     });
 
+    it("keeps credentials out of logs when opening and routing a deep link", async () => {
+        vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+        const loadURL = vi.fn().mockRejectedValue(new Error("Could not navigate to URL containing sensitive data"));
+        vi.stubGlobal("mainWindow", { loadURL });
+        const log = vi.spyOn(console, "log").mockImplementation(() => {});
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        try {
+            const handler = new ProtocolHandler(TEST_PROTOCOL);
+            const uri = "test.proto:/?loginToken=credential&element-desktop-ssoid=#code=oauth-code";
+            app.emit("second-instance", new Event("test"), ["/path/to/app", uri]);
+            handler.getProfileFromDeeplink(["/path/to/app", uri]);
+            await Promise.resolve();
+            expect(loadURL).toHaveBeenCalledWith(
+                "vector://vector/webapp/?loginToken=credential&element-desktop-ssoid=#code=oauth-code",
+            );
+            expect(JSON.stringify([...log.mock.calls, ...warn.mock.calls])).not.toMatch(
+                /credential|oauth-code|sensitive data/,
+            );
+        } finally {
+            log.mockRestore();
+            warn.mockRestore();
+        }
+    });
+
     it("opens aether: links and registers every scheme of its own", () => {
         vi.spyOn(process, "platform", "get").mockReturnValue("linux");
-        vi.stubGlobal("mainWindow", { loadURL: vi.fn() });
+        vi.stubGlobal("mainWindow", { loadURL: vi.fn().mockResolvedValue(undefined) });
         vi.mocked(app.setAsDefaultProtocolClient).mockClear();
 
         const handler = new ProtocolHandler(TEST_PROTOCOL);
@@ -147,7 +171,7 @@ describe("ProtocolHandler", () => {
     it("should safely deal with wrong protocol deeplinks", () => {
         vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
         vi.stubGlobal("mainWindow", {
-            loadURL: vi.fn(),
+            loadURL: vi.fn().mockResolvedValue(undefined),
         });
 
         const handler = new ProtocolHandler(TEST_PROTOCOL);
@@ -171,7 +195,7 @@ describe("ProtocolHandler", () => {
             frameLoading = appLoading,
         ): { loadURL: Mock; webContents: { isLoading: Mock; isLoadingMainFrame: Mock; send: Mock } } {
             const window = {
-                loadURL: vi.fn(),
+                loadURL: vi.fn().mockResolvedValue(undefined),
                 webContents: {
                     isLoading: vi.fn().mockReturnValue(frameLoading),
                     isLoadingMainFrame: vi.fn().mockReturnValue(appLoading),
@@ -393,7 +417,7 @@ describe("ProtocolHandler", () => {
 
         it("should handle deeplink", () => {
             vi.stubGlobal("mainWindow", {
-                loadURL: vi.fn(),
+                loadURL: vi.fn().mockResolvedValue(undefined),
             });
 
             const handler = new ProtocolHandler(TEST_PROTOCOL);

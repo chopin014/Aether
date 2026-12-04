@@ -59,7 +59,7 @@ describe("setupGlobalShortcuts", () => {
         expect(ipcMain.removeHandler).toHaveBeenCalledWith("aether:configure-global-shortcuts");
     });
     function fixture(enabled = true) {
-        const mainFrame = {};
+        const mainFrame = { url: "vector://vector/webapp/" };
         const contents = Object.assign(new EventEmitter(), {
             mainFrame,
             isDestroyed: (): boolean => false,

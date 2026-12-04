@@ -5,6 +5,8 @@ SPDX-License-Identifier: AGPL-3.0-only OR GPL-3.0-only OR LicenseRef-Element-Com
 Please see LICENSE files in the repository root for full details.
 */
 
+import { isAppSender } from "./app-frame.js";
+
 import electronUpdater, { type AppUpdater, type UpdateDownloadedEvent } from "electron-updater";
 import { app, ipcMain, type IpcMainEvent, type WebContents } from "electron";
 import fs, { constants } from "node:fs/promises";
@@ -141,7 +143,7 @@ function getRuntimeEnvironment(enabled: boolean): RuntimeUpdateEnvironment {
 }
 
 function isMainFrame(event: IpcMainEvent): boolean {
-    return event.sender === global.mainWindow?.webContents && event.senderFrame === event.sender.mainFrame;
+    return isAppSender(event);
 }
 
 function toLegacyDownloadedUpdate(update: UpdateDownloadedEvent): LegacyDownloadedUpdate {

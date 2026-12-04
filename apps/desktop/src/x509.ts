@@ -20,7 +20,10 @@ import type {
     X509LoginResult,
     X509Result,
 } from "shared-types";
-import { ipcMain } from "electron";
+import { dialog, ipcMain } from "electron";
+
+import { isAppSender } from "./app-frame.js";
+import { _t } from "./language-helper.js";
 import { getConfig } from "./config.js";
 
 //#region IPC
@@ -48,11 +51,48 @@ let moduleLoad: Promise<void> | undefined;
 /**
  * Open PKCS#11 sessions, keyed by token serial number.
  */
-const sessions: Record<string, { session: Graphene.Session; authenticated: boolean }> = {};
+const sessions: Record<string, { session: Graphene.Session; authenticated: boolean }> = Object.create(null);
+
+let nextPinAttempt = 0;
+let awaitingApproval = false;
+
+async function authorizeHardwareKey(
+    event: Electron.IpcMainInvokeEvent,
+    command: "logIntoKey" | "signData",
+): Promise<boolean> {
+    const window = global.mainWindow;
+    if (!window?.isFocused() || awaitingApproval) return false;
+    if (command === "logIntoKey" && Date.now() < nextPinAttempt) return false;
+
+    awaitingApproval = true;
+    try {
+        const { response } = await dialog.showMessageBox(window, {
+            type: "question",
+            message: command === "logIntoKey" ? _t("x509|approve_login") : _t("x509|approve_signature"),
+            buttons: [_t("common|no"), _t("common|yes")],
+            defaultId: 0,
+            cancelId: 0,
+        });
+        if (response !== 1 || !isAppSender(event)) return false;
+        if (command === "logIntoKey") nextPinAttempt = Date.now() + 5_000;
+        return true;
+    } finally {
+        awaitingApproval = false;
+    }
+}
 
 // Top-level IPC handler.
-ipcMain.handle("x509", async (_ev, name: X509IpcCommand, ...args: unknown[]): Promise<X509Result<unknown>> => {
+ipcMain.handle("x509", async (event, name: X509IpcCommand, ...args: unknown[]): Promise<X509Result<unknown>> => {
+    if (!isAppSender(event)) return fail("UNKNOWN", "Invalid desktop IPC sender");
     try {
+        if (name === "logIntoKey" || name === "signData") {
+            const dataIsValid =
+                name === "logIntoKey"
+                    ? typeof args[1] === "string" && args[1].length <= 256
+                    : args[1] instanceof Uint8Array && args[1].byteLength <= 1024 * 1024;
+            if (typeof args[0] !== "string" || !dataIsValid) return fail("UNKNOWN", "Invalid hardware key request");
+            if (!(await authorizeHardwareKey(event, name))) return fail("UNKNOWN", "Hardware key request denied");
+        }
         return await handleIpcX509(name, args);
     } catch (e) {
         // Fall back to a generic error if something goes wrong in a way we didn't expect.

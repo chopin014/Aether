@@ -99,6 +99,7 @@ export default class ElectronPlatform extends BasePlatform {
     private readonly eventIndexManager: BaseEventIndexManager = new SeshatIndexManager();
     public readonly initialised: Promise<void>;
     private readonly electron: Electron;
+    private pickerRequestId?: string;
     private protocol!: string;
     private sessionId!: string;
     private badgeOverlayRenderer?: BadgeOverlayRenderer;
@@ -133,15 +134,12 @@ export default class ElectronPlatform extends BasePlatform {
         });
         this.electron.on("aether:update-state", this.onDesktopUpdateState);
 
-        // `userAccessToken` (IPC) is requested by the main process when appending authentication
-        // to media downloads. A reply is sent over the same channel.
-        this.electron.on("userAccessToken", () => {
-            this.electron.send("userAccessToken", MatrixClientPeg.get()?.getAccessToken());
-        });
-
-        // `homeserverUrl` (IPC) is requested by the main process. A reply is sent over the same channel.
-        this.electron.on("homeserverUrl", () => {
-            this.electron.send("homeserverUrl", MatrixClientPeg.get()?.getHomeserverUrl());
+        this.electron.on("mediaCredentials", () => {
+            const client = MatrixClientPeg.get();
+            this.electron.send("mediaCredentials", {
+                homeserver: client?.getHomeserverUrl(),
+                token: client?.getAccessToken(),
+            });
         });
 
         // `serverSupportedVersions` is requested by the main process when it needs to know if the
@@ -196,12 +194,16 @@ export default class ElectronPlatform extends BasePlatform {
 
         if (this.electron.desktopAudio) installDesktopAudioCapture(this.electron.desktopAudio);
 
-        this.electron.on("openDesktopCapturerSourcePicker", async () => {
+        this.electron.on("openDesktopCapturerSourcePicker", async (_event, requestId) => {
+            this.pickerRequestId = requestId;
             const { finished } = Modal.createDialog(DesktopCapturerSourcePicker);
             const [source] = await finished;
+            if (this.pickerRequestId === requestId) this.pickerRequestId = undefined;
             // Deny cancelled requests explicitly so Electron aborts capture without opening an invalid source.
-            await this.ipc.call(
+            await this.ipc.callOnChannel(
+                "aether:privateIpcCall",
                 "callDisplayMediaCallback",
+                requestId,
                 source ?? null,
                 !!source && DesktopVoicePipeline.instance.getScreenShareQuality().includeSystemAudio,
             );
@@ -286,7 +288,7 @@ export default class ElectronPlatform extends BasePlatform {
         void this.ipc.call("breadcrumbs", rooms);
     };
 
-    private onUpdateDownloaded = (ev: Event, { releaseName }: SquirrelUpdate): void => {
+    private onUpdateDownloaded = (_ev: undefined, { releaseName }: SquirrelUpdate): void => {
         dis.dispatch<CheckUpdatesPayload>({
             action: Action.CheckUpdates,
             status: UpdateCheckStatus.Ready,
@@ -300,7 +302,7 @@ export default class ElectronPlatform extends BasePlatform {
         });
     };
 
-    private onDesktopUpdateState = (_ev: Event, state: DesktopUpdateState): void => {
+    private onDesktopUpdateState = (_ev: undefined, state: DesktopUpdateState): void => {
         this.updateStateRevision++;
         this.hasReceivedDesktopUpdateState = true;
         this.applyDesktopUpdateState(state);
@@ -564,7 +566,12 @@ export default class ElectronPlatform extends BasePlatform {
     }
 
     public async getDesktopCapturerSources(options: GetSourcesOptions): Promise<Array<DesktopCapturerSource>> {
-        return this.ipc.call("getDesktopCapturerSources", options);
+        return this.ipc.callOnChannel(
+            "aether:privateIpcCall",
+            "getDesktopCapturerSources",
+            options,
+            this.pickerRequestId,
+        );
     }
 
     public supportsDesktopCapturer(): boolean {
@@ -610,12 +617,12 @@ export default class ElectronPlatform extends BasePlatform {
     }
 
     public async getPickleKey(userId: string, deviceId: string): Promise<string | null> {
-        return (await this.ipc.call("getPickleKey", userId, deviceId)) ?? null;
+        return (await this.ipc.callOnChannel("aether:privateIpcCall", "getPickleKey", userId, deviceId)) ?? null;
     }
 
     public async createPickleKey(userId: string, deviceId: string): Promise<string | null> {
         try {
-            return await this.ipc.call("createPickleKey", userId, deviceId);
+            return await this.ipc.callOnChannel("aether:privateIpcCall", "createPickleKey", userId, deviceId);
         } catch {
             // if we can't connect to the password storage, assume there's no
             // pickle key
@@ -625,14 +632,14 @@ export default class ElectronPlatform extends BasePlatform {
 
     public async destroyPickleKey(userId: string, deviceId: string): Promise<void> {
         try {
-            await this.ipc.call("destroyPickleKey", userId, deviceId);
+            await this.ipc.callOnChannel("aether:privateIpcCall", "destroyPickleKey", userId, deviceId);
         } catch {}
     }
 
     public async clearStorage(): Promise<void> {
         try {
             await super.clearStorage();
-            await this.ipc.call("clearStorage");
+            await this.ipc.callOnChannel("aether:privateIpcCall", "clearStorage");
         } catch {}
     }
 

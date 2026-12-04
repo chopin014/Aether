@@ -40,6 +40,8 @@ import webContentsHandler from "./webcontents-handler.js";
 import * as updater from "./updater.js";
 import ProtocolHandler, { APP_LINK_PROTOCOL } from "./protocol.js";
 import { _t, AppLocalization } from "./language-helper.js";
+import { isAppOrigin, isAppFrame } from "./app-frame.js";
+import { setupMediaPermissions } from "./media-permissions.js";
 import { setDisplayMediaCallback } from "./displayMediaCallback.js";
 import { setupMacosTitleBar } from "./macos-titlebar.js";
 import { setupMediaAuth } from "./media-auth.js";
@@ -464,16 +466,31 @@ app.on("ready", async () => {
 
     setupDesktopAudio(global.mainWindow.webContents);
 
+    const displayOwner = global.mainWindow.webContents;
+    setupMediaPermissions(session.defaultSession, displayOwner);
+    displayOwner.on("did-start-navigation", ({ isMainFrame, isSameDocument }) => {
+        if (isMainFrame && !isSameDocument) setDisplayMediaCallback(null);
+    });
+    displayOwner.once("destroyed", () => setDisplayMediaCallback(null));
     session.defaultSession.setDisplayMediaRequestHandler(
         (request, callback) => {
+            if (!isAppOrigin(request.securityOrigin) || !isAppFrame(displayOwner, request.frame, displayOwner)) {
+                callback(null);
+                return;
+            }
             // The microphone's playback reference is answered directly: it shows no picker and no portal.
             if (answerPlaybackReferenceRequest(request, callback)) return;
+            if (!request.userGesture || !request.videoRequested) return callback(null);
             if (process.env.XDG_SESSION_TYPE === "wayland") {
                 // On Wayland, calling getSources() opens the xdg-desktop-portal picker.
                 // The user can only select a single source there, so Electron will return an array with exactly one entry.
                 desktopCapturer
                     .getSources({ types: ["screen", "window"] })
                     .then((sources) => {
+                        if (!isAppFrame(displayOwner, request.frame, displayOwner)) {
+                            // oxlint-disable-next-line promise/no-callback-in-promise
+                            return callback(null);
+                        }
                         selectPortalDesktopAudio(sources[0]?.id ?? "");
                         // oxlint-disable-next-line promise/no-callback-in-promise
                         callback(sources[0] ? { video: sources[0] } : null);
@@ -485,8 +502,8 @@ app.on("ready", async () => {
                         callback(null);
                     });
             } else {
-                setDisplayMediaCallback(callback);
-                global.mainWindow?.webContents.send("openDesktopCapturerSourcePicker");
+                const id = setDisplayMediaCallback(callback, request.frame!);
+                displayOwner.send("openDesktopCapturerSourcePicker", id);
             }
         },
         { useSystemPicker: true },

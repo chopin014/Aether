@@ -58,8 +58,9 @@ describe("homeserver fetch", () => {
                 ? new Response(null, { status: 204, headers: CORS })
                 : new Response('{"event_id":"$1"}', { status: 200, headers: { ...CORS, "set-cookie": "a=b" } }),
         );
-        const mainFrame = { origin: ORIGIN };
+        const mainFrame = { origin: ORIGIN, url: "vector://vector/webapp/" };
         event = { sender: { id: 1, mainFrame, session: { fetch: sessionFetch } }, senderFrame: mainFrame };
+        global.mainWindow = { webContents: event.sender } as unknown as Electron.BrowserWindow;
         setupHomeserverFetch();
         handle = vi.mocked(ipcMain.handle).mock.calls.find(([channel]) => channel === HOMESERVER_FETCH)![1] as never;
         abort = vi.mocked(ipcMain.on).mock.calls.find(([channel]) => channel === HOMESERVER_FETCH_ABORT)![1] as never;
@@ -162,7 +163,7 @@ describe("homeserver fetch", () => {
     it("serves only the app itself, not a frame it shows", async () => {
         await expect(
             handle({ ...event, senderFrame: { origin: "https://widget.example.org" } }, request()),
-        ).rejects.toThrow("Not available to this frame");
+        ).rejects.toThrow("Invalid desktop IPC sender");
         expect(sessionFetch).not.toHaveBeenCalled();
     });
 

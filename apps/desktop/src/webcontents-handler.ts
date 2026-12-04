@@ -5,6 +5,8 @@ SPDX-License-Identifier: AGPL-3.0-only OR GPL-3.0-only OR LicenseRef-Element-Com
 Please see LICENSE files in the repository root for full details.
 */
 
+import { isAppSender } from "./app-frame.js";
+
 import {
     clipboard,
     Menu,
@@ -267,6 +269,7 @@ function onEditableContextMenu(ev: Event, params: ContextMenuParams, webContents
 let userDownloadIndex = 0;
 const userDownloadMap = new Map<number, string>(); // Map from id to path
 ipcMain.on("userDownloadAction", async function (ev: IpcMainEvent, { id, open = false }) {
+    if (!isAppSender(ev)) return;
     const path = userDownloadMap.get(id);
     userDownloadMap.delete(id);
     if (open && path) {

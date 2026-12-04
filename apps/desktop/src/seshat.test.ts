@@ -17,7 +17,7 @@ vi.mock("electron", () => ({
 }));
 vi.mock("./store.js", () => ({ default: { instance: undefined } }));
 
-const { SeshatProcess } = await import("./seshat.js");
+const { SeshatProcess, getOrCreatePassphrase } = await import("./seshat.js");
 
 /** A search index process that answers each request with its name, unless told to stay silent. */
 class FakeChild extends EventEmitter {
@@ -78,5 +78,35 @@ describe("SeshatProcess", () => {
         child.emit("exit", 1);
         await expect(answer).resolves.toMatchObject({ error: { message: expect.stringContaining("stopped") } });
         expect(child.received).toHaveLength(0);
+    });
+});
+
+describe("event index passphrase", () => {
+    it("preserves the existing index when the keychain cannot be read", async () => {
+        const store = { getSecret: vi.fn().mockRejectedValue(new Error("keychain locked")), setSecret: vi.fn() };
+        const removeOldIndex = vi.fn();
+        await expect(getOrCreatePassphrase(store, "index-key", removeOldIndex)).rejects.toThrow("keychain locked");
+        expect(store.setSecret).not.toHaveBeenCalled();
+        expect(removeOldIndex).not.toHaveBeenCalled();
+    });
+
+    it("never returns a passphrase when the newly created key cannot be stored", async () => {
+        const store = {
+            getSecret: vi.fn().mockResolvedValue(undefined),
+            setSecret: vi.fn().mockRejectedValue(new Error("locked")),
+        };
+        await expect(getOrCreatePassphrase(store, "index-key")).rejects.toThrow("locked");
+    });
+
+    it("uses the same stored key when initializations overlap", async () => {
+        const store = { getSecret: vi.fn().mockResolvedValue(undefined), setSecret: vi.fn() };
+        const removeOldIndex = vi.fn();
+        const [first, second] = await Promise.all([
+            getOrCreatePassphrase(store, "index-key", removeOldIndex),
+            getOrCreatePassphrase(store, "index-key", removeOldIndex),
+        ]);
+        expect(removeOldIndex).toHaveBeenCalledOnce();
+        expect(first).toBe(second);
+        expect(store.setSecret).toHaveBeenCalledExactlyOnceWith("index-key", first);
     });
 });

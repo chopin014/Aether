@@ -6,35 +6,43 @@ Please see LICENSE files in the repository root for full details.
 */
 
 import { app, ipcMain, utilityProcess } from "electron";
+import { rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { accountSecretKey, isAppSender } from "./app-frame.js";
 import { randomArray } from "./utils.js";
 import Store from "./store.js";
 import type { SeshatRequest, SeshatResponse } from "./seshat-operations.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-const seshatDefaultPassphrase = "DEFAULT_PASSPHRASE";
-async function getOrCreatePassphrase(store: Store, key: string): Promise<string> {
-    try {
+const passphrasesInFlight = new Map<string, Promise<string>>();
+
+/** Loads the index key, propagating keychain failures to the caller. */
+export async function getOrCreatePassphrase(
+    store: Pick<Store, "getSecret" | "setSecret">,
+    key: string,
+    removeOldIndex?: () => Promise<void>,
+): Promise<string> {
+    const inFlight = passphrasesInFlight.get(key);
+    if (inFlight) return inFlight;
+    const load = (async () => {
         const storedPassphrase = await store.getSecret(key);
-        if (storedPassphrase !== undefined) {
-            return storedPassphrase;
-        }
-    } catch (e) {
-        console.error("Error getting the event index passphrase out of the secret store", e);
-    }
-
+        if (storedPassphrase) return storedPassphrase;
+        const passphrase = await randomArray(32);
+        // An index with no stored key cannot be opened with the new key. Older releases could have
+        // created it with a public key, so remove that cache before writing its replacement.
+        await removeOldIndex?.();
+        await store.setSecret(key, passphrase);
+        return passphrase;
+    })();
+    passphrasesInFlight.set(key, load);
     try {
-        const newPassphrase = await randomArray(32);
-        await store.setSecret(key, newPassphrase);
-        return newPassphrase;
-    } catch (e) {
-        console.error("Error creating new event index passphrase, using default", e);
+        return await load;
+    } finally {
+        passphrasesInFlight.delete(key);
     }
-
-    return seshatDefaultPassphrase;
 }
 
 /** The part of Electron's UtilityProcess the index uses, so tests can stand in for it. */
@@ -100,19 +108,26 @@ const seshatProcess = new SeshatProcess(() =>
     utilityProcess.fork(path.join(__dirname, "seshat-host.js"), [], { serviceName: "Aether search index" }),
 );
 
-ipcMain.on("seshat", async function (_ev, payload): Promise<void> {
+ipcMain.on("seshat", async function (event, payload): Promise<void> {
     const store = Store.instance;
-    if (!global.mainWindow || !store) return;
+    if (!isAppSender(event) || !store) return;
 
     // We do this here to ensure we get the path after --profile has been resolved
     const eventStorePath = path.join(app.getPath("userData"), "EventStore");
     const args = payload.args || [];
     // The secret store stays in the main process; the index only needs the passphrase it holds.
-    const passphrase =
-        payload.name === "initEventIndex"
-            ? await getOrCreatePassphrase(store, `seshat|${args[0]}|${args[1]}`)
-            : undefined;
-
-    const response = await seshatProcess.request({ name: payload.name, args, eventStorePath, passphrase });
-    global.mainWindow?.webContents.send("seshatReply", { id: payload.id, ...response });
+    try {
+        const passphrase =
+            payload.name === "initEventIndex"
+                ? await getOrCreatePassphrase(store, `seshat|${accountSecretKey(args[0], args[1])}`, () =>
+                      rm(eventStorePath, { recursive: true, force: true }),
+                  )
+                : undefined;
+        if (!isAppSender(event)) return;
+        const response = await seshatProcess.request({ name: payload.name, args, eventStorePath, passphrase });
+        if (isAppSender(event)) event.reply("seshatReply", { id: payload.id, ...response });
+    } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (isAppSender(event)) event.reply("seshatReply", { id: payload.id, error: { message } });
+    }
 });

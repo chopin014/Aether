@@ -9,7 +9,7 @@ import { expect, describe, it, beforeEach, afterEach, vi } from "vitest";
 import { app, desktopCapturer, nativeImage, powerMonitor, TouchBar } from "electron";
 
 import { getConfig } from "./config.js";
-import { consumeDisplayMediaCallback } from "./displayMediaCallback.js";
+import { consumeDisplayMediaCallback, hasDisplayMediaCallback } from "./displayMediaCallback.js";
 import { clearData } from "./store.js";
 
 const { ipcHandlers, mockStore, send, randomArray, getUpdaterState, getUpdaterFeedUrl } = vi.hoisted(() => ({
@@ -61,6 +61,7 @@ vi.mock("./store.js", () => ({
 vi.mock("./utils.js", () => ({ randomArray }));
 vi.mock("./displayMediaCallback.js", () => ({
     consumeDisplayMediaCallback: vi.fn(),
+    hasDisplayMediaCallback: vi.fn(() => true),
 }));
 vi.mock("./config.js");
 vi.mock("./updater.js", () => ({
@@ -71,18 +72,38 @@ vi.mock("./system-do-not-disturb.js", () => ({ systemDoNotDisturb: { isActive: i
 
 await import("./ipc.js");
 
+const trustedFrame = { url: "vector://vector/webapp/" };
 const ARGS = ["@alice:example.org", "DEVICEID"];
 
 async function callIpc(name: string, id = 1, args: unknown[] = ARGS): Promise<void> {
     const sender = global.mainWindow?.webContents;
-    await ipcHandlers["ipcCall"]({ sender, senderFrame: sender?.mainFrame }, { id, name, args });
+    const privateNames = [
+        "getPickleKey",
+        "createPickleKey",
+        "destroyPickleKey",
+        "clearStorage",
+        "getDesktopCapturerSources",
+        "callDisplayMediaCallback",
+    ];
+    const channel = privateNames.includes(name) ? "aether:privateIpcCall" : "ipcCall";
+    await ipcHandlers[channel]({ sender, senderFrame: sender?.mainFrame, reply: send }, { id, name, args });
 }
 
 describe("ipc pickle key handling", () => {
     beforeEach(() => {
         vi.clearAllMocks();
         randomArray.mockResolvedValue("GENERATEDKEY");
-        (global as unknown as { mainWindow: unknown }).mainWindow = { webContents: { send } };
+        (global as unknown as { mainWindow: unknown }).mainWindow = { webContents: { send, mainFrame: trustedFrame } };
+    });
+
+    it("rejects a secret request on the generic channel", async () => {
+        const sender = global.mainWindow!.webContents;
+        await ipcHandlers.ipcCall(
+            { sender, senderFrame: sender.mainFrame, reply: send },
+            { id: 4, name: "getPickleKey", args: ARGS },
+        );
+        expect(mockStore.getSecret).not.toHaveBeenCalled();
+        expect(send).toHaveBeenCalledWith("ipcReply", { id: 4, error: "Invalid desktop IPC channel" });
     });
 
     describe("createPickleKey", () => {
@@ -168,7 +189,9 @@ describe("getConfig", () => {
         const handler = ipcHandlers["getConfig"];
         expect(handler).toBeDefined();
 
-        expect(handler({})).toStrictEqual(config);
+        const sender = { mainFrame: trustedFrame };
+        global.mainWindow = { webContents: sender } as unknown as Electron.BrowserWindow;
+        expect(handler({ sender, senderFrame: trustedFrame })).toStrictEqual(config);
         expect(getConfig).toHaveBeenCalled();
     });
 });
@@ -178,7 +201,7 @@ describe("ipcCall: getDesktopCapturerSources", () => {
         vi.clearAllMocks();
         vi.mocked(desktopCapturer.getSources).mockReset();
         vi.spyOn(console, "error").mockImplementation(() => {});
-        (global as unknown as { mainWindow: unknown }).mainWindow = { webContents: { send } };
+        (global as unknown as { mainWindow: unknown }).mainWindow = { webContents: { send, mainFrame: trustedFrame } };
     });
 
     afterEach(() => {
@@ -213,7 +236,9 @@ describe("ipcCall: clearStorage", () => {
     beforeEach(() => {
         vi.clearAllMocks();
         vi.mocked(clearData).mockReset();
-        (global as unknown as { mainWindow: unknown }).mainWindow = { webContents: { send, session } };
+        (global as unknown as { mainWindow: unknown }).mainWindow = {
+            webContents: { send, session, mainFrame: trustedFrame },
+        };
     });
 
     it("clears data for the window's session without relaunching", async () => {
@@ -235,7 +260,7 @@ describe("ipcCall: clearStorage", () => {
 describe("desktop update state IPC", () => {
     beforeEach(() => {
         vi.clearAllMocks();
-        const mainFrame = {};
+        const mainFrame = { url: "vector://vector/webapp/" };
         (global as unknown as { mainWindow: unknown }).mainWindow = {
             webContents: { mainFrame, send },
         };
@@ -247,7 +272,7 @@ describe("desktop update state IPC", () => {
         getUpdaterState.mockReturnValue(state);
 
         await ipcHandlers.ipcCall(
-            { sender: mainWindow.webContents, senderFrame: mainWindow.webContents.mainFrame },
+            { sender: mainWindow.webContents, senderFrame: mainWindow.webContents.mainFrame, reply: send },
             { id: 42, name: "getDesktopUpdateState", args: [] },
         );
 
@@ -263,7 +288,7 @@ describe("desktop update state IPC", () => {
 
     it("returns the public release page only for a supported installation", async () => {
         const mainWindow = (global as unknown as { mainWindow: { webContents: { mainFrame: unknown } } }).mainWindow;
-        const event = { sender: mainWindow.webContents, senderFrame: mainWindow.webContents.mainFrame };
+        const event = { sender: mainWindow.webContents, senderFrame: mainWindow.webContents.mainFrame, reply: send };
         getUpdaterFeedUrl.mockReturnValue("https://github.com/chopin014/Aether/releases");
 
         await ipcHandlers.ipcCall(event, { id: 44, name: "getUpdateFeedUrl", args: [] });
@@ -279,7 +304,7 @@ describe("desktop update state IPC", () => {
         };
         const supportedWindow = (global as unknown as { mainWindow: { webContents: unknown } }).mainWindow;
         await ipcHandlers.ipcCall(
-            { sender: supportedWindow.webContents, senderFrame: event.senderFrame },
+            { sender: supportedWindow.webContents, senderFrame: event.senderFrame, reply: send },
             { id: 45, name: "getUpdateFeedUrl", args: [] },
         );
         expect(send).toHaveBeenCalledWith("ipcReply", { id: 45, reply: undefined });
@@ -294,7 +319,7 @@ describe("ipcCall: breadcrumbs", () => {
         vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
         vi.spyOn(global, "fetch").mockResolvedValue(new Response(null, { status: 404 }));
         (global as unknown as { mainWindow: unknown }).mainWindow = {
-            webContents: { send, session },
+            webContents: { send, session, mainFrame: trustedFrame },
             setTouchBar: vi.fn(),
         };
     });
@@ -330,17 +355,21 @@ describe("ipcCall: callDisplayMediaCallback", () => {
     beforeEach(() => {
         vi.clearAllMocks();
         vi.mocked(consumeDisplayMediaCallback).mockReset();
-        (global as unknown as { mainWindow: unknown }).mainWindow = { webContents: { send } };
+        (global as unknown as { mainWindow: unknown }).mainWindow = { webContents: { send, mainFrame: trustedFrame } };
     });
 
     it("invokes the consumed callback once with the chosen video source", async () => {
         const callback = vi.fn();
         vi.mocked(consumeDisplayMediaCallback).mockReturnValue(callback);
 
-        await callIpc("callDisplayMediaCallback", 13, [{ id: "screen:1" }]);
+        const source = { id: "screen:1", name: "Screen 1", thumbnail: { toDataURL: () => "" } };
+        vi.mocked(hasDisplayMediaCallback).mockReturnValue(true);
+        vi.mocked(desktopCapturer.getSources).mockResolvedValue([source] as never);
+        await callIpc("getDesktopCapturerSources", 12, [{ types: ["screen"] }, "picker"]);
+        await callIpc("callDisplayMediaCallback", 13, ["picker", { id: "screen:1" }]);
 
         expect(consumeDisplayMediaCallback).toHaveBeenCalledTimes(1);
-        expect(callback).toHaveBeenCalledWith({ video: { id: "screen:1" } });
+        expect(callback).toHaveBeenCalledWith({ video: source });
         expect(send).toHaveBeenCalledWith("ipcReply", { id: 13, reply: null });
     });
 
@@ -348,14 +377,14 @@ describe("ipcCall: callDisplayMediaCallback", () => {
         const callback = vi.fn();
         vi.mocked(consumeDisplayMediaCallback).mockReturnValue(callback);
 
-        await callIpc("callDisplayMediaCallback", 15, [null]);
+        await callIpc("callDisplayMediaCallback", 15, ["picker", null]);
 
         expect(callback).toHaveBeenCalledExactlyOnceWith(null);
         expect(send).toHaveBeenCalledWith("ipcReply", { id: 15, reply: null });
     });
 
     it("is a safe no-op when a stale or duplicate IPC finds no pending callback", async () => {
-        vi.mocked(consumeDisplayMediaCallback).mockReturnValue(null);
+        vi.mocked(consumeDisplayMediaCallback).mockReturnValue(undefined);
 
         await callIpc("callDisplayMediaCallback", 14, [{}]);
 
@@ -366,7 +395,7 @@ describe("ipcCall: callDisplayMediaCallback", () => {
 describe("native window theme IPC", () => {
     it("accepts colours only from the main window's top-level renderer", async () => {
         const setTitleBarOverlay = vi.fn();
-        const mainFrame = {};
+        const mainFrame = { url: "vector://vector/webapp/" };
         const webContents = { mainFrame, send };
         (global as unknown as { mainWindow: unknown }).mainWindow = { webContents, setTitleBarOverlay };
         vi.mocked(getConfig).mockReturnValue({
@@ -379,7 +408,7 @@ describe("native window theme IPC", () => {
         await ipcHandlers.ipcCall({ sender: {}, senderFrame: mainFrame }, payload);
         await ipcHandlers.ipcCall({ sender: webContents, senderFrame: {} }, payload);
         expect(setTitleBarOverlay).not.toHaveBeenCalled();
-        await ipcHandlers.ipcCall({ sender: webContents, senderFrame: mainFrame }, payload);
+        await ipcHandlers.ipcCall({ sender: webContents, senderFrame: mainFrame, reply: send }, payload);
         if (process.platform === "linux" || process.platform === "win32") {
             expect(setTitleBarOverlay).toHaveBeenCalledWith({ color: "#ffffff", symbolColor: "#4c5070" });
         } else {
@@ -390,7 +419,7 @@ describe("native window theme IPC", () => {
 
 describe("system language IPC", () => {
     it("should return operating system preferences to the renderer", async () => {
-        global.mainWindow = { webContents: { send } } as unknown as Electron.BrowserWindow;
+        global.mainWindow = { webContents: { send, mainFrame: trustedFrame } } as unknown as Electron.BrowserWindow;
         await callIpc("getSystemLanguages");
         expect(app.getPreferredSystemLanguages).toHaveBeenCalled();
         expect(send).toHaveBeenCalledWith("ipcReply", { id: 1, reply: ["pt-BR", "en-US"] });
@@ -403,7 +432,7 @@ describe("system Do Not Disturb IPC", () => {
         [false, false],
         [undefined, null],
     ])("answers %s from the system as %s", async (state, reply) => {
-        global.mainWindow = { webContents: { send } } as unknown as Electron.BrowserWindow;
+        global.mainWindow = { webContents: { send, mainFrame: trustedFrame } } as unknown as Electron.BrowserWindow;
         isDoNotDisturbActive.mockResolvedValue(state);
         send.mockClear();
         await callIpc("getSystemDoNotDisturb");
@@ -413,7 +442,7 @@ describe("system Do Not Disturb IPC", () => {
 
 describe("system idle time IPC", () => {
     it("should return the seconds since the last input anywhere on the computer", async () => {
-        global.mainWindow = { webContents: { send } } as unknown as Electron.BrowserWindow;
+        global.mainWindow = { webContents: { send, mainFrame: trustedFrame } } as unknown as Electron.BrowserWindow;
         await callIpc("getSystemIdleTime");
         expect(powerMonitor.getSystemIdleTime).toHaveBeenCalled();
         expect(send).toHaveBeenCalledWith("ipcReply", { id: 1, reply: 42 });

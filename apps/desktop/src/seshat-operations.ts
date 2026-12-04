@@ -93,10 +93,11 @@ export class SeshatOperations {
                 return (await this.seshat()) !== null;
 
             case "initEventIndex": {
+                if (!passphrase) throw new Error("Missing event index passphrase");
                 if (index !== null) return undefined;
                 const seshat = await this.seshat();
                 if (!seshat) throw new Error("Seshat isn't installed");
-                const result = await initEventIndex(eventStorePath, passphrase!, args[2] as string | undefined, {
+                const result = await initEventIndex(eventStorePath, passphrase, args[2] as string | undefined, {
                     mkdir: afs.mkdir,
                     deleteContents,
                     createSeshat: (indexPath, config) => new seshat.Seshat(indexPath, config),

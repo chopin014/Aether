@@ -5,27 +5,40 @@ SPDX-License-Identifier: AGPL-3.0-only OR GPL-3.0-only OR LicenseRef-Element-Com
 Please see LICENSE files in the repository root for full details.
 */
 
-import type { Streams } from "electron";
+import { randomUUID } from "node:crypto";
+import type { Streams, WebFrameMain } from "electron";
 
 type DisplayMediaCallback = (streams: Streams | null) => void;
 
-let displayMediaCallback: DisplayMediaCallback | null = null;
+let pending: { callback: DisplayMediaCallback; frame: WebFrameMain; id: string; timeout: NodeJS.Timeout } | undefined;
 
-export const setDisplayMediaCallback = (callback: DisplayMediaCallback | null): void => {
-    displayMediaCallback = callback;
-};
+/** Replaces the previous request, denying it if its picker was still open. */
+export function setDisplayMediaCallback(callback: null): void;
+export function setDisplayMediaCallback(callback: DisplayMediaCallback, frame: WebFrameMain): string;
+export function setDisplayMediaCallback(callback: DisplayMediaCallback | null, frame?: WebFrameMain): string | void {
+    if (pending) {
+        const previous = pending;
+        pending = undefined;
+        clearTimeout(previous.timeout);
+        previous.callback(null);
+    }
+    if (!callback || !frame) return;
+    const id = randomUUID();
+    const timeout = setTimeout(() => setDisplayMediaCallback(null), 120_000);
+    pending = { callback, frame, id, timeout };
+    return id;
+}
 
-/**
- * Atomically read and clear the pending display-media callback.
- *
- * The screen-share request handler stores a single callback per request (see
- * electron-main.ts). Reading-and-clearing in one step guarantees consume-once
- * semantics: a duplicate or stale `callDisplayMediaCallback` IPC — e.g. left over
- * from the macOS 15+ native picker path, which never consumes it via the renderer —
- * resolves to `null` and becomes a safe no-op instead of invoking a stale callback twice.
- */
-export const consumeDisplayMediaCallback = (): DisplayMediaCallback | null => {
-    const callback = displayMediaCallback;
-    displayMediaCallback = null;
+/** Whether the requesting frame still has an active picker. */
+export function hasDisplayMediaCallback(frame: WebFrameMain | null, id: unknown): boolean {
+    return !!pending && pending.frame === frame && pending.id === id;
+}
+
+/** Consumes the request only for the frame and picker that opened it. */
+export function consumeDisplayMediaCallback(frame: WebFrameMain | null, id: unknown): DisplayMediaCallback | undefined {
+    if (!pending || frame !== pending.frame || id !== pending.id) return;
+    const { callback, timeout } = pending;
+    pending = undefined;
+    clearTimeout(timeout);
     return callback;
-};
+}

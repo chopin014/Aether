@@ -134,6 +134,12 @@ describe("window open handler", () => {
 });
 
 describe("userDownloadAction handler", () => {
+    const senderFrame = { url: "vector://vector/webapp/" };
+    const sender = { mainFrame: senderFrame };
+    const event = { sender, senderFrame };
+    beforeEach(() => {
+        global.mainWindow = { webContents: sender } as unknown as Electron.BrowserWindow;
+    });
     let wc: MockWebContents;
 
     beforeEach(() => {
@@ -146,7 +152,7 @@ describe("userDownloadAction handler", () => {
         vi.mocked(shell.openPath).mockResolvedValue("");
         const id = completeDownload(wc, "/tmp/file.pdf");
 
-        await ipcHandlers["userDownloadAction"]({}, { id, open: true });
+        await ipcHandlers["userDownloadAction"](event, { id, open: true });
 
         expect(shell.openPath).toHaveBeenCalledWith("/tmp/file.pdf");
         expect(dialog.showMessageBox).not.toHaveBeenCalled();
@@ -156,7 +162,7 @@ describe("userDownloadAction handler", () => {
         vi.mocked(shell.openPath).mockResolvedValue("LSOpenURLsWithRole failed");
         const id = completeDownload(wc, "/tmp/file.pdf");
 
-        await ipcHandlers["userDownloadAction"]({}, { id, open: true });
+        await ipcHandlers["userDownloadAction"](event, { id, open: true });
 
         expect(shell.openPath).toHaveBeenCalledWith("/tmp/file.pdf");
         expect(dialog.showMessageBox).toHaveBeenCalledWith(
@@ -167,7 +173,7 @@ describe("userDownloadAction handler", () => {
     it("does not open anything on a plain dismiss", async () => {
         const id = completeDownload(wc, "/tmp/file.pdf");
 
-        await ipcHandlers["userDownloadAction"]({}, { id, open: false });
+        await ipcHandlers["userDownloadAction"](event, { id, open: false });
 
         expect(shell.openPath).not.toHaveBeenCalled();
     });
@@ -176,9 +182,9 @@ describe("userDownloadAction handler", () => {
         vi.mocked(shell.openPath).mockResolvedValue("");
         const id = completeDownload(wc, "/tmp/file.pdf");
 
-        await ipcHandlers["userDownloadAction"]({}, { id, open: true });
+        await ipcHandlers["userDownloadAction"](event, { id, open: true });
         vi.mocked(shell.openPath).mockClear();
-        await ipcHandlers["userDownloadAction"]({}, { id, open: true });
+        await ipcHandlers["userDownloadAction"](event, { id, open: true });
 
         expect(shell.openPath).not.toHaveBeenCalled();
     });

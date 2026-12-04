@@ -103,5 +103,9 @@
         "bring_all_to_front": "Bring All to Front",
         "label": "Window",
         "zoom": "Zoom"
+    },
+    "x509": {
+        "approve_login": "Allow this request to unlock your hardware key?",
+        "approve_signature": "Allow this request to sign data with your hardware key?"
     }
 }

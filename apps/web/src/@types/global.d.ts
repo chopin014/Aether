@@ -49,6 +49,7 @@ type ElectronChannel =
     | "check_updates"
     | "install_update"
     | "ipcCall"
+    | "aether:privateIpcCall"
     | "ipcReply"
     | "loudNotification"
     | "preferences"
@@ -60,8 +61,7 @@ type ElectronChannel =
     | "userDownloadAction"
     | "openDesktopCapturerSourcePicker"
     | "openMatrixLink"
-    | "userAccessToken"
-    | "homeserverUrl"
+    | "mediaCredentials"
     | "serverSupportedVersions"
     | "showToast";
 
@@ -127,7 +127,7 @@ declare global {
         /** The embedded browser for watching websites together. */
         siteView?: SiteViewApi;
         // Legacy
-        on(channel: ElectronChannel, listener: (event: Event, ...args: any[]) => void): void;
+        on(channel: ElectronChannel, listener: (event: undefined, ...args: any[]) => void): void;
         send(channel: ElectronChannel, ...args: any[]): void;
         // Initialisation
         initialise(): Promise<{

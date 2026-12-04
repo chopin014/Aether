@@ -5,6 +5,8 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
+import { isAppSender } from "../app-frame.js";
+
 import {
     app,
     globalShortcut,
@@ -73,12 +75,7 @@ export function setupGlobalShortcuts(window: BrowserWindow, config: Pick<ConfigO
     const unlock = (): void => unblock("lock");
     const resume = (): void => unblock("suspend");
     const configure = (event: IpcMainInvokeEvent, value: unknown): ReturnType<typeof controller.configure> => {
-        if (
-            disposed ||
-            event.sender !== webContents ||
-            event.senderFrame !== webContents.mainFrame ||
-            !config.features?.feature_desktop_shell
-        )
+        if (disposed || !isAppSender(event, webContents) || !config.features?.feature_desktop_shell)
             throw new Error("Shortcut configuration is unavailable");
         validateConfiguration(value);
         const configuration: ShortcutConfiguration = {

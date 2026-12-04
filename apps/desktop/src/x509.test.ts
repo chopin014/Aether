@@ -31,6 +31,7 @@ let ipcHandler: (ev: unknown, name: X509IpcCommand, ...args: unknown[]) => Promi
 
 // x509.ts registers its IPC handler at import time, so every test in this file needs electron mocked.
 vi.mock("electron", () => ({
+    dialog: { showMessageBox: vi.fn(async () => ({ response: 1 })) },
     ipcMain: {
         handle: vi.fn((channel: string, cb: typeof ipcHandler) => {
             ipcHandler = cb;
@@ -212,7 +213,8 @@ function mockModuleLoad(...tokens: MockHardwareToken[]) {
  * should always resolve with a result, even if it fails.
  */
 async function callIpc<T>(name: X509IpcCommand, ...args: unknown[]): Promise<T> {
-    return (await ipcHandler({}, name, ...args)) as T;
+    const sender = global.mainWindow!.webContents;
+    return (await ipcHandler({ sender, senderFrame: sender.mainFrame }, name, ...args)) as T;
 }
 
 /**
@@ -230,6 +232,10 @@ async function callIpcAndUnwrap<T>(name: X509IpcCommand, ...args: unknown[]): Pr
 beforeEach(async () => {
     vi.resetModules();
     vi.resetAllMocks();
+    global.mainWindow = {
+        webContents: { mainFrame: { url: "vector://vector/webapp/" } },
+        isFocused: () => true,
+    } as unknown as Electron.BrowserWindow;
     testDir = await mkdtemp(path.join(tmpdir(), "x509-test-"));
 });
 

@@ -407,7 +407,7 @@ describe("DesktopUpdater", () => {
     it("does not install when update IPC comes from an untrusted frame", async () => {
         const installUpdate = vi.spyOn(desktopUpdater, "installUpdate");
         const checkForUpdates = vi.spyOn(desktopUpdater, "checkForUpdates");
-        const mainFrame = {};
+        const mainFrame = { url: "vector://vector/webapp/" };
         const webContents = { mainFrame };
         (global as unknown as { mainWindow: unknown }).mainWindow = { webContents };
 

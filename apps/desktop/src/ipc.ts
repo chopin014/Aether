@@ -10,7 +10,8 @@ import { app, desktopCapturer, ipcMain, powerMonitor, powerSaveBlocker, TouchBar
 import IpcMainEvent = Electron.IpcMainEvent;
 import { selectDesktopAudio } from "./desktop-audio.js";
 import { randomArray } from "./utils.js";
-import { consumeDisplayMediaCallback } from "./displayMediaCallback.js";
+import { accountSecretKey, assertAppSender, isAppSender } from "./app-frame.js";
+import { consumeDisplayMediaCallback, hasDisplayMediaCallback } from "./displayMediaCallback.js";
 import Store, { clearData } from "./store.js";
 import { getConfig } from "./config.js";
 import { setDesktopShellTitleBarColors } from "./desktop-shell-titlebar.js";
@@ -18,7 +19,9 @@ import { desktopUpdater } from "./updater.js";
 import { systemDoNotDisturb } from "./system-do-not-disturb.js";
 
 let focusHandlerAttached = false;
-ipcMain.on("loudNotification", function (): void {
+const pickerSources = new Map<string, Map<string, Electron.DesktopCapturerSource>>();
+ipcMain.on("loudNotification", function (event: IpcMainEvent): void {
+    if (!isAppSender(event)) return;
     if (process.platform === "win32" || process.platform === "linux") {
         if (global.mainWindow && !global.mainWindow.isFocused() && !focusHandlerAttached) {
             global.mainWindow.flashFrame(true);
@@ -33,6 +36,7 @@ ipcMain.on("loudNotification", function (): void {
 
 let powerSaveBlockerId: number | null = null;
 ipcMain.on("app_onAction", function (_ev: IpcMainEvent, payload) {
+    if (!isAppSender(_ev)) return;
     switch (payload.action) {
         case "call_state": {
             if (powerSaveBlockerId !== null && powerSaveBlocker.isStarted(powerSaveBlockerId)) {
@@ -50,18 +54,40 @@ ipcMain.on("app_onAction", function (_ev: IpcMainEvent, payload) {
     }
 });
 
-ipcMain.on("ipcCall", function (ev: IpcMainEvent, payload): Promise<void> {
-    // The page waits for every call's answer with no time limit, so a handler that throws still answers.
-    return handleIpcCall(ev, payload).catch((e) => {
-        console.error(`IPC call ${payload?.name} failed`, e);
-        global.mainWindow?.webContents.send("ipcReply", {
-            id: payload?.id,
-            error: { name: e instanceof Error ? e.name : "Error", message: e instanceof Error ? e.message : String(e) },
+const privateCalls = new Set([
+    "getPickleKey",
+    "createPickleKey",
+    "destroyPickleKey",
+    "clearStorage",
+    "getDesktopCapturerSources",
+    "callDisplayMediaCallback",
+]);
+
+for (const [channel, restricted] of [
+    ["ipcCall", false],
+    ["aether:privateIpcCall", true],
+] as const) {
+    ipcMain.on(channel, function (event: IpcMainEvent, payload): Promise<void> | undefined {
+        if (!isAppSender(event)) return;
+        if (privateCalls.has(payload?.name) !== restricted) {
+            event.reply("ipcReply", { id: payload?.id, error: "Invalid desktop IPC channel" });
+            return;
+        }
+        return handleIpcCall(event, payload).catch((error) => {
+            console.error("Desktop IPC call failed", error);
+            if (!isAppSender(event)) return;
+            event.reply("ipcReply", {
+                id: payload?.id,
+                error: {
+                    name: error instanceof Error ? error.name : "Error",
+                    message: error instanceof Error ? error.message : String(error),
+                },
+            });
         });
     });
-});
+}
 
-async function handleIpcCall(_ev: IpcMainEvent, payload: any): Promise<void> {
+async function handleIpcCall(ev: IpcMainEvent, payload: any): Promise<void> {
     const store = Store.instance;
     if (!global.mainWindow || !store) return;
 
@@ -71,19 +97,12 @@ async function handleIpcCall(_ev: IpcMainEvent, payload: any): Promise<void> {
 
     switch (payload.name) {
         case "setWindowControlsTheme":
-            if (_ev.sender === global.mainWindow.webContents && _ev.senderFrame === _ev.sender.mainFrame) {
-                setDesktopShellTitleBarColors(global.mainWindow, getConfig(), process.platform, args[0], args[1]);
-            }
+            setDesktopShellTitleBarColors(global.mainWindow, getConfig(), process.platform, args[0], args[1]);
             break;
         case "getUpdateFeedUrl":
-            if (_ev.sender === global.mainWindow.webContents && _ev.senderFrame === _ev.sender.mainFrame) {
-                ret = desktopUpdater.getFeedUrl();
-            } else {
-                return;
-            }
+            ret = desktopUpdater.getFeedUrl();
             break;
         case "getDesktopUpdateState":
-            if (_ev.sender !== global.mainWindow.webContents || _ev.senderFrame !== _ev.sender.mainFrame) return;
             ret = desktopUpdater.getState();
             break;
         case "getSystemLanguages":
@@ -150,7 +169,7 @@ async function handleIpcCall(_ev: IpcMainEvent, payload: any): Promise<void> {
 
         case "getPickleKey":
             try {
-                ret = (await store.getSecret(`${args[0]}|${args[1]}`)) ?? null;
+                ret = (await store.getSecret(accountSecretKey(args[0], args[1]))) ?? null;
             } catch (e) {
                 // An error is thrown if we can't initialise safeStorage, or if a stored secret exists
                 // but can't be decrypted this launch (SafeStorageDecryptionError, e.g. the OS keychain
@@ -173,12 +192,12 @@ async function handleIpcCall(_ev: IpcMainEvent, payload: any): Promise<void> {
                 // Overwriting it with a freshly-generated key would turn a transient keychain failure
                 // into permanent session and encryption-key loss. Preserve it so the existing session
                 // can be restored on a later launch once the keychain is readable again.
-                if (await store.isSecretUndecryptable(`${args[0]}|${args[1]}`)) {
+                if (await store.isSecretUndecryptable(accountSecretKey(args[0], args[1]))) {
                     console.warn("Refusing to overwrite an existing undecryptable pickle key; preserving it");
                     ret = null;
                 } else {
                     const pickleKey = await randomArray(32);
-                    await store.setSecret(`${args[0]}|${args[1]}`, pickleKey);
+                    await store.setSecret(accountSecretKey(args[0], args[1]), pickleKey);
                     ret = pickleKey;
                 }
             } catch (e) {
@@ -189,14 +208,20 @@ async function handleIpcCall(_ev: IpcMainEvent, payload: any): Promise<void> {
 
         case "destroyPickleKey":
             try {
-                await store.deleteSecret(`${args[0]}|${args[1]}`);
+                await store.deleteSecret(accountSecretKey(args[0], args[1]));
             } catch (e) {
                 console.error("Failed to destroy pickle key", e);
             }
             break;
         case "getDesktopCapturerSources":
+            ret = [];
+            if (!hasDisplayMediaCallback(ev.senderFrame, args[1])) break;
             try {
-                ret = (await desktopCapturer.getSources(args[0])).map((source) => ({
+                const sources = await desktopCapturer.getSources(args[0]);
+                if (!hasDisplayMediaCallback(ev.senderFrame, args[1])) break;
+                if (!pickerSources.has(args[1])) pickerSources.clear();
+                pickerSources.set(args[1], new Map(sources.map((source) => [source.id, source])));
+                ret = sources.map((source) => ({
                     id: source.id,
                     name: source.name,
                     thumbnailURL: source.thumbnail.toDataURL(),
@@ -207,11 +232,12 @@ async function handleIpcCall(_ev: IpcMainEvent, payload: any): Promise<void> {
             }
             break;
         case "callDisplayMediaCallback": {
-            if (_ev.sender !== global.mainWindow.webContents || _ev.senderFrame !== _ev.sender.mainFrame) return;
-            const callback = consumeDisplayMediaCallback();
+            const callback = consumeDisplayMediaCallback(ev.senderFrame, args[0]);
             if (callback) {
-                selectDesktopAudio(args[0]?.id ?? "", args[1] === true);
-                callback(args[0] ? { video: args[0] } : null);
+                const source = pickerSources.get(args[0])?.get(args[1]?.id);
+                pickerSources.delete(args[0]);
+                selectDesktopAudio(source?.id ?? "", args[2] === true);
+                callback(source ? { video: source } : null);
             }
             ret = null;
             break;
@@ -275,25 +301,22 @@ async function handleIpcCall(_ev: IpcMainEvent, payload: any): Promise<void> {
         }
 
         default:
-            global.mainWindow.webContents.send("ipcReply", {
+            ev.reply("ipcReply", {
                 id: payload.id,
                 error: "Unknown IPC Call: " + payload.name,
             });
             return;
     }
 
-    global.mainWindow?.webContents.send("ipcReply", {
+    if (!isAppSender(ev)) return;
+    ev.reply("ipcReply", {
         id: payload.id,
         reply: ret,
         error,
     });
 }
 
-ipcMain.handle("getConfig", getConfig);
-
-const initialisePromiseWithResolvers = Promise.withResolvers<void>();
-export const initialisePromise = initialisePromiseWithResolvers.promise;
-
-ipcMain.once("initialise", () => {
-    initialisePromiseWithResolvers.resolve();
+ipcMain.handle("getConfig", (event) => {
+    assertAppSender(event);
+    return getConfig();
 });

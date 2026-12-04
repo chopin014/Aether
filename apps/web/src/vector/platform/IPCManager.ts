@@ -30,16 +30,20 @@ export class IPCManager {
     }
 
     public async call(name: string, ...args: any[]): Promise<any> {
-        // TODO this should be moved into the preload.js file.
+        return this.callOnChannel(this.sendChannel, name, ...args);
+    }
+
+    /** Sends a request over the specified channel, keeping reply IDs unique. */
+    public async callOnChannel(channel: ElectronChannel, name: string, ...args: any[]): Promise<any> {
         const ipcCallId = ++this.nextIpcCallId;
         const deferred = Promise.withResolvers<any>();
         this.pendingIpcCalls[ipcCallId] = deferred;
         // Maybe add a timeout to these? Probably not necessary.
-        window.electron!.send(this.sendChannel, { id: ipcCallId, name, args });
+        window.electron!.send(channel, { id: ipcCallId, name, args });
         return deferred.promise;
     }
 
-    private onIpcReply = (_ev: Event, payload: IPCPayload): void => {
+    private onIpcReply = (_ev: undefined, payload: IPCPayload): void => {
         if (payload.id === undefined) {
             logger.warn("Ignoring IPC reply with no ID");
             return;

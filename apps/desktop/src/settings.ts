@@ -5,6 +5,8 @@ SPDX-License-Identifier: AGPL-3.0-only OR GPL-3.0-only OR LicenseRef-Element-Com
 Please see LICENSE files in the repository root for full details.
 */
 
+import { assertAppSender } from "./app-frame.js";
+
 import { ipcMain } from "electron";
 
 import * as tray from "./tray.js";
@@ -90,7 +92,8 @@ const Settings: Record<string, Setting> = {
     },
 };
 
-ipcMain.handle("getSupportedSettings", async () => {
+ipcMain.handle("getSupportedSettings", async (event) => {
+    assertAppSender(event);
     const supportedSettings: Record<string, boolean> = {};
     for (const [key, setting] of Object.entries(Settings)) {
         supportedSettings[key] = setting.supported?.() ?? true;
@@ -98,7 +101,8 @@ ipcMain.handle("getSupportedSettings", async () => {
     return supportedSettings;
 });
 ipcMain.handle("setSettingValue", async (_ev, settingName: string, value: any) => {
-    const setting = Settings[settingName];
+    assertAppSender(_ev);
+    const setting = Object.hasOwn(Settings, settingName) ? Settings[settingName] : undefined;
     if (!setting) {
         throw new Error(`Unknown setting: ${settingName}`);
     }
@@ -106,7 +110,8 @@ ipcMain.handle("setSettingValue", async (_ev, settingName: string, value: any) =
     await setting.write(value);
 });
 ipcMain.handle("getSettingValue", async (_ev, settingName: string) => {
-    const setting = Settings[settingName];
+    assertAppSender(_ev);
+    const setting = Object.hasOwn(Settings, settingName) ? Settings[settingName] : undefined;
     if (!setting) {
         throw new Error(`Unknown setting: ${settingName}`);
     }
