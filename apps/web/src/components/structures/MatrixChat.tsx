@@ -23,7 +23,7 @@ import {
     type SyncStateData,
     type TimelineEvents,
 } from "matrix-js-sdk/src/matrix";
-import { KnownMembership, type RoomJoinRulesEventContent } from "matrix-js-sdk/src/types";
+import { type RoomJoinRulesEventContent } from "matrix-js-sdk/src/types";
 import { logger } from "matrix-js-sdk/src/logger";
 import { throttle } from "lodash";
 import { CryptoEvent, type KeyBackupInfo } from "matrix-js-sdk/src/crypto-api";
@@ -158,6 +158,7 @@ import { ArrivalViewModel } from "../../viewmodels/auth/ArrivalViewModel.ts";
 import { type ArrivalSession, loadArrivalSession } from "../../viewmodels/auth/arrivalSession.ts";
 import { arrivalStepFor } from "../../viewmodels/auth/arrivalStep.ts";
 import { ArrivalUnlockViewModel } from "../../viewmodels/auth/ArrivalUnlockViewModel.ts";
+import { isNewAccount } from "../../viewmodels/auth/isNewAccount";
 import { ArrivalSetupViewModel } from "../../viewmodels/auth/ArrivalSetupViewModel.ts";
 import { OwnProfileStore } from "../../stores/OwnProfileStore";
 
@@ -687,9 +688,8 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
         const userId = cli?.getUserId();
         const unlock = this.state.arrivalUnlock;
         if (unlock) this.setState({ arrivalUnlock: undefined }, () => unlock.dispose());
-        // An account that isn't in any room yet is new, or as good as: help the person make it theirs.
-        const isNew = !!cli && !cli.getRooms().some((room) => room.getMyMembership() === KnownMembership.Join);
-        if (cli && isNew && !this.state.arrivalSetup) {
+        // A new account, or as good as: help the person make it theirs.
+        if (cli && isNewAccount(cli) && !this.state.arrivalSetup) {
             arrival.offerSetup();
             this.setState({
                 arrivalSetup: new ArrivalSetupViewModel({
