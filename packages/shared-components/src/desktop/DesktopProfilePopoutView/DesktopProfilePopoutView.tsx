@@ -63,6 +63,10 @@ export interface DesktopProfilePopoutViewActions {
     /** Open the dialog that changes the person's nickname in the server. Offered when `canChangeNickname`. */
     changeNickname?(this: void): void;
     openFullProfile(this: void): void;
+    /** Give the person one of the server's roles. Offered when `assignableRoles` lists any. */
+    addRole?(this: void, roleId: string): void;
+    /** Take a role from the person. Offered on roles marked removable. */
+    removeRole?(this: void, roleId: string): void;
     /** Open a room, such as the voice channel the person is in. */
     openRoom(this: void, id: string): void;
     /** Open the profile editor. Only offered on the person's own profile. */
@@ -185,7 +189,12 @@ export function DesktopProfilePopoutView({ vm }: DesktopProfilePopoutViewProps):
                             onJoin={snapshot.isMe ? undefined : () => vm.openRoom(snapshot.activity!.roomId)}
                         />
                     )}
-                    <DesktopProfileRoles roles={snapshot.roles} />
+                    <DesktopProfileRoles
+                        roles={snapshot.roles}
+                        assignable={snapshot.assignableRoles}
+                        onAdd={vm.addRole}
+                        onRemove={vm.removeRole}
+                    />
                     {snapshot.isMe && (
                         <Button
                             size="md"
