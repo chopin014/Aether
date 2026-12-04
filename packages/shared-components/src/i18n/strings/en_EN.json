@@ -374,7 +374,7 @@
             },
             "import_title": "Import from Discord",
             "importing_description": "Channels are created one at a time. Large servers take a few minutes, because homeservers limit how fast new rooms are made.",
-            "importing_pause_note": "Closing this window pauses the import. You can finish it later from the server's menu.",
+            "importing_pause_note": "Closing this window pauses the import. To finish it later, open the server icon's menu.",
             "importing_title": "Importing your server",
             "invite_examples": "Invites look like",
             "invite_label": "Invite link",
@@ -828,6 +828,7 @@
         "server_menu": {
             "change_nickname": "Change nickname",
             "devtools": "View timeline (devtools)",
+            "finish_import": "Finish Discord import",
             "leave": "Leave server",
             "mark_read": "Mark as read",
             "mute": "Mute server",

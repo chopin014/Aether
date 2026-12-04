@@ -25,6 +25,7 @@ function makeVm(snapshot: Partial<ServerMenuViewSnapshot> = {}) {
             canOpenSettings: true,
             canCreateChannel: true,
             canCreateCategory: true,
+            canFinishImport: false,
             showDevtools: false,
             ...snapshot,
         }),
@@ -39,6 +40,7 @@ function makeVm(snapshot: Partial<ServerMenuViewSnapshot> = {}) {
             changeNickname: vi.fn(),
             createChannel: vi.fn(),
             createCategory: vi.fn(),
+            finishImport: vi.fn(),
             leave: vi.fn(),
             openDevtools: vi.fn(),
         },
@@ -88,6 +90,13 @@ describe("ServerMenuView", () => {
         expect(screen.getByRole("menuitem", { name: "Leave server" })).toBeVisible();
         // Anyone may change their own nickname.
         expect(screen.getByRole("menuitem", { name: "Change nickname" })).toBeVisible();
+    });
+
+    it("offers to finish a Discord import that stopped part way", async () => {
+        const vm = makeVm({ canFinishImport: true, canCreateChannel: false, canCreateCategory: false });
+        renderMenu(vm);
+        await userEvent.click(screen.getByRole("menuitem", { name: "Finish Discord import" }));
+        expect(vm.finishImport).toHaveBeenCalled();
     });
 
     it("acts through the view model", async () => {
