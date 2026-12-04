@@ -63,6 +63,23 @@ describe("DesktopContactsView", () => {
     });
 
     it.each([
+        [300, false],
+        [900, true],
+    ])("in a %ipx header, shows the add friend label: %s", async (width, labelShown) => {
+        await page.viewport(1024, 768);
+        render(
+            <div style={{ width: `${width}px`, height: "400px" }}>
+                <DesktopContactsView vm={makeVm()} />
+            </div>,
+        );
+        // Narrow, the button keeps only its icon, and its name is still read out.
+        const addFriend = screen.getByRole("button", { name: "Add Friend" });
+        const label = within(addFriend).getByText("Add Friend");
+        expect(label.getBoundingClientRect().width > 1).toBe(labelShown);
+        expect(getComputedStyle(addFriend.querySelector("svg")!).display === "none").toBe(labelShown);
+    });
+
+    it.each([
         ["online", "Online"],
         ["unavailable", "Idle"],
         ["offline", "Offline"],
