@@ -18,6 +18,7 @@ import defaultDispatcher from "../../dispatcher/dispatcher";
 import { Action } from "../../dispatcher/actions";
 import { type ViewRoomPayload } from "../../dispatcher/payloads/ViewRoomPayload";
 import { _t } from "../../languageHandler";
+import { coverImageUrl } from "./ProfileGamesViewModel";
 import { activityImageUrl, isSafeLink, sortByImportance, toCardData, toRecentItem } from "./activityPresentation";
 import { type RichGame } from "../../profile/richProfile";
 import { type ActivitySpace, listActivitySpaces, openActivityPrivacySettings } from "./activityContext";
@@ -75,10 +76,12 @@ export class UserActivityViewModel
         const now = new Set(playing.map((name) => name.toLowerCase()));
         return games.map((game, index) => {
             const imageUrl = activityImageUrl(game.mxc);
+            const coverUrl = coverImageUrl(game.cover);
             return {
                 id: game.id ?? `${index}:${game.name}`,
                 name: game.name,
                 ...(imageUrl ? { imageUrl } : {}),
+                ...(coverUrl ? { coverUrl } : {}),
                 ...(now.has(game.name.toLowerCase()) ? { playing: true } : {}),
             };
         });

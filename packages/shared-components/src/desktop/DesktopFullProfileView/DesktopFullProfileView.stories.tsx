@@ -15,8 +15,17 @@ import {
     type DesktopFullProfileViewSnapshot,
 } from "./DesktopFullProfileView";
 import { useMockedViewModel } from "../../core/viewmodel";
+import { ProfileGamesView, type ProfileGamesViewSnapshot } from "../../activities/ProfileGamesView/ProfileGamesView";
 
-function FullStory(snapshot: DesktopFullProfileViewSnapshot): JSX.Element {
+function GamesSlot({ games }: { games: ProfileGamesViewSnapshot }): JSX.Element {
+    const vm = useMockedViewModel<ProfileGamesViewSnapshot, object>(games, {});
+    return <ProfileGamesView vm={vm} />;
+}
+
+function FullStory({
+    games,
+    ...snapshot
+}: DesktopFullProfileViewSnapshot & { games?: ProfileGamesViewSnapshot }): JSX.Element {
     const vm = useMockedViewModel<DesktopFullProfileViewSnapshot, DesktopFullProfileViewActions>(snapshot, {
         message: fn(),
         verify: fn(),
@@ -30,7 +39,13 @@ function FullStory(snapshot: DesktopFullProfileViewSnapshot): JSX.Element {
         editProfile: fn(),
         close: fn(),
     });
-    return <DesktopFullProfileView vm={vm} />;
+    return (
+        <DesktopFullProfileView
+            vm={vm}
+            gamesSlot={games && <GamesSlot games={games} />}
+            hasGamesSlotContent={!!games}
+        />
+    );
 }
 
 const meta = {
@@ -136,6 +151,44 @@ export const InVoice: Story = {
             decoration: "event-horizon",
             effect: "nebula",
             nameStyle: { font: "default", effect: "glow", colour: "#eceaf6", colourEnd: "#8ed8ea" },
+        },
+    },
+};
+
+/** Stand-in box art: a gradient with the title, so stories need no network. */
+const boxArt = (title: string, from: string, to: string): string =>
+    `data:image/svg+xml,${encodeURIComponent(
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 300"><defs><linearGradient id="g" x2="0.4" y2="1"><stop stop-color="${from}"/><stop offset="1" stop-color="${to}"/></linearGradient></defs><rect width="200" height="300" fill="url(#g)"/><text x="16" y="270" font-family="sans-serif" font-weight="700" font-size="22" fill="#fff">${title}</text></svg>`,
+    )}`;
+
+/** The board with game widgets: a favourite game with a comment and tags, games in rotation, and covers. */
+export const WithGames: Story = {
+    args: {
+        ...Decorated.args,
+        board: undefined,
+        games: {
+            favourite: {
+                key: "fav",
+                name: "Heroes of Ancient Lands",
+                coverUrl: boxArt("Heroes", "#6b4a1d", "#1d2a4a"),
+                comment: "Hot-seat with my brother every Sunday since 2004.",
+                tags: ["better_than_you", "obsessed", "open_to_play"],
+            },
+            rotation: [
+                {
+                    key: "rot",
+                    name: "Factory Planet",
+                    coverUrl: boxArt("Factory", "#3b5d2a", "#141e10"),
+                    playing: true,
+                    tags: ["expert"],
+                },
+            ],
+            liked: [
+                { key: "a", name: "Block Builders", coverUrl: boxArt("Blocks", "#3a7a3a", "#1b3a6a"), inCommon: true },
+                { key: "b", name: "Neon City 2099", coverUrl: boxArt("Neon", "#d6c21a", "#2a2a0a") },
+                { key: "c", name: "Sky Islands", coverUrl: boxArt("Sky", "#6ab0d6", "#1a3a5a") },
+            ],
+            wantToPlay: [{ key: "w", name: "Hollow Depths", coverUrl: boxArt("Hollow", "#3a2a5a", "#0a0a1a") }],
         },
     },
 };

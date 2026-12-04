@@ -27,6 +27,7 @@ import {
     type ActivityCardData,
     type ActivityCardKind,
 } from "../ActivityCard";
+import { GameCover } from "../ProfileGamesView/ProfileGamesView";
 import styles from "./UserActivityView.module.css";
 
 /** Something notable about a past activity. */
@@ -52,11 +53,14 @@ export interface RecentActivityItem {
     badges: RecentActivityBadgeData[];
 }
 
-/** One favourite game on the profile ("Game collection"). */
+/** One game from the person's profile, in the popout's game strip. */
 export interface GameCollectionItem {
     id: string;
     name: string;
+    /** Square icon. */
     imageUrl?: string;
+    /** Portrait cover art. */
+    coverUrl?: string;
     /** The person is playing it right now. */
     playing?: boolean;
 }
@@ -196,19 +200,13 @@ function RecentMenu({ onRemove }: { onRemove: () => void }): JSX.Element {
     );
 }
 
-/** The person's favourite games: a strip of icons in the popout, named tiles on the full profile. */
-function GameCollection({
-    items,
-    variant,
-}: {
-    items: GameCollectionItem[];
-    variant: "popout" | "profile";
-}): JSX.Element {
+/** The games on the person's profile, as a strip of covers in the popout; the full profile shows them on its board. */
+function GameCollection({ items }: { items: GameCollectionItem[] }): JSX.Element {
     const { translate: _t } = useI18n();
-    const shown = variant === "popout" ? items.slice(0, POPOUT_COLLECTION) : items;
+    const shown = items.slice(0, POPOUT_COLLECTION);
     const more = items.length - shown.length;
     return (
-        <section className={styles.collection} data-variant={variant} aria-label={_t("activities|collection|heading")}>
+        <section className={styles.collection} aria-label={_t("activities|collection|heading")}>
             <Text as="h3" size="xs" weight="semibold" className={styles.collectionHeading}>
                 {_t("activities|collection|heading")}
             </Text>
@@ -216,19 +214,17 @@ function GameCollection({
                 {shown.map((item) => (
                     <li
                         key={item.id}
-                        className={styles.collectionItem}
                         title={item.playing ? _t("activities|collection|playing", { name: item.name }) : item.name}
-                        data-playing={item.playing || undefined}
                     >
-                        <ActivityArt
-                            activity={{ kind: "playing", name: item.name, imageUrl: item.imageUrl }}
+                        <GameCover
+                            game={{
+                                name: item.name,
+                                coverUrl: item.coverUrl,
+                                iconUrl: item.imageUrl,
+                                playing: item.playing,
+                            }}
                             size="sm"
                         />
-                        {variant === "profile" && (
-                            <Text as="span" size="xs" className={styles.collectionName}>
-                                {item.name}
-                            </Text>
-                        )}
                     </li>
                 ))}
                 {more > 0 && (
@@ -258,7 +254,9 @@ export function UserActivityView({ vm, variant, now: frozen }: UserActivityViewP
     const { isMe, activities, recent, sharingSummary, paused, collection } = useViewModel(vm);
     const showRecent = variant === "profile" && recent !== undefined && (recent.length > 0 || isMe);
     const now = useActivityNow(false, frozen);
-    if (!activities.length && !showRecent && !collection?.length) return null;
+    // The full profile shows these games on its board instead.
+    const showCollection = variant === "popout" && !!collection?.length;
+    if (!activities.length && !showRecent && !showCollection) return null;
 
     const ownMenu = (activity: ActivityCardData): { id: string; label: string; onSelect: () => void }[] =>
         isMe
@@ -278,7 +276,7 @@ export function UserActivityView({ vm, variant, now: frozen }: UserActivityViewP
 
     return (
         <div className={styles.root} data-variant={variant}>
-            {!!collection?.length && <GameCollection items={collection} variant={variant} />}
+            {showCollection && <GameCollection items={collection} />}
             {activities.map((activity) => (
                 <ActivityCard
                     key={activity.id}

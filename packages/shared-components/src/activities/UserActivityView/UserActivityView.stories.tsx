@@ -152,4 +152,3 @@ const COLLECTION = [
 ];
 
 export const PopoutWithCollection: Story = { args: { collection: COLLECTION } };
-export const FullProfileWithCollection: Story = { args: { variant: "profile", collection: COLLECTION } };

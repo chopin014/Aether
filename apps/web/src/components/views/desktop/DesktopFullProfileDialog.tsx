@@ -15,6 +15,7 @@ import type RightPanelStore from "../../../stores/right-panel/RightPanelStore";
 import { DesktopProfileViewModel } from "../../../viewmodels/profile/DesktopProfileViewModel";
 import { useFeatureEnabled } from "../../../hooks/useSettings";
 import { UserActivitySlot, useHideActivityMenuItem } from "../activities/UserActivitySlot";
+import { ProfileGamesSlot } from "../activities/ProfileGamesSlot";
 
 /** Modals render outside the app's React tree, so the host passes in what would normally come from context. */
 interface Props {
@@ -53,6 +54,7 @@ export function DesktopFullProfileDialog({
     );
     const activities = useFeatureEnabled("feature_activities");
     const [hasActivity, setHasActivity] = useState(false);
+    const [hasGames, setHasGames] = useState(false);
     const displayName = vm.getSnapshot().displayName;
     const hideItem = useHideActivityMenuItem(client, member.userId, displayName, activities);
     return (
@@ -66,6 +68,8 @@ export function DesktopFullProfileDialog({
             <DesktopFullProfileView
                 vm={vm}
                 extraMenuItems={hideItem ? [hideItem] : undefined}
+                hasGamesSlotContent={hasGames}
+                gamesSlot={<ProfileGamesSlot client={client} userId={member.userId} onHasContent={setHasGames} />}
                 hasActivitySlotContent={activities && hasActivity}
                 activitySlot={
                     activities ? (

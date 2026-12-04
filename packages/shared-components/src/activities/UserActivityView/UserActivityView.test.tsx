@@ -14,8 +14,7 @@ import { fn } from "storybook/test";
 
 import * as stories from "./UserActivityView.stories";
 
-const { Popout, FullProfile, OwnProfile, OwnProfilePaused, PopoutWithCollection, FullProfileWithCollection } =
-    composeStories(stories);
+const { Popout, FullProfile, OwnProfile, OwnProfilePaused, PopoutWithCollection } = composeStories(stories);
 
 describe("UserActivityView", () => {
     it("shows only current activity in the popout", async () => {
@@ -69,15 +68,15 @@ describe("UserActivityView", () => {
         expect(container.querySelector("[data-variant]")).toBeNull();
     });
 
-    it("shows four favourite games and +N in the popout, all of them named on the profile", () => {
+    it("shows four games and +N in the popout, and leaves them to the board on the full profile", () => {
         const { unmount } = render(<PopoutWithCollection />);
         expect(screen.getByRole("heading", { name: "Game collection" })).toBeVisible();
         expect(screen.getByLabelText("2 more games")).toHaveTextContent("+2");
         expect(screen.getByTitle("VALORANT, playing now")).toBeVisible();
-        expect(screen.queryByText("Hades")).toBeNull();
+        expect(screen.getByTitle("Hades")).toBeVisible();
+        expect(screen.queryByTitle("Minecraft")).toBeNull();
         unmount();
-        render(<FullProfileWithCollection />);
-        expect(screen.getByText("Subnautica 2")).toBeVisible();
-        expect(screen.queryByText("+2")).toBeNull();
+        render(<PopoutWithCollection variant="profile" activities={[]} />);
+        expect(screen.queryByRole("heading", { name: "Game collection" })).toBeNull();
     });
 });

@@ -23,7 +23,10 @@ import { buildDemoGames, buildDemoRecent } from "../../../activities/presence/de
 import { ActivityKind, type UserActivity } from "../../../activities/presence/UserActivity";
 import { VoiceActivityIndex } from "../../../profile/voiceActivity";
 import SettingsStore from "../../../settings/SettingsStore";
-import { UserActivitySlot, useHideActivityMenuItem } from "./UserActivitySlot";
+import { profileGames, UserActivitySlot, useHideActivityMenuItem } from "./UserActivitySlot";
+import { ProfileGamesSlot } from "./ProfileGamesSlot";
+import { RichProfileStore } from "../../../profile/RichProfileStore";
+import { EMPTY_RICH_PROFILE, RICH_PROFILE_FIELD } from "../../../profile/richProfile";
 import { MemberListActivitySection } from "./MemberListActivitySection";
 import { ActiveNowSection } from "./ActiveNowSection";
 import { ActivityPrivacySettings } from "../settings/tabs/user/ActivityPrivacySettings";
@@ -102,6 +105,34 @@ describe("activity components", () => {
             act(() => source.setRecent("@ana:x", buildDemoRecent(Date.now())));
             expect(onHasContent).toHaveBeenLastCalledWith(true);
             expect(screen.getByText("Recent activity")).toBeInTheDocument();
+        });
+    });
+
+    describe("ProfileGamesSlot", () => {
+        it("shows the games on someone's board and reports when there are some", () => {
+            const store = RichProfileStore.forClient(client);
+            const onHasContent = vi.fn();
+            render(<ProfileGamesSlot client={client} userId="@ana:x" onHasContent={onHasContent} />);
+            expect(onHasContent).toHaveBeenLastCalledWith(false);
+            act(() =>
+                store.set("@ana:x", {
+                    [RICH_PROFILE_FIELD]: { favourite_game: { name: "Hades", comment: "One more run" } },
+                }),
+            );
+            expect(onHasContent).toHaveBeenLastCalledWith(true);
+            expect(screen.getByRole("region", { name: "Favourite game" })).toBeInTheDocument();
+            expect(screen.getByText("One more run")).toBeInTheDocument();
+        });
+
+        it("puts the favourite first in the popout strip, each game once", () => {
+            expect(
+                profileGames({
+                    ...EMPTY_RICH_PROFILE,
+                    favouriteGame: { name: "Hades", id: "Q1" },
+                    games: [{ name: "Celeste" }, { name: "Hades", id: "Q1" }],
+                })?.map((g) => g.name),
+            ).toEqual(["Hades", "Celeste"]);
+            expect(profileGames(EMPTY_RICH_PROFILE)).toBeUndefined();
         });
     });
 
