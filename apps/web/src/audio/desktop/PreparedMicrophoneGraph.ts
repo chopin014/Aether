@@ -64,8 +64,7 @@ export class PreparedMicrophoneGraph {
             if (this.closed) throw new Error("Microphone preparation was cancelled");
             if (wantsDenoiser && !denoiserModule) this.denoiserStatus = "failed";
             const processor = (this.processor = new AudioWorkletNode(this.context, "aether-microphone-gate", {
-                // The microphone, then the system's playback that is removed from it (see MicrophoneProcessor).
-                numberOfInputs: 2,
+                numberOfInputs: 1,
                 numberOfOutputs: 1,
                 outputChannelCount: [1],
                 channelCount: 1,
