@@ -313,3 +313,8 @@ Please see LICENSE in the repository root for full details.
         transition: none;
     }
 }
+.activityPanel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-3x);
+}

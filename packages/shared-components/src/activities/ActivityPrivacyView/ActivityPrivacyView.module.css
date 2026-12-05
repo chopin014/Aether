@@ -1,0 +1,169 @@
+/*
+Copyright 2026 Aether contributors
+
+SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
+Please see LICENSE in the repository root for full details.
+*/
+
+.root {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-8x);
+    max-width: 680px;
+    color: var(--cpd-color-text-primary);
+}
+.root p {
+    margin: 0;
+}
+.section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-3x);
+}
+.heading {
+    margin: 0;
+}
+.row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--cpd-space-4x);
+    min-height: var(--cpd-space-12x);
+}
+.rowText {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: var(--cpd-space-1x);
+    min-width: 0;
+}
+.rowLabel {
+    font: var(--cpd-font-body-md-medium);
+    color: var(--cpd-color-text-primary);
+}
+.description {
+    margin: 0;
+    font: var(--cpd-font-body-sm-regular);
+    color: var(--cpd-color-text-secondary);
+}
+.radios {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-2x);
+}
+.radio {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--cpd-space-3x);
+    padding: var(--cpd-space-2x) var(--cpd-space-3x);
+    border-radius: var(--cpd-space-2x);
+    background: var(--cpd-color-bg-subtle-secondary);
+    cursor: pointer;
+}
+.radio:has(input:checked) {
+    box-shadow: inset 0 0 0 var(--cpd-border-width-1) var(--cpd-color-border-interactive-hovered);
+}
+.pause {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--cpd-space-3x);
+}
+.chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--cpd-space-2x);
+}
+.chip,
+.segment {
+    padding: var(--cpd-space-1x) var(--cpd-space-3x);
+    border: var(--cpd-border-width-1) solid var(--cpd-color-border-interactive-secondary);
+    border-radius: 999px;
+    background: var(--cpd-color-bg-canvas-default);
+    color: var(--cpd-color-text-primary);
+    font: var(--cpd-font-body-sm-medium);
+    cursor: pointer;
+}
+.chip:hover,
+.segment:hover {
+    background: var(--cpd-color-bg-subtle-secondary);
+}
+.chip:focus-visible,
+.segment:focus-visible {
+    outline: var(--cpd-border-width-2) solid var(--cpd-color-border-focused);
+    outline-offset: var(--cpd-border-width-2);
+}
+.segment[aria-checked="true"] {
+    background: var(--cpd-color-bg-action-primary-rest);
+    border-color: var(--cpd-color-bg-action-primary-rest);
+    color: var(--cpd-color-text-on-solid-primary);
+}
+.segments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--cpd-space-2x);
+}
+.paused {
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-3x);
+    padding: var(--cpd-space-3x);
+    border-radius: var(--cpd-space-2x);
+    background: var(--cpd-color-bg-info-subtle);
+    color: var(--cpd-color-text-info-primary);
+}
+.paused svg {
+    flex: none;
+    width: 20px;
+    height: 20px;
+}
+.paused > span {
+    flex: 1;
+}
+.confirm {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-2x);
+    padding: var(--cpd-space-3x);
+    border-radius: var(--cpd-space-2x);
+    background: var(--cpd-color-bg-subtle-secondary);
+}
+.confirmButtons {
+    display: flex;
+    gap: var(--cpd-space-2x);
+}
+.list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-1x);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.listRow {
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-3x);
+    padding: var(--cpd-space-2x) 0;
+}
+.select {
+    align-self: flex-start;
+    padding: var(--cpd-space-1x) var(--cpd-space-2x);
+    border: var(--cpd-border-width-1) solid var(--cpd-color-border-interactive-secondary);
+    border-radius: var(--cpd-space-2x);
+    background: var(--cpd-color-bg-canvas-default);
+    color: var(--cpd-color-text-primary);
+    font: var(--cpd-font-body-sm-regular);
+}
+.preview {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-2x);
+    max-width: 340px;
+    padding: var(--cpd-space-4x);
+    border-radius: var(--cpd-space-3x);
+    background: var(--cpd-color-bg-subtle-secondary);
+}
+.nothing {
+    color: var(--cpd-color-text-secondary);
+}

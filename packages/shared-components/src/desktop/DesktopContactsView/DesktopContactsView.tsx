@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import React, { type JSX, useState } from "react";
+import React, { type JSX, type ReactNode, useState } from "react";
 import { Avatar, Button, Form, IconButton, Menu, MenuItem, Search, Text } from "@vector-im/compound-web";
 import {
     ChatIcon,
@@ -88,7 +88,14 @@ export function DesktopHomeNavigationView({ vm }: { vm: DesktopContactsViewModel
 }
 
 /** Desktop contacts layout with real message, profile, invitation and unblock actions. */
-export function DesktopContactsView({ vm }: { vm: DesktopContactsViewModel }): JSX.Element {
+export function DesktopContactsView({
+    vm,
+    activeNowSlot,
+}: {
+    vm: DesktopContactsViewModel;
+    /** Replaces the list of online contacts under "Active Now" with what friends are doing. */
+    activeNowSlot?: ReactNode;
+}): JSX.Element {
     const { tab, query, contacts, onlineContacts, pendingCount, busyIds, error } = useViewModel(vm);
     const [openMenu, setOpenMenu] = useState<string>();
     const { translate: _t } = useI18n();
@@ -261,35 +268,36 @@ export function DesktopContactsView({ vm }: { vm: DesktopContactsViewModel }): J
                     <Text as="h2" size="lg" weight="bold">
                         {_t("desktop|contacts|active_now")}
                     </Text>
-                    {onlineContacts.length ? (
-                        onlineContacts.slice(0, 12).map((contact) => (
-                            <button
-                                key={contact.userId}
-                                type="button"
-                                className={classNames(styles.activityContact, styles.identity)}
-                                onClick={() => vm.openConversation(contact.userId)}
-                            >
-                                <Avatar
-                                    id={contact.userId}
-                                    name={contact.name}
-                                    src={contact.avatarUrl}
-                                    size="32px"
-                                    type="round"
-                                />
-                                <span className={styles.names}>
-                                    <Text weight="semibold">{contact.name}</Text>
-                                    <Text size="sm" className={styles.subtitle}>
-                                        {presenceLabels[contact.presence]}
-                                    </Text>
-                                </span>
-                            </button>
-                        ))
-                    ) : (
-                        <div className={styles.quiet}>
-                            <Text weight="semibold">{_t("desktop|contacts|quiet_title")}</Text>
-                            <Text size="sm">{_t("desktop|contacts|quiet_description")}</Text>
-                        </div>
-                    )}
+                    {activeNowSlot ??
+                        (onlineContacts.length ? (
+                            onlineContacts.slice(0, 12).map((contact) => (
+                                <button
+                                    key={contact.userId}
+                                    type="button"
+                                    className={classNames(styles.activityContact, styles.identity)}
+                                    onClick={() => vm.openConversation(contact.userId)}
+                                >
+                                    <Avatar
+                                        id={contact.userId}
+                                        name={contact.name}
+                                        src={contact.avatarUrl}
+                                        size="32px"
+                                        type="round"
+                                    />
+                                    <span className={styles.names}>
+                                        <Text weight="semibold">{contact.name}</Text>
+                                        <Text size="sm" className={styles.subtitle}>
+                                            {presenceLabels[contact.presence]}
+                                        </Text>
+                                    </span>
+                                </button>
+                            ))
+                        ) : (
+                            <div className={styles.quiet}>
+                                <Text weight="semibold">{_t("desktop|contacts|quiet_title")}</Text>
+                                <Text size="sm">{_t("desktop|contacts|quiet_description")}</Text>
+                            </div>
+                        ))}
                 </aside>
             </div>
         </main>

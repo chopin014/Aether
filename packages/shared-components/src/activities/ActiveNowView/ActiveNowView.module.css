@@ -1,0 +1,126 @@
+/*
+Copyright 2026 Aether contributors
+
+SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
+Please see LICENSE in the repository root for full details.
+*/
+
+.cards {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-2x);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-2x);
+    padding: var(--cpd-space-3x);
+    border-radius: var(--cpd-space-2x);
+    background: var(--mx-desktop-shell-frame, var(--cpd-color-bg-subtle-secondary));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cpd-color-text-primary) 6%, transparent);
+    color: var(--cpd-color-text-primary);
+    min-width: 0;
+}
+.top {
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-2x);
+    min-width: 0;
+}
+.identity {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: var(--cpd-space-2x);
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+.identity:focus-visible {
+    outline: var(--cpd-border-width-2) solid var(--cpd-color-border-focused);
+    outline-offset: var(--cpd-border-width-2);
+    border-radius: var(--cpd-space-1x);
+}
+.names,
+.innerText {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+}
+.ellipsis,
+.subtitle {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.subtitle {
+    color: var(--cpd-color-text-secondary);
+}
+.more {
+    flex: none;
+}
+.inner {
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-3x);
+    padding: var(--cpd-space-2x);
+    border-radius: var(--cpd-space-2x);
+    background: var(--cpd-color-bg-canvas-default);
+    min-width: 0;
+}
+.clock {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--cpd-space-1x);
+    color: var(--cpd-color-text-success-primary);
+    font-variant-numeric: tabular-nums;
+}
+.clock svg {
+    width: 14px;
+    height: 14px;
+}
+.faces {
+    display: flex;
+    flex: none;
+}
+.face {
+    box-shadow: 0 0 0 2px var(--cpd-color-bg-canvas-default);
+}
+.face + .face {
+    margin-inline-start: -4px;
+}
+.voiceIcon {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 40px;
+    height: 40px;
+    border-radius: var(--cpd-space-2x);
+    background: var(--cpd-color-bg-subtle-primary);
+    color: var(--cpd-color-icon-success-primary);
+}
+.voiceIcon svg {
+    width: 20px;
+    height: 20px;
+}
+.quiet {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-1x);
+    padding: var(--cpd-space-4x);
+    border-radius: var(--cpd-space-2x);
+    background: var(--mx-desktop-shell-frame, var(--cpd-color-bg-subtle-secondary));
+    text-align: center;
+    color: var(--cpd-color-text-secondary);
+}
+.quiet > :first-child {
+    color: var(--cpd-color-text-primary);
+}
