@@ -243,3 +243,46 @@ describe("MicrophoneGate with voice detection", () => {
         expect(ptt.open).toBe(true);
     });
 });
+
+describe("MicrophoneGate with the system's playback", () => {
+    /** Runs `ms` milliseconds of a constant level, telling the gate whether it is only the playback. */
+    function runPlayback(gate: MicrophoneGate, db: number, ms: number, playbackOnly: boolean, speech?: boolean): void {
+        for (let elapsed = 0; elapsed < ms; elapsed += 10)
+            gate.processBlock(block(db), new Float32Array(BLOCK), speech, playbackOnly);
+    }
+
+    it("stays closed for loud sound that is only the playback, even when it sounds like speech", () => {
+        const gate = gateWith({ threshold: -50, voiceDetection: true });
+        runPlayback(gate, -20, 300, true, true);
+        expect(gate.open).toBe(false);
+        const levelOnly = gateWith({ threshold: "auto" });
+        runPlayback(levelOnly, -20, 300, true);
+        expect(levelOnly.open).toBe(false);
+    });
+
+    it("opens at once for sound the playback does not explain", () => {
+        const gate = gateWith({ threshold: -50, voiceDetection: true });
+        runPlayback(gate, -20, 300, true, true);
+        runPlayback(gate, -20, 10, false, true);
+        expect(gate.open).toBe(true);
+    });
+
+    it("lets a hold already running finish, so that the end of a word is not cut", () => {
+        const gate = gateWith({ threshold: -50 });
+        runPlayback(gate, -30, 50, false);
+        runPlayback(gate, -30, 200, true);
+        expect(gate.open).toBe(true);
+        runPlayback(gate, -30, 200, true);
+        expect(gate.open).toBe(false);
+    });
+
+    it("leaves push to talk and the lowest setting as they are", () => {
+        const open = gateWith({ threshold: null });
+        runPlayback(open, -30, 10, true);
+        expect(open.open).toBe(true);
+        const ptt = gateWith({ pushToTalk: true });
+        ptt.setPushToTalkActive(true);
+        runPlayback(ptt, -30, 10, true);
+        expect(ptt.open).toBe(true);
+    });
+});
