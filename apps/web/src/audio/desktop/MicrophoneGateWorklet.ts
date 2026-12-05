@@ -9,6 +9,7 @@ import { MicrophoneGate } from "./MicrophoneGate";
 import { type MicrophoneGateWorkletOptions, type MicrophoneProcessorState } from "./MicrophoneProcessorState";
 import { attenuationLimitDb, Denoiser, type DenoiserExports } from "./denoiser/Denoiser";
 import { type DenoiserStatus } from "./denoiser/DenoiserStatus";
+import { PlaybackLeakDetector } from "./PlaybackLeakDetector";
 
 declare const sampleRate: number;
 
@@ -41,6 +42,8 @@ class MicrophoneGateWorklet extends AudioWorkletProcessor {
     private denoiseMs = 0;
     private framesSinceLoadCheck = 0;
     private overloadedSeconds = 0;
+    /** Tells when the microphone holds nothing but other applications' sound, while a playback is connected. */
+    private leakDetector?: PlaybackLeakDetector;
     private silentFrames = 0;
     private reportedSilent = false;
 
@@ -116,6 +119,20 @@ class MicrophoneGateWorklet extends AudioWorkletProcessor {
         return this.denoised;
     }
 
+    /**
+     * Whether the microphone holds nothing but the system's playback, fed to the second input. Without that input
+     * nothing is known, and the detector starts afresh when one is connected again. The microphone itself is never
+     * changed: only the gate hears the answer.
+     */
+    private onlyPlayback(input: Float32Array, playback: Float32Array | undefined): boolean {
+        if (!playback) {
+            this.leakDetector = undefined;
+            return false;
+        }
+        this.leakDetector ??= new PlaybackLeakDetector(sampleRate, input.length);
+        return this.leakDetector.process(input, playback);
+    }
+
     /** Tells the page when the microphone starts or stops delivering no sound at all, as a muted one does. */
     private watchSilence(input: Float32Array | undefined, frames: number): void {
         let peak = 0;
@@ -145,9 +162,10 @@ class MicrophoneGateWorklet extends AudioWorkletProcessor {
         const input = inputs[0]?.[0];
         this.watchSilence(input, output.length);
         if (input) {
+            const playbackOnly = this.onlyPlayback(input, inputs[1]?.[0]);
             const block = this.denoise(input);
             const speech = block === input ? undefined : this.denoiser?.speechDetected;
-            this.gate.processBlock(block, output, speech);
+            this.gate.processBlock(block, output, speech, playbackOnly);
         } else {
             output.fill(0);
         }
