@@ -74,6 +74,8 @@ export default defineConfig({
         // Auto-generated files
         "apps/web/src/modules.ts",
         "apps/web/src/modules.js",
+        // Generated from a JSON schema. Its blanket eslint-disable only silenced the copyright header rule, which is off.
+        "packages/playwright-common/src/testcontainers/mas-config.ts",
         // Test result files
         "**/test-results",
         "**/html-report",
@@ -181,10 +183,8 @@ export default defineConfig({
         "no-restricted-properties": ["error", ...defaultRestrictedProperties],
         "import/no-duplicates": ["error"],
 
-        "element-call/copyright-header": [
-            "error",
-            "/*\nCopyright %%CURRENT_YEAR%% Element Creations Ltd.\n\nSPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial\nPlease see LICENSE in the repository root for full details.\n*/\n\n",
-        ],
+        // Aether's own files carry no copyright header, and this rule's fix would credit Element with them.
+        "element-call/copyright-header": "off",
 
         // Catch work which outlives the component, hook or disposable class which started it
         "element-web/require-lodash-cancel": "error",
