@@ -170,7 +170,20 @@ jobs:
                       [ref]$syntaxErrors
                   )
                   if ($syntaxErrors.Count -gt 0) { throw ($syntaxErrors | Out-String) }
+            - name: Fetch the game list for activity detection
+              # Off until the repository variables are set; the build then ships without a list.
+              env:
+                  AETHER_GAME_INDEX_URL: ${{ vars.AETHER_GAME_INDEX_URL }}
+                  AETHER_GAME_INDEX_SHA256: ${{ vars.AETHER_GAME_INDEX_SHA256 }}
+              run: pnpm --dir apps/desktop run fetch:game-index
             - run: pnpm --dir apps/desktop run build:aether --${{ matrix.platform }} --x64
+            - name: Check the game list is in the packaged app
+              if: vars.AETHER_GAME_INDEX_URL != ''
+              shell: bash
+              run: |
+                  shopt -s nullglob
+                  found=(apps/desktop/dist/*-unpacked/resources/game-index/detect-index.json.gz)
+                  if [ ${#found[@]} -eq 0 ]; then echo "The packaged app has no game list" >&2; exit 1; fi
             - name: Validate installers and updater metadata
               shell: bash
               run: pnpm --dir apps/desktop exec node scripts/aether-release-validation.ts ${{ matrix.platform }} "$VERSION"
