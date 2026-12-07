@@ -208,3 +208,111 @@ Please see LICENSE in the repository root for full details.
     gap: var(--cpd-space-3x);
     padding-block-start: var(--cpd-space-2x);
 }
+
+.choice {
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-3x);
+    padding: var(--cpd-space-3x) var(--cpd-space-4x);
+    border: var(--cpd-border-width-1) solid var(--cpd-color-border-interactive-secondary);
+    border-radius: var(--cpd-space-2x);
+    cursor: pointer;
+}
+
+.chosen {
+    border-color: var(--cpd-color-border-accent);
+    background: var(--cpd-color-bg-subtle-secondary);
+}
+
+.channelPreview {
+    display: grid;
+    gap: var(--cpd-space-3x);
+    max-block-size: calc(var(--cpd-space-10x) * 6);
+    overflow-y: auto;
+    padding: var(--cpd-space-3x);
+    border-radius: var(--cpd-space-2x);
+    background: var(--cpd-color-bg-subtle-secondary);
+}
+
+.channelGroup {
+    display: grid;
+    gap: var(--cpd-space-1x);
+}
+
+.channelGroupTitle {
+    margin: 0;
+    color: var(--cpd-color-text-secondary);
+    text-transform: uppercase;
+}
+
+.channelList,
+.noteList {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.channelRow {
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-2x);
+    min-block-size: var(--cpd-space-7x);
+    color: var(--cpd-color-text-secondary);
+}
+
+.channelIcon {
+    flex-shrink: 0;
+    inline-size: var(--cpd-space-5x);
+    block-size: var(--cpd-space-5x);
+    color: var(--cpd-color-icon-tertiary);
+}
+
+.channelName {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--cpd-color-text-primary);
+}
+
+.channelNote {
+    margin-inline-start: auto;
+    flex-shrink: 0;
+    color: var(--cpd-color-text-secondary);
+}
+
+.notes {
+    display: grid;
+    gap: var(--cpd-space-1x);
+}
+
+.noteList {
+    display: grid;
+    gap: var(--cpd-space-1x);
+    padding-inline-start: var(--cpd-space-4x);
+    list-style: disc;
+}
+
+.meter {
+    appearance: none;
+    inline-size: 100%;
+    block-size: var(--cpd-space-2x);
+    border: none;
+    border-radius: var(--cpd-space-1x);
+    overflow: hidden;
+    background: var(--cpd-color-bg-subtle-primary);
+}
+
+.meter::-webkit-progress-bar {
+    background: var(--cpd-color-bg-subtle-primary);
+}
+
+.meter::-webkit-progress-value {
+    border-radius: var(--cpd-space-1x);
+    background: var(--cpd-color-bg-accent-rest);
+}
+
+.meter::-moz-progress-bar {
+    border-radius: var(--cpd-space-1x);
+    background: var(--cpd-color-bg-accent-rest);
+}

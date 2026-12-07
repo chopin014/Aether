@@ -19,7 +19,7 @@ import { logger } from "matrix-js-sdk/src/logger";
 import { type SecretStorage } from "matrix-js-sdk/src/matrix";
 
 import { MatrixClientPeg } from "../MatrixClientPeg";
-import { AccessCancelledError, accessSecretStorage } from "../SecurityManager";
+import { AccessCancelledError, accessSecretStorage, accessSecretStorageWithTypedKey } from "../SecurityManager";
 import { initialiseDehydrationIfEnabled } from "../utils/device/dehydration";
 import { hasOtherVerifiedDevices } from "../hooks/useHasOtherVerifiedDevices";
 
@@ -112,7 +112,13 @@ export class SetupEncryptionStore extends EventEmitter {
         this.emit("update");
     }
 
-    public async usePassPhrase(): Promise<void> {
+    /**
+     * Confirms this device with the recovery key or passphrase.
+     *
+     * @param typed - What the person already typed as their recovery key or passphrase. Without it, they are asked
+     *     in a dialog. With it, a failure is also thrown, so the caller can say what went wrong.
+     */
+    public async usePassPhrase(typed?: string): Promise<void> {
         logger.debug("SetupEncryptionStore.usePassphrase");
         this.phase = Phase.Busy;
         this.emit("update");
@@ -123,7 +129,11 @@ export class SetupEncryptionStore extends EventEmitter {
             this.emit("update");
 
             await new Promise((resolve: (value?: unknown) => void, reject: (reason?: any) => void) => {
-                accessSecretStorage(async (): Promise<void> => {
+                const access =
+                    typed === undefined
+                        ? accessSecretStorage
+                        : (func: () => Promise<void>): Promise<void> => accessSecretStorageWithTypedKey(typed, func);
+                access(async (): Promise<void> => {
                     // `accessSecretStorage` will call `boostrapCrossSigning` and `bootstrapSecretStorage`, so that
                     // should be enough to ensure that our device is correctly cross-signed.
                     //
@@ -161,6 +171,7 @@ export class SetupEncryptionStore extends EventEmitter {
 
             this.phase = Phase.Intro;
             this.emit("update");
+            if (typed !== undefined) throw e;
         }
     }
 

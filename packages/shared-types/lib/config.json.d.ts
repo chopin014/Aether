@@ -154,6 +154,13 @@ export interface WebConfigJson {
 
     room_directory?: {
         servers?: string[];
+        /** Ban-list room aliases (MSC2313) that Discover uses once the user has joined them. */
+        ban_lists?: string[];
+    };
+
+    /** Discover page. `featured` replaces Aether's hand-picked communities. */
+    discover?: {
+        featured?: Array<{ alias: string; category?: string; language?: string }>;
     };
 
     posthog?: {

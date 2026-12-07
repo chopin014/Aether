@@ -1,0 +1,5 @@
+Aether's display type, as used on the Aether website.
+
+Boska (Italic, 400) and General Sans (400, 500) are by the Indian Type Foundry and published on
+Fontshare under the ITF Free Font License. They are used here only by the arrival (the welcome and
+sign-in screens of the desktop shell), under Aether-only family names.

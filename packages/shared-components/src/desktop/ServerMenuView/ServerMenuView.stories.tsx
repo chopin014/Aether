@@ -25,6 +25,7 @@ function ServerMenuStory(snapshot: ServerMenuViewSnapshot): JSX.Element {
         changeNickname: fn(),
         createChannel: fn(),
         createCategory: fn(),
+        finishImport: fn(),
         leave: fn(),
         openDevtools: fn(),
     });
@@ -52,6 +53,7 @@ const meta = {
         canOpenSettings: true,
         canCreateChannel: true,
         canCreateCategory: true,
+        canFinishImport: false,
         showDevtools: false,
     },
 } satisfies Meta<typeof ServerMenuStory>;
@@ -62,3 +64,4 @@ export const Default: Story = {};
 export const Member: Story = {
     args: { canMarkAsRead: false, canOpenSettings: false, canCreateChannel: false, canCreateCategory: false },
 };
+export const UnfinishedImport: Story = { args: { canFinishImport: true } };

@@ -57,11 +57,16 @@ export function configureMediaAcceleration(
     if ((prepared || replaceable) && existsSync(path.join(bundledDirectory, driverFile))) {
         // Chromium uses VA-API on Linux. NVIDIA's standard VA-API driver only exposes decoding.
         try {
-            const renderNode = readdirSync("/sys/class/drm").find(
-                (node) =>
-                    /^renderD\d+$/.test(node) &&
-                    readFileSync(`/sys/class/drm/${node}/device/vendor`, "utf8").trim() === "0x10de",
-            );
+            const renderNode = readdirSync("/sys/class/drm").find((node) => {
+                if (!/^renderD\d+$/.test(node)) return false;
+                try {
+                    // Nouveau has the same PCI vendor, but cannot load the proprietary NVENC userspace driver.
+                    return /^DRIVER=nvidia$/m.test(readFileSync(`/sys/class/drm/${node}/device/uevent`, "utf8"));
+                } catch {
+                    // A hot-unplugged or virtual render node must not hide other GPUs.
+                    return false;
+                }
+            });
             if (renderNode && (prepared || !commandLine.hasSwitch(RELAUNCH_SWITCH))) {
                 if (!prepared) {
                     // Throws when the drivers cannot be copied out of the AppImage: the app then starts without them.

@@ -17,7 +17,12 @@ import { filterConsole, stubClient } from "test-utils";
 // oxlint-disable-next-line no-restricted-imports
 import type * as ReactImport from "react";
 
-import { accessSecretStorage, crossSigningCallbacks } from "./SecurityManager";
+import {
+    accessSecretStorage,
+    accessSecretStorageWithTypedKey,
+    crossSigningCallbacks,
+    WrongSecretStorageKeyError,
+} from "./SecurityManager";
 import Modal from "./Modal.tsx";
 import {
     default as AccessSecretStorageDialog,
@@ -106,6 +111,54 @@ describe("SecurityManager", () => {
             await expect((spy.mock.lastCall![0] as () => Promise<unknown>)()).resolves.toEqual(
                 expect.objectContaining({ __test: true }),
             );
+        });
+    });
+
+    describe("accessSecretStorageWithTypedKey", () => {
+        filterConsole("Not setting dehydration key: no SSSS key found");
+
+        /** A client whose secret storage opens with `passphrase`, and whose cross-signing reads a secret from it. */
+        async function setUp(passphrase: string) {
+            Object.defineProperty(globalThis.crypto, "subtle", { value: new Crypto().subtle, configurable: true });
+            const client = stubClient();
+            const { recoveryKey, keyInfo } = await deriveKeyFromPassphrase(passphrase);
+            client.secretStorage.hasKey = vi.fn().mockResolvedValue(true);
+            vi.mocked(client.secretStorage.getDefaultKeyId).mockResolvedValue("my_default_key");
+            client.secretStorage.getKey = vi.fn().mockResolvedValue(["my_default_key", keyInfo]);
+            client.secretStorage.checkKey = vi.fn(async (key: Uint8Array) => key.toString() === recoveryKey.toString());
+            let keyUsed: Uint8Array | undefined;
+            const crypto = {
+                bootstrapCrossSigning: async () => {
+                    [, keyUsed] = (await crossSigningCallbacks.getSecretStorageKey!(
+                        { keys: { my_default_key: keyInfo } },
+                        "m.cross_signing.master",
+                    ))!;
+                },
+                bootstrapSecretStorage: () => {},
+            } as unknown as CryptoApi;
+            vi.mocked(client.getCrypto).mockReturnValue(crypto);
+            return { recoveryKey, keyUsed: () => keyUsed };
+        }
+
+        it("opens secret storage with what was typed, without asking again", async () => {
+            const { recoveryKey, keyUsed } = await setUp("s3cret");
+            const createDialog = vi.spyOn(Modal, "createDialog");
+            const func = vi.fn();
+
+            await accessSecretStorageWithTypedKey("s3cret", func);
+
+            expect(func).toHaveBeenCalledTimes(1);
+            expect(keyUsed()).toEqual(recoveryKey);
+            expect(createDialog).not.toHaveBeenCalled();
+        });
+
+        it("says when what was typed is wrong", async () => {
+            await setUp("s3cret");
+            const func = vi.fn();
+            await expect(accessSecretStorageWithTypedKey("not it", func)).rejects.toBeInstanceOf(
+                WrongSecretStorageKeyError,
+            );
+            expect(func).not.toHaveBeenCalled();
         });
     });
 
