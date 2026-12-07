@@ -887,11 +887,23 @@ export class DesktopCallStageViewModel
             const confirmed = await this.bridge.actions.updateScreenShareQuality(merged);
             if (this.isDisposed) return;
             const applied = confirmed ?? merged;
-            // A quality saved meanwhile, such as in the source picker, is newer than this one: it is not saved over.
+            // A quality saved meanwhile, such as in the source picker, is newer than this one: it is not saved over,
+            // and the next change here builds on it rather than on this answer.
             if (DesktopVoicePipeline.instance.screenShareQualityRevision === revision) {
                 this.saveScreenShareQuality(applied);
+                this.snapshot.merge({ screenShareQuality: applied });
+            } else {
+                const latest = resolveScreenShareQuality(
+                    DesktopVoicePipeline.instance.getScreenShareQuality(),
+                    this.snapshot.current.screenSharePolicyLimits,
+                );
+                this.snapshot.merge({
+                    screenShareQuality: {
+                        ...latest,
+                        includeSystemAudio: this.snapshot.current.canShareSystemAudio && latest.includeSystemAudio,
+                    },
+                });
             }
-            this.snapshot.merge({ screenShareQuality: applied });
         } catch (error) {
             if (!(error instanceof Error && error.name === "ScreenShareCancelledError")) this.reportActionError(error);
         }
