@@ -9,7 +9,7 @@ import {
     RecordingSink,
     settle,
     type FakeControl,
-} from "./RemotePlayFakes";
+} from "./remote-play-mocks";
 import { ACK_TIMEOUT_MS, GuestEvent, HEARTBEAT_MS, REQUEST_TIMEOUT_MS, RemotePlayGuest } from "./RemotePlayGuest";
 import { OFFER_EXPIRY_MS } from "./RemotePlayProtocol";
 import { RemotePlayHost } from "./RemotePlayHost";

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { RemotePlayChannel } from "./RemotePlayChannel";
-import { advance, FakeCall, FakeControl, FakeGamepad, RecordingSink, settle } from "./RemotePlayFakes";
+import { advance, FakeCall, FakeControl, FakeGamepad, RecordingSink, settle } from "./remote-play-mocks";
 import { ACK_TIMEOUT_MS, RemotePlayGuest } from "./RemotePlayGuest";
 import { HostEvent, REQUEST_TIMEOUT_MS, RemotePlayHost, type DeviceTrust } from "./RemotePlayHost";
 import { PadButton } from "./RemotePlayPad";

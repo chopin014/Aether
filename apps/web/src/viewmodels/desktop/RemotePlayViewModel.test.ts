@@ -8,7 +8,7 @@ import type { RemotePlayPadApi, RemotePlayPadEvent } from "shared-types";
 
 import { CallEvent, type ElementCall } from "../../models/Call";
 import { RemotePlayViewModel } from "./RemotePlayViewModel";
-import { FakeCall, FakeGamepad, settle, type FakeTransport } from "../../activities/remote-play/RemotePlayFakes";
+import { FakeCall, FakeGamepad, settle, type FakeTransport } from "../../activities/remote-play/remote-play-mocks";
 import { encodeOffer } from "../../activities/remote-play/RemotePlayProtocol";
 import { GuestEvent } from "../../activities/remote-play/RemotePlayGuest";
 import { sameDevice, type Device, type PadSink } from "../../activities/remote-play/RemotePlaySeats";
