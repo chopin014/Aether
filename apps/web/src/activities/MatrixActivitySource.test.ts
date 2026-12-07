@@ -177,4 +177,22 @@ describe("MatrixActivitySource", () => {
         expect(source.getRecent(ME)).toEqual([]);
         await source.stop();
     });
+
+    it("records nothing while recent activity is off or sharing is paused", async () => {
+        const { source, push } = setup();
+        const stopped = { ...running, games: [] };
+        source.start();
+        source.setPrivacy({ keepHistory: false });
+        push(running);
+        push(stopped);
+        // Turning it back on must not reveal what was played while it was off.
+        source.setPrivacy({ keepHistory: true });
+        expect(source.getRecent(ME)).toEqual([]);
+        source.setPrivacy({ pausedUntil: 60_000 });
+        push(running);
+        push(stopped);
+        source.setPrivacy({ pausedUntil: undefined });
+        expect(source.getRecent(ME)).toEqual([]);
+        await source.stop();
+    });
 });

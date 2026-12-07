@@ -12,7 +12,12 @@ import type { DesktopActivitiesApi, DesktopActivitiesConfig, DesktopActivitiesSt
 import { ActivityHistory, historyKey } from "./local/ActivityHistory";
 import { composeLocalActivities, type GameSetting } from "./local/composeLocalActivities";
 import { type ActivitySource, OWN_SETTINGS_CHANGED, type RegisteredGameChange } from "./presence/ActivitySource";
-import { type ActivityPrivacy, DEFAULT_ACTIVITY_PRIVACY } from "./presence/ActivityPrivacy";
+import {
+    type ActivityPrivacy,
+    DEFAULT_ACTIVITY_PRIVACY,
+    isKindShared,
+    isSharingPaused,
+} from "./presence/ActivityPrivacy";
 import { type ActivityEnvironment, type GameCandidate, type RegisteredGame } from "./presence/RegisteredGame";
 import { type GamePlatform, type RecentActivityEntry, type UserActivity } from "./presence/UserActivity";
 import { ActivityTransport } from "./transport/ActivityTransport";
@@ -344,9 +349,17 @@ export class MatrixActivitySource implements ActivitySource {
         const hidden = Object.entries(this.settings.games ?? {})
             .filter(([, g]) => g.hideFromHistory)
             .map(([k]) => k);
-        const recordable = local.filter(
-            (a) => !hidden.some((k) => a.id.startsWith(`detected:${k}:`) || a.id.startsWith(`rich-presence:${k}:`)),
-        );
+        // Only what is shared right now is recorded: activity from while sharing was off or paused, or of a kind that
+        // is not shared, must not appear in the recent list once sharing is back.
+        const privacy = this.getPrivacy();
+        const recording = privacy.keepHistory && privacy.sharing && !isSharingPaused(privacy, now);
+        const recordable = recording
+            ? local.filter(
+                  (a) =>
+                      isKindShared(privacy, a.kind) &&
+                      !hidden.some((k) => a.id.startsWith(`detected:${k}:`) || a.id.startsWith(`rich-presence:${k}:`)),
+              )
+            : [];
         const historyChanged = this.history.observe(recordable, now);
         const fingerprint = JSON.stringify(local.map(({ updatedAt: _u, expiresAt: _e, ...rest }) => rest));
         this.local = local;

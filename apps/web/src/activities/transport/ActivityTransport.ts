@@ -19,7 +19,7 @@ import { logger as rootLogger } from "matrix-js-sdk/src/logger";
 import { KnownMembership } from "matrix-js-sdk/src/types";
 
 import { directPartners } from "../../presence/AetherPresenceRecipients";
-import { activitiesForViewer, canSeeRecentActivity, type ActivityPrivacy } from "../presence/ActivityPrivacy";
+import { activitiesForViewer, recentForViewer, type ActivityPrivacy } from "../presence/ActivityPrivacy";
 import { type RecentActivityEntry, type UserActivity } from "../presence/UserActivity";
 import { selectActivityRecipients, type ActivityRecipient } from "./activityRecipients";
 import {
@@ -187,12 +187,13 @@ export class ActivityTransport {
             const current = new Set<string>();
             for (const { userId, viewer } of recipients) {
                 const activities = activitiesForViewer(privacy, viewer, local, now).map(toWire);
-                const shareRecent = canSeeRecentActivity(privacy, viewer, now) && recent.length > 0;
+                const viewerRecent = recentForViewer(privacy, viewer, recent, now);
+                const shareRecent = viewerRecent.length > 0;
                 // Nothing to show and nothing shown before: no message. Recent activity alone is worth one message
                 // (and another whenever it changes), so profiles show it while nothing is being played.
                 if (activities.length === 0 && !shareRecent && !this.sent.has(userId)) continue;
                 current.add(userId);
-                const content = this.content(activities, shareRecent ? recent : undefined);
+                const content = this.content(activities, shareRecent ? viewerRecent : undefined);
                 const fingerprint = JSON.stringify([content.activities, content.recent]);
                 if (heartbeat ? activities.length > 0 : this.sent.get(userId) !== fingerprint)
                     outgoing.set(userId, content);

@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import { ActivityKind, type UserActivity } from "./UserActivity";
+import { ActivityKind, type RecentActivityEntry, type UserActivity } from "./UserActivity";
 
 /** Who may see what someone is doing. */
 export type ActivityAudience = "friends-and-spaces" | "friends" | "nobody";
@@ -120,7 +120,7 @@ export function canSeeActivity(privacy: ActivityPrivacy, viewer: ActivityViewer,
  * @public
  */
 export function canSeeRecentActivity(privacy: ActivityPrivacy, viewer: ActivityViewer, now: number): boolean {
-    if (!privacy.keepHistory || !privacy.sharing) return false;
+    if (!privacy.keepHistory || !privacy.sharing || isSharingPaused(privacy, now)) return false;
     if (viewer.userId && privacy.hiddenFrom.includes(viewer.userId)) return false;
     switch (privacy.historyAudience) {
         case "nobody":
@@ -130,6 +130,26 @@ export function canSeeRecentActivity(privacy: ActivityPrivacy, viewer: ActivityV
         case "same":
             return canSeeActivity(privacy, viewer, now);
     }
+}
+
+/**
+ * The recent activity this viewer receives: none unless they may see it, only the kinds that are shared, and only
+ * names when details are not shared (no track titles or artists).
+ */
+export function recentForViewer(
+    privacy: ActivityPrivacy,
+    viewer: ActivityViewer,
+    recent: RecentActivityEntry[],
+    now: number,
+): RecentActivityEntry[] {
+    if (!canSeeRecentActivity(privacy, viewer, now)) return [];
+    return recent
+        .filter((entry) => isKindShared(privacy, entry.kind))
+        .map((entry) => {
+            if (privacy.showDetails) return entry;
+            const { details: _details, state: _state, ...rest } = entry;
+            return rest;
+        });
 }
 
 /** Whether a kind of activity is one the person shares. */
