@@ -12,28 +12,36 @@ import classNames from "classnames";
 
 import { _t } from "../i18n/i18n";
 import { RovingAction, type RovingTabIndexProviderProps } from "../roving";
-import { type CategoryKey, type Category } from "./EmojiPicker";
 import styles from "./EmojiPicker.module.css";
+
+/** A tab of the rail: a category of the picker. */
+export interface TabCategory {
+    id: string;
+    /** The category's name, already translated. */
+    label: string;
+    /** What the tab shows: an emoji, or a pack's image. */
+    icon: React.ReactNode;
+}
 
 interface Props {
     /**
      * The categories to display in the tab bar.
      */
-    categories: Category[];
+    categories: TabCategory[];
     /**
      * The categories that are enabled and can be selected. Disabled categories will be rendered but not selectable.
      */
-    enabledCategories: CategoryKey[];
+    enabledCategories: string[];
     /**
      * The currently selected category.
      */
-    selectedCategory: CategoryKey;
+    selectedCategory: string;
     /**
      * Called when a category tab is clicked.
      *
      * @param id - The id of the category that was clicked.
      */
-    onAnchorClick: (id: CategoryKey) => void;
+    onAnchorClick: (id: string) => void;
     /**
      * Id of the scrollable picker body that the tabs control (for aria-controls).
      */
@@ -95,7 +103,7 @@ export const Tabs: React.FC<Props> = ({
             const category = categories[findNearestEnabled(index, delta)!];
             if (category) {
                 onAnchorClick(category.id);
-                tabRefs.current[category.id]?.current?.focus();
+                tabRefs.current.get(category.id)?.focus();
             }
         },
         [categories, findNearestEnabled, onAnchorClick],
@@ -146,13 +154,8 @@ export const Tabs: React.FC<Props> = ({
         [getAction, changeCategoryRelative, changeCategoryAbsolute, categories.length],
     );
 
-    const tabRefs = useRef({} as Record<CategoryKey, React.RefObject<HTMLButtonElement | null>>);
-    if (!tabRefs.current.recent) {
-        for (const category of categories) {
-            // oxlint-disable-next-line react/immutability
-            tabRefs.current[category.id] = React.createRef<HTMLButtonElement>();
-        }
-    }
+    // The tab buttons by category, so keyboard moves can focus the tab they select.
+    const tabRefs = useRef(new Map<string, HTMLButtonElement>());
 
     return (
         <nav
@@ -171,10 +174,13 @@ export const Tabs: React.FC<Props> = ({
                         type="button"
                         disabled={!enabledCategories.includes(category.id)}
                         key={category.id}
-                        ref={tabRefs.current[category.id]}
+                        ref={(node) => {
+                            if (node) tabRefs.current.set(category.id, node);
+                            else tabRefs.current.delete(category.id);
+                        }}
                         className={classes}
                         onClick={() => onAnchorClick(category.id)}
-                        title={_t(category.untranslatedName)}
+                        title={category.label}
                         role="tab"
                         tabIndex={category.id === selectedCategory ? 0 : -1} // roving
                         aria-selected={category.id === selectedCategory}
@@ -184,7 +190,7 @@ export const Tabs: React.FC<Props> = ({
                         // region instead.
                         aria-controls={pickerBodyId}
                     >
-                        {category.emoji}
+                        {category.icon}
                     </button>
                 );
             })}

@@ -461,6 +461,8 @@ class EditMessageComposer extends React.Component<IEditMessageComposerProps, ISt
                 this.editorRef.current?.insertMention(payload.userId);
             } else if (payload.event) {
                 this.editorRef.current?.insertQuotedMessage(payload.event);
+            } else if (payload.customEmoji) {
+                this.editorRef.current?.insertCustomEmoji(payload.customEmoji.shortcode, payload.customEmoji.url);
             } else if (payload.text) {
                 this.editorRef.current?.insertPlaintext(payload.text);
             }

@@ -5,6 +5,10 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
+/** The arrival's sky, and the soft light of its text, as the window's colours while it is on screen. */
+const ARRIVAL_SKY = "#05060c";
+const ARRIVAL_SYMBOLS = "#9a9cc0";
+
 /** Keeps native window colours in sync with the theme and the modal backdrops covering the app. */
 export function watchWindowControlsTheme(update: (color: string, symbolColor: string) => void): () => void {
     let previous = "";
@@ -21,6 +25,12 @@ export function watchWindowControlsTheme(update: (color: string, symbolColor: st
         let color = styles.backgroundColor;
         let symbolColor = styles.color;
         probe.remove();
+
+        // Aether's arrival fills the window with its night sky: the buttons sit on that.
+        if (document.body.classList.contains("mx_MatrixChat_arrival")) {
+            color = ARRIVAL_SKY;
+            symbolColor = ARRIVAL_SYMBOLS;
+        }
 
         const backdrops = Array.from(document.querySelectorAll<HTMLElement>(".mx_Dialog_background"))
             .map((element) => ({ element, style: getComputedStyle(element) }))

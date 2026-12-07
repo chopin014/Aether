@@ -26,6 +26,10 @@ describe("roomStateProfiles", () => {
         expect(CATALOG_STATE).toContainEqual([EventType.RoomPowerLevels, ""]);
     });
 
+    it("asks for every listed channel's permission overrides, which applying roles reads", () => {
+        expect(CATALOG_STATE).toContainEqual(["io.aether.channel.permissions", ""]);
+    });
+
     it("lists every Space with its soundboard as well as the catalog, each asked for once", () => {
         expect(SPACE_LIST_STATE).toEqual(expect.arrayContaining(CATALOG_STATE));
         expect(SPACE_LIST_STATE).toContainEqual(["io.aether.soundboard.sound", "*"]);
@@ -38,8 +42,18 @@ describe("roomStateProfiles", () => {
         for (const requiredState of [SPACE_LIST_STATE, SPACE_SUBSCRIPTION.required_state]) {
             expect(requiredState).toContainEqual(["io.aether.voice.server_mute", MSC3575_WILDCARD]);
             expect(requiredState).toContainEqual(["io.aether.member.nick", MSC3575_WILDCARD]);
+            expect(requiredState).toContainEqual(["io.aether.role", MSC3575_WILDCARD]);
+            expect(requiredState).toContainEqual(["io.aether.role.member", MSC3575_WILDCARD]);
+            expect(requiredState).toContainEqual(["io.aether.member.timeout", MSC3575_WILDCARD]);
         }
         expect(SPACE_SUBSCRIPTION.timeline_limit).toBe(0);
+    });
+
+    it("asks every Space for its Discord import, but not the template's roles", () => {
+        for (const requiredState of [SPACE_LIST_STATE, SPACE_SUBSCRIPTION.required_state]) {
+            expect(requiredState).toContainEqual(["io.aether.import.discord", ""]);
+            expect(requiredState).not.toContainEqual(["io.aether.import.discord", MSC3575_WILDCARD]);
+        }
     });
 
     it("asks for no older rooms, which simplified sliding sync does not serve", () => {

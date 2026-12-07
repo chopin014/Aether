@@ -30,6 +30,7 @@ import { type MemberWithSeparator } from "../../../../viewmodels/memberlist/Memb
 import { DisambiguatedProfileViewModel } from "../../../../../viewmodels/room/timeline/event-tile/DisambiguatedProfileViewModel";
 import { useUserStatus } from "../../../../../hooks/useUserStatus";
 import { useRichRowProfile } from "../../../../../profile/useRichProfile";
+import { useRoleAppearance } from "../../../../../roles/useRoleAppearance";
 import { useVoiceRoom } from "../../../../../profile/voiceActivity";
 import { useMatrixClientContext } from "../../../../../contexts/MatrixClientContext";
 import { E2EStatus } from "../../../../../utils/ShieldUtils";
@@ -58,6 +59,7 @@ export function RoomMemberTileView(props: IProps): JSX.Element {
     const vm = useMemberTileViewModel(props);
     const member = vm.member;
     const rich = useRichRowProfile(member.isInvite ? undefined : member.userId, member.avatarMxc);
+    const role = useRoleAppearance(member.roomId, member.isInvite ? undefined : member.userId);
     // A list of decorated people stays still until the pointer or keyboard reaches one of them, like Discord's.
     const motion = useProfileMotion(false);
     const av = (
@@ -116,6 +118,8 @@ export function RoomMemberTileView(props: IProps): JSX.Element {
             className="mx_DisambiguatedProfile"
             nameStyle={rich?.appearance?.nameStyle}
             tag={rich?.tag}
+            roleColours={role?.colours}
+            roleIcon={role?.icon}
         />
     );
 

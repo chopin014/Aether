@@ -23,6 +23,8 @@ import EditorModel from "../../../editor/model";
 import { createPartCreator } from "../../../editor/__mocks__";
 import { MatrixClientPeg } from "../../../MatrixClientPeg";
 import defaultDispatcher from "../../../dispatcher/dispatcher";
+import { Action } from "../../../dispatcher/actions";
+import { ComposerType } from "../../../dispatcher/payloads/ComposerInsertPayload";
 import DocumentOffset from "../../../editor/offset";
 import { Layout } from "../../../settings/enums/Layout";
 import { doMaybeLocalRoomAction } from "../../../utils/local-room";
@@ -362,6 +364,44 @@ describe("<SendMessageComposer/>", () => {
                 expect(mockClient.sendMessage).toHaveBeenCalledWith("myfakeroom", null, {
                     "body": "test message",
                     "msgtype": MsgType.Text,
+                    "m.mentions": {},
+                }),
+            );
+        });
+
+        it("sends a custom emoji chosen in the picker as other Matrix apps do", async () => {
+            vi.mocked(doMaybeLocalRoomAction).mockImplementation(
+                <T,>(roomId: string, fn: (actualRoomId: string) => Promise<T>, _client?: MatrixClient) => {
+                    return fn(roomId);
+                },
+            );
+            mockPlatformPeg({ overrideBrowserShortcuts: vi.fn().mockReturnValue(false) });
+            const { container } = getComponent();
+
+            addTextToComposer(container, "nice ");
+            // The dispatcher is stubbed in these tests, so the payload goes through the real one directly.
+            const dispatch = Object.getPrototypeOf(defaultDispatcher).dispatch as typeof defaultDispatcher.dispatch;
+            dispatch.call(
+                defaultDispatcher,
+                {
+                    action: Action.ComposerInsert,
+                    text: ":gg:",
+                    customEmoji: { shortcode: "gg", url: "mxc://hs/gg" },
+                    timelineRenderingType: TimelineRenderingType.Room,
+                    composerType: ComposerType.Send,
+                },
+                true,
+            );
+            fireEvent.keyDown(container.querySelector(".mx_SendMessageComposer")!, { key: "Enter" });
+
+            await waitFor(() =>
+                expect(mockClient.sendMessage).toHaveBeenCalledWith("myfakeroom", null, {
+                    "body": "nice :gg:",
+                    "msgtype": MsgType.Text,
+                    "format": "org.matrix.custom.html",
+                    // The Markdown step writes the tag back out in its own spelling, which means the same.
+                    "formatted_body":
+                        'nice <img data-mx-emoticon="" src="mxc://hs/gg" alt=":gg:" title=":gg:" height="32">',
                     "m.mentions": {},
                 }),
             );

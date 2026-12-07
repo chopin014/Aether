@@ -27,6 +27,10 @@ interface IComposerInsertMentionPayload extends IBaseComposerInsertPayload {
 
 interface IComposerInsertPlaintextPayload extends IBaseComposerInsertPayload {
     text: string;
+    /**
+     * A custom emoji to insert as one. `text` holds its `:shortcode:` for composers that can only take text.
+     */
+    customEmoji?: { shortcode: string; url: string };
 }
 
 export type ComposerInsertPayload = IComposerInsertMentionPayload | IComposerInsertPlaintextPayload;

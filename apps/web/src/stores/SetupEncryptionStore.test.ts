@@ -14,11 +14,13 @@ import { type SecretStorageKeyDescriptionAesV1, type ServerSideSecretStorage } f
 import { type CryptoApi, DeviceVerificationStatus } from "matrix-js-sdk/src/crypto-api";
 import { emitPromise, stubClient } from "test-utils";
 
-import { accessSecretStorage } from "../SecurityManager";
-import { SetupEncryptionStore } from "./SetupEncryptionStore";
+import { accessSecretStorage, accessSecretStorageWithTypedKey } from "../SecurityManager";
+import { Phase, SetupEncryptionStore } from "./SetupEncryptionStore";
 
 vi.mock("../SecurityManager", () => ({
+    AccessCancelledError: class extends Error {},
     accessSecretStorage: vi.fn(),
+    accessSecretStorageWithTypedKey: vi.fn(),
 }));
 
 describe("SetupEncryptionStore", () => {
@@ -152,6 +154,27 @@ describe("SetupEncryptionStore", () => {
             await setupEncryptionStore.usePassPhrase();
 
             await expect(dehydrationPromise).resolves.toBeUndefined();
+        });
+
+        it("uses a recovery key already typed, and reports a failure to the caller", async () => {
+            mockSecretStorage.isStored.mockResolvedValue({ sskeyid: {} as SecretStorageKeyDescriptionAesV1 });
+            mockCrypto.getUserDeviceInfo.mockResolvedValue(new Map());
+            setupEncryptionStore.start();
+            await emitPromise(setupEncryptionStore, "update");
+
+            vi.mocked(accessSecretStorageWithTypedKey).mockImplementation(async (_typed, func) => {
+                await func!();
+            });
+            mockCrypto.getCrossSigningKeyId.mockResolvedValue("csk");
+            await setupEncryptionStore.usePassPhrase("EsTc abcd");
+            expect(accessSecretStorageWithTypedKey).toHaveBeenCalledWith("EsTc abcd", expect.any(Function));
+            expect(accessSecretStorage).not.toHaveBeenCalled();
+            expect(setupEncryptionStore.phase).toBe(Phase.Done);
+
+            const wrong = new Error("wrong key");
+            vi.mocked(accessSecretStorageWithTypedKey).mockRejectedValue(wrong);
+            await expect(setupEncryptionStore.usePassPhrase("nope")).rejects.toBe(wrong);
+            expect(setupEncryptionStore.phase).toBe(Phase.Intro);
         });
     });
 });

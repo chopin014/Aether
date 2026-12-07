@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only OR GPL-3.0-only OR LicenseRef-Element-Com
 Please see LICENSE files in the repository root for full details.
 */
 
-import { app, desktopCapturer, ipcMain, powerMonitor, powerSaveBlocker, TouchBar, nativeImage } from "electron";
+import { app, desktopCapturer, ipcMain, net, powerMonitor, powerSaveBlocker, TouchBar, nativeImage } from "electron";
 
 import IpcMainEvent = Electron.IpcMainEvent;
 import { selectDesktopAudio } from "./desktop-audio.js";
@@ -16,6 +16,7 @@ import { getConfig } from "./config.js";
 import { setDesktopShellTitleBarColors } from "./desktop-shell-titlebar.js";
 import { desktopUpdater } from "./updater.js";
 import { systemDoNotDisturb } from "./system-do-not-disturb.js";
+import { fetchDiscordTemplate } from "./discord-template.js";
 
 let focusHandlerAttached = false;
 ipcMain.on("loudNotification", function (): void {
@@ -216,6 +217,16 @@ async function handleIpcCall(_ev: IpcMainEvent, payload: any): Promise<void> {
             ret = null;
             break;
         }
+
+        case "fetchDiscordTemplate":
+            // Only the app itself, not a page it shows, may ask: the request goes out from this machine.
+            if (_ev.sender !== global.mainWindow.webContents || _ev.senderFrame !== _ev.sender.mainFrame) return;
+            try {
+                ret = await fetchDiscordTemplate(args[0], (url, init) => net.fetch(url, init));
+            } catch (e) {
+                error = { name: "DiscordTemplateError", message: e instanceof Error ? e.message : String(e) };
+            }
+            break;
 
         case "clearStorage":
             await clearData(global.mainWindow.webContents.session);

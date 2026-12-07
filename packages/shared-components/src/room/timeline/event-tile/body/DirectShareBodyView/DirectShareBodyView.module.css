@@ -1,0 +1,189 @@
+/*
+Copyright 2026 Gabriel
+
+SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
+Please see LICENSE in the repository root for full details.
+*/
+
+/* The same frame as the other attachment cards, so a shared folder sits naturally among files and images. */
+.card {
+    width: var(--MediaPreview-width, 440px);
+    max-width: 100%;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-2x);
+    padding: var(--cpd-space-3x);
+    margin-bottom: var(--cpd-space-1x);
+    border: 1px solid var(--cpd-color-border-interactive-secondary);
+    border-radius: 14px;
+    background: var(--cpd-color-bg-subtle-secondary);
+}
+
+.top {
+    display: flex;
+    /* In a narrow timeline, such as beside the member list, the buttons go under the name rather than squeezing it. */
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--cpd-space-3x);
+    min-width: 0;
+}
+
+.icon {
+    flex: none;
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    background: var(--cpd-color-bg-accent-rest);
+    color: var(--cpd-color-icon-on-solid-primary);
+
+    svg {
+        width: 24px;
+        height: 24px;
+    }
+}
+
+.iconDone {
+    background: var(--cpd-color-bg-success-subtle);
+    color: var(--cpd-color-icon-success-primary);
+}
+
+.titles {
+    flex: 1 1 120px;
+    min-width: 0;
+}
+
+.name {
+    color: var(--cpd-color-text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.meta {
+    color: var(--cpd-color-text-secondary);
+}
+
+.actions {
+    flex: none;
+    margin-inline-start: auto;
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-1x);
+}
+
+.progress {
+    height: 6px;
+    border-radius: 3px;
+    overflow: hidden;
+    background: var(--cpd-color-bg-subtle-primary);
+}
+
+.progressFill {
+    height: 100%;
+    border-radius: 3px;
+    background: var(--cpd-color-bg-accent-rest);
+    transition: width 240ms ease-out;
+}
+
+.progressPaused .progressFill {
+    background: var(--cpd-color-icon-tertiary);
+}
+
+.status {
+    display: flex;
+    /* A status that wraps keeps its icon beside the first line. */
+    align-items: flex-start;
+    gap: var(--cpd-space-2x);
+    min-width: 0;
+    color: var(--cpd-color-text-secondary);
+}
+
+.line {
+    min-width: 0;
+}
+
+.statusIcon {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+
+    svg {
+        width: 16px;
+        height: 16px;
+    }
+}
+
+.dot {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    margin: 6px 4px 0;
+    border-radius: 50%;
+    background: var(--cpd-color-icon-tertiary);
+}
+
+.live .dot {
+    background: var(--cpd-color-icon-success-primary);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--cpd-color-icon-success-primary) 22%, transparent);
+}
+
+.good {
+    color: var(--cpd-color-text-success-primary);
+}
+
+.warning {
+    color: var(--cpd-color-text-primary);
+
+    .statusIcon {
+        color: var(--cpd-color-icon-secondary);
+    }
+}
+
+.critical {
+    color: var(--cpd-color-text-critical-primary);
+}
+
+.detail {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--cpd-space-2x);
+    padding-inline-start: calc(16px + var(--cpd-space-2x));
+    color: var(--cpd-color-text-secondary);
+}
+
+.badge {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--cpd-space-1x);
+    padding: 0 var(--cpd-space-2x);
+    border-radius: 10px;
+    background: var(--cpd-color-bg-subtle-primary);
+    color: var(--cpd-color-text-primary);
+    font: var(--cpd-font-body-xs-medium);
+    line-height: 20px;
+}
+
+.link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--cpd-color-text-link-external);
+    font: inherit;
+    cursor: pointer;
+
+    &:hover {
+        text-decoration: underline;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .progressFill {
+        transition: none;
+    }
+}

@@ -43,6 +43,8 @@ function makeVm(snapshot: Partial<DesktopProfilePopoutViewSnapshot> = {}) {
             toggleIgnore: vi.fn(),
             moderate: vi.fn(),
             changeNickname: vi.fn(),
+            timeout: vi.fn(),
+            removeTimeout: vi.fn(),
             openFullProfile: vi.fn(),
             openRoom: vi.fn(),
             editProfile: vi.fn(),
@@ -192,6 +194,28 @@ describe("DesktopProfilePopoutView", () => {
         render(<DesktopProfilePopoutView vm={makeVm()} />);
         await userEvent.click(screen.getByRole("button", { name: "More actions" }));
         expect(screen.queryByRole("menuitem", { name: "Change nickname" })).toBeNull();
+    });
+
+    it("times the person out, shows until when, and lifts it, only when the viewer may", async () => {
+        const vm = makeVm({ canTimeout: true });
+        const { unmount, rerender } = render(<DesktopProfilePopoutView vm={vm} />);
+        expect(screen.queryByText(/Timed out until/)).toBeNull();
+        await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+        await userEvent.click(screen.getByRole("menuitem", { name: /^Timeout / }));
+        expect(vm.timeout).toHaveBeenCalledOnce();
+
+        const timedOut = makeVm({ canTimeout: true, timedOutUntil: "15:30" });
+        rerender(<DesktopProfilePopoutView vm={timedOut} />);
+        expect(screen.getByText("Timed out until 15:30")).toBeVisible();
+        await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+        expect(screen.queryByRole("menuitem", { name: /^Timeout / })).toBeNull();
+        await userEvent.click(screen.getByRole("menuitem", { name: "Remove timeout" }));
+        expect(timedOut.removeTimeout).toHaveBeenCalledOnce();
+        unmount();
+
+        render(<DesktopProfilePopoutView vm={makeVm({ timedOutUntil: "15:30" })} />);
+        await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+        expect(screen.queryByRole("menuitem", { name: "Remove timeout" })).toBeNull();
     });
 
     it("places the portalled menu above a positioned profile host", async () => {

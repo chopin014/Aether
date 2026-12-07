@@ -350,6 +350,44 @@ describe("bodyToNode", () => {
         },
     );
 
+    describe("custom emoji", () => {
+        const emote = (shortcode: string): string =>
+            `<img data-mx-emoticon src="mxc://hs/${shortcode}" alt=":${shortcode}:" title=":${shortcode}:" height="32">`;
+        const message = (formattedBody: string, body = "") => ({
+            body,
+            format: "org.matrix.custom.html",
+            formatted_body: formattedBody,
+            msgtype: "m.text",
+        });
+
+        beforeEach(() => {
+            getMockClientWithEventEmitter({
+                mxcUrlToHttp: vi.fn((mxc: string) => `https://hs/media/${mxc.split("/").pop()}`),
+            });
+        });
+
+        it("are drawn at text size, keeping their name and dropping the sender's size", () => {
+            const { className, formattedBody } = bodyToNode(message(`hi ${emote("wave")}`, "hi :wave:"));
+            expect(className).not.toContain("mx_EventTile_bigEmoji");
+            expect(formattedBody).toBe(
+                'hi <img data-mx-emoticon="" src="https://hs/media/wave" alt=":wave:" title=":wave:">',
+            );
+        });
+
+        it("make a message of only emoji big, mixed with Unicode emoji too", () => {
+            expect(bodyToNode(message(emote("wave"))).className).toContain("mx_EventTile_bigEmoji");
+            expect(bodyToNode(message(`${emote("wave")} 🎉 ${emote("gg")}`)).className).toContain(
+                "mx_EventTile_bigEmoji",
+            );
+            expect(bodyToNode(message(`${emote("wave")} ok`)).className).not.toContain("mx_EventTile_bigEmoji");
+        });
+
+        it("show their name instead of loading the image when media is hidden", () => {
+            const { formattedBody } = bodyToNode(message(`hi ${emote("wave")}`), [], { mediaIsVisible: false });
+            expect(formattedBody).toBe("hi <span>:wave:</span>");
+        });
+    });
+
     afterEach(() => {
         vi.resetAllMocks();
     });
