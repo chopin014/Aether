@@ -20,6 +20,8 @@ export interface PendingRequest {
     readonly requestId: string;
     readonly from: Device;
     readonly trust: DeviceTrust;
+    /** Whether they ask to use the keyboard and mouse too. */
+    readonly control: boolean;
     /** When it arrived, by this device's clock. */
     readonly at: number;
 }
@@ -48,7 +50,17 @@ export interface HostDeps {
     routes: Routes;
     sink: PadSink;
     trustOf: (device: Device) => Promise<DeviceTrust>;
+    /** Whether this computer can give a guest its keyboard and mouse. */
+    allowsControl?: boolean;
     now?: () => number;
+}
+
+/**
+ * Whether a device may be given control of the keyboard and mouse. A device nobody vouches for may be someone who
+ * only has the person's password: they may play with a controller at most.
+ */
+export function mayControl(trust: DeviceTrust): boolean {
+    return trust !== "unverified";
 }
 
 /**
@@ -172,6 +184,11 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
         });
     };
 
+    /** Whether someone could be given the keyboard and mouse now: this computer can, and nobody has them. */
+    public get controlOffered(): boolean {
+        return !!this.deps.allowsControl && this.open && !this.seats.controlHolder;
+    }
+
     /** Tells everyone, or just the given participants, which seats there are. */
     private async announce(identities?: string[]): Promise<void> {
         const transport = this.transport;
@@ -181,7 +198,13 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
             user_id: seat.holder.userId,
             device_id: seat.holder.deviceId,
         }));
-        const payload = encodeOffer({ session: this.sessionId, open: this.open, seats: this.seats.capacity, players });
+        const payload = encodeOffer({
+            session: this.sessionId,
+            open: this.open,
+            seats: this.seats.capacity,
+            players,
+            control: this.controlOffered,
+        });
         if (!(await transport.sendOffer(payload, identities))) logger.debug("Remote play: announcement not sent");
     }
 
@@ -189,7 +212,7 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
         if (this.stopped || message.session !== this.sessionId) return;
         switch (message.op) {
             case "request":
-                void this.takeRequest(message.request_id, from);
+                void this.takeRequest(message.request_id, from, message.control);
                 return;
             case "cancel": {
                 this.cancelled.add(message.request_id);
@@ -229,7 +252,7 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
         return null;
     }
 
-    private async takeRequest(requestId: string, from: Device): Promise<void> {
+    private async takeRequest(requestId: string, from: Device, control: boolean): Promise<void> {
         if (this.cancelled.has(requestId)) return;
         // A device asks again (it may have missed the answer): its newest request replaces the old one.
         let replaced = false;
@@ -253,7 +276,7 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
         if (!this.checking.delete(requestId) || this.stopped || !this.deps.control.isMember(from)) return;
         const late = this.refusalFor(from);
         if (late) return this.refuse(requestId, from, late);
-        const request: PendingRequest = { requestId, from, trust, at: this.now() };
+        const request: PendingRequest = { requestId, from, trust, control, at: this.now() };
         this.pending.set(requestId, request);
         this.changed();
         this.emit(HostEvent.Requested, request);
@@ -267,14 +290,29 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
         }
     }
 
-    /** The host lets a request's device play. Resolves to its seat, or null if it could not be seated. */
-    public async allow(requestId: string): Promise<SeatInfo | null> {
+    /**
+     * Whether a waiting request could be given control now: it asks for it, its device may have it, this computer
+     * can give it, and nobody has it.
+     */
+    public canGrantControl(requestId: string): boolean {
+        const request = this.pending.get(requestId);
+        return (
+            !!request?.control && mayControl(request.trust) && !!this.deps.allowsControl && !this.seats.controlHolder
+        );
+    }
+
+    /**
+     * The host lets a request's device play, and with `control` use the keyboard and mouse as well, where
+     * {@link canGrantControl} allows. Resolves to its seat, or null if it could not be seated.
+     */
+    public async allow(requestId: string, control = false): Promise<SeatInfo | null> {
+        const withControl = control && this.canGrantControl(requestId);
         const request = this.pending.get(requestId);
         if (!request || this.stopped) return null;
         this.pending.delete(requestId);
         this.changed();
         if (!this.deps.control.isMember(request.from)) return null;
-        const grant = await this.seats.grant(request.from);
+        const grant = await this.seats.grant(request.from, withControl);
         if (!grant) {
             void this.refuse(requestId, request.from, "full");
             return null;
@@ -295,6 +333,7 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
                 grant_id: grant.grantId,
                 secret: grant.secret,
                 seat: grant.seat,
+                control: grant.control,
             });
         } catch (error) {
             logger.warn("Remote play: could not send a grant", error);
@@ -318,11 +357,22 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
     }
 
     /** Takes a seat away. The controller is released at once, before the guest is told. */
-    public remove(grantId: string): void {
+    public remove(grantId: string, reason: EndReason = "removed"): void {
         const ended = this.seats.end(grantId);
         if (!ended) return;
-        void this.tell(ended, "removed");
+        void this.tell(ended, reason);
         void this.announce();
+    }
+
+    /** The host took back their keyboard and mouse: the seat that had them ends, and its guest is told why. */
+    public reclaimControl(): void {
+        const holder = this.seats.controlHolder;
+        if (holder) this.remove(holder.grantId, "reclaimed");
+    }
+
+    /** The desktop app let go of the keyboard and mouse by itself: the guest's next state is applied again. */
+    public deskRested(): void {
+        this.seats.deskRested();
     }
 
     /** Pauses or resumes every player's input; controllers rest while paused. */

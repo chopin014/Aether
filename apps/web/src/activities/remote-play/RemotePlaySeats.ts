@@ -8,6 +8,15 @@ import {
     RemotePlayChannel,
     type SeatStatus,
 } from "./RemotePlayChannel";
+import {
+    deskFrame,
+    isDeskResting,
+    RELEASE_FRAME,
+    releasedDesk,
+    sameHeld,
+    type DeskFrame,
+    type DeskState,
+} from "./RemotePlayDesk";
 import { isPadResting, NEUTRAL_PAD, samePadState, type PadState } from "./RemotePlayPad";
 import { HOST_SEAT, MAX_SEAT, randomBase64 } from "./RemotePlayProtocol";
 
@@ -29,6 +38,14 @@ export interface PadSink {
     close(seat: number): void;
     /** Says the watchdog here is alive; without it, the desktop app puts every controller at rest by itself. */
     renew(): void;
+    /**
+     * The keyboard and mouse of the one guest given control. The desktop app makes them only once the host confirmed
+     * that guest with it, and lets go of every key and button when renewals stop, like the controllers.
+     */
+    openDesk(): void;
+    /** Holds exactly the frame's keys and buttons, and moves the pointer and wheel by its amounts. */
+    applyDesk(frame: DeskFrame): void;
+    closeDesk(): void;
 }
 
 /** Input older than this is not trusted to still be what the guest is doing: the controller is released. */
@@ -55,6 +72,8 @@ export interface SeatInfo {
     readonly holder: Device;
     readonly grantId: string;
     readonly phase: SeatPhase;
+    /** Whether this guest may use the keyboard and mouse; null if not, otherwise how that input is doing. */
+    readonly control: SeatPhase | null;
 }
 
 /** What a host sends a guest for a new grant. */
@@ -62,6 +81,20 @@ export interface NewGrant {
     readonly seat: number;
     readonly grantId: string;
     readonly secret: string;
+    readonly control: boolean;
+}
+
+/** The keyboard and mouse of a seat given control. */
+interface Desk {
+    /** Waiting for nothing to be held, as for a controller; then driven by fresh input, or idle without it. */
+    phase: SeatPhase;
+    /** Whether the desktop app's keyboard and mouse exist. */
+    opened: boolean;
+    /** The keys and buttons last written; null when unknown, so the next state is written. */
+    applied: DeskState | null;
+    /** The totals the pointer and wheel were last moved to; null to take the next state's as they are, unmoved. */
+    base: DeskState | null;
+    lastInputAt: number;
 }
 
 interface Seat {
@@ -74,10 +107,15 @@ interface Seat {
     opened: boolean;
     /** What was last written to the virtual controller; null when that is unknown, so the next state is written. */
     applied: PadState | null;
+    /** When anything last came from the guest: a seat lives while it does. */
     lastInputAt: number;
+    /** When a controller state last came. */
+    padInputAt: number;
     lastAckAt: number;
     tokens: number;
     tokensAt: number;
+    /** Present when the guest was given control of the keyboard and mouse. */
+    readonly desk: Desk | null;
 }
 
 export enum SeatsEvent {
@@ -91,7 +129,13 @@ type Events = {
     [SeatsEvent.Lost]: (seat: SeatInfo) => void;
 };
 
-const info = ({ seat, holder, grantId, phase }: Seat): SeatInfo => ({ seat, holder, grantId, phase });
+const info = ({ seat, holder, grantId, phase, desk }: Seat): SeatInfo => ({
+    seat,
+    holder,
+    grantId,
+    phase,
+    control: desk?.phase ?? null,
+});
 
 /**
  * The host's side of remote play: who holds which seat, and what reaches each virtual controller.
@@ -143,6 +187,11 @@ export class RemotePlaySeats extends TypedEventEmitter<SeatsEvent, Events> {
         return this.list.find((seat) => sameDevice(seat.holder, device));
     }
 
+    /** The seat given control of the keyboard and mouse, if any: only one at a time. */
+    public get controlHolder(): SeatInfo | undefined {
+        return this.list.find((seat) => seat.control !== null);
+    }
+
     /** Changes how many seats there are; seats beyond the new limit end. Returns those. */
     public setCapacity(seats: number): SeatInfo[] {
         this.maxSeats = Math.max(HOST_SEAT + 1, Math.min(MAX_SEAT, Math.floor(seats)));
@@ -159,9 +208,10 @@ export class RemotePlaySeats extends TypedEventEmitter<SeatsEvent, Events> {
 
     /**
      * Seats a guest device, returning what to send it, or null when every seat is taken. A device holds one seat at
-     * most: granting it again replaces its seat, which ends the old grant.
+     * most: granting it again replaces its seat, which ends the old grant. With `control`, the guest may also use the
+     * keyboard and mouse, unless another seat has that already: then the grant gives a controller only.
      */
-    public async grant(holder: Device): Promise<NewGrant | null> {
+    public async grant(holder: Device, control = false): Promise<NewGrant | null> {
         if (this.disposed) return null;
         const previous = this.holderOf(holder);
         if (previous) this.end(previous.grantId);
@@ -172,6 +222,7 @@ export class RemotePlaySeats extends TypedEventEmitter<SeatsEvent, Events> {
         const seat = this.freeSeat();
         if (seat === null || this.disposed || this.holderOf(holder)) return null;
         const now = this.now();
+        const withControl = control && !this.controlHolder;
         const entry: Seat = {
             seat,
             holder,
@@ -181,14 +232,16 @@ export class RemotePlaySeats extends TypedEventEmitter<SeatsEvent, Events> {
             opened: false,
             applied: NEUTRAL_PAD,
             lastInputAt: now,
+            padInputAt: now,
             lastAckAt: -Infinity,
             tokens: PACKET_BURST,
             tokensAt: now,
+            desk: withControl ? { phase: "waiting", opened: false, applied: null, base: null, lastInputAt: now } : null,
         };
         this.seats.set(seat, entry);
         this.byTag.set(channel.tag, entry);
         this.emit(SeatsEvent.Changed);
-        return { seat, grantId, secret };
+        return { seat, grantId, secret, control: withControl };
     }
 
     /** Ends a seat: its controller goes to rest and is removed. Returns the seat it ended, if any. */
@@ -200,6 +253,10 @@ export class RemotePlaySeats extends TypedEventEmitter<SeatsEvent, Events> {
         if (entry.opened) {
             this.sink.apply(entry.seat, NEUTRAL_PAD);
             this.sink.close(entry.seat);
+        }
+        if (entry.desk?.opened) {
+            this.sink.applyDesk(RELEASE_FRAME);
+            this.sink.closeDesk();
         }
         this.emit(SeatsEvent.Changed);
         return info(entry);
@@ -240,6 +297,12 @@ export class RemotePlaySeats extends TypedEventEmitter<SeatsEvent, Events> {
             entry.opened = false;
             entry.applied = NEUTRAL_PAD;
             entry.phase = "waiting";
+            if (entry.desk) {
+                entry.desk.opened = false;
+                entry.desk.applied = null;
+                entry.desk.base = null;
+                entry.desk.phase = "waiting";
+            }
         }
         this.emit(SeatsEvent.Changed);
     }
@@ -252,6 +315,18 @@ export class RemotePlaySeats extends TypedEventEmitter<SeatsEvent, Events> {
     public controllerRested(seat: number): void {
         for (const entry of this.seats.values()) {
             if (entry.seat === seat && entry.opened) entry.applied = null;
+        }
+    }
+
+    /**
+     * The desktop app let go of the keyboard and mouse by itself, as renewals stopped: the next state is written
+     * whatever it is, and movement meanwhile is not caught up.
+     */
+    public deskRested(): void {
+        for (const entry of this.seats.values()) {
+            if (!entry.desk?.opened) continue;
+            entry.desk.applied = null;
+            entry.desk.base = null;
         }
     }
 
@@ -277,7 +352,9 @@ export class RemotePlaySeats extends TypedEventEmitter<SeatsEvent, Events> {
         if (!entry || !sameDevice(entry.holder, from) || !this.takeToken(entry, arrivedAt)) return null;
         const epoch = this.epoch;
         const opened = await entry.channel.open(packet);
-        if (!opened || opened.kind !== PacketKind.PadState) return null;
+        if (!opened || opened.kind === PacketKind.Ack) return null;
+        // Keyboard and mouse states count only from the guest given control.
+        if (opened.kind === PacketKind.DeskState && !entry.desk) return null;
         // Decryption takes time. Meanwhile the seat may have ended, input may have been paused or resumed, or the
         // sender may have left; and a packet held up too long here is no longer what the guest is doing.
         // A packet delayed in the network is still taken when it is the newest: it is the guest's real input, the
@@ -293,12 +370,21 @@ export class RemotePlaySeats extends TypedEventEmitter<SeatsEvent, Events> {
             return null;
         }
         entry.lastInputAt = receivedAt;
-        if (!this.paused) this.drive(entry, opened.pad.state);
+        let sentAt: number;
+        if (opened.kind === PacketKind.DeskState) {
+            entry.desk!.lastInputAt = receivedAt;
+            if (!this.paused) this.driveDesk(entry, entry.desk!, opened.desk.state);
+            sentAt = opened.desk.sentAt;
+        } else {
+            entry.padInputAt = receivedAt;
+            if (!this.paused) this.drive(entry, opened.pad.state);
+            sentAt = opened.pad.sentAt;
+        }
         if (receivedAt - entry.lastAckAt < ACK_INTERVAL_MS) return null;
         entry.lastAckAt = receivedAt;
         return entry.channel.sealAck({
             seq: opened.seq,
-            echo: opened.pad.sentAt,
+            echo: sentAt,
             held: this.now() - receivedAt,
             status: this.statusOf(entry),
         });
@@ -324,11 +410,48 @@ export class RemotePlaySeats extends TypedEventEmitter<SeatsEvent, Events> {
         if (before !== "active") this.emit(SeatsEvent.Changed);
     }
 
+    private driveDesk(entry: Seat, desk: Desk, state: DeskState): void {
+        const before = desk.phase;
+        if (before === "waiting" && !isDeskResting(state)) {
+            // Whatever moved meanwhile is not caught up once it starts.
+            desk.base = state;
+            return;
+        }
+        if (!desk.opened) {
+            desk.opened = true;
+            this.sink.openDesk();
+        }
+        desk.phase = "active";
+        const frame = deskFrame(state, desk.base ?? state);
+        desk.base = state;
+        const moved = frame.dx !== 0 || frame.dy !== 0 || frame.wheel !== 0 || frame.hwheel !== 0;
+        if (moved || !desk.applied || !sameHeld(desk.applied, state) || before !== "active") {
+            desk.applied = state;
+            this.sink.applyDesk(frame);
+        }
+        if (before !== "active") this.emit(SeatsEvent.Changed);
+    }
+
     private rest(entry: Seat): void {
+        this.restPad(entry);
+        if (entry.desk) this.restDesk(entry.desk);
+    }
+
+    private restPad(entry: Seat): void {
         if (entry.phase === "active") entry.phase = "idle";
         if (entry.opened && (!entry.applied || !samePadState(entry.applied, NEUTRAL_PAD))) {
             entry.applied = NEUTRAL_PAD;
             this.sink.apply(entry.seat, NEUTRAL_PAD);
+        }
+    }
+
+    /** Lets go of every key and button. Movement while at rest is not caught up later. */
+    private restDesk(desk: Desk): void {
+        if (desk.phase === "active") desk.phase = "idle";
+        desk.base = null;
+        if (desk.opened && (!desk.applied || !isDeskResting(desk.applied))) {
+            desk.applied = desk.applied ? releasedDesk(desk.applied) : null;
+            this.sink.applyDesk(RELEASE_FRAME);
         }
     }
 
@@ -347,12 +470,17 @@ export class RemotePlaySeats extends TypedEventEmitter<SeatsEvent, Events> {
                 if (ended) this.emit(SeatsEvent.Lost, ended);
                 continue;
             }
-            if (entry.phase === "active" && silentFor >= STALE_INPUT_MS) {
-                this.rest(entry);
+            if (entry.phase === "active" && now - entry.padInputAt >= STALE_INPUT_MS) {
+                this.restPad(entry);
+                changed = true;
+            }
+            // The keyboard and mouse go quiet on their own whenever the guest lets go of them, controller or not.
+            if (entry.desk?.phase === "active" && now - entry.desk.lastInputAt >= STALE_INPUT_MS) {
+                this.restDesk(entry.desk);
                 changed = true;
             }
         }
-        if ([...this.seats.values()].some((entry) => entry.opened)) this.sink.renew();
+        if ([...this.seats.values()].some((entry) => entry.opened || entry.desk?.opened)) this.sink.renew();
         if (changed) this.emit(SeatsEvent.Changed);
     }
 

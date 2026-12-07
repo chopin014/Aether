@@ -4,6 +4,7 @@ import { RemotePlayChannel } from "./RemotePlayChannel";
 import { advance, FakeCall, FakeControl, FakeGamepad, RecordingSink, settle } from "./remote-play-mocks";
 import { ACK_TIMEOUT_MS, RemotePlayGuest } from "./RemotePlayGuest";
 import { HostEvent, REQUEST_TIMEOUT_MS, RemotePlayHost, type DeviceTrust } from "./RemotePlayHost";
+import { DeskButton, hasKey, usageOfCode } from "./RemotePlayDesk";
 import { PadButton } from "./RemotePlayPad";
 import { type ControlBody } from "./RemotePlayProtocol";
 import { LOST_SEAT_MS, sameDevice, type Device } from "./RemotePlaySeats";
@@ -46,6 +47,7 @@ describe("RemotePlayHost", () => {
                 await trustGate;
                 return trust.get(device.deviceId) ?? "signed";
             },
+            allowsControl: true,
             now: () => Date.now(),
         });
         host.setTransport(transport);
@@ -475,5 +477,121 @@ describe("RemotePlayHost", () => {
             [],
         );
         guest.dispose();
+    });
+
+    describe("control of the keyboard and mouse", () => {
+        const W = usageOfCode("KeyW")!;
+
+        async function askForControl(device = bob): Promise<RemotePlayGuest> {
+            const { guest } = startGuest(device);
+            await settle();
+            expect(guest.offers[0].control).toBe(true);
+            await guest.request(alice, 0, true);
+            await settle();
+            return guest;
+        }
+
+        it("gives it only when the host allows control, and types only once captured", async () => {
+            const guest = await askForControl();
+            expect(host.requests[0]).toMatchObject({ control: true, trust: "signed" });
+            expect(host.canGrantControl(host.requests[0].requestId)).toBe(true);
+            await host.allow(host.requests[0].requestId, true);
+            await advance(100);
+            expect(guest.phase).toMatchObject({ kind: "playing", control: true, captured: false });
+
+            // Not captured: keys stay on this device.
+            guest.deskKey(W, true);
+            await advance(100);
+            expect(sink.log).not.toContain("open desk");
+
+            guest.deskKey(W, false);
+            guest.setCaptured(true);
+            await advance(100);
+            expect(sink.log).toContain("open desk");
+            guest.deskKey(W, true);
+            guest.deskMove(12, -3);
+            guest.deskButton(DeskButton.Left, true);
+            await advance(50);
+            const last = sink.frames.at(-1)!;
+            expect(hasKey(last.keys, W)).toBe(true);
+            expect(last.buttons).toBe(DeskButton.Left);
+            expect(sink.frames.reduce((sum, frame) => sum + frame.dx, 0)).toBe(12);
+            expect(host.seats.controlHolder).toMatchObject({ holder: bob, control: "active" });
+
+            // Letting go of the keyboard and mouse lets go of everything on the host at once.
+            guest.setCaptured(false);
+            await advance(30);
+            expect(sink.frames.at(-1)).toMatchObject({ buttons: 0 });
+            expect(hasKey(sink.frames.at(-1)!.keys, W)).toBe(false);
+            guest.dispose();
+        });
+
+        it("lets go of every key when this device loses focus", async () => {
+            const guest = await askForControl();
+            await host.allow(host.requests[0].requestId, true);
+            await advance(100);
+            guest.setCaptured(true);
+            await advance(60);
+            guest.deskKey(W, true);
+            await advance(20);
+            expect(hasKey(sink.frames.at(-1)!.keys, W)).toBe(true);
+            guest.setFocused(false);
+            await advance(20);
+            expect(hasKey(sink.frames.at(-1)!.keys, W)).toBe(false);
+            expect(guest.phase).toMatchObject({ captured: false });
+            // Keys pressed while away go nowhere.
+            guest.deskKey(W, true);
+            await advance(100);
+            expect(hasKey(sink.frames.at(-1)!.keys, W)).toBe(false);
+            guest.dispose();
+        });
+
+        it("never gives it to a device nobody vouches for", async () => {
+            trust.set(bob.deviceId, "unverified");
+            const guest = await askForControl();
+            const requestId = host.requests[0].requestId;
+            expect(host.canGrantControl(requestId)).toBe(false);
+            await host.allow(requestId, true);
+            await advance(100);
+            expect(call.lastTo(bob, "grant")).toMatchObject({ control: false });
+            expect(guest.phase).toMatchObject({ kind: "playing", control: false });
+            expect(host.seats.controlHolder).toBeUndefined();
+            guest.dispose();
+        });
+
+        it("gives a controller only when the host lets them play without control", async () => {
+            const guest = await askForControl();
+            await host.allow(host.requests[0].requestId);
+            await advance(100);
+            expect(guest.phase).toMatchObject({ kind: "playing", control: false });
+            guest.dispose();
+        });
+
+        it("offers control to one guest at a time", async () => {
+            const bobGuest = await askForControl();
+            await host.allow(host.requests[0].requestId, true);
+            await advance(5000);
+            const { guest: carolGuest } = startGuest(carol);
+            await advance(5000);
+            expect(carolGuest.offers[0].control).toBe(false);
+            // Asking anyway, past an old announcement, still gets no control.
+            expect(host.controlOffered).toBe(false);
+            bobGuest.dispose();
+            carolGuest.dispose();
+        });
+
+        it("ends the guest's game when the host takes back control, and tells them why", async () => {
+            const guest = await askForControl();
+            await host.allow(host.requests[0].requestId, true);
+            await advance(100);
+            guest.setCaptured(true);
+            await advance(100);
+            host.reclaimControl();
+            expect(sink.log.slice(-2)).toEqual(["desk 0 0,0", "close desk"]);
+            await settle();
+            expect(guest.phase).toMatchObject({ kind: "ended", reason: "reclaimed" });
+            expect(host.controlOffered).toBe(true);
+            guest.dispose();
+        });
     });
 });

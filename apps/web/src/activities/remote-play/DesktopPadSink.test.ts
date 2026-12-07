@@ -12,6 +12,10 @@ function fakeApi(): RemotePlayPadApi {
         renew: vi.fn(),
         onEvent: vi.fn(),
         installDriver: vi.fn(),
+        confirmControl: vi.fn(),
+        openDesk: vi.fn(),
+        applyDesk: vi.fn(),
+        closeDesk: vi.fn(),
     };
 }
 

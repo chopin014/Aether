@@ -24,7 +24,20 @@ export type RemotePlayPadEvent =
      */
     | { type: "rested"; seat: number; id: number }
     /** Every controller is gone: the helper stopped. Seats must end. */
-    | { type: "lost" };
+    | { type: "lost" }
+    /** The keyboard and mouse of the open named `id` exist, or could not be made. */
+    | { type: "desk-opened"; id: number }
+    | { type: "desk-failed"; id: number }
+    /** The app let go of every key and button by itself, as input stopped being renewed. */
+    | { type: "desk-rested"; id: number }
+    /**
+     * The host took back control on this computer, outside the page: with the stop key, from the tray, or by locking
+     * the screen. The keyboard and mouse are already gone; the guest must be told.
+     */
+    | { type: "control-ended"; reason: RemotePlayControlEndReason };
+
+/** How the host took back control. */
+export type RemotePlayControlEndReason = "stop_key" | "tray" | "locked";
 
 /** How installing the virtual controller driver went. */
 export type RemotePlayDriverInstallResult =
@@ -50,4 +63,16 @@ export interface RemotePlayPadApi {
     onEvent: (listener: (event: RemotePlayPadEvent) => void) => () => void;
     /** Windows: downloads and runs the official driver installer, which asks for administrator approval itself. */
     installDriver: () => Promise<RemotePlayDriverInstallResult>;
+    /**
+     * Asks the host, in a dialog of the desktop app's own, to let someone control this computer's keyboard and mouse.
+     * Resolves true if they agreed. Until they do, the app makes no keyboard or mouse; their answer holds until
+     * {@link closeDesk}.
+     */
+    confirmControl: (displayName: string, userId: string) => Promise<boolean>;
+    /** Makes the keyboard and mouse, once confirmed; `id` comes back with the answer. */
+    openDesk: (id: number) => void;
+    /** Applies a 42-byte keyboard and mouse frame: the keys and buttons to hold, and how far to move. */
+    applyDesk: (frame: Uint8Array) => void;
+    /** Lets go of everything, removes the keyboard and mouse, and ends the host's confirmation. */
+    closeDesk: () => void;
 }

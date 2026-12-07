@@ -4,6 +4,7 @@ import { vi } from "vitest";
 import { TypedEventEmitter } from "matrix-js-sdk/src/matrix";
 
 import { ControlEvent, type ControlLink } from "./RemotePlayControl";
+import type { DeskFrame } from "./RemotePlayDesk";
 import type { GamepadLike, PadState } from "./RemotePlayPad";
 import { controlContent, parseControl, type ControlBody, type ControlMessage } from "./RemotePlayProtocol";
 import { sameDevice, type Device, type PadSink } from "./RemotePlaySeats";
@@ -193,6 +194,18 @@ export class RecordingSink implements PadSink {
         this.log.push(`close ${seat}`);
     }
     public renew(): void {}
+    /** Every keyboard and mouse frame applied, in order. */
+    public readonly frames: DeskFrame[] = [];
+    public openDesk(): void {
+        this.log.push("open desk");
+    }
+    public applyDesk(frame: DeskFrame): void {
+        this.frames.push(frame);
+        this.log.push(`desk ${frame.buttons} ${frame.dx},${frame.dy}`);
+    }
+    public closeDesk(): void {
+        this.log.push("close desk");
+    }
 }
 
 /** A standard controller whose buttons and sticks a test sets. */
