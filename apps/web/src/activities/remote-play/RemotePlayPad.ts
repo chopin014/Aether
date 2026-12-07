@@ -137,8 +137,9 @@ const flip = (value: number): number => (value === 0 ? 0 : -value);
 const trigger = (button: { pressed: boolean; value: number } | undefined): number => {
     if (!button) return 0;
     const value = Number.isFinite(button.value) ? Math.max(0, Math.min(1, button.value)) : 0;
-    // Digital triggers report 0 or 1 with `pressed`; never lose a press to a missing analog value.
-    return Math.round((button.pressed ? Math.max(value, 1) : value) * 255);
+    // An analog trigger reports how far it is pulled, `pressed` included; a digital one may report `pressed` with no
+    // value, which counts as fully pulled.
+    return Math.round((button.pressed && value === 0 ? 1 : value) * 255);
 };
 
 /**

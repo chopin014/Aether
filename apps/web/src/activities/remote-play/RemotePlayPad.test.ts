@@ -78,6 +78,11 @@ describe("RemotePlayPad", () => {
         expect(state.lt).toBe(255);
     });
 
+    it("keeps how far an analog trigger is pulled once it counts as pressed", () => {
+        const state = padStateFromGamepad(gamepad({ buttons: press([6, 7], { 6: 0.4, 7: 0.9 }) }))!;
+        expect(state).toMatchObject({ lt: 102, rt: 230 });
+    });
+
     it("clamps and sanitises axes", () => {
         const state = padStateFromGamepad(gamepad({ axes: [2, Number.NaN, -3, Number.POSITIVE_INFINITY] }))!;
         expect(state).toMatchObject({ lx: 32767, ly: 0, rx: -32767, ry: 0 });
