@@ -6,22 +6,21 @@ import { useTypedEventEmitter } from "../../../hooks/useEventEmitter";
 import { RoleStore, RoleStoreEvent } from "../../../roles/RoleStore";
 import { mentionedRole, roleMentionText } from "../../../roles/roleMentions";
 import { RoleMentionPopout } from "./RoleMentionPopout";
+import { _t } from "../../../languageHandler";
 
 interface Props {
     /** The room the message is in, whose server the role belongs to. */
     room: Room;
     /** The role's ID. */
     roleId: string;
-    /** The text the message holds for the mention, shown when the role no longer exists. */
-    text: string;
 }
 
 /**
  * A role mention in a message, as Discord draws it: the role's name as it is now, in its colours on a light wash of
- * them, opening the role's members when clicked. A role that was deleted is plain text, as on Discord, keeping the
- * name it had when the message was sent.
+ * them, opening the role's members when clicked. A role that no longer exists is the plain text "@unknown-role", as
+ * on Discord.
  */
-export function RoleMentionPill({ room, roleId, text }: Props): JSX.Element {
+export function RoleMentionPill({ room, roleId }: Props): JSX.Element {
     const [version, bump] = useReducer((value: number) => value + 1, 0);
     useTypedEventEmitter(RoleStore.instance, RoleStoreEvent.Changed, bump);
     const role = useMemo(() => {
@@ -32,7 +31,7 @@ export function RoleMentionPill({ room, roleId, text }: Props): JSX.Element {
     const pill = useRef<HTMLSpanElement>(null);
     const [open, setOpen] = useState(false);
 
-    if (!role) return <span>{text}</span>;
+    if (!role) return <span>{_t("timeline|role_mention|unknown")}</span>;
 
     const colour = role.colours?.primary;
     const style = colour ? ({ "--mx-role-colour": colour } as CSSProperties) : undefined;

@@ -4150,7 +4150,8 @@
             "members": {
                 "one": "%(name)s — %(count)s",
                 "other": "%(name)s — %(count)s"
-            }
+            },
+            "unknown": "@unknown-role"
         },
         "self_redaction": "Message deleted",
         "send_state_encrypting": "Encrypting your message…",

@@ -79,9 +79,9 @@ describe("role mentions in messages", () => {
         expect(pill.textContent).toBe("@Raid Squad");
         expect(pill.style.getPropertyValue("--mx-role-colour")).toBe("");
 
-        // Deleted, it is plain text, as on Discord, with the name it was sent with.
+        // Deleted, it is plain text naming no role, as on Discord.
         act(() => set(SPACE, ROLE_EVENT_TYPE, {}, "raid"));
-        expect(container.textContent).toBe("go @Raiders!");
+        expect(container.textContent).toBe("go @unknown-role!");
         expect(container.querySelector(".mx_RolePill")).toBeNull();
     });
 
