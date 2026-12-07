@@ -11,7 +11,7 @@ import type { DesktopActivitiesApi } from "shared-types";
 
 import { CallEvent, ElementCall } from "../../models/Call";
 import { type CallStore, CallStoreEvent } from "../../stores/CallStore";
-import { encryptToReachableDevices } from "../transport/encryptToReachableDevices";
+import { encryptToReachableDevices } from "../../utils/crypto/encryptToReachableDevices";
 import { type StreamableGame } from "./StreamableGame";
 import { streamGame } from "./streamGame";
 

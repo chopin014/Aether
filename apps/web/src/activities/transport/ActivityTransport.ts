@@ -22,7 +22,7 @@ import { directPartners } from "../../presence/AetherPresenceRecipients";
 import { activitiesForViewer, recentForViewer, type ActivityPrivacy } from "../presence/ActivityPrivacy";
 import { type RecentActivityEntry, type UserActivity } from "../presence/UserActivity";
 import { selectActivityRecipients, type ActivityRecipient } from "./activityRecipients";
-import { encryptToReachableDevices } from "./encryptToReachableDevices";
+import { encryptToReachableDevices } from "../../utils/crypto/encryptToReachableDevices";
 import {
     ACTIVITY_EVENT_TYPE,
     ACTIVITY_HEARTBEAT_MS,
