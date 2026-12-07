@@ -159,7 +159,6 @@ import { EventPresentationContextProvider } from "../../utils/EventPresentationC
 import { markRoomSwitch } from "../../performance/RoomSwitchPerformance";
 import { myTimeoutEnd, RoleStore, RoleStoreEvent } from "../../roles/RoleStore";
 import { viewedAsPermissions, ViewAsRoleStore, ViewAsRoleStoreEvent } from "../../roles/ViewAsRoleStore";
-import { ViewAsRoleBar } from "../views/rooms/ViewAsRoleBar";
 
 const DEBUG = false;
 const PREVENT_MULTIPLE_JITSI_WITHIN = 30_000;
@@ -3199,7 +3198,6 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
                         {desktopShell && !this.props.hideHeader && (
                             <RoomHeader room={this.state.room} extraButtons={headerButtons} />
                         )}
-                        {desktopShell && <ViewAsRoleBar room={this.state.room} />}
                         <MainSplit
                             panel={rightPanel}
                             sizeKey={sizeKey}

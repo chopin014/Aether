@@ -1,13 +1,15 @@
-import React, { type JSX, useState } from "react";
-import { Button, CheckboxMenuItem, IconButton, Menu, Text } from "@vector-im/compound-web";
-import { ChevronDownIcon, CloseIcon, VisibilityOnIcon } from "@vector-im/compound-design-tokens/assets/web/icons";
+import React, { type JSX, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Text } from "@vector-im/compound-web";
+import { ArrowLeftIcon, CheckIcon, ChevronDownIcon } from "@vector-im/compound-design-tokens/assets/web/icons";
+import classNames from "classnames";
 
 import { _t } from "../../core/i18n/i18n";
 import { type ViewModel, useViewModel } from "../../core/viewmodel";
-import { type RoleColoursValue, RoleDot, RoleName } from "../RoleAppearance";
+import { type RoleColoursValue, RoleDot } from "../RoleAppearance";
 import styles from "./ViewAsRoleBarView.module.css";
 
-/** A role of the server, which the user may add to or take out of the roles they view it as. */
+/** A role the user may add to or take out of the roles they view the server as. */
 export interface ViewAsRoleBarRole {
     id: string;
     name: string;
@@ -18,9 +20,15 @@ export interface ViewAsRoleBarRole {
 
 /** What the bar shows while the user views a server as some roles. */
 export interface ViewAsRoleBarViewSnapshot {
-    serverName: string;
-    /** The server's roles from the highest, apart from @everyone, which everyone holds. */
+    /** How many roles besides @everyone the server is viewed as. */
+    viewingCount: number;
+    /**
+     * The roles the user may pick from the highest: the ones below their highest role and their highest, or every
+     * role for owners. @everyone isn't listed: everyone holds it.
+     */
     roles: ViewAsRoleBarRole[];
+    /** Whether the user may still change the roles: they need Manage Server and Manage Roles. */
+    canChangeRoles: boolean;
 }
 
 /** What the bar's controls do. */
@@ -30,82 +38,194 @@ export interface ViewAsRoleBarViewActions {
     /** Stop viewing the server as the roles and go back to the Roles settings. */
     backToRoles: () => void;
     /** Stop viewing the server as the roles. */
-    exit: () => void;
+    disable: () => void;
 }
 
 /** The view model behind the bar. */
 export type ViewAsRoleBarViewModel = ViewModel<ViewAsRoleBarViewSnapshot, ViewAsRoleBarViewActions>;
 
 /**
- * The bar shown while the user views a server as some roles, as Discord's "View server as role" does: which roles,
- * a menu to change them, a way back to the Roles settings, and a way out.
+ * The notice across the top of the app while the user views a server as some roles, after Discord's "View Server As
+ * Role": a way back to the Roles settings, how many roles, a picker to change them, and a way out.
  */
 export function ViewAsRoleBarView({ vm }: { vm: ViewAsRoleBarViewModel }): JSX.Element {
-    const { serverName, roles } = useViewModel(vm);
-    const [menuOpen, setMenuOpen] = useState(false);
-    const selected = roles.filter((role) => role.selected);
+    const { viewingCount } = useViewModel(vm);
+    const [pickerOpen, setPickerOpen] = useState(false);
+    const selectButton = useRef<HTMLButtonElement>(null);
+    const pickerId = useId();
 
     return (
-        <div className={styles.bar} role="region" aria-label={_t("desktop|view_as_role|label")}>
-            <VisibilityOnIcon className={styles.icon} aria-hidden="true" />
-            <Text as="span" size="sm" weight="medium" className={styles.text}>
-                {_t("desktop|view_as_role|viewing", { server: serverName })}
-            </Text>
-            <ul className={styles.roles} aria-label={_t("desktop|view_as_role|roles")}>
-                {selected.length === 0 ? (
-                    <li className={styles.role}>
-                        <Text as="span" size="sm" weight="semibold">
-                            {_t("desktop|view_as_role|everyone")}
-                        </Text>
-                    </li>
-                ) : (
-                    selected.map((role) => (
-                        <li key={role.id} className={styles.role}>
-                            <RoleDot colours={role.colours} />
-                            <Text as="span" size="sm" weight="semibold">
-                                <RoleName colours={role.colours}>{role.name}</RoleName>
-                            </Text>
-                        </li>
-                    ))
-                )}
-            </ul>
-            {roles.length > 0 && (
-                <Menu
-                    open={menuOpen}
-                    onOpenChange={setMenuOpen}
-                    title={_t("desktop|view_as_role|roles")}
-                    side="bottom"
-                    align="start"
-                    trigger={
-                        <button type="button" className={styles.change}>
-                            <Text as="span" size="sm" weight="semibold">
-                                {_t("desktop|view_as_role|change")}
-                            </Text>
-                            <ChevronDownIcon aria-hidden="true" />
-                        </button>
-                    }
-                >
-                    {roles.map((role) => (
-                        <CheckboxMenuItem
-                            key={role.id}
-                            label={role.name}
-                            checked={role.selected}
-                            onSelect={(event) => {
-                                // Keep the menu open, so several roles can be picked in a row.
-                                event.preventDefault();
-                                vm.toggleRole(role.id);
-                            }}
-                        />
-                    ))}
-                </Menu>
-            )}
-            <span className={styles.spacer} />
-            <Button kind="secondary" size="md" className={styles.back} onClick={vm.backToRoles}>
+        <div className={styles.notice} role="region" aria-label={_t("desktop|view_as_role|label")}>
+            <button type="button" className={classNames(styles.button, styles.leading)} onClick={vm.backToRoles}>
+                <ArrowLeftIcon width={16} height={16} aria-hidden="true" className={styles.backArrow} />
                 {_t("desktop|view_as_role|back")}
-            </Button>
-            <IconButton size="28px" tooltip={_t("desktop|view_as_role|exit")} onClick={vm.exit}>
-                <CloseIcon />
-            </IconButton>
+            </button>
+            <div className={styles.contents}>
+                <span className={styles.text}>
+                    {viewingCount === 0
+                        ? _t("desktop|view_as_role|viewing_everyone")
+                        : _t("desktop|view_as_role|viewing", { count: viewingCount })}
+                </span>
+                <button
+                    ref={selectButton}
+                    type="button"
+                    className={styles.button}
+                    aria-haspopup="dialog"
+                    aria-expanded={pickerOpen}
+                    aria-controls={pickerOpen ? pickerId : undefined}
+                    onClick={() => setPickerOpen((open) => !open)}
+                >
+                    {_t("desktop|view_as_role|select")}
+                    <ChevronDownIcon width={16} height={16} aria-hidden="true" className={styles.caret} />
+                </button>
+            </div>
+            <button type="button" className={classNames(styles.button, styles.trailing)} onClick={vm.disable}>
+                {_t("desktop|view_as_role|disable")}
+            </button>
+            {pickerOpen && (
+                <RolePicker id={pickerId} vm={vm} anchor={selectButton} onClose={() => setPickerOpen(false)} />
+            )}
         </div>
+    );
+}
+
+interface RolePickerProps {
+    id: string;
+    vm: ViewAsRoleBarViewModel;
+    /** The "Select Roles" button the picker opens below. */
+    anchor: RefObject<HTMLButtonElement | null>;
+    onClose: () => void;
+}
+
+/**
+ * Discord's "Select Roles" popout: a search box over the roles the user may pick, each ticked when the server is
+ * viewed as holding it. @everyone is always ticked and can't be changed.
+ */
+function RolePicker({ id, vm, anchor, onClose }: RolePickerProps): JSX.Element {
+    const { roles, canChangeRoles } = useViewModel(vm);
+    const [query, setQuery] = useState("");
+    const panel = useRef<HTMLDivElement>(null);
+    const [position, setPosition] = useState<{ left: number; top: number }>();
+
+    // Below the button, kept inside the window.
+    useLayoutEffect(() => {
+        const place = (): void => {
+            const button = anchor.current?.getBoundingClientRect();
+            const width = panel.current?.offsetWidth ?? 0;
+            if (!button) return;
+            const gutter = 8;
+            const left = button.left + button.width / 2 - width / 2;
+            setPosition({
+                left: Math.max(gutter, Math.min(left, window.innerWidth - width - gutter)),
+                top: button.bottom + gutter,
+            });
+        };
+        place();
+        window.addEventListener("resize", place);
+        return () => window.removeEventListener("resize", place);
+    }, [anchor]);
+
+    // Escape and a click outside close it, as Discord's popouts.
+    useEffect(() => {
+        const onKeyDown = (event: KeyboardEvent): void => {
+            if (event.key !== "Escape") return;
+            event.stopPropagation();
+            onClose();
+            anchor.current?.focus();
+        };
+        const onPointerDown = (event: PointerEvent): void => {
+            const target = event.target as Node;
+            if (panel.current?.contains(target) || anchor.current?.contains(target)) return;
+            onClose();
+        };
+        document.addEventListener("keydown", onKeyDown, true);
+        document.addEventListener("pointerdown", onPointerDown, true);
+        return () => {
+            document.removeEventListener("keydown", onKeyDown, true);
+            document.removeEventListener("pointerdown", onPointerDown, true);
+        };
+    }, [anchor, onClose]);
+
+    const search = query.trim().toLowerCase();
+    const shown = search ? roles.filter((role) => role.name.toLowerCase().includes(search)) : roles;
+    const everyone = _t("desktop|view_as_role|everyone");
+    const showEveryone = !search || everyone.toLowerCase().includes(search);
+
+    return createPortal(
+        <div
+            id={id}
+            ref={panel}
+            role="dialog"
+            aria-label={_t("desktop|view_as_role|select")}
+            className={styles.picker}
+            style={position ? { left: position.left, top: position.top } : { visibility: "hidden" }}
+        >
+            {canChangeRoles ? (
+                <>
+                    <input
+                        className={styles.search}
+                        type="search"
+                        value={query}
+                        placeholder={_t("desktop|view_as_role|search")}
+                        aria-label={_t("desktop|view_as_role|search")}
+                        // The popout opens on purpose to pick roles, so typing goes straight to the search.
+                        autoFocus
+                        onChange={(event) => setQuery(event.target.value)}
+                    />
+                    <ul className={styles.options} role="listbox" aria-multiselectable="true">
+                        {shown.map((role) => (
+                            <RoleOption
+                                key={role.id}
+                                name={role.name}
+                                colours={role.colours}
+                                selected={role.selected}
+                                onToggle={() => vm.toggleRole(role.id)}
+                            />
+                        ))}
+                        {showEveryone && <RoleOption name={everyone} selected disabled />}
+                    </ul>
+                </>
+            ) : (
+                <Text as="p" size="md" weight="medium" className={styles.noAccess}>
+                    {_t("desktop|view_as_role|no_permission")}
+                </Text>
+            )}
+        </div>,
+        document.body,
+    );
+}
+
+interface RoleOptionProps {
+    name: string;
+    colours?: RoleColoursValue;
+    selected: boolean;
+    disabled?: boolean;
+    onToggle?: () => void;
+}
+
+/** One role in the picker: its colour dot, its name and a tick when it's picked. */
+function RoleOption({ name, colours, selected, disabled, onToggle }: RoleOptionProps): JSX.Element {
+    return (
+        <li
+            role="option"
+            aria-selected={selected}
+            aria-disabled={disabled || undefined}
+            tabIndex={disabled ? -1 : 0}
+            className={classNames(styles.option, { [styles.optionDisabled]: disabled })}
+            onClick={disabled ? undefined : onToggle}
+            onKeyDown={(event) => {
+                if (disabled || (event.key !== "Enter" && event.key !== " ")) return;
+                event.preventDefault();
+                onToggle?.();
+            }}
+        >
+            <RoleDot colours={colours} />
+            <Text as="span" size="md" weight="medium" className={styles.optionName}>
+                {name}
+            </Text>
+            <span className={classNames(styles.check, { [styles.checked]: selected })} aria-hidden="true">
+                {selected && <CheckIcon width={14} height={14} />}
+            </span>
+        </li>
     );
 }

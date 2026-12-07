@@ -1313,13 +1313,18 @@
             "version_unknown": "Unknown"
         },
         "view_as_role": {
-            "back": "Back to Roles",
-            "change": "Change roles",
+            "back": "Back to Roles Settings",
+            "disable": "Disable",
             "everyone": "@everyone",
-            "exit": "Stop viewing as role",
             "label": "Viewing the server as a role",
-            "roles": "Roles",
-            "viewing": "Viewing %(server)s as"
+            "no_permission": "You do not have permissions to use this feature",
+            "search": "Search Roles",
+            "select": "Select Roles",
+            "viewing": {
+                "one": "You are viewing this server as %(count)s role.",
+                "other": "You are viewing this server as %(count)s roles."
+            },
+            "viewing_everyone": "You are viewing this server as @everyone."
         },
         "voice": {
             "average_ping": "Average ping",

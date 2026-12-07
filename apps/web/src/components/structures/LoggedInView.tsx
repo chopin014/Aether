@@ -89,6 +89,7 @@ import { DiscoverPage } from "./DiscoverPage";
 import { PageTypeContext } from "../../contexts/PageTypeContext";
 import { promptForDirectoryServer } from "../views/directory/NetworkDropdown";
 import { DesktopDiscoverPreviewDialog } from "../views/desktop/DesktopDiscoverPreviewDialog";
+import { ViewAsRoleBar } from "../views/rooms/ViewAsRoleBar";
 
 // We need to fetch each pinned message individually (if we don't already have it)
 // so each pinned message may trigger a request. Limit the number per room for sanity.
@@ -837,6 +838,7 @@ class LoggedInView extends React.Component<IProps, IState> {
                     className={wrapperClasses}
                     aria-hidden={this.props.hideToSRUsers}
                 >
+                    {this.desktopShellEnabled && <ViewAsRoleBar client={this._matrixClient} />}
                     <div className={bodyClasses}>
                         <PageTypeContext.Provider value={this.props.page_type}>
                             {SettingsStore.getValue("feature_retained_room_timeline") ? (
