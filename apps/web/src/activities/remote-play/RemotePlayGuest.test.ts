@@ -698,6 +698,27 @@ describe("RemotePlayGuest", () => {
             expect(guest.phase).toEqual({ kind: "idle" });
         });
 
+        it("the guest gives back a grant that arrives after it stopped waiting", async () => {
+            const deliverGrants = holdGrants();
+            const deliver = vi.mocked(call.deliverControl).getMockImplementation()!;
+            // The cancel is lost on the way.
+            vi.mocked(call.deliverControl).mockImplementation((from, to, body) => {
+                if (body.op !== "cancel") deliver(from, to, body);
+            });
+            await guest.request(alice);
+            await settle();
+            // The host allows near the end of its card; the grant is slow and arrives after the guest stops waiting.
+            await advance(REQUEST_TIMEOUT_MS - 6000);
+            await host.allow(host.requests[0].requestId);
+            await advance(6000);
+            expect(guest.phase).toMatchObject({ kind: "ended", reason: "timeout" });
+            expect(host.seats.list).toHaveLength(1);
+            deliverGrants();
+            await settle();
+            expect(host.seats.list).toEqual([]);
+            expect(guest.phase).toMatchObject({ kind: "ended", reason: "timeout" });
+        });
+
         it("the guest gives the seat back when only the grant arrives", async () => {
             const deliverGrants = holdGrants();
             const deliver = vi.mocked(call.deliverControl).getMockImplementation()!;

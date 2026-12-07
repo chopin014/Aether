@@ -362,13 +362,18 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         this.setPhase({ kind: "requesting", host, requestId });
         clearTimeout(this.requestTimer);
         this.requestTimer = setTimeout(() => {
-            if (this.isRequesting(requestId)) this.end(host, "timeout");
+            if (!this.isRequesting(requestId)) return;
+            // The request may still reach the host late: its grant is given straight back.
+            this.takeBack();
+            this.end(host, "timeout");
         }, REQUEST_TIMEOUT_MS);
         try {
             await this.deps.control.send(host, { op: "request", session: offer.session, request_id: requestId });
         } catch (error) {
             logger.warn("Remote play: could not ask to play", error);
-            if (this.isRequesting(requestId)) this.end(host, "unreachable");
+            if (!this.isRequesting(requestId)) return;
+            this.takeBack();
+            this.end(host, "unreachable");
         }
     }
 
@@ -379,6 +384,16 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
 
     /** Takes back a request the host has not answered. */
     public cancel(): void {
+        if (this._phase.kind !== "requesting") return;
+        this.takeBack();
+        this.setPhase({ kind: "idle" });
+    }
+
+    /**
+     * Tells the host a request is taken back, and makes sure a grant for it is given back, whether it is already
+     * here with its keys being made or arrives later.
+     */
+    private takeBack(): void {
         const phase = this._phase;
         if (phase.kind !== "requesting") return;
         clearTimeout(this.requestTimer);
@@ -394,7 +409,6 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             granting.handedBack = true;
             this.handBack(granting.host, granting.session, granting.grantId);
         }
-        this.setPhase({ kind: "idle" });
     }
 
     /** Stops playing. The controller is released at once; the host is told. */
