@@ -196,6 +196,27 @@ describe("ActivityTransport", () => {
         expect(crypto.encryptToDeviceMessages).toHaveBeenCalledTimes(3); // only the clear sent on stop
     });
 
+    it("sends the activity to the new device of someone none of whose devices could be reached", async () => {
+        const devices: Record<string, string[]> = { [FRIEND]: ["DEAD"], [MEMBER]: ["M1"] };
+        const crypto = makeFakeCrypto(devices);
+        const encrypt = crypto.encryptToDeviceMessages.getMockImplementation()!;
+        crypto.encryptToDeviceMessages.mockImplementation(async (type, targets, payload) => {
+            if (targets.some((d) => d.deviceId === "DEAD")) throw new Error("no valid Olm session");
+            return encrypt(type, targets, payload);
+        });
+        const { client, transport } = setup({ crypto });
+        transport.start();
+        await flush();
+        devices[FRIEND] = ["DEAD", "NEW"];
+        client.emit(CryptoEvent.DevicesUpdated, [FRIEND], false);
+        await flush();
+        const reached = vi
+            .mocked(client.sendToDevice)
+            .mock.calls.flatMap(([, map]) => [...(map.get(FRIEND)?.keys() ?? [])]);
+        expect(reached).toEqual(["NEW"]);
+        await transport.stop();
+    });
+
     it("sends nothing again when nothing changed, and clears people who may no longer see it", async () => {
         const { crypto, transport } = setup();
         transport.start();

@@ -80,6 +80,8 @@ export class ActivityTransport {
     private readonly sent = new Map<string, string>();
     /** People who see our activity and signed in on another device since: they get it again, not only on a change. */
     private readonly devicesChanged = new Set<string>();
+    /** People with something to see whose devices could not be reached; a device they sign in on gets it at once. */
+    private readonly undelivered = new Set<string>();
     private readonly sendTimes: number[] = [];
     private debounce?: ReturnType<typeof setTimeout>;
     private heartbeat?: ReturnType<typeof setInterval>;
@@ -122,6 +124,7 @@ export class ActivityTransport {
         this.opts.client.off(ClientEvent.AccountData, this.onAccountData);
         this.opts.client.off(CryptoEvent.DevicesUpdated, this.onDevicesUpdated);
         this.devicesChanged.clear();
+        this.undelivered.clear();
         clearInterval(this.heartbeat);
         clearTimeout(this.debounce);
         await this.sending;
@@ -224,6 +227,10 @@ export class ActivityTransport {
                 if (isEmpty(content)) this.sent.delete(userId);
                 else this.sent.set(userId, JSON.stringify([content.activities, content.recent]));
             }
+            for (const [userId, content] of outgoing) {
+                if (delivered.has(userId) || isEmpty(content)) this.undelivered.delete(userId);
+                else this.undelivered.add(userId);
+            }
             // Someone whose new device could not be reached yet is tried again with the next send.
             for (const userId of refresh) {
                 if (!delivered.has(userId) && this.sent.has(userId)) this.devicesChanged.add(userId);
@@ -321,7 +328,7 @@ export class ActivityTransport {
     };
 
     private readonly onDevicesUpdated = (userIds: string[]): void => {
-        const seeing = userIds.filter((userId) => this.sent.has(userId));
+        const seeing = userIds.filter((userId) => this.sent.has(userId) || this.undelivered.has(userId));
         if (!seeing.length) return;
         for (const userId of seeing) this.devicesChanged.add(userId);
         // Not a change in who may see what, so a send already being prepared stays valid.
