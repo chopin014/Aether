@@ -8,11 +8,12 @@ Please see LICENSE in the repository root for full details.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { RemotePlayChannel } from "./RemotePlayChannel";
-import { advance, FakeCall, FakeGamepad, RecordingSink, settle } from "./RemotePlayFakes";
+import { advance, FakeCall, FakeControl, FakeGamepad, RecordingSink, settle } from "./RemotePlayFakes";
 import { ACK_TIMEOUT_MS, RemotePlayGuest } from "./RemotePlayGuest";
 import { HostEvent, REQUEST_TIMEOUT_MS, RemotePlayHost, type DeviceTrust } from "./RemotePlayHost";
 import { PadButton } from "./RemotePlayPad";
-import { LOST_SEAT_MS, sameDevice } from "./RemotePlaySeats";
+import { type ControlBody } from "./RemotePlayProtocol";
+import { LOST_SEAT_MS, sameDevice, type Device } from "./RemotePlaySeats";
 
 const alice = { userId: "@alice:example.org", deviceId: "ALICE" };
 const bob = { userId: "@bob:example.org", deviceId: "BOB" };
@@ -387,6 +388,34 @@ describe("RemotePlayHost", () => {
         expect(await allowed).toBeNull();
         expect(host.seats.list).toEqual([]);
         expect(call.lastTo(bob, "grant")).toBeUndefined();
+        guest.dispose();
+    });
+
+    it("frees the seat as soon as a cancel arrives while the grant is still being sent", async () => {
+        const { guest } = startGuest();
+        await settle();
+        await guest.request(alice);
+        await settle();
+        const send = FakeControl.prototype.send;
+        let delivered!: () => void;
+        vi.spyOn(FakeControl.prototype, "send").mockImplementation(async function (
+            this: FakeControl,
+            to: Device,
+            body: ControlBody,
+        ) {
+            // The grant is slow to go out, as an encrypted to-device message can be.
+            if (body.op === "grant") await new Promise<void>((resolve) => (delivered = resolve));
+            return send.call(this, to, body);
+        });
+        const allowed = host.allow(host.requests[0].requestId);
+        await settle();
+        expect(host.seats.list).toHaveLength(1);
+        guest.cancel();
+        await settle();
+        expect(host.seats.list).toEqual([]);
+        delivered();
+        expect(await allowed).toBeNull();
+        expect(host.seats.list).toEqual([]);
         guest.dispose();
     });
 

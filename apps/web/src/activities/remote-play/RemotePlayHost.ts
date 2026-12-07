@@ -276,6 +276,9 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
             this.seats.end(grant.grantId);
             return null;
         }
+        // Recorded before sending, so a cancel that arrives while the grant is on its way frees the seat at once.
+        this.granted.set(requestId, { grantId: grant.grantId, to: request.from });
+        if (this.granted.size > MAX_CANCELLED) this.granted.delete(this.granted.keys().next().value!);
         try {
             await this.deps.control.send(request.from, {
                 op: "grant",
@@ -287,18 +290,14 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
             });
         } catch (error) {
             logger.warn("Remote play: could not send a grant", error);
-            this.seats.end(grant.grantId);
+            this.granted.delete(requestId);
+            if (this.seats.end(grant.grantId)) void this.announce();
             return null;
         }
-        this.granted.set(requestId, { grantId: grant.grantId, to: request.from });
-        if (this.granted.size > MAX_CANCELLED) this.granted.delete(this.granted.keys().next().value!);
-        // The cancel may have arrived while the grant was being sent.
-        if (this.cancelled.has(requestId)) {
-            this.seats.end(grant.grantId);
-            return null;
-        }
-        void this.announce();
-        return this.seats.list.find((seat) => seat.grantId === grant.grantId) ?? null;
+        // A cancel or leave may have ended the seat while the grant was being sent.
+        const seat = this.seats.list.find((s) => s.grantId === grant.grantId) ?? null;
+        if (seat) void this.announce();
+        return seat;
     }
 
     /** The host says no. */
