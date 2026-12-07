@@ -98,14 +98,6 @@ export interface LeaveMessage extends Base {
 
 export type ControlMessage = RequestMessage | CancelMessage | GrantMessage | DenyMessage | RevokeMessage | LeaveMessage;
 
-/** Messages a host takes; the others are only taken by guests. */
-export type ToHostMessage = RequestMessage | CancelMessage | LeaveMessage;
-export type ToGuestMessage = GrantMessage | DenyMessage | RevokeMessage;
-
-export function isToHost(message: ControlMessage): message is ToHostMessage {
-    return message.op === "request" || message.op === "cancel" || message.op === "leave";
-}
-
 /** A player in a host's announcement. */
 export interface OfferPlayer {
     readonly seat: number;

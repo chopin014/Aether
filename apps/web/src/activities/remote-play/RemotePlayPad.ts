@@ -58,10 +58,6 @@ export function samePadState(a: PadState, b: PadState): boolean {
     );
 }
 
-export function isNeutral(state: PadState): boolean {
-    return samePadState(state, NEUTRAL_PAD);
-}
-
 /** Whether going from `from` to `state` only lets go of controls: no button newly pressed, nothing pushed further. */
 export function onlyLetsGo(state: PadState, from: PadState): boolean {
     const eased = (axis: number, before: number): boolean =>

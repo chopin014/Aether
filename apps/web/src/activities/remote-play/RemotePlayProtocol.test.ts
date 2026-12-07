@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
     controlContent,
     encodeOffer,
-    isToHost,
     parseControl,
     parseOffer,
     randomBase64,
@@ -72,20 +71,6 @@ describe("RemotePlayProtocol", () => {
         expect(parseControl({ ...grant, seat: 1 }, NOW)).toBeNull();
         expect(parseControl({ ...grant, seat: 5 }, NOW)).toBeNull();
         expect(parseControl({ ...grant, seat: 2.5 }, NOW)).toBeNull();
-    });
-
-    it("tells which side takes a message", () => {
-        const session = randomId();
-        const request = parseControl(
-            controlContent(ROOM, { op: "request", session, request_id: randomId() }, NOW),
-            NOW,
-        );
-        const deny = parseControl(
-            controlContent(ROOM, { op: "deny", session, request_id: randomId(), reason: "declined" }, NOW),
-            NOW,
-        );
-        expect(isToHost(request!)).toBe(true);
-        expect(isToHost(deny!)).toBe(false);
     });
 
     it("round-trips announcements and rejects malformed ones", () => {
