@@ -177,13 +177,14 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
     };
 
     /**
-     * Offers from people whose screen share is shown here, freshest first. An offer belongs with a share: without one,
-     * there is no game to see and nothing to leave it with.
+     * Offers from devices whose screen share is shown here, freshest first. An offer belongs with a share: without
+     * one, there is no game to see and nothing to leave it with. Matching the device, not just the person, keeps an
+     * offer from one of their devices off the share of another.
      */
     private visibleOffers(): HostOffer[] {
-        const sharers = new Set(this.props.call.screenShare.remoteSharerIds);
+        const sharers = new Set(this.props.call.screenShare.remoteSharerIdentities);
         const ownUserId = this.props.client.getUserId();
-        return this.guest.offers.filter((offer) => offer.host.userId !== ownUserId && sharers.has(offer.host.userId));
+        return this.guest.offers.filter((offer) => offer.host.userId !== ownUserId && sharers.has(offer.identity));
     }
 
     private person(userId: string): RemotePlayPerson {

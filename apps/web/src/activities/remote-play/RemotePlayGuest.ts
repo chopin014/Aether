@@ -35,6 +35,8 @@ import type { RemotePlayTransport, Routes, TransportEventKind } from "./RemotePl
 /** A host offering seats, from its latest announcement. */
 export interface HostOffer {
     readonly host: Device;
+    /** The host's media identity, which its screen share has too. */
+    readonly identity: string;
     readonly session: string;
     readonly open: boolean;
     readonly seats: number;
@@ -262,6 +264,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         if (!offer || !host) return;
         const entry: HostOffer = {
             host,
+            identity,
             session: offer.session,
             open: offer.open,
             seats: offer.seats,

@@ -18,13 +18,19 @@ import { RemotePlayViewModel } from "./RemotePlayViewModel";
 import { FakeCall, FakeGamepad, settle, type FakeTransport } from "../../activities/remote-play/RemotePlayFakes";
 import { encodeOffer } from "../../activities/remote-play/RemotePlayProtocol";
 import { GuestEvent } from "../../activities/remote-play/RemotePlayGuest";
+import { sameDevice, type Device } from "../../activities/remote-play/RemotePlaySeats";
 
 const me = { userId: "@me:example.org", deviceId: "ME" };
 const alice = { userId: "@alice:example.org", deviceId: "ALICE" };
 
 class FakeElementCall extends EventEmitter {
     public readonly roomId = "!call:example.org";
-    public screenShare = { available: true, sharing: false, remoteSharerIds: [] as string[] };
+    public screenShare = {
+        available: true,
+        sharing: false,
+        remoteSharerIds: [] as string[],
+        remoteSharerIdentities: [] as string[],
+    };
     public remotePlayTransport: FakeTransport | null = null;
     public readonly session: {
         memberships: { userId: string; deviceId: string }[];
@@ -41,10 +47,18 @@ class FakeElementCall extends EventEmitter {
         };
     }
 
-    /** Someone else starts or stops sharing their screen. */
-    public remoteShare(userId: string, sharing: boolean): void {
-        const others = this.screenShare.remoteSharerIds.filter((id) => id !== userId);
-        this.screenShare = { ...this.screenShare, remoteSharerIds: sharing ? [...others, userId] : others };
+    private readonly sharers: Device[] = [];
+
+    /** Another device starts or stops sharing its screen. */
+    public remoteShare(device: Device, sharing: boolean): void {
+        const index = this.sharers.findIndex((sharer) => sameDevice(sharer, device));
+        if (index >= 0) this.sharers.splice(index, 1);
+        if (sharing) this.sharers.push(device);
+        this.screenShare = {
+            ...this.screenShare,
+            remoteSharerIds: [...new Set(this.sharers.map((sharer) => sharer.userId))].sort(),
+            remoteSharerIdentities: this.sharers.map((sharer) => FakeCall.identityOf(sharer)).sort(),
+        };
         this.emit(CallEvent.ScreenShare, this.screenShare);
     }
 
@@ -173,7 +187,7 @@ describe("RemotePlayViewModel", () => {
     it("shows a sharer's offer and asks them on a button press", async () => {
         const host = network.join(alice);
         create();
-        call.remoteShare(alice.userId, true);
+        call.remoteShare(alice, true);
         await host.transport.sendOffer(encodeOffer({ session: "aliceSession1", open: true, seats: 4, players: [] }));
         await settle();
         expect(vm.getSnapshot().guests).toEqual({
@@ -229,15 +243,17 @@ describe("RemotePlayViewModel", () => {
                 batch: [expect.objectContaining({ payload: expect.objectContaining({ op: "request" }) })],
             }),
         );
-        call.remoteShare(alice.userId, true);
+        call.remoteShare(alice, true);
         expect(vm.getSnapshot().guests[alice.userId]).toMatchObject({ kind: "offer" });
     });
 
     it("does not guess between two devices of one person offering at once", async () => {
-        const phone = network.join({ userId: alice.userId, deviceId: "PHONE" });
+        const alicePhone = { userId: alice.userId, deviceId: "PHONE" };
+        const phone = network.join(alicePhone);
         const host = network.join(alice);
         create();
-        call.remoteShare(alice.userId, true);
+        call.remoteShare(alice, true);
+        call.remoteShare(alicePhone, true);
         await host.transport.sendOffer(encodeOffer({ session: "aliceSession1", open: true, seats: 4, players: [] }));
         await phone.transport.sendOffer(encodeOffer({ session: "phoneSession1", open: true, seats: 4, players: [] }));
         await settle();
@@ -247,6 +263,21 @@ describe("RemotePlayViewModel", () => {
         pad.press(0);
         await new Promise((resolve) => setTimeout(resolve, 120));
         expect(vm.getSnapshot().guests[alice.userId]).toMatchObject({ kind: "offer" });
+    });
+
+    it("does not show one device's offer on the share of another device of the same person", async () => {
+        const alicePhone = { userId: alice.userId, deviceId: "PHONE" };
+        network.join(alicePhone);
+        const host = network.join(alice);
+        create();
+        call.remoteShare(alice, true);
+        await host.transport.sendOffer(encodeOffer({ session: "aliceSession1", open: true, seats: 4, players: [] }));
+        await settle();
+        expect(vm.getSnapshot().guests[alice.userId]).toMatchObject({ kind: "offer" });
+        // The laptop's share ends while the phone's goes on; the laptop's announcement is still fresh.
+        call.remoteShare(alice, false);
+        call.remoteShare(alicePhone, true);
+        expect(vm.getSnapshot().guests).toEqual({});
     });
 
     it("clears an ended game's message on time, however often hosts announce", () => {

@@ -91,7 +91,12 @@ describe("ElementWebHostBridge", () => {
         expect(call.handleSpeakingUsers).toHaveBeenCalledWith(["@alice:example.org", "@bob:example.org"]);
         await bridge.notifySpeakingUsers([]);
         expect(call.handleSpeakingUsers).toHaveBeenLastCalledWith([]);
-        const screenShare = { available: true, sharing: false, remoteSharerIds: ["@alice:example.org"] };
+        const screenShare = {
+            available: true,
+            sharing: false,
+            remoteSharerIds: ["@alice:example.org"],
+            remoteSharerIdentities: ["@alice:example.org:ALICE"],
+        };
         await bridge.notifyScreenShare(screenShare);
         expect(call.handleScreenShare).toHaveBeenCalledWith(screenShare);
         const voiceStates = [{ userId: "@alice:example.org", muted: true, deafened: true }];

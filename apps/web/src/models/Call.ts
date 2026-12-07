@@ -163,6 +163,7 @@ export const NO_SCREEN_SHARE: ScreenShareState = Object.freeze({
     available: false,
     sharing: false,
     remoteSharerIds: [],
+    remoteSharerIdentities: [],
 });
 
 /**
@@ -1825,7 +1826,9 @@ export class ElementCall extends Call {
             state.available === previous.available &&
             state.sharing === previous.sharing &&
             state.remoteSharerIds.length === previous.remoteSharerIds.length &&
-            state.remoteSharerIds.every((userId, index) => userId === previous.remoteSharerIds[index])
+            state.remoteSharerIds.every((userId, index) => userId === previous.remoteSharerIds[index]) &&
+            state.remoteSharerIdentities.length === previous.remoteSharerIdentities.length &&
+            state.remoteSharerIdentities.every((identity, index) => identity === previous.remoteSharerIdentities[index])
         ) {
             return;
         }

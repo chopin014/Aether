@@ -501,11 +501,16 @@ describe("DesktopVoiceControlsViewModel", () => {
         call.handleDeviceMute({ audio_enabled: true, video_enabled: false });
         expect(playDesktopVoiceSound).toHaveBeenLastCalledWith("cameraOff");
         vi.mocked(playDesktopVoiceSound).mockClear();
-        call.handleScreenShare({ available: true, sharing: true, remoteSharerIds: [] });
+        call.handleScreenShare({ available: true, sharing: true, remoteSharerIds: [], remoteSharerIdentities: [] });
         expect(playDesktopVoiceSound).toHaveBeenLastCalledWith("screenShareStart");
-        call.handleScreenShare({ available: true, sharing: true, remoteSharerIds: ["@x:example.org"] });
+        call.handleScreenShare({
+            available: true,
+            sharing: true,
+            remoteSharerIds: ["@x:example.org"],
+            remoteSharerIdentities: ["@x:example.org:X"],
+        });
         expect(playDesktopVoiceSound).toHaveBeenCalledTimes(1);
-        call.handleScreenShare({ available: true, sharing: false, remoteSharerIds: [] });
+        call.handleScreenShare({ available: true, sharing: false, remoteSharerIds: [], remoteSharerIdentities: [] });
         expect(playDesktopVoiceSound).toHaveBeenLastCalledWith("screenShareStop");
     });
     it("sounds other people joining and leaving, but not ourselves", async () => {
@@ -614,7 +619,7 @@ describe("DesktopVoiceControlsViewModel", () => {
         call.setLocalLeavePending(true);
         vi.mocked(playDesktopVoiceSound).mockClear();
         call.handleDeviceMute({ audio_enabled: false, video_enabled: true });
-        call.handleScreenShare({ available: false, sharing: true, remoteSharerIds: [] });
+        call.handleScreenShare({ available: false, sharing: true, remoteSharerIds: [], remoteSharerIdentities: [] });
         const alice = { userId: "@alice:example.org" } as RoomMember;
         call.emit(CallEvent.Participants, new Map(), new Map([[alice, new Set(["A"])]]));
         expect(playDesktopVoiceSound).not.toHaveBeenCalled();
@@ -649,7 +654,7 @@ describe("DesktopVoiceControlsViewModel", () => {
     it("follows screen sharing as the call reports it, and toggles it through the call", async () => {
         await connectMedia();
         expect(vm.getSnapshot()).toMatchObject({ screenShareAvailable: false, screenSharing: false });
-        call.handleScreenShare({ available: true, sharing: false, remoteSharerIds: [] });
+        call.handleScreenShare({ available: true, sharing: false, remoteSharerIds: [], remoteSharerIdentities: [] });
         expect(vm.getSnapshot()).toMatchObject({ screenShareAvailable: true, screenSharing: false });
         await vm.toggleScreenShare();
         expect(call.toggleScreenShare).toHaveBeenCalledOnce();

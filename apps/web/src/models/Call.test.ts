@@ -1644,7 +1644,12 @@ describe("ElementCall with the React component embedding", () => {
     });
 
     describe("screen sharing", () => {
-        const sharing = { available: true, sharing: false, remoteSharerIds: ["@alice:example.org"] };
+        const sharing = {
+            available: true,
+            sharing: false,
+            remoteSharerIds: ["@alice:example.org"],
+            remoteSharerIdentities: ["@alice:example.org:ALICE"],
+        };
 
         it("publishes each change in screen sharing once", () => {
             const changed = vi.fn();
@@ -1656,6 +1661,14 @@ describe("ElementCall with the React component embedding", () => {
             call.handleScreenShare({ ...sharing, sharing: true });
             expect(changed).toHaveBeenCalledTimes(2);
             expect(call.screenShare.sharing).toBe(true);
+        });
+
+        it("publishes a share moving to another of the same person's devices", () => {
+            const changed = vi.fn();
+            call.handleScreenShare(sharing);
+            call.on(CallEvent.ScreenShare, changed);
+            call.handleScreenShare({ ...sharing, remoteSharerIdentities: ["@alice:example.org:PHONE"] });
+            expect(changed).toHaveBeenCalledOnce();
         });
 
         it("floats only while someone else is sharing a screen", () => {
