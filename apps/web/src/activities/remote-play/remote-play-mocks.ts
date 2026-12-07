@@ -161,6 +161,13 @@ export class FakeTransport implements RemotePlayTransport {
         return true;
     }
 
+    /** Participants whose shared screen the call does not send here. */
+    public readonly quiet = new Set<string>();
+    public setShareQuiet(identity: string, quiet: boolean): void {
+        if (quiet) this.quiet.add(identity);
+        else this.quiet.delete(identity);
+    }
+
     public setLowLatency(identity: string, enabled: boolean): void {
         if (enabled) this.lowLatency.add(identity);
         else this.lowLatency.delete(identity);

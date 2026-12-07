@@ -4,6 +4,7 @@ import { logger } from "matrix-js-sdk/src/logger";
 import { ControlEvent, type ControlLink } from "./RemotePlayControl";
 import { encodeOffer, OFFER_INTERVAL_MS, randomId, type ControlMessage, type EndReason } from "./RemotePlayProtocol";
 import { RemotePlaySeats, sameDevice, SeatsEvent, type Device, type PadSink, type SeatInfo } from "./RemotePlaySeats";
+import { HostStream, StreamEvent, type StreamOptions } from "./RemotePlayStream";
 import type { RemotePlayTransport, Routes, TransportEventKind } from "./RemotePlayTransport";
 
 /** How far the host can trust that a device is who it says. */
@@ -52,7 +53,22 @@ export interface HostDeps {
     trustOf: (device: Device) => Promise<DeviceTrust>;
     /** Whether this computer can give a guest its keyboard and mouse. */
     allowsControl?: boolean;
+    /** Direct connections to players for the game; without it, games go through the call only. */
+    stream?: HostStreamDeps;
     now?: () => number;
+}
+
+/** What the host needs to stream its game straight to a player. */
+export interface HostStreamDeps {
+    /** The shared screen's tracks right now. */
+    tracks: () => readonly MediaStreamTrack[];
+    options: () => StreamOptions;
+}
+
+/** A player's direct connection; null while it is being made. */
+interface DirectEntry {
+    readonly holder: Device;
+    stream: HostStream | null;
 }
 
 /**
@@ -79,6 +95,8 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
     private readonly granted = new Map<string, { readonly grantId: string; readonly to: Device }>();
     /** Recently cancelled requests: a cancel can overtake its request on the way. */
     private readonly cancelled = new Set<string>();
+    /** Players' direct connections, by grant id. */
+    private readonly direct = new Map<string, DirectEntry>();
     private transport: RemotePlayTransport | null = null;
     /** Changes with every new or lost connection to the media room, and whenever someone leaves it. */
     private transportGeneration = 0;
@@ -101,8 +119,81 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
     }
 
     private readonly changed = (): void => {
+        this.closeEndedStreams();
         this.emit(HostEvent.Changed);
     };
+
+    /** Whether a player's game goes straight to them now, rather than through the call. */
+    public isDirect(grantId: string): boolean {
+        return !!this.direct.get(grantId)?.stream?.ready;
+    }
+
+    /** Offers a player a direct connection for the game. Players that cannot make one keep the call's share. */
+    private async openStream(seat: SeatInfo): Promise<void> {
+        const deps = this.deps.stream;
+        if (!deps || this.stopped || this.direct.has(seat.grantId)) return;
+        const tracks = deps.tracks();
+        if (!tracks.some((track) => track.kind === "video")) return;
+        const entry: DirectEntry = { holder: seat.holder, stream: null };
+        this.direct.set(seat.grantId, entry);
+        let made: Awaited<ReturnType<typeof HostStream.offer>>;
+        try {
+            made = await HostStream.offer(tracks, deps.options());
+        } catch (error) {
+            logger.warn("Remote play: could not make a direct connection", error);
+            if (this.direct.get(seat.grantId) === entry) this.direct.delete(seat.grantId);
+            return;
+        }
+        // The seat may have ended, or hosting stopped, meanwhile.
+        if (this.direct.get(seat.grantId) !== entry || this.stopped) {
+            made.stream.close();
+            return;
+        }
+        const stream = made.stream;
+        entry.stream = stream;
+        stream.on(StreamEvent.Packet, (packet) => this.takeDirect(packet, seat.grantId, seat.holder, stream));
+        stream.on(StreamEvent.Changed, this.changed);
+        stream.on(StreamEvent.Closed, () => {
+            if (this.direct.get(seat.grantId) === entry) this.direct.delete(seat.grantId);
+            this.emit(HostEvent.Changed);
+        });
+        try {
+            await this.deps.control.send(seat.holder, {
+                op: "stream",
+                session: this.sessionId,
+                grant_id: seat.grantId,
+                sdp_type: "offer",
+                sdp: made.sdp,
+            });
+        } catch (error) {
+            logger.warn("Remote play: could not offer a direct connection", error);
+            stream.close();
+        }
+    }
+
+    /** Input that came straight from a player, taken as if it came through the call. */
+    private takeDirect(packet: Uint8Array, grantId: string, from: Device, stream: HostStream): void {
+        const stillValid = (): boolean =>
+            !this.stopped &&
+            !stream.isClosed &&
+            this.seats.list.some((seat) => seat.grantId === grantId && sameDevice(seat.holder, from)) &&
+            this.deps.control.isMember(from);
+        if (!stillValid()) return;
+        void this.seats.take(packet, from, stillValid).then((ack) => {
+            if (!ack || !stillValid() || stream.send(ack)) return;
+            const identity = this.deps.routes.identityOf(from);
+            if (identity) void this.transport?.sendInput(identity, ack);
+        });
+    }
+
+    /** Closes the direct connections of seats that ended. */
+    private closeEndedStreams(): void {
+        for (const [grantId, entry] of this.direct) {
+            if (this.seats.list.some((seat) => seat.grantId === grantId)) continue;
+            this.direct.delete(grantId);
+            entry.stream?.close();
+        }
+    }
 
     /** Requests waiting for the host, oldest first. */
     public get requests(): PendingRequest[] {
@@ -242,6 +333,15 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
                 }
                 return;
             }
+            case "stream": {
+                const entry = this.direct.get(message.grant_id);
+                if (message.sdp_type !== "answer" || !entry?.stream || !sameDevice(entry.holder, from)) return;
+                entry.stream.accept(message.sdp).catch((error) => {
+                    logger.warn("Remote play: a player's direct connection answer was refused", error);
+                    entry.stream?.close();
+                });
+                return;
+            }
         }
     };
 
@@ -343,7 +443,10 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
         }
         // A cancel or leave may have ended the seat while the grant was being sent.
         const seat = this.seats.list.find((s) => s.grantId === grant.grantId) ?? null;
-        if (seat) void this.announce();
+        if (seat) {
+            void this.announce();
+            void this.openStream(seat);
+        }
         return seat;
     }
 
@@ -449,6 +552,8 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
         // The last announcement: closed, nobody playing.
         void this.announce();
         this.stopped = true;
+        for (const entry of this.direct.values()) entry.stream?.close();
+        this.direct.clear();
         this.setTransport(null);
         this.seats.dispose();
         this.deps.control.off(ControlEvent.Message, this.onControl);

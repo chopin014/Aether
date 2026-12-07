@@ -25,6 +25,10 @@ export interface RemotePlayTransport {
     remoteIdentities(): string[];
     /** Shows a participant's stream with the least delay, at some cost in smoothness: for playing on it. */
     setLowLatency?(identity: string, enabled: boolean): void;
+    /** Stops or resumes the call sending a participant's shared screen here, while it comes another way. */
+    setShareQuiet?(identity: string, quiet: boolean): void;
+    /** This device's own screen share as published, video and sound, to stream it straight to a player too. */
+    localShareTracks?(): MediaStreamTrack[];
 }
 
 /** A call membership, as far as routing needs it. */

@@ -9,6 +9,7 @@ import {
     randomId,
     REMOTE_PLAY_OFFER,
 } from "./RemotePlayProtocol";
+import { MAX_SDP_LENGTH } from "./RemotePlayStream";
 
 const NOW = 1_800_000_000_000;
 const ROOM = "!call:example.org";
@@ -34,6 +35,8 @@ describe("RemotePlayProtocol", () => {
             { op: "revoke", session, grant_id: grantId, reason: "removed" },
             { op: "revoke", session, grant_id: grantId, reason: "reclaimed" },
             { op: "leave", session, grant_id: grantId },
+            { op: "stream", session, grant_id: grantId, sdp_type: "offer", sdp: "v=0\r\n" },
+            { op: "stream", session, grant_id: grantId, sdp_type: "answer", sdp: "v=0\r\n" },
         ] as const;
         for (const body of bodies) {
             const content = controlContent(ROOM, body, NOW);
@@ -80,6 +83,21 @@ describe("RemotePlayProtocol", () => {
         expect(parseControl({ ...ok, room_id: "" }, NOW)).toBeNull();
         expect(parseControl(null, NOW)).toBeNull();
         expect(parseControl("request", NOW)).toBeNull();
+    });
+
+    it("takes a direct connection's description only for a grant, and only of a sane size", () => {
+        const stream = controlContent(
+            ROOM,
+            { op: "stream", session: randomId(), grant_id: randomBase64(16), sdp_type: "offer", sdp: "v=0\r\n" },
+            NOW,
+        );
+        expect(parseControl(stream, NOW)).toMatchObject({ op: "stream", sdp_type: "offer" });
+        expect(parseControl({ ...stream, sdp_type: "pranswer" }, NOW)).toBeNull();
+        expect(parseControl({ ...stream, sdp: "" }, NOW)).toBeNull();
+        expect(parseControl({ ...stream, sdp: 42 }, NOW)).toBeNull();
+        expect(parseControl({ ...stream, sdp: "x".repeat(MAX_SDP_LENGTH + 1) }, NOW)).toBeNull();
+        expect(parseControl({ ...stream, sdp: "x".repeat(MAX_SDP_LENGTH) }, NOW)).not.toBeNull();
+        expect(parseControl({ ...stream, grant_id: randomBase64(15) }, NOW)).toBeNull();
     });
 
     it("insists on exact grant sizes and real seats", () => {

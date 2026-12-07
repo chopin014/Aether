@@ -1,0 +1,113 @@
+import { afterEach, describe, expect, it } from "vitest";
+
+import { GuestStream, HostStream, STREAM_FPS, StreamEvent, streamBitrate } from "./RemotePlayStream";
+
+const OPTIONS = { iceServers: [] };
+
+/** A moving picture to share, as a game would be. */
+function shareCanvas(): { track: MediaStreamTrack; stop: () => void } {
+    const canvas = Object.assign(document.createElement("canvas"), { width: 640, height: 360 });
+    const g = canvas.getContext("2d")!;
+    let n = 0;
+    const timer = setInterval(() => {
+        g.fillStyle = `hsl(${(n += 9) % 360} 70% 50%)`;
+        g.fillRect(0, 0, 640, 360);
+    }, 16);
+    const track = canvas.captureStream(STREAM_FPS).getVideoTracks()[0];
+    const stop = (): void => {
+        clearInterval(timer);
+        track.stop();
+    };
+    return { track, stop };
+}
+
+async function connect(track: MediaStreamTrack): Promise<{ host: HostStream; guest: GuestStream }> {
+    const offered = await HostStream.offer([track], OPTIONS);
+    const answered = await GuestStream.answer(offered.sdp, OPTIONS);
+    await offered.stream.accept(answered.sdp);
+    return { host: offered.stream, guest: answered.stream };
+}
+
+describe("RemotePlayStream", () => {
+    const cleanups: (() => void)[] = [];
+    afterEach(() => {
+        for (const cleanup of cleanups.splice(0)) cleanup();
+    });
+
+    it("sends the game straight to the player, with input one way and answers the other", async () => {
+        const share = shareCanvas();
+        const { host, guest } = await connect(share.track);
+        cleanups.push(
+            share.stop,
+            () => host.close(),
+            () => guest.close(),
+        );
+
+        await expect.poll(() => guest.picture, { timeout: 10_000 }).not.toBeNull();
+        await expect.poll(() => host.ready && guest.ready, { timeout: 10_000 }).toBe(true);
+
+        const atHost = new Promise<Uint8Array>((resolve) => host.once(StreamEvent.Packet, resolve));
+        expect(guest.send(new Uint8Array([1, 2, 3]))).toBe(true);
+        expect([...(await atHost)]).toEqual([1, 2, 3]);
+        const atGuest = new Promise<Uint8Array>((resolve) => guest.once(StreamEvent.Packet, resolve));
+        expect(host.send(new Uint8Array([4, 5]))).toBe(true);
+        expect([...(await atGuest)]).toEqual([4, 5]);
+
+        // The player sees how it goes, about once a second.
+        await expect.poll(() => guest.stats?.fps ?? 0, { timeout: 5_000 }).toBeGreaterThan(0);
+        const preferred = ["H264", "AV1", "VP8"].find((codec) =>
+            RTCRtpReceiver.getCapabilities("video")?.codecs.some((c) => c.mimeType === `video/${codec}`),
+        );
+        expect(guest.stats?.codec).toBe(preferred);
+    });
+
+    it("tunes a copy of the shared track for play, and leaves the call's track alone", async () => {
+        const share = shareCanvas();
+        cleanups.push(share.stop);
+        await share.track.applyConstraints({ frameRate: 30 });
+        const pcs: RTCPeerConnection[] = [];
+        const offered = await HostStream.offer([share.track], {
+            ...OPTIONS,
+            createPeer: (config) => {
+                const pc = new RTCPeerConnection(config);
+                pcs.push(pc);
+                return pc;
+            },
+        });
+        const sender = pcs[0].getSenders().find((s) => s.track?.kind === "video")!;
+        expect(sender.track).not.toBe(share.track);
+        expect(sender.track?.contentHint).toBe("motion");
+        expect(share.track.contentHint).toBe("");
+        // A share the call capped lower still goes to the player at the full frame rate.
+        expect(sender.track?.getSettings().frameRate).toBe(STREAM_FPS);
+        expect(share.track.getSettings().frameRate).toBe(30);
+        const [encoding] = sender.getParameters().encodings;
+        expect(encoding.maxFramerate).toBe(STREAM_FPS);
+        expect(encoding.maxBitrate).toBe(streamBitrate(640, 360));
+
+        offered.stream.close();
+        expect(sender.track?.readyState ?? "ended").toBe("ended");
+        expect(share.track.readyState).toBe("live");
+    });
+
+    it("closes the player's end when the host closes, and sends nothing before it is open", async () => {
+        const share = shareCanvas();
+        cleanups.push(share.stop);
+        const offered = await HostStream.offer([share.track], OPTIONS);
+        const answered = await GuestStream.answer(offered.sdp, OPTIONS);
+        expect(answered.stream.send(new Uint8Array([1]))).toBe(false);
+        await offered.stream.accept(answered.sdp);
+        await expect.poll(() => answered.stream.ready, { timeout: 10_000 }).toBe(true);
+
+        const closed = new Promise<void>((resolve) => answered.stream.once(StreamEvent.Closed, resolve));
+        offered.stream.close();
+        await closed;
+        expect(answered.stream.isClosed).toBe(true);
+        expect(answered.stream.picture).toBeNull();
+        expect(answered.stream.send(new Uint8Array([1]))).toBe(false);
+    });
+
+    it("refuses a description that is not one", async () => {
+        await expect(GuestStream.answer("not a description", OPTIONS)).rejects.toThrow(/./);
+    });
+});

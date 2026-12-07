@@ -31,8 +31,10 @@ import {
     type DenyReason,
     type EndReason,
     type OfferPlayer,
+    type StreamMessage,
 } from "./RemotePlayProtocol";
 import { LOST_SEAT_MS, sameDevice, type Device } from "./RemotePlaySeats";
+import { GuestStream, StreamEvent, type StreamOptions, type StreamStats } from "./RemotePlayStream";
 import type { RemotePlayTransport, Routes, TransportEventKind } from "./RemotePlayTransport";
 
 /** A host offering seats, from its latest announcement. */
@@ -120,6 +122,8 @@ export interface GuestDeps {
     gamepads: () => readonly (GamepadLike | null)[];
     /** This device. */
     self: Device;
+    /** Settings for a direct connection to the host; without them, games go through the call only. */
+    streamOptions?: () => StreamOptions;
     now?: () => number;
 }
 
@@ -174,6 +178,8 @@ interface Playing {
     epoch: number;
     /** The keyboard and mouse, when the host gave this guest control. */
     readonly desk: DeskStream | null;
+    /** The direct connection to the host, once one is made. */
+    direct: GuestStream | null;
 }
 
 /** A guest's keyboard and mouse stream, sent like a controller's, beside it. */
@@ -214,6 +220,8 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
     private readonly cancelledRequests = new Set<string>();
     /** Seats the asked host took back before their grant arrived, by grant id: the two can overtake each other. */
     private readonly earlyRevokes = new Map<string, GuestEndReason>();
+    /** A direct connection offer that arrived while its grant's keys were being made. */
+    private earlyStream: { readonly host: Device; readonly message: StreamMessage } | null = null;
     private pollTimer?: ReturnType<typeof setInterval>;
     private joinTimer?: ReturnType<typeof setInterval>;
     /** What was pressed on each controller at the join watch's last look. */
@@ -228,6 +236,8 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
     private mediaGeneration = 0;
     /** Where the host's stream is shown with the least delay, so it is undone there even if the host has gone. */
     private lowLatency: { transport: RemotePlayTransport; identity: string } | null = null;
+    /** Where the call stopped sending the host's picture because it comes straight from the host. */
+    private quiet: { transport: RemotePlayTransport; identity: string } | null = null;
     private readonly now: () => number;
 
     public constructor(private readonly deps: GuestDeps) {
@@ -301,6 +311,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         this.transport = transport;
         this.mediaGeneration++;
         this.setLowLatency(true);
+        this.updateQuiet();
         if (transport) {
             this.unsubscribe = transport.subscribe(this.onTransport);
             // A new transport may already be connected, or not yet: a game follows what it says now.
@@ -381,6 +392,11 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
     private async takeAck(payload: Uint8Array, identity: string): Promise<void> {
         const playing = this.playing;
         if (!playing || this.deps.routes.identityOf(playing.host) !== identity) return;
+        await this.openAck(playing, payload);
+    }
+
+    /** Opens the host's acknowledgement, whichever way it came. */
+    private async openAck(playing: Playing, payload: Uint8Array): Promise<void> {
         const generation = this.mediaGeneration;
         const opened = await playing.channel.open(payload);
         if (!opened || opened.kind !== PacketKind.Ack || this.playing !== playing) return;
@@ -610,6 +626,16 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
     private readonly onControl = (message: ControlMessage, from: Device): void => {
         if (this.disposed) return;
         const phase = this._phase;
+        if (message.op === "stream") {
+            if (message.sdp_type !== "offer") return;
+            const playing = this.playing;
+            if (playing?.grantId === message.grant_id && sameDevice(playing.host, from)) {
+                void this.answerStream(playing, message);
+            } else if (this.granting?.grantId === message.grant_id && sameDevice(this.granting.host, from)) {
+                this.earlyStream = { host: from, message };
+            }
+            return;
+        }
         if (message.op === "grant" && this.cancelledRequests.delete(message.request_id)) {
             this.handBack(from, message.session, message.grant_id);
             return;
@@ -728,10 +754,103 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
                       epoch: 0,
                   }
                 : null,
+            direct: null,
         };
         this.setLowLatency(true);
         this.publishPlaying();
         this.pollTimer = setInterval(this.poll, POLL_MS);
+        const early = this.earlyStream;
+        this.earlyStream = null;
+        if (early?.message.grant_id === grantId && sameDevice(early.host, host)) {
+            void this.answerStream(this.playing, early.message);
+        }
+    }
+
+    /** Answers the host's offer of a direct connection. Until it works, and if it never does, the call carries all. */
+    private async answerStream(playing: Playing, message: StreamMessage): Promise<void> {
+        const options = this.deps.streamOptions?.();
+        if (!options) return;
+        let made: Awaited<ReturnType<typeof GuestStream.answer>>;
+        try {
+            made = await GuestStream.answer(message.sdp, options);
+        } catch (error) {
+            logger.warn("Remote play: could not answer a direct connection", error);
+            return;
+        }
+        if (this.playing !== playing || this.disposed) {
+            made.stream.close();
+            return;
+        }
+        // A host that offers again replaces its connection.
+        playing.direct?.close();
+        const stream = made.stream;
+        playing.direct = stream;
+        // These listeners go with the connection: closing it removes them all.
+        /* oxlint-disable element-web/no-leaked-emitter-listener */
+        stream.on(StreamEvent.Packet, (packet) => {
+            if (this.playing === playing) void this.openAck(playing, packet);
+        });
+        stream.on(StreamEvent.Changed, () => {
+            if (this.playing !== playing) return;
+            this.updateQuiet();
+            this.emit(GuestEvent.Changed);
+        });
+        stream.on(StreamEvent.Closed, () => {
+            if (playing.direct !== stream) return;
+            playing.direct = null;
+            if (this.playing !== playing) return;
+            this.updateQuiet();
+            this.emit(GuestEvent.Changed);
+        });
+        /* oxlint-enable element-web/no-leaked-emitter-listener */
+        try {
+            await this.deps.control.send(playing.host, {
+                op: "stream",
+                session: playing.session,
+                grant_id: playing.grantId,
+                sdp_type: "answer",
+                sdp: made.sdp,
+            });
+        } catch (error) {
+            logger.warn("Remote play: could not answer a direct connection", error);
+            stream.close();
+        }
+    }
+
+    /**
+     * While the host's picture comes straight from the host, the call stops sending its own copy here, which saves the
+     * host sending it at all when nobody else watches. It resumes the moment the direct picture stops.
+     */
+    private updateQuiet(): void {
+        const playing = this.playing;
+        const identity = playing?.direct?.picture ? this.deps.routes.identityOf(playing.host) : undefined;
+        const transport = this.transport;
+        const previous = this.quiet;
+        if (previous && previous.transport === transport && previous.identity === identity) return;
+        this.quiet = identity && transport ? { transport, identity } : null;
+        previous?.transport.setShareQuiet?.(previous.identity, false);
+        if (this.quiet) this.quiet.transport.setShareQuiet?.(this.quiet.identity, true);
+    }
+
+    /** The host's game straight from the host while playing, once its picture arrives. */
+    public get directPicture(): MediaStream | null {
+        return this.playing?.direct?.picture ?? null;
+    }
+
+    /** The direct connection's figures while playing on it. */
+    public get directStats(): StreamStats | null {
+        return this.playing?.direct?.picture ? this.playing.direct.stats : null;
+    }
+
+    /** Sends a sealed packet straight to the host when connected that way, otherwise through the call. */
+    private hand(
+        playing: Playing,
+        identity: string,
+        transport: RemotePlayTransport,
+        packet: Uint8Array,
+    ): Promise<boolean> {
+        if (playing.direct?.send(packet)) return Promise.resolve(true);
+        return transport.sendInput(identity, packet);
     }
 
     /** While playing, the host's stream is shown as soon as each frame arrives. */
@@ -848,7 +967,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
                 return;
             }
             const order = ++playing.handOrder;
-            const handed = await transport.sendInput(identity, packet);
+            const handed = await this.hand(playing, identity, transport, packet);
             // What a focus move holds: a press the transport refused is not repeated, unless newer states came since.
             if (order === playing.handOrder && (handed || onlyLetsGo(state, playing.lastHanded))) {
                 playing.lastHanded = state;
@@ -900,7 +1019,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
                 return;
             }
             const order = ++desk.handOrder;
-            const handed = await transport.sendInput(identity, packet);
+            const handed = await this.hand(playing, identity, transport, packet);
             if (order === desk.handOrder && (handed || deskOnlyLetsGo(state, desk.lastHanded))) {
                 desk.lastHanded = state;
             }
@@ -926,7 +1045,11 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         this.setLowLatency(false);
         clearInterval(this.pollTimer);
         this.pollTimer = undefined;
+        // Resting states still being sealed go through the call once the direct connection is closed.
+        this.playing?.direct?.close();
+        this.earlyStream = null;
         this.playing = null;
+        this.updateQuiet();
     }
 
     private end(host: Device, reason: GuestEndReason): void {

@@ -1,6 +1,7 @@
 import { decodeBase64, encodeUnpaddedBase64 } from "matrix-js-sdk/src/matrix";
 
 import { GRANT_ID_BYTES, GRANT_SECRET_BYTES } from "./RemotePlayChannel";
+import { MAX_SDP_LENGTH } from "./RemotePlayStream";
 
 /**
  * Remote play's messages, apart from the controller packets themselves (see `RemotePlayChannel`).
@@ -100,7 +101,25 @@ export interface LeaveMessage extends Base {
     readonly grant_id: string;
 }
 
-export type ControlMessage = RequestMessage | CancelMessage | GrantMessage | DenyMessage | RevokeMessage | LeaveMessage;
+/**
+ * Between a host and a granted guest: the description of a direct connection for the game (see `RemotePlayStream`).
+ * The host offers, the guest answers. Devices that predate it ignore it, and the game goes through the call instead.
+ */
+export interface StreamMessage extends Base {
+    readonly op: "stream";
+    readonly grant_id: string;
+    readonly sdp_type: "offer" | "answer";
+    readonly sdp: string;
+}
+
+export type ControlMessage =
+    | RequestMessage
+    | CancelMessage
+    | GrantMessage
+    | DenyMessage
+    | RevokeMessage
+    | LeaveMessage
+    | StreamMessage;
 
 /** A player in a host's announcement. */
 export interface OfferPlayer {
@@ -193,6 +212,17 @@ export function parseControl(content: unknown, now = Date.now()): ControlMessage
         case "leave":
             if (!decodeExact(raw.grant_id, GRANT_ID_BYTES)) return null;
             return { ...base, op: "leave", grant_id: raw.grant_id as string };
+        case "stream":
+            if (!decodeExact(raw.grant_id, GRANT_ID_BYTES)) return null;
+            if (raw.sdp_type !== "offer" && raw.sdp_type !== "answer") return null;
+            if (typeof raw.sdp !== "string" || raw.sdp.length === 0 || raw.sdp.length > MAX_SDP_LENGTH) return null;
+            return {
+                ...base,
+                op: "stream",
+                grant_id: raw.grant_id as string,
+                sdp_type: raw.sdp_type,
+                sdp: raw.sdp,
+            };
         default:
             return null;
     }
