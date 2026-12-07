@@ -50,9 +50,9 @@ import {
     writeRoleSetup,
     waitForStateEcho,
     type ApplyResult,
-    type RoomPlan,
 } from "../../roles/applyRoles";
 import { roomsOfServer } from "../../utils/serverNickname";
+import { roleNotes } from "./roleNotes";
 
 interface Props {
     client: MatrixClient;
@@ -62,9 +62,6 @@ interface Props {
 /** The largest role icon accepted, as Discord: small images keep member lists light. */
 export const ROLE_ICON_MAX_BYTES = 256 * 1024;
 
-/** How many notes on how Matrix carries out the roles are listed at most. */
-const MAX_NOTES = 20;
-
 /** How many people the member search offers at most. */
 const MAX_CANDIDATES = 20;
 
@@ -73,8 +70,12 @@ const PLAN_STATE = new Set<string>([
     EventType.RoomPowerLevels,
     EventType.RoomEncryption,
     EventType.SpaceChild,
+    EventType.RoomJoinRules,
     CHANNEL_PERMISSIONS_EVENT_TYPE,
 ]);
+
+/** The permissions a role can grant: the rest are only set channel by channel. */
+const ROLE_PERMISSIONS = PERMISSIONS.filter((permission) => !PERMISSION_INFO[permission].channelOnly);
 
 /** A copy of a role that can be changed without touching the original. */
 function cloneRole(role: Role): Role {
@@ -150,8 +151,7 @@ export class ServerRolesViewModel
 
     /** Whether the server's roles have been set up, so its levels follow them. */
     private get rolesInUse(): boolean {
-        const roles = this.roles;
-        return roles.hasRoles || roles.everyone.sender !== undefined;
+        return this.roles.isSetUp;
     }
 
     private get canManage(): boolean {
@@ -280,27 +280,27 @@ export class ServerRolesViewModel
         const permissionGroups: RolePermissionGroup[] = PERMISSION_CATEGORIES.map((category) => ({
             id: category.id,
             title: _t(category.title),
-            permissions: PERMISSIONS.filter((permission) => PERMISSION_INFO[permission].category === category.id).map(
-                (permission) => {
-                    const info = PERMISSION_INFO[permission];
-                    const lock = canEdit ? roles.permissionLock(me, draft, permission) : undefined;
-                    return {
-                        id: permission,
-                        title: _t(info.title),
-                        description: _t(info.description),
-                        enabled: draft.permissions.has(permission),
-                        enforcement: info.enforcement,
-                        elevated: !!info.elevated,
-                        lockedReason:
-                            lock === "not_held"
-                                ? _t("roles|lock_not_held")
-                                : lock === "self_lockout"
-                                  ? _t("roles|lock_self_lockout")
-                                  : undefined,
-                        unconfirmed: !!original.unconfirmed?.has(permission) && !draft.permissions.has(permission),
-                    };
-                },
-            ),
+            permissions: ROLE_PERMISSIONS.filter(
+                (permission) => PERMISSION_INFO[permission].category === category.id,
+            ).map((permission) => {
+                const info = PERMISSION_INFO[permission];
+                const lock = canEdit ? roles.permissionLock(me, draft, permission) : undefined;
+                return {
+                    id: permission,
+                    title: _t(info.title),
+                    description: _t(info.description),
+                    enabled: draft.permissions.has(permission),
+                    enforcement: info.enforcement,
+                    elevated: !!info.elevated,
+                    lockedReason:
+                        lock === "not_held"
+                            ? _t("roles|lock_not_held")
+                            : lock === "self_lockout"
+                              ? _t("roles|lock_self_lockout")
+                              : undefined,
+                    unconfirmed: !!original.unconfirmed?.has(permission) && !draft.permissions.has(permission),
+                };
+            }),
         }));
 
         const canManageMembers = !isEveryone && roles.canManageRole(me, original);
@@ -376,43 +376,9 @@ export class ServerRolesViewModel
             status: {
                 ...this.getSnapshot().status,
                 outOfDate: plans.filter(needsWrite).length,
-                notes: this.notes(plans),
+                notes: roleNotes(plans),
             },
         });
-    }
-
-    private notes(plans: RoomPlan[]): string[] {
-        const notes: string[] = [];
-        const title = (permission: Permission): string => _t(PERMISSION_INFO[permission].title);
-        for (const { room, compiled } of plans) {
-            const channel = room.name;
-            for (const grant of compiled.overGrants) {
-                notes.push(
-                    _t("roles|note_over_grant", {
-                        channel,
-                        permission: title(grant.permission),
-                        count: grant.userIds.length,
-                    }),
-                );
-            }
-            for (const grant of compiled.underGrants) {
-                notes.push(
-                    _t("roles|note_under_grant", {
-                        channel,
-                        permission: title(grant.permission),
-                        count: grant.userIds.length,
-                    }),
-                );
-            }
-            if (compiled.blocked.length > 0) notes.push(_t("roles|note_blocked", { channel }));
-        }
-        // Rooms whose levels this user can't write at all; a room whose levels haven't loaded yet isn't one of them.
-        for (const { room, compiled, writable } of plans) {
-            if (writable || !compiled.changed || !room.currentState.getStateEvents(EventType.RoomPowerLevels, ""))
-                continue;
-            notes.push(_t("roles|note_no_power", { channel: room.name }));
-        }
-        return notes.slice(0, MAX_NOTES);
     }
 
     /**
@@ -717,7 +683,7 @@ export class ServerRolesViewModel
 
     public togglePermission = (permission: string, enabled: boolean): void => {
         const draft = this.draft;
-        if (!draft || !PERMISSIONS.includes(permission as Permission)) return;
+        if (!draft || !ROLE_PERMISSIONS.includes(permission as Permission)) return;
         if (this.roles.permissionLock(this.me, draft, permission as Permission)) return;
         this.edit((role) => {
             if (enabled) role.permissions.add(permission as Permission);

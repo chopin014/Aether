@@ -159,6 +159,7 @@ export * from "./desktop/TopicDialogView";
 export * from "./desktop/CategoryDialogView";
 export * from "./desktop/ServerNicknameDialogView";
 export * from "./desktop/MemberTimeoutDialogView";
+export * from "./desktop/ChannelPermissionsView";
 export * from "./desktop/MuteMenu";
 export * from "./desktop/UnreadConversationsView";
 export * from "./desktop/ServerMenuView";

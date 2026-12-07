@@ -36,6 +36,7 @@ import { RecoveryKitPrompter } from "./models/RecoveryKitPrompter";
 import { RoleStore } from "./roles/RoleStore";
 import { RoleRepair } from "./roles/RoleRepair";
 import { TimeoutKeeper } from "./roles/TimeoutKeeper";
+import { ChannelAccessKeeper } from "./roles/ChannelAccessKeeper";
 import dis from "./dispatcher/dispatcher";
 import DMRoomMap from "./utils/DMRoomMap";
 import { NewChannelJoiner } from "./stores/spaces/NewChannelJoiner";
@@ -1185,6 +1186,8 @@ async function startMatrixClient(
     RoleRepair.instance.start(client);
     // Matrix can't end a timeout by itself, so moderators' apps lift them when they end.
     TimeoutKeeper.instance.start(client);
+    // Private channels let in people who join the server later, and their own apps accept.
+    ChannelAccessKeeper.instance.start(client);
 
     // Aether's recovery kit offers a recovery key after the person's first conversation.
     if (SettingsStore.getValue("feature_desktop_shell")) RecoveryKitPrompter.instance.start(client);
@@ -1361,6 +1364,7 @@ export function stopMatrixClient(unsetClient = true): void {
     RecoveryKitPrompter.instance.stop();
     RoleRepair.instance.stop();
     TimeoutKeeper.instance.stop();
+    ChannelAccessKeeper.instance.stop();
     RoleStore.instance.stop();
     Presence.stop();
     ActiveWidgetStore.instance.stop();

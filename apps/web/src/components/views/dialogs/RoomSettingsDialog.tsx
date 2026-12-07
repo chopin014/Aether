@@ -26,6 +26,8 @@ import TabbedView, { Tab } from "../../structures/TabbedView";
 import { _t, _td } from "../../../languageHandler";
 import AdvancedRoomSettingsTab from "../settings/tabs/room/AdvancedRoomSettingsTab";
 import RolesRoomSettingsTab from "../settings/tabs/room/RolesRoomSettingsTab";
+import { ChannelPermissionsTab } from "../settings/tabs/room/ChannelPermissionsTab";
+import { RoleStore } from "../../../roles/RoleStore";
 import GeneralRoomSettingsTab from "../settings/tabs/room/GeneralRoomSettingsTab";
 import SecurityRoomSettingsTab from "../settings/tabs/room/SecurityRoomSettingsTab";
 import NotificationSettingsTab from "../settings/tabs/room/NotificationSettingsTab";
@@ -171,6 +173,19 @@ class RoomSettingsDialog extends React.Component<IProps, IState> {
         );
     }
 
+    /**
+     * A channel of a server that uses roles gets Discord's channel permissions; any other room keeps Matrix's power
+     * level editor.
+     */
+    private renderPermissionsTab(): React.JSX.Element {
+        const room = this.state.room;
+        if (SettingsStore.getValue("feature_desktop_shell") && !room.isSpaceRoom()) {
+            const server = RoleStore.instance.rolesForRoom(MatrixClientPeg.safeGet(), room);
+            if (server?.roles.isSetUp) return <ChannelPermissionsTab room={room} space={server.space} />;
+        }
+        return <RolesRoomSettingsTab room={room} />;
+    }
+
     private getTabs(): NonEmptyArray<Tab<RoomSettingsTab>> {
         const tabs: Tab<RoomSettingsTab>[] = [];
 
@@ -217,7 +232,7 @@ class RoomSettingsDialog extends React.Component<IProps, IState> {
                 RoomSettingsTab.Roles,
                 _td("room_settings|permissions|title"),
                 <AdminIcon />,
-                <RolesRoomSettingsTab room={this.state.room} />,
+                this.renderPermissionsTab(),
                 "RoomSettingsRolesPermissions",
             ),
         );

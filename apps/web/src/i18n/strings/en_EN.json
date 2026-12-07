@@ -451,6 +451,13 @@
     "cannot_reach_homeserver": "Can't connect",
     "cannot_reach_homeserver_detail": "Ensure you have a stable internet connection, or get in touch with your account provider",
     "cant_load_page": "Couldn't load page",
+    "channel_permissions": {
+        "error_save": "Couldn't save the channel's permissions. Check your connection and try again.",
+        "error_would_drop": "Someone who can grant more than you allowed things here that you can't. Saving would take them away, so ask an owner to make this change.",
+        "everyone": "@everyone",
+        "locked_no_permission": "You need the Manage Roles permission in this channel to change its permissions.",
+        "locked_not_applied": "Your roles allow this, but they haven't been applied to this channel yet. Ask an owner to update the roles."
+    },
     "chat_card_back_action_label": "Back to chat",
     "chat_effects": {
         "confetti_description": "Sends the given message with confetti",
@@ -2275,6 +2282,15 @@
         "locked_above": "You can only edit roles below your highest role.",
         "locked_no_permission": "You need the Manage Roles permission to edit roles.",
         "new_role": "new role",
+        "note_access_invite": {
+            "one": "%(channel)s: %(count)s person who may view this channel isn't in it, and you can't invite them. Ask an owner to update the roles.",
+            "other": "%(channel)s: %(count)s people who may view this channel aren't in it, and you can't invite them. Ask an owner to update the roles."
+        },
+        "note_access_join_rules": "%(channel)s: you can't change who may join this channel. Ask an owner to update the roles.",
+        "note_access_remove": {
+            "one": "%(channel)s: %(count)s person who may no longer view this channel is still in it, and you can't remove them. Ask an owner to update the roles.",
+            "other": "%(channel)s: %(count)s people who may no longer view this channel are still in it, and you can't remove them. Ask an owner to update the roles."
+        },
         "note_blocked": "%(channel)s: some changes need more power than you have. Ask an owner to update the roles.",
         "note_no_power": "%(channel)s: you can't change permissions in this channel. Ask an owner to update the roles.",
         "note_over_grant": {
@@ -2369,6 +2385,10 @@
             "use_soundboard": {
                 "description": "Allows members to play sounds from the soundboard in voice channels.",
                 "title": "Use Soundboard"
+            },
+            "view_channel": {
+                "description": "Allows members to see this channel. Members who can't are kept out of it, so they don't see its messages.",
+                "title": "View Channel"
             }
         },
         "setup_everyone": "@everyone keeps what members without a level can do today",

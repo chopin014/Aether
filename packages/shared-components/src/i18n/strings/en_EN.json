@@ -358,6 +358,24 @@
             "title": "Channel actions",
             "unmute": "Unmute channel"
         },
+        "channel_permissions": {
+            "access_admins": "Owners and administrators can always see every channel.",
+            "access_empty": "No roles or members added yet.",
+            "add_access": "Add members or roles",
+            "add_override": "Add a role or member",
+            "advanced": "Advanced permissions",
+            "allow": "Allow",
+            "deny": "Deny",
+            "inherit": "Use the server's roles",
+            "no_targets": "No roles or members found",
+            "private": "Private Channel",
+            "private_description": "Only the members and roles you choose can see this channel. Everyone else is taken out of it.",
+            "remove_access": "Remove %(name)s",
+            "remove_override": "Remove override",
+            "roles_and_members": "Roles and members",
+            "search_targets": "Search for roles or members",
+            "who_can_access": "Who can access this channel?"
+        },
         "channel_row": {
             "edit_named": "Edit %(channel)s",
             "invite_to": "Invite people to %(channel)s",

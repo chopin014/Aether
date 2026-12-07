@@ -93,6 +93,38 @@ describe("ServerRoles", () => {
             const overwrites = [{ type: "member" as const, id: ALICE, allow: [], deny: ["send_messages" as const] }];
             expect(admins.channelPermissions(ALICE, overwrites).has("send_messages")).toBe(true);
         });
+
+        it("makes a channel private by taking View Channel from everyone, and lets in only who is allowed it", () => {
+            const overwrites = [
+                { type: "role" as const, id: "everyone", allow: [], deny: ["view_channel" as const] },
+                { type: "role" as const, id: "vip", allow: ["view_channel" as const], deny: [] },
+            ];
+            expect(roles.isPrivateChannel(overwrites)).toBe(true);
+            expect(roles.isPrivateChannel([])).toBe(false);
+            expect(roles.canViewChannel(MOD, overwrites)).toBe(true);
+            expect(roles.canViewChannel(OWNER, overwrites)).toBe(true);
+            // Someone who may not view a channel may do nothing in it either, whatever else they were allowed.
+            expect(roles.canViewChannel(HELPER, overwrites)).toBe(false);
+            expect(roles.channelPermissions(HELPER, overwrites).size).toBe(0);
+        });
+
+        it("only takes an override's allows as far as its writer could grant them", () => {
+            const mods = server([role("mod", 2, ["manage_roles", "kick_members"])], [grant("mod", MOD)]);
+            const overwrites = [
+                {
+                    type: "member" as const,
+                    id: MOD,
+                    allow: ["kick_members" as const, "ban_members" as const, "view_channel" as const],
+                    deny: ["send_messages" as const],
+                },
+            ];
+            expect(mods.trustedOverwrites(overwrites, MOD)[0]).toMatchObject({
+                allow: ["kick_members", "view_channel"],
+                deny: ["send_messages"],
+            });
+            expect(mods.trustedOverwrites(overwrites, OWNER)).toEqual(overwrites);
+            expect(mods.trustedOverwrites(overwrites, undefined)[0].allow).toEqual([]);
+        });
     });
 
     describe("hierarchy", () => {

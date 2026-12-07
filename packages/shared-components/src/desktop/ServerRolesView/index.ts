@@ -20,3 +20,5 @@ export {
     type RoleStyle,
 } from "./ServerRolesView";
 export { ROLE_SWATCHES, ROLE_GRADIENTS } from "./RoleDisplayTab";
+export { RoleApplyBanner } from "./RoleApplyBanner";
+export { EnforcementBadge } from "./RolePermissionsTab";

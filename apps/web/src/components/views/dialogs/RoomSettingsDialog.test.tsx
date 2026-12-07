@@ -33,6 +33,7 @@ import { UIFeature } from "../../../settings/UIFeature";
 import DMRoomMap from "../../../utils/DMRoomMap";
 import { RoomSettingsTab } from "./RoomSettingsDialog-tab.ts";
 import type SpaceStore from "../../../stores/spaces/SpaceStore";
+import { RoleStore } from "../../../roles/RoleStore";
 
 describe("<RoomSettingsDialog />", () => {
     const userId = "@alice:server.org";
@@ -40,6 +41,7 @@ describe("<RoomSettingsDialog />", () => {
         ...mockClientMethodsUser(userId),
         isRoomEncrypted: vi.fn().mockReturnValue(false),
         getRoom: vi.fn(),
+        getRooms: vi.fn().mockReturnValue([]),
         getDomain: vi.fn().mockReturnValue("server.org"),
         getClientWellKnown: vi.fn().mockReturnValue(undefined),
         getCrypto: vi.fn().mockReturnValue(undefined),
@@ -165,6 +167,42 @@ describe("<RoomSettingsDialog />", () => {
             expect(screen.getByRole("tab", { name: "Security & Privacy" })).toBeInTheDocument();
             expect(screen.getByRole("tab", { name: "Permissions" })).toBeInTheDocument();
             expect(container.querySelector(".mx_TabbedView_tabLabels")).not.toBeInTheDocument();
+        });
+
+        it("gives a channel of a server that uses roles Discord's channel permissions", () => {
+            vi.spyOn(SettingsStore, "getValue").mockImplementation(
+                (settingName) => settingName === "feature_desktop_shell",
+            );
+            const space = new Room("!space:server.org", mockClient, userId);
+            const state = (type: string, stateKey: string, content: object): MatrixEvent =>
+                new MatrixEvent({ type, state_key: stateKey, content, sender: userId, room_id: space.roomId });
+            space.currentState.setStateEvents([
+                state(EventType.RoomCreate, "", { type: "m.space", room_version: "11" }),
+                state(EventType.RoomMember, userId, { membership: "join" }),
+                state(EventType.RoomPowerLevels, "", { users: { [userId]: 100 } }),
+                state(EventType.SpaceChild, roomId, { via: ["server.org"] }),
+                state("io.aether.role", "everyone", { v: 1, name: "", position: 0, permissions: [] }),
+            ]);
+            space.updateMyMembership("join");
+            mockClient.getRooms.mockReturnValue([space, room]);
+            mockClient.getRoom.mockImplementation((id) => (id === space.roomId ? space : id === roomId ? room : null));
+
+            render(
+                <RoomSettingsDialog
+                    roomId={roomId}
+                    initialTabId={RoomSettingsTab.Roles}
+                    onFinished={vi.fn()}
+                    sdkContext={sdkContext}
+                />,
+                {
+                    wrapper: ({ children }) => (
+                        <MatrixClientContext.Provider value={mockClient}>{children}</MatrixClientContext.Provider>
+                    ),
+                },
+            );
+            expect(screen.getByRole("switch", { name: "Private Channel" })).toBeInTheDocument();
+            RoleStore.instance.stop();
+            mockClient.getRooms.mockReturnValue([]);
         });
 
         it("opens the selected security tab in the desktop shell", () => {

@@ -19,6 +19,7 @@ import { _td } from "../languageHandler";
 /** Every permission, by its name in role events. */
 export const PERMISSIONS = [
     // General
+    "view_channel",
     "manage_channels",
     "manage_roles",
     "manage_expressions",
@@ -78,10 +79,23 @@ export interface PermissionInfo {
     elevated?: boolean;
     /** Whether a channel can override it; server-wide permissions such as banning cannot. */
     channel: boolean;
+    /**
+     * Whether it is only set channel by channel. Everyone may view every channel unless a channel says otherwise, so
+     * a role can't hide the whole server by accident.
+     */
+    channelOnly?: boolean;
 }
 
 /** Everything about each permission, in the order the role editor lists them. */
 export const PERMISSION_INFO: Record<Permission, PermissionInfo> = {
+    view_channel: {
+        category: "general",
+        enforcement: "server",
+        title: _td("roles|permission|view_channel|title"),
+        description: _td("roles|permission|view_channel|description"),
+        channel: true,
+        channelOnly: true,
+    },
     manage_channels: {
         category: "general",
         enforcement: "server",
