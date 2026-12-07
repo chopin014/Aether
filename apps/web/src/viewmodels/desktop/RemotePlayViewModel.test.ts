@@ -423,6 +423,16 @@ describe("RemotePlayViewModel", () => {
             expect(setFocused).not.toHaveBeenCalledWith(false);
         });
 
+        it("lets go on time from the first blur, however many follow", () => {
+            window.dispatchEvent(new Event("blur"));
+            vi.advanceTimersByTime(40);
+            popout.dispatchEvent(new Event("blur"));
+            vi.advanceTimersByTime(40);
+            window.dispatchEvent(new Event("blur"));
+            vi.advanceTimersByTime(15);
+            expect(setFocused).toHaveBeenLastCalledWith(false);
+        });
+
         it("stops once no call window has focus", () => {
             vi.mocked(popout.document.hasFocus).mockReturnValue(true);
             popout.dispatchEvent(new Event("focus"));

@@ -161,6 +161,19 @@ describe("RemotePlayGuest", () => {
         expect(sink.log.at(-1)).toBe(`apply 2 ${PadButton.A | PadButton.B}`);
     });
 
+    it("drops a press still being sealed when focus starts moving, holding only what went out", async () => {
+        await play();
+        expect(sink.log.at(-1)).toBe("apply 2 0");
+        const release = holdNextSeal();
+        pads[0]!.press(A);
+        await vi.advanceTimersByTimeAsync(8);
+        guest.focusMoving();
+        release();
+        await advance(300);
+        expect(pressedWith(PadButton.A)).toEqual([]);
+        expect(sink.log.at(-1)).toBe("apply 2 0");
+    });
+
     it("asks to play when another button is pressed on a controller already in use", async () => {
         pads[0]!.press(A);
         const onPress = vi.fn();

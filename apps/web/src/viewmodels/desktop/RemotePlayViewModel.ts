@@ -215,14 +215,18 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
     }
 
     private readonly onFocus = (): void => {
-        clearTimeout(this.focusTimer);
         // With the call in one window there is nothing to hand over to: let go at once.
         if (this.hasFocus() || this.stageWindows.size === 0) {
+            clearTimeout(this.focusTimer);
+            this.focusTimer = undefined;
             this.guest.setFocused(this.hasFocus());
             return;
         }
+        // The handover is timed from the first blur: more blurs meanwhile do not put off letting go.
+        if (this.focusTimer !== undefined) return;
         this.guest.focusMoving();
         this.focusTimer = setTimeout(() => {
+            this.focusTimer = undefined;
             if (!this.isDisposed) this.guest.setFocused(this.hasFocus());
         }, FOCUS_HANDOFF_MS);
     };

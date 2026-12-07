@@ -139,6 +139,8 @@ interface Playing {
     /** Whether this device's call media dropped and is reconnecting. */
     offline: boolean;
     lastSent: PadState;
+    /** The last state handed to the transport, as opposed to one still being sealed that may yet be dropped. */
+    lastHanded: PadState;
     lastSentAt: number;
     repeats: number;
     /** Packets being sealed. Only one at a time, except a resting state that must go at once. */
@@ -441,7 +443,10 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
      * play, and a controller only the other window sees is not taken for unplugged.
      */
     public focusMoving(): void {
-        if (this.focus === "focused") this.focus = "moving";
+        if (this.focus !== "focused") return;
+        this.focus = "moving";
+        // A press still being sealed was read just as focus left: it is not sent.
+        if (this.playing) this.playing.epoch++;
     }
 
     /**
@@ -531,6 +536,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             droppedSinceAck: this.transport?.connected === false,
             offline: this.transport?.connected === false,
             lastSent: NEUTRAL_PAD,
+            lastHanded: NEUTRAL_PAD,
             lastSentAt: -Infinity,
             repeats: 0,
             inFlight: 0,
@@ -595,7 +601,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             if (playing.inFlight > 0 || playing.offline) return;
             if (playing.repeats > 0 || this.now() - playing.lastSentAt >= HEARTBEAT_MS) {
                 if (playing.repeats > 0) playing.repeats--;
-                void this.sendState(playing, playing.lastSent);
+                void this.sendState(playing, playing.lastHanded);
             }
             return;
         }
@@ -649,6 +655,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
                 if (generation !== this.mediaGeneration) playing.repeats = REPEATS + 1;
                 return;
             }
+            playing.lastHanded = state;
             await transport.sendInput(identity, packet);
         } catch (error) {
             logger.warn("Remote play: could not send controller input", error);
