@@ -432,6 +432,26 @@ describe("DesktopCallStageViewModel", () => {
         remotePlay.setHost(null);
     });
 
+    it("saves the sharer's own rate for the next share when the engine refuses to put it back", async () => {
+        const bridge = createBridge({
+            sharingScreen: true,
+            screenShareQuality: { resolutionHeight: 1080, frameRate: 30, maxBitrate: null, includeSystemAudio: false },
+        });
+        const vm = new DesktopCallStageViewModel({ client: mockClient, call: mockCall, bridge });
+        remotePlay.setHost({ kind: "on" });
+        await vi.waitFor(() => expect(vm.getSnapshot().screenShareQuality.frameRate).toBe(60));
+        await vm.updateScreenShareQuality({});
+        // The share is stopping: the engine can no longer change its sender.
+        vi.mocked(bridge.actions.updateScreenShareQuality).mockRejectedValueOnce(new Error("sender gone"));
+        const save = vi.spyOn(DesktopVoicePipeline.instance, "setScreenShareQuality");
+        remotePlay.setHost({ kind: "off" });
+        await vi.waitFor(() => expect(save).toHaveBeenCalled());
+        await (vm as unknown as { qualityUpdate: Promise<void> }).qualityUpdate;
+        expect(save).toHaveBeenLastCalledWith({ frameRate: 30 });
+        vm.dispose();
+        remotePlay.setHost(null);
+    });
+
     it("builds the next change on a rate picked elsewhere, not on an older answer", async () => {
         const bridge = createBridge({
             sharingScreen: true,

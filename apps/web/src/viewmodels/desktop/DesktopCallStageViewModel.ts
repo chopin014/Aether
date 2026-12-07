@@ -508,7 +508,18 @@ export class DesktopCallStageViewModel
                 }
                 // Also after the share stopped: the raised rate is otherwise kept as the next share's preference.
                 // The rate to go back to is kept until then, so a stage closed meanwhile still saves it.
-                if (previous !== frameRate) await this.applyScreenShareQuality({ frameRate: previous });
+                if (previous !== frameRate) {
+                    const applied = await this.applyScreenShareQuality({ frameRate: previous });
+                    // The engine may refuse it while the share stops: it is still the next share's rate.
+                    const pipeline = DesktopVoicePipeline.instance;
+                    if (
+                        !applied &&
+                        !this.isDisposed &&
+                        pipeline.screenShareQualityRevision === this.savedQualityRevision
+                    ) {
+                        this.saveScreenShareQuality({ frameRate: previous });
+                    }
+                }
                 this.frameRateBeforeRemotePlay = null;
             }
         });
@@ -855,12 +866,12 @@ export class DesktopCallStageViewModel
 
     public updateScreenShareQuality = (quality: Partial<DesktopCallStageQualityState>): Promise<void> => {
         // Each partial choice builds on the previous engine-confirmed quality, including rapid successive clicks.
-        this.qualityUpdate = this.qualityUpdate.then(() => {
+        this.qualityUpdate = this.qualityUpdate.then(async () => {
             // A frame rate chosen while others play is the sharer's own choice: it stays after hosting stops.
             if (quality.frameRate !== undefined && this.frameRateBeforeRemotePlay !== null) {
                 this.frameRateBeforeRemotePlay = quality.frameRate;
             }
-            return this.applyScreenShareQuality(quality);
+            await this.applyScreenShareQuality(quality);
         });
         return this.qualityUpdate;
     };
@@ -871,9 +882,12 @@ export class DesktopCallStageViewModel
         this.savedQualityRevision = DesktopVoicePipeline.instance.screenShareQualityRevision;
     }
 
-    /** Applies a quality change now. Only from the quality queue, {@link qualityUpdate}. */
-    private async applyScreenShareQuality(quality: Partial<DesktopCallStageQualityState>): Promise<void> {
-        if (this.isDisposed) return;
+    /**
+     * Applies a quality change now. Only from the quality queue, {@link qualityUpdate}.
+     * @returns whether the engine took the change.
+     */
+    private async applyScreenShareQuality(quality: Partial<DesktopCallStageQualityState>): Promise<boolean> {
+        if (this.isDisposed) return false;
         // A preference saved elsewhere since this stage last saved, such as in the source picker, is the newest
         // choice: the change builds on it, even while the engine still reports an older quality.
         const pipeline = DesktopVoicePipeline.instance;
@@ -892,7 +906,7 @@ export class DesktopCallStageViewModel
         const revision = DesktopVoicePipeline.instance.screenShareQualityRevision;
         try {
             const confirmed = await this.bridge.actions.updateScreenShareQuality(merged);
-            if (this.isDisposed) return;
+            if (this.isDisposed) return true;
             const applied = confirmed ?? merged;
             // A quality saved meanwhile, such as in the source picker, is newer than this one: it is not saved over,
             // and the next change here builds on it rather than on this answer.
@@ -911,8 +925,10 @@ export class DesktopCallStageViewModel
                     },
                 });
             }
+            return true;
         } catch (error) {
             if (!(error instanceof Error && error.name === "ScreenShareCancelledError")) this.reportActionError(error);
+            return false;
         }
     }
 
