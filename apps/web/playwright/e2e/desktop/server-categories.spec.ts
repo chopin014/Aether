@@ -5,7 +5,7 @@ import { test as base, expect } from "../../element-web-test";
 import { assertRoomInSection, getSectionHeader } from "../left-panel/room-list-panel/utils";
 
 const CAPTURES = "/tmp/aether-server-categories-captures";
-const SERVER = "Servidor de Gabrielgg";
+const SERVER = "Servidor do Caio";
 const CATEGORY_EVENT = "io.aether.space.category";
 const CHANNEL_EVENT = "io.aether.space.channel";
 
@@ -39,7 +39,7 @@ const test = base.extend<{ spaceId: string; roomIds: Record<string, string> }>({
 });
 
 test.use({
-    displayName: "Gabriel",
+    displayName: "Caio",
     config: {
         default_theme: "dark",
         features: { feature_desktop_shell: true, feature_video_rooms: true, feature_element_call_video_rooms: true },

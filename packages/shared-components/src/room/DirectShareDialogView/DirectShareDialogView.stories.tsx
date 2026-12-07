@@ -41,6 +41,6 @@ export const SendTooBig: Story = {
     args: { items: [{ name: "world-backup.zip", kind: "file", size: 2.4 * 1024 * 1024 * 1024 }], serverLimit: 10e6 },
 };
 
-export const Download: Story = { args: { mode: "download", items: [], sharerName: "Gabriel" } };
+export const Download: Story = { args: { mode: "download", items: [], sharerName: "Caio" } };
 
 export const Explain: Story = { args: { mode: "explain", items: [] } };

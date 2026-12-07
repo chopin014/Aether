@@ -269,12 +269,12 @@ afterEach(() => {
 describe("direct transfers", { timeout: 30_000 }, () => {
     it("downloads a file from the person who shared it, checks it and finishes it", async () => {
         const network = new Network();
-        const gabriel = network.add("@gabriel:hs");
+        const caio = network.add("@caio:hs");
         const ana = network.add("@ana:hs");
         const bytes = randomBytes(1_300_000);
-        const info = await shareFrom(gabriel, "modpack.zip", bytes);
+        const info = await shareFrom(caio, "modpack.zip", bytes);
 
-        const task = download(ana, info, "@gabriel:hs");
+        const task = download(ana, info, "@caio:hs");
         task.start();
         await vi.waitFor(() => expect(task.status.state).toBe("complete"), { timeout: 10_000 });
 
@@ -283,23 +283,23 @@ describe("direct transfers", { timeout: 30_000 }, () => {
         expect(finished.complete).toBe(true);
         expect(JSON.parse(finished.state!).status).toBe("complete");
         expect(ana.announced).toEqual([info.id]);
-        expect(gabriel.tasks.get(info.id)!.status).toMatchObject({ state: "sharing" });
+        expect(caio.tasks.get(info.id)!.status).toMatchObject({ state: "sharing" });
     });
 
     it("downloads from others who have it once the person who shared it goes offline", async () => {
         const network = new Network();
-        const gabriel = network.add("@gabriel:hs");
+        const caio = network.add("@caio:hs");
         const ana = network.add("@ana:hs");
         const bia = network.add("@bia:hs");
         const bytes = randomBytes(900_000);
-        const info = await shareFrom(gabriel, "world.zip", bytes);
+        const info = await shareFrom(caio, "world.zip", bytes);
 
-        const first = download(ana, info, "@gabriel:hs");
+        const first = download(ana, info, "@caio:hs");
         first.start();
         await vi.waitFor(() => expect(first.status.state).toBe("complete"), { timeout: 10_000 });
 
-        network.offline.add("@gabriel:hs");
-        const second = download(bia, info, "@gabriel:hs");
+        network.offline.add("@caio:hs");
+        const second = download(bia, info, "@caio:hs");
         second.addHolder(ana.self);
         second.start();
         await vi.waitFor(() => expect(second.status.state).toBe("complete"), { timeout: 10_000 });
@@ -308,20 +308,20 @@ describe("direct transfers", { timeout: 30_000 }, () => {
 
     it("waits while everyone who has it is offline, and starts when they come back", async () => {
         const network = new Network();
-        const gabriel = network.add("@gabriel:hs");
+        const caio = network.add("@caio:hs");
         const ana = network.add("@ana:hs");
-        const info = await shareFrom(gabriel, "map.zip", randomBytes(300_000));
-        network.offline.add("@gabriel:hs");
+        const info = await shareFrom(caio, "map.zip", randomBytes(300_000));
+        network.offline.add("@caio:hs");
 
         vi.useFakeTimers({ shouldAdvanceTime: true });
-        const task = download(ana, info, "@gabriel:hs");
+        const task = download(ana, info, "@caio:hs");
         task.start();
         await vi.advanceTimersByTimeAsync(16_000);
         expect(task.status.state).toBe("waiting");
 
-        // Gabriel's app starts and finds the old offer: it says it is online, and the download starts.
-        network.offline.delete("@gabriel:hs");
-        await task.onSignal(gabriel.self, {
+        // Caio's app starts and finds the old offer: it says it is online, and the download starts.
+        network.offline.delete("@caio:hs");
+        await task.onSignal(caio.self, {
             v: 1,
             share: info.id,
             room: "!room",
@@ -335,20 +335,20 @@ describe("direct transfers", { timeout: 30_000 }, () => {
 
     it("says when the two computers cannot reach each other", async () => {
         const network = new Network();
-        const gabriel = network.add("@gabriel:hs");
+        const caio = network.add("@caio:hs");
         const ana = network.add("@ana:hs");
-        const info = await shareFrom(gabriel, "map.zip", randomBytes(10_000));
+        const info = await shareFrom(caio, "map.zip", randomBytes(10_000));
         FakeLink.unreachable = true;
-        const task = download(ana, info, "@gabriel:hs");
+        const task = download(ana, info, "@caio:hs");
         task.start();
         await vi.waitFor(() => expect(task.status.state).toBe("unreachable"), { timeout: 5_000 });
     });
 
     it("starts one connection at a time to each device, and tries later when one cannot be set up", async () => {
         const network = new Network();
-        const gabriel = network.add("@gabriel:hs");
+        const caio = network.add("@caio:hs");
         const ana = network.add("@ana:hs");
-        const info = await shareFrom(gabriel, "map.zip", randomBytes(10_000));
+        const info = await shareFrom(caio, "map.zip", randomBytes(10_000));
         let attempts = 0;
         let fail: (() => void) | undefined;
         // Like a connection whose servers take a while to come, then cannot be made at all.
@@ -356,7 +356,7 @@ describe("direct transfers", { timeout: 30_000 }, () => {
             attempts++;
             return new Promise((_, reject) => (fail = () => reject(new Error("WebRTC is off"))));
         };
-        const task = download(ana, info, "@gabriel:hs");
+        const task = download(ana, info, "@caio:hs");
         task.start();
         await new Promise((resolve) => setTimeout(resolve, 1_500));
         expect(attempts).toBe(1);
@@ -368,11 +368,11 @@ describe("direct transfers", { timeout: 30_000 }, () => {
 
     it("fails clearly when there is no room for the download", async () => {
         const network = new Network();
-        const gabriel = network.add("@gabriel:hs");
+        const caio = network.add("@caio:hs");
         const ana = network.add("@ana:hs");
         ana.disk.freeBytes = 1000;
-        const info = await shareFrom(gabriel, "big.zip", randomBytes(50_000));
-        const task = download(ana, info, "@gabriel:hs");
+        const info = await shareFrom(caio, "big.zip", randomBytes(50_000));
+        const task = download(ana, info, "@caio:hs");
         task.start();
         await vi.waitFor(() =>
             expect(task.status).toEqual({ state: "failed", reason: "no_space", needed: 50_000, free: 1000 }),
@@ -381,32 +381,32 @@ describe("direct transfers", { timeout: 30_000 }, () => {
 
     it("stops when the person who shared it stops sharing", async () => {
         const network = new Network();
-        const gabriel = network.add("@gabriel:hs");
+        const caio = network.add("@caio:hs");
         const ana = network.add("@ana:hs");
-        const info = await shareFrom(gabriel, "map.zip", randomBytes(10_000));
-        (gabriel.tasks.get(info.id) as ShareTask).stop();
-        const task = download(ana, info, "@gabriel:hs");
+        const info = await shareFrom(caio, "map.zip", randomBytes(10_000));
+        (caio.tasks.get(info.id) as ShareTask).stop();
+        const task = download(ana, info, "@caio:hs");
         task.start();
         await vi.waitFor(() => expect(task.status).toEqual({ state: "failed", reason: "stopped" }));
     });
 
     it("tells the uploader to leave room for a call", async () => {
         const network = new Network();
-        const gabriel = network.add("@gabriel:hs");
+        const caio = network.add("@caio:hs");
         const ana = network.add("@ana:hs");
         ana.calm = true;
-        const info = await shareFrom(gabriel, "map.zip", randomBytes(10_000));
-        const task = download(ana, info, "@gabriel:hs");
+        const info = await shareFrom(caio, "map.zip", randomBytes(10_000));
+        const task = download(ana, info, "@caio:hs");
         task.start();
         await vi.waitFor(() => expect(task.status.state).toBe("complete"));
     });
 
     it("refuses a manifest that does not match the share", async () => {
         const network = new Network();
-        const gabriel = network.add("@gabriel:hs");
+        const caio = network.add("@caio:hs");
         const ana = network.add("@ana:hs");
-        const info = await shareFrom(gabriel, "map.zip", randomBytes(10_000));
-        const task = download(ana, { ...info, manifest: "A".repeat(43) + "=" }, "@gabriel:hs");
+        const info = await shareFrom(caio, "map.zip", randomBytes(10_000));
+        const task = download(ana, { ...info, manifest: "A".repeat(43) + "=" }, "@caio:hs");
         task.start();
         await vi.waitFor(() => expect(task.status.state).toBe("failed"));
         expect(downloaded(ana)).toBeUndefined();
@@ -414,11 +414,11 @@ describe("direct transfers", { timeout: 30_000 }, () => {
 
     it("can be paused and resumed", async () => {
         const network = new Network();
-        const gabriel = network.add("@gabriel:hs");
+        const caio = network.add("@caio:hs");
         const ana = network.add("@ana:hs");
         const bytes = randomBytes(2_000_000);
-        const info = await shareFrom(gabriel, "map.zip", bytes);
-        const task = download(ana, info, "@gabriel:hs");
+        const info = await shareFrom(caio, "map.zip", bytes);
+        const task = download(ana, info, "@caio:hs");
         task.start();
         await vi.waitFor(() => expect(task.status.state).toBe("downloading"), { timeout: 5_000 });
         // Too early to say how long is left.
