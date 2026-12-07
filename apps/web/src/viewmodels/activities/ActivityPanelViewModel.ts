@@ -16,6 +16,7 @@ import type { DesktopActivitiesApi, DesktopActivitiesState, DesktopRunningGame }
 
 import { type ActivitySource, OWN_SETTINGS_CHANGED } from "../../activities/presence/ActivitySource";
 import { isSharingPaused } from "../../activities/presence/ActivityPrivacy";
+import { streamGame } from "../../activities/streaming/streamGame";
 import { CallEvent, ElementCall } from "../../models/Call";
 import { type CallStore, CallStoreEvent } from "../../stores/CallStore";
 import { activityImageUrl } from "./activityPresentation";
@@ -149,14 +150,10 @@ export class ActivityPanelViewModel
         this.snapshot.merge({ busy: true });
         void (async () => {
             try {
-                // Where windows can be enumerated, the game's window answers the share request without a picker.
-                await this.props.desktop.prepareStream(live.pid).catch(() => null);
-                if (!call.screenShare.sharing) await call.toggleScreenShare();
+                await streamGame(this.props.desktop, call, live.pid);
             } catch (e) {
                 logger.warn("Could not stream the game", e);
             } finally {
-                // A share that did not start must not leave the game's window waiting for the next request.
-                if (!call.screenShare.sharing) await this.props.desktop.cancelStream().catch(() => {});
                 if (!this.isDisposed) this.snapshot.merge({ busy: false });
                 this.refresh();
             }
