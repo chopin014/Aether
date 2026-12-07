@@ -433,6 +433,11 @@ Please see LICENSE in the repository root for full details.
     margin: 0;
 }
 
+.viewAsRole {
+    align-self: flex-start;
+    margin-top: var(--cpd-space-2x);
+}
+
 .editorTitle {
     margin: 0;
     overflow: hidden;

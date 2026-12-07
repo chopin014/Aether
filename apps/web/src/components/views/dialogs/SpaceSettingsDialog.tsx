@@ -85,7 +85,12 @@ const SpaceSettingsDialog: React.FC<IProps> = ({ matrixClient: cli, space, initi
                 SpaceSettingsTab.ServerRoles,
                 _td("roles|tab_title"),
                 <ShieldIcon key={SpaceSettingsTab.ServerRoles} />,
-                <ServerRolesTab key={SpaceSettingsTab.ServerRoles} client={cli} space={space} />,
+                <ServerRolesTab
+                    key={SpaceSettingsTab.ServerRoles}
+                    client={cli}
+                    space={space}
+                    closeSettings={onFinished}
+                />,
             ),
             new Tab(
                 SpaceSettingsTab.Visibility,

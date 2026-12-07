@@ -28,6 +28,7 @@ const actions: ServerRolesViewActions = {
     deleteRole: fn(),
     reorderRoles: fn(),
     applyNow: fn(),
+    viewAsRole: fn(),
     setTab: fn(),
     setName: fn(),
     setStyle: fn(),
@@ -172,6 +173,7 @@ const meta = {
         memberCount: 64,
         status: { outOfDate: 0, notes: [] },
         busy: false,
+        canViewAsRole: true,
     },
 } satisfies Meta<typeof ServerRolesStory>;
 

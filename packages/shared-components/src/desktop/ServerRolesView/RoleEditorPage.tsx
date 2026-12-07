@@ -7,7 +7,12 @@ Please see LICENSE in the repository root for full details.
 
 import React, { type JSX, useEffect, useRef, useState } from "react";
 import { Button, IconButton, InlineSpinner, Text } from "@vector-im/compound-web";
-import { ArrowLeftIcon, LockSolidIcon, PlusIcon } from "@vector-im/compound-design-tokens/assets/web/icons";
+import {
+    ArrowLeftIcon,
+    LockSolidIcon,
+    PlusIcon,
+    VisibilityOnIcon,
+} from "@vector-im/compound-design-tokens/assets/web/icons";
 import classNames from "classnames";
 
 import { _t } from "../../core/i18n/i18n";
@@ -108,6 +113,19 @@ export function RoleEditorPage({ vm, snapshot, editor }: RoleEditorPageProps): J
                         <Text as="p" size="sm" className={styles.muted}>
                             {_t("desktop|roles|everyone_description")}
                         </Text>
+                    )}
+                    {snapshot.canViewAsRole && (
+                        <Button
+                            kind="secondary"
+                            size="md"
+                            Icon={VisibilityOnIcon}
+                            className={styles.viewAsRole}
+                            disabled={editor.dirty}
+                            title={editor.dirty ? _t("desktop|roles|view_as_role_save_first") : undefined}
+                            onClick={() => vm.viewAsRole(editor.roleId)}
+                        >
+                            {_t("desktop|roles|view_as_role")}
+                        </Button>
                     )}
                 </header>
 

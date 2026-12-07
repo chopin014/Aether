@@ -17,6 +17,7 @@ import {
     OverflowHorizontalIcon,
     UserIcon,
     UserProfileIcon,
+    VisibilityOnIcon,
 } from "@vector-im/compound-design-tokens/assets/web/icons";
 import classNames from "classnames";
 
@@ -157,6 +158,7 @@ export function RoleListPage({ vm, snapshot }: RoleListPageProps): JSX.Element {
                         }}
                         onDrop={drop}
                         onEdit={() => vm.openRole(role.id)}
+                        onViewAs={snapshot.canViewAsRole ? () => vm.viewAsRole(role.id) : undefined}
                         onDuplicate={canManage ? () => vm.duplicateRole(role.id) : undefined}
                         onDelete={role.editable && canManage ? () => setConfirmDelete(role.id) : undefined}
                         confirmingDelete={confirmDelete === role.id}
@@ -184,6 +186,7 @@ interface RoleRowProps {
     onDragEnd: () => void;
     onDrop: () => void;
     onEdit: () => void;
+    onViewAs?: () => void;
     onDuplicate?: () => void;
     onDelete?: () => void;
     confirmingDelete: boolean;
@@ -263,7 +266,7 @@ function RoleRow(props: RoleRowProps): JSX.Element {
                             >
                                 <EditIcon />
                             </IconButton>
-                            {(props.onDuplicate || props.onDelete) && (
+                            {(props.onViewAs || props.onDuplicate || props.onDelete) && (
                                 <Menu
                                     open={menuOpen}
                                     onOpenChange={setMenuOpen}
@@ -277,6 +280,13 @@ function RoleRow(props: RoleRowProps): JSX.Element {
                                         </IconButton>
                                     }
                                 >
+                                    {props.onViewAs && (
+                                        <MenuItem
+                                            Icon={VisibilityOnIcon}
+                                            label={_t("desktop|roles|view_as_role")}
+                                            onSelect={props.onViewAs}
+                                        />
+                                    )}
                                     {props.onDuplicate && (
                                         <MenuItem
                                             Icon={CopyIcon}

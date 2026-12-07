@@ -985,7 +985,9 @@
             "title": "Roles",
             "unnamed": "new role",
             "unsaved": "Careful — you have unsaved changes!",
-            "view": "View role"
+            "view": "View role",
+            "view_as_role": "View server as role",
+            "view_as_role_save_first": "Save your changes first"
         },
         "search": {
             "box": {

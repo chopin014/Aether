@@ -29,6 +29,7 @@ function makeActions(): ServerRolesViewActions {
         deleteRole: vi.fn(),
         reorderRoles: vi.fn(),
         applyNow: vi.fn(),
+        viewAsRole: vi.fn(),
         setTab: vi.fn(),
         setName: vi.fn(),
         setStyle: vi.fn(),
@@ -136,6 +137,7 @@ function makeVm(
             memberCount: 10,
             status: { outOfDate: 0, notes: [] },
             busy: false,
+            canViewAsRole: true,
             ...overrides,
         }),
         makeActions(),
@@ -176,7 +178,7 @@ describe("ServerRolesView", () => {
         });
 
         it("hides management for people who can't manage roles", () => {
-            render(<ServerRolesView vm={makeVm({ canManage: false })} />);
+            render(<ServerRolesView vm={makeVm({ canManage: false, canViewAsRole: false })} />);
             expect(screen.queryByRole("button", { name: "Create role" })).not.toBeInTheDocument();
             expect(screen.queryByRole("button", { name: /More options/ })).not.toBeInTheDocument();
         });
@@ -203,6 +205,14 @@ describe("ServerRolesView", () => {
             expect(vm.deleteRole).not.toHaveBeenCalled();
             await userEvent.click(screen.getByRole("button", { name: "Delete" }));
             expect(vm.deleteRole).toHaveBeenCalledWith("vip");
+        });
+
+        it("views the server as a role from its menu", async () => {
+            const vm = makeVm();
+            render(<ServerRolesView vm={vm} />);
+            await userEvent.click(screen.getByRole("button", { name: "More options for Admin" }));
+            await userEvent.click(screen.getByRole("menuitem", { name: "View server as role" }));
+            expect(vm.viewAsRole).toHaveBeenCalledWith("admin");
         });
 
         it("shows progress, channels left behind and notes", async () => {
@@ -246,6 +256,16 @@ describe("ServerRolesView", () => {
             expect(vm.setHoist).toHaveBeenCalledWith(false);
             await userEvent.click(screen.getByRole("switch", { name: /Allow anyone to @mention/ }));
             expect(vm.setMentionable).toHaveBeenCalledWith(true);
+        });
+
+        it("views the server as the role once its changes are saved", async () => {
+            const vm = makeVm({ editor: { ...editor, dirty: true } });
+            const { rerender } = render(<ServerRolesView vm={vm} />);
+            expect(screen.getByRole("button", { name: "View server as role" })).toBeDisabled();
+            const saved = makeVm({ editor });
+            rerender(<ServerRolesView vm={saved} />);
+            await userEvent.click(screen.getByRole("button", { name: "View server as role" }));
+            expect(saved.viewAsRole).toHaveBeenCalledWith("mod");
         });
 
         it("offers gradient presets for gradient roles", async () => {

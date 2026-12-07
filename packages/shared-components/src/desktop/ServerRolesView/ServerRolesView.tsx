@@ -121,6 +121,8 @@ export interface ServerRolesViewSnapshot {
     editor?: RoleEditorSnapshot;
     status: RoleApplyStatus;
     busy: boolean;
+    /** Whether the user may view the server as a role, to check what it can see and do. */
+    canViewAsRole: boolean;
 }
 
 /** What the Roles page's controls do. */
@@ -135,6 +137,8 @@ export interface ServerRolesViewActions {
     /** Reorder roles, listed from the highest, after a drag. */
     reorderRoles: (order: string[]) => void;
     applyNow: () => void;
+    /** See the server as someone holding just this role would, leaving the settings. */
+    viewAsRole: (roleId: string) => void;
     setTab: (tab: RoleEditorSnapshot["tab"]) => void;
     setName: (name: string) => void;
     setStyle: (style: RoleStyle) => void;

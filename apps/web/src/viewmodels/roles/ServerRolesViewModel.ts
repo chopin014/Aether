@@ -53,10 +53,17 @@ import {
 } from "../../roles/applyRoles";
 import { roomsOfServer } from "../../utils/serverNickname";
 import { roleNotes } from "./roleNotes";
+import { viewedAsPermissions, ViewAsRoleStore } from "../../roles/ViewAsRoleStore";
+import { SDKContextClass } from "../../contexts/SDKContextClass";
+import defaultDispatcher from "../../dispatcher/dispatcher";
+import { Action } from "../../dispatcher/actions";
+import { type ViewRoomPayload } from "../../dispatcher/payloads/ViewRoomPayload";
 
 interface Props {
     client: MatrixClient;
     space: Room;
+    /** Closes the server's settings, as viewing the server as a role does. */
+    closeSettings?: () => void;
 }
 
 /** The largest role icon accepted, as Discord: small images keep member lists light. */
@@ -131,6 +138,7 @@ export class ServerRolesViewModel
             memberCount: 0,
             status: { outOfDate: 0, notes: [] },
             busy: false,
+            canViewAsRole: false,
         });
         RoleStore.instance.watch(props.client);
         this.disposables.trackListener(RoleStore.instance, RoleStoreEvent.Changed, this.onRolesChanged as () => void);
@@ -217,6 +225,8 @@ export class ServerRolesViewModel
         this.snapshot.merge({
             canManage,
             canSetUp,
+            // As on Discord, people who manage roles may check what a role can see and do.
+            canViewAsRole: canManage && !canSetUp,
             setupSummary: canSetUp ? this.setupSummary(roles) : [],
             roles: roles.roles.map((role) => this.listItem(roles, role)),
             memberCount: this.props.space.getJoinedMemberCount(),
@@ -574,6 +584,22 @@ export class ServerRolesViewModel
         void this.write(async () => {
             const eventId = await saveRole(this.props.client, this.props.space, placed);
             await this.afterWrite(eventId, () => roles.withRole(placed));
+        });
+    };
+
+    public viewAsRole = (roleId: string): void => {
+        const { client, space } = this.props;
+        ViewAsRoleStore.instance.start(space.roomId, roleId === EVERYONE_ROLE_ID ? [] : [roleId]);
+        this.props.closeSettings?.();
+        // Stay in the open channel if the role can see it, otherwise open the first one it can.
+        const open = client.getRoom(SDKContextClass.instance.roomViewStore.getRoomId() ?? undefined);
+        const canSee = (room: Room): boolean => !!viewedAsPermissions(client, room)?.has("view_channel");
+        if (open && open !== space && canSee(open)) return;
+        const channel = roomsOfServer(client, space).find((room) => room !== space && canSee(room));
+        defaultDispatcher.dispatch<ViewRoomPayload>({
+            action: Action.ViewRoom,
+            room_id: (channel ?? space).roomId,
+            metricsTrigger: undefined,
         });
     };
 

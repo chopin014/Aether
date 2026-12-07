@@ -13,13 +13,19 @@ import { stubClient } from "test-utils";
 
 import { ServerRolesViewModel } from "./ServerRolesViewModel";
 import { RoleStore } from "../../roles/RoleStore";
-import { ROLE_EVENT_TYPE, ROLE_MEMBER_EVENT_TYPE } from "../../roles/roleEvents";
+import { CHANNEL_PERMISSIONS_EVENT_TYPE, ROLE_EVENT_TYPE, ROLE_MEMBER_EVENT_TYPE } from "../../roles/roleEvents";
+import { ViewAsRoleStore } from "../../roles/ViewAsRoleStore";
+import { SDKContextClass } from "../../contexts/SDKContextClass";
+import defaultDispatcher from "../../dispatcher/dispatcher";
+import { Action } from "../../dispatcher/actions";
+import DMRoomMap from "../../utils/DMRoomMap";
 
 const OWNER = "@owner:test";
 const MOD = "@mod:test";
 const BOB = "@bob:test";
 const SPACE = "!space:test";
 const TEXT = "!text:test";
+const STAFF = "!staff:test";
 
 describe("ServerRolesViewModel", () => {
     let client: MatrixClient;
@@ -96,6 +102,7 @@ describe("ServerRolesViewModel", () => {
 
     afterEach(() => {
         vm?.dispose();
+        ViewAsRoleStore.instance.stop();
         RoleStore.instance.stop();
         vi.useRealTimers();
         vi.restoreAllMocks();
@@ -119,7 +126,7 @@ describe("ServerRolesViewModel", () => {
     it("hides setup and management from people who can't manage roles", () => {
         me = BOB;
         load();
-        expect(vm.getSnapshot()).toMatchObject({ canManage: false, canSetUp: false });
+        expect(vm.getSnapshot()).toMatchObject({ canManage: false, canSetUp: false, canViewAsRole: false });
     });
 
     describe("with roles", () => {
@@ -141,6 +148,46 @@ describe("ServerRolesViewModel", () => {
                 { id: "mod", name: "Mod", memberCount: 1, editable: true },
                 { id: "helper", name: "Helper", memberCount: 0, colours: { primary: "#2ecc71" } },
             ]);
+        });
+
+        it("views the server as a role, leaving the settings for a channel the role can see", () => {
+            // Viewing as a role follows the open server, so the server rail's store runs.
+            DMRoomMap.makeShared(client);
+            const closeSettings = vi.fn();
+            vm = new ServerRolesViewModel({ client, space: rooms.get(SPACE)!, closeSettings });
+            expect(vm.getSnapshot().canViewAsRole).toBe(true);
+            makeRoom(STAFF, false, "staff");
+            set(SPACE, EventType.SpaceChild, { via: ["test"] }, STAFF, OWNER);
+            set(
+                STAFF,
+                CHANNEL_PERMISSIONS_EVENT_TYPE,
+                {
+                    v: 1,
+                    overwrites: [
+                        { type: "role", id: "everyone", deny: ["view_channel"] },
+                        { type: "role", id: "mod", allow: ["view_channel"] },
+                    ],
+                },
+                "",
+                OWNER,
+            );
+            vi.spyOn(SDKContextClass.instance.roomViewStore, "getRoomId").mockReturnValue(STAFF);
+            const dispatch = vi.spyOn(defaultDispatcher, "dispatch").mockImplementation(() => {});
+
+            // Helpers can't see #staff, which is open, so #general opens.
+            vm.viewAsRole("helper");
+            expect(ViewAsRoleStore.instance.rolesFor(SPACE)).toEqual(["helper"]);
+            expect(closeSettings).toHaveBeenCalled();
+            expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ action: Action.ViewRoom, room_id: TEXT }));
+
+            // Mods can, so the channel stays open.
+            dispatch.mockClear();
+            vm.viewAsRole("mod");
+            expect(ViewAsRoleStore.instance.rolesFor(SPACE)).toEqual(["mod"]);
+            expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ action: Action.ViewRoom }));
+
+            vm.viewAsRole("everyone");
+            expect(ViewAsRoleStore.instance.rolesFor(SPACE)).toEqual([]);
         });
 
         it("edits and saves a role, then carries it into the channels", async () => {
