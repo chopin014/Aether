@@ -1,16 +1,9 @@
 diff --git a/dist/aether-screen-share.js b/dist/aether-screen-share.js
 new file mode 100644
-index 0000000..caf7d02
+index 0000000..1496bec
 --- /dev/null
 +++ b/dist/aether-screen-share.js
-@@ -0,0 +1,540 @@
-+/*
-+Copyright 2026 Gabriel
-+
-+SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-+Please see LICENSE in the repository root for full details.
-+*/
-+
+@@ -0,0 +1,533 @@
 +const positive = (value) => typeof value === "number" && Number.isFinite(value) && value > 0;
 +
 +/** Validate a complete preference after merging a partial update, then cap it to deployment policy. */

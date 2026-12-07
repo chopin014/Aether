@@ -1,11 +1,4 @@
 /*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
-/*
  * The events that carry custom emoji and sticker packs, and how they are read.
  *
  * Packs are in the Matrix spec since v1.19 (`m.room.image_pack`), but every other Matrix app still writes the older

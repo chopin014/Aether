@@ -1,11 +1,4 @@
 /*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
-/*
  * Icons that act out what their button does when it is hovered or focused, like Discord's: the phone hangs up, the
  * waveform is quietened, the popper pops. Each motion plays once per hover. Pressing any of them squishes the icon,
  * and it springs back on release.

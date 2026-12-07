@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 /** What a Discord template code may look like. The desktop app checks the same before sending anything. */
 const CODE_PATTERN = /^[A-Za-z0-9-]{2,64}$/;
 

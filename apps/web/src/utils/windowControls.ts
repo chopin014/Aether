@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 /**
  * The native window controls (minimise, maximise, close) that the desktop shell draws over the top right corner of
  * the page. Both sizes are 0 when there are none: on macOS, in a browser and with the shell flag off.
