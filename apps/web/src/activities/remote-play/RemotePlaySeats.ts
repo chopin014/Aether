@@ -114,6 +114,8 @@ export class RemotePlaySeats extends TypedEventEmitter<SeatsEvent, Events> {
     private readonly seats = new Map<number, Seat>();
     private readonly byTag = new Map<string, Seat>();
     private paused = false;
+    /** Changes whenever input taken before must no longer move a controller: on pause, resume or lost controllers. */
+    private epoch = 0;
     private disposed = false;
 
     public constructor(
@@ -222,6 +224,7 @@ export class RemotePlaySeats extends TypedEventEmitter<SeatsEvent, Events> {
     public setPaused(paused: boolean): void {
         if (this.paused === paused) return;
         this.paused = paused;
+        this.epoch++;
         if (paused) for (const entry of this.seats.values()) this.rest(entry);
         this.emit(SeatsEvent.Changed);
     }
@@ -231,6 +234,7 @@ export class RemotePlaySeats extends TypedEventEmitter<SeatsEvent, Events> {
      * from a controller at rest.
      */
     public controllersLost(): void {
+        this.epoch++;
         for (const entry of this.seats.values()) {
             entry.opened = false;
             entry.applied = NEUTRAL_PAD;
@@ -250,15 +254,29 @@ export class RemotePlaySeats extends TypedEventEmitter<SeatsEvent, Events> {
     /**
      * Takes a controller packet from a device. Returns an acknowledgement to send back to it, when one is due.
      * Anything not sealed for a seat that device holds is ignored.
+     *
+     * @param stillValid - checked once the packet is decrypted: whether its sender is still routed as it was when the
+     *     packet arrived. A packet that fails it is dropped.
      */
-    public async take(packet: Uint8Array, from: Device): Promise<Uint8Array | null> {
+    public async take(packet: Uint8Array, from: Device, stillValid?: () => boolean): Promise<Uint8Array | null> {
+        const arrivedAt = this.now();
         const tag = grantTagOf(packet);
         const entry = tag === null ? undefined : this.byTag.get(tag);
-        if (!entry || !sameDevice(entry.holder, from) || !this.takeToken(entry, this.now())) return null;
+        if (!entry || !sameDevice(entry.holder, from) || !this.takeToken(entry, arrivedAt)) return null;
+        const epoch = this.epoch;
         const opened = await entry.channel.open(packet);
-        // The seat may have ended while the packet was decrypted.
-        if (!opened || opened.kind !== PacketKind.PadState || this.seats.get(entry.seat) !== entry) return null;
+        if (!opened || opened.kind !== PacketKind.PadState) return null;
+        // Decryption takes time. Meanwhile the seat may have ended, input may have been paused or resumed, or the
+        // sender may have left; and a packet held up too long is no longer what the guest is doing.
         const receivedAt = this.now();
+        if (
+            this.seats.get(entry.seat) !== entry ||
+            this.epoch !== epoch ||
+            receivedAt - arrivedAt >= STALE_INPUT_MS ||
+            (stillValid && !stillValid())
+        ) {
+            return null;
+        }
         entry.lastInputAt = receivedAt;
         if (!this.paused) this.drive(entry, opened.pad.state);
         if (receivedAt - entry.lastAckAt < ACK_INTERVAL_MS) return null;

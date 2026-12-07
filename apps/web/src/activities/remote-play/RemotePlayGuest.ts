@@ -12,6 +12,7 @@ import { PacketKind, RemotePlayChannel, type SeatStatus } from "./RemotePlayChan
 import { ControlEvent, type ControlLink } from "./RemotePlayControl";
 import {
     isPadActive,
+    isPadResting,
     NEUTRAL_PAD,
     padStateFromGamepad,
     samePadState,
@@ -73,6 +74,8 @@ const REPEATS = 2;
 export const REQUEST_TIMEOUT_MS = 35_000;
 /** The host answers states every 200 ms; this much silence means trouble. */
 const STALL_MS = 1500;
+/** With no answer from the host for this long, the game is given up: the host or the seat is gone. */
+export const ACK_TIMEOUT_MS = 10_000;
 /** How often to look for a button press that asks to play. */
 const JOIN_WATCH_MS = 50;
 
@@ -89,6 +92,8 @@ export interface GuestDeps {
     routes: Routes;
     /** The Gamepad API's controllers, `navigator.getGamepads()` in the app. */
     gamepads: () => readonly (GamepadLike | null)[];
+    /** This device. */
+    self: Device;
     now?: () => number;
 }
 
@@ -106,7 +111,16 @@ interface Playing {
     lastSent: PadState;
     lastSentAt: number;
     repeats: number;
-    sending: boolean;
+    /** Packets being sealed or sent. Only one at a time, except a resting state that must go at once. */
+    inFlight: number;
+    /**
+     * Whether the controller has been seen at rest, connected and with the app focused, since the game started or
+     * since it last lost focus or was unplugged. Until it has, only a resting state is sent, so a button held across
+     * one of those never reaches the game.
+     */
+    armed: boolean;
+    /** Changes whenever the controller stops being usable; a press sealed before that is not sent. */
+    epoch: number;
 }
 
 /**
@@ -122,6 +136,8 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
     private requestSession = "";
     private requestTimer?: ReturnType<typeof setTimeout>;
     private playing: Playing | null = null;
+    /** A grant whose keys are being made, and why it ended if the host took it back meanwhile. */
+    private granting: { readonly grantId: string; readonly host: Device; revoked?: GuestEndReason } | null = null;
     private pollTimer?: ReturnType<typeof setInterval>;
     private joinTimer?: ReturnType<typeof setInterval>;
     private joinActive = new Set<number>();
@@ -200,7 +216,10 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         // announcement sent just before the grant can arrive after it, so a new game waits for a later one.
         const playing = this.playing;
         if (playing && sameDevice(playing.host, host) && this.now() - playing.startedAt > OFFER_INTERVAL_MS) {
-            const seated = offer.players.some((player) => player.seat === playing.seat);
+            const { userId, deviceId } = this.deps.self;
+            const seated = offer.players.some(
+                (player) => player.seat === playing.seat && player.user_id === userId && player.device_id === deviceId,
+            );
             if (!seated && (!offer.open || offer.session !== this.requestSession)) this.end(host, "stopped");
         }
         this.emit(GuestEvent.Changed);
@@ -262,7 +281,8 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
     public leave(): void {
         const playing = this.playing;
         if (!playing) return;
-        void this.sendState(playing, NEUTRAL_PAD);
+        // No more polls will repeat it, so every copy of the last resting state goes now.
+        this.release(playing, REPEATS + 1);
         this.stopPlaying();
         void this.deps.control
             .send(playing.host, { op: "leave", session: this.requestSession, grant_id: playing.grantId })
@@ -277,7 +297,23 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
 
     /** Whether the app has focus; without it the controller is held at rest. */
     public setFocused(focused: boolean): void {
+        if (this.focused === focused) return;
         this.focused = focused;
+        if (!focused && this.playing) this.release(this.playing);
+    }
+
+    /**
+     * The controller stopped being usable: drops any press still being sealed, sends a resting state at once (a few
+     * times, as packets can be lost), and waits for the controller to be at rest again before sending anything else.
+     */
+    private release(playing: Playing, copies = 1): void {
+        playing.epoch++;
+        if (playing.armed) {
+            playing.armed = false;
+            this.publishPlaying();
+        }
+        playing.repeats = REPEATS + 1 - copies;
+        for (let i = 0; i < copies; i++) void this.sendState(playing, NEUTRAL_PAD, true);
     }
 
     private readonly onControl = (message: ControlMessage, from: Device): void => {
@@ -297,6 +333,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
                 this.end(from, message.reason);
                 return;
             }
+            this.granting = { grantId: message.grant_id, host: from };
             void this.startPlaying(from, message.seat, message.grant_id, message.secret, phase.requestId);
             return;
         }
@@ -304,6 +341,8 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             const playing = this.playing;
             if (playing?.grantId === message.grant_id && sameDevice(playing.host, from)) {
                 this.end(from, message.reason);
+            } else if (this.granting?.grantId === message.grant_id && sameDevice(this.granting.host, from)) {
+                this.granting.revoked = message.reason;
             }
         }
     };
@@ -316,9 +355,23 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         requestId: string,
     ): Promise<void> {
         const channel = await RemotePlayChannel.create("guest", decodeBase64(grantId), decodeBase64(secret));
+        const granting = this.granting?.grantId === grantId ? this.granting : null;
+        if (granting) this.granting = null;
         const phase = this._phase;
-        // The request may have been cancelled while the keys were made.
-        if (this.disposed || phase.kind !== "requesting" || phase.requestId !== requestId) return;
+        // The request may have been cancelled while the keys were made: hand the seat straight back.
+        if (this.disposed || phase.kind !== "requesting" || phase.requestId !== requestId) {
+            if (!granting?.revoked) {
+                void this.deps.control
+                    .send(host, { op: "leave", session: this.requestSession, grant_id: grantId })
+                    .catch((error) => logger.warn("Remote play: could not hand back a seat", error));
+            }
+            return;
+        }
+        // Or the host took it back.
+        if (granting?.revoked) {
+            this.end(host, granting.revoked);
+            return;
+        }
         this.playing = {
             host,
             seat,
@@ -333,7 +386,9 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             lastSent: NEUTRAL_PAD,
             lastSentAt: -Infinity,
             repeats: 0,
-            sending: false,
+            inFlight: 0,
+            armed: false,
+            epoch: 0,
         };
         this.setLowLatency(true);
         this.publishPlaying();
@@ -354,7 +409,8 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             host: playing.host,
             seat: playing.seat,
             grantId: playing.grantId,
-            status: playing.status,
+            // Until the controller has been at rest here, the host is not getting its input either.
+            status: playing.status !== "paused" && !playing.armed ? "waiting" : playing.status,
             roundTripMs: playing.roundTripMs,
             controllerConnected: playing.controllerConnected,
             stalled: this.now() - playing.lastAckAt > STALL_MS,
@@ -368,20 +424,29 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             this.end(playing.host, "host_left");
             return;
         }
+        if (this.now() - playing.lastAckAt > ACK_TIMEOUT_MS) {
+            // The host may still hear control messages: give the seat back rather than leave it held.
+            void this.deps.control
+                .send(playing.host, { op: "leave", session: this.requestSession, grant_id: playing.grantId })
+                .catch((error) => logger.warn("Remote play: could not hand back a seat", error));
+            this.end(playing.host, "unreachable");
+            return;
+        }
         const pad = this.deps.gamepads()[playing.padIndex] ?? null;
         const read = pad ? padStateFromGamepad(pad) : null;
         const connected = read !== null;
-        const state = connected && this.focused ? read : NEUTRAL_PAD;
+        if (!connected && playing.controllerConnected) this.release(playing);
         const stalled = this.now() - playing.lastAckAt > STALL_MS;
-        if (
-            connected !== playing.controllerConnected ||
-            stalled !== (this._phase.kind === "playing" && this._phase.stalled)
-        ) {
-            playing.controllerConnected = connected;
-            this.publishPlaying();
+        let changed = connected !== playing.controllerConnected;
+        playing.controllerConnected = connected;
+        if (read && this.focused && !playing.armed && isPadResting(read)) {
+            playing.armed = true;
+            changed = true;
         }
+        if (changed || stalled !== (this._phase.kind === "playing" && this._phase.stalled)) this.publishPlaying();
+        const state = read && this.focused && playing.armed ? read : NEUTRAL_PAD;
         // One packet in flight at a time: the next poll carries anything newer.
-        if (playing.sending) return;
+        if (playing.inFlight > 0) return;
         if (!samePadState(state, playing.lastSent)) playing.repeats = REPEATS + 1;
         if (playing.repeats > 0 || this.now() - playing.lastSentAt >= HEARTBEAT_MS) {
             if (playing.repeats > 0) playing.repeats--;
@@ -389,20 +454,27 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         }
     };
 
-    private async sendState(playing: Playing, state: PadState): Promise<void> {
-        if (playing.sending) return;
+    /**
+     * Seals and sends a state. Waits its turn behind a packet in flight unless `urgent`. A state other than rest is
+     * dropped if the controller stopped being usable while it was sealed.
+     */
+    private async sendState(playing: Playing, state: PadState, urgent = false): Promise<void> {
+        if (playing.inFlight > 0 && !urgent) return;
         const identity = this.deps.routes.identityOf(playing.host);
-        if (!identity || !this.transport) return;
-        playing.sending = true;
+        const transport = this.transport;
+        if (!identity || !transport) return;
+        const epoch = playing.epoch;
+        playing.inFlight++;
         playing.lastSent = state;
         playing.lastSentAt = this.now();
         try {
             const packet = await playing.channel.sealPad({ sentAt: Math.floor(this.now()) >>> 0, state });
-            await this.transport?.sendInput(identity, packet);
+            if (epoch !== playing.epoch && !samePadState(state, NEUTRAL_PAD)) return;
+            await transport.sendInput(identity, packet);
         } catch (error) {
             logger.warn("Remote play: could not send controller input", error);
         } finally {
-            playing.sending = false;
+            playing.inFlight--;
         }
     }
 

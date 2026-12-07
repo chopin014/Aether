@@ -35,6 +35,8 @@ export interface PendingRequest {
 export const REQUEST_TIMEOUT_MS = 30_000;
 /** At most this many requests wait for an answer; more are refused at once. */
 const MAX_PENDING = 8;
+/** How many cancelled requests are remembered. */
+const MAX_CANCELLED = 64;
 const WATCHDOG_MS = 50;
 
 export enum HostEvent {
@@ -66,7 +68,13 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
     public readonly sessionId = randomId();
     public readonly seats: RemotePlaySeats;
     private readonly pending = new Map<string, PendingRequest>();
+    /** Requests whose device is being checked before the host sees them. A request cancelled meanwhile leaves. */
+    private readonly checking = new Map<string, Device>();
+    /** Recently cancelled requests: a cancel can overtake its request on the way. */
+    private readonly cancelled = new Set<string>();
     private transport: RemotePlayTransport | null = null;
+    /** Changes with every new or lost connection to the media room. */
+    private transportGeneration = 0;
     private unsubscribe?: () => void;
     private offerTimer?: ReturnType<typeof setInterval>;
     private watchdog?: ReturnType<typeof setInterval>;
@@ -118,6 +126,7 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
         this.unsubscribe?.();
         this.unsubscribe = undefined;
         this.transport = transport;
+        this.transportGeneration++;
         if (transport) {
             this.unsubscribe = transport.subscribe(this.onTransport);
             void this.announce();
@@ -132,8 +141,15 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
         if (kind !== "input" || !payload) return;
         const from = this.deps.routes.deviceOf(identity);
         if (!from) return;
-        void this.seats.take(payload, from).then((ack) => {
-            if (ack) void this.transport?.sendInput(identity, ack);
+        const generation = this.transportGeneration;
+        // Checked again after decryption: the connection, the call's memberships or this share may have changed.
+        const stillValid = (): boolean => {
+            if (this.stopped || this.transportGeneration !== generation) return false;
+            const now = this.deps.routes.deviceOf(identity);
+            return !!now && sameDevice(now, from) && this.deps.control.isMember(from);
+        };
+        void this.seats.take(payload, from, stillValid).then((ack) => {
+            if (ack && stillValid()) void this.transport?.sendInput(identity, ack);
         });
     };
 
@@ -157,6 +173,12 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
                 void this.takeRequest(message.request_id, from);
                 return;
             case "cancel": {
+                this.cancelled.add(message.request_id);
+                if (this.cancelled.size > MAX_CANCELLED) {
+                    this.cancelled.delete(this.cancelled.values().next().value!);
+                }
+                const checking = this.checking.get(message.request_id);
+                if (checking && sameDevice(checking, from)) this.checking.delete(message.request_id);
                 const request = this.pending.get(message.request_id);
                 if (request && sameDevice(request.from, from)) {
                     this.pending.delete(message.request_id);
@@ -175,21 +197,37 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
         }
     };
 
+    /** Why a request cannot be taken now, if it cannot. */
+    private refusalFor(from: Device): "closed" | "full" | null {
+        if (!this.open) return "closed";
+        if (this.seats.full && !this.seats.holderOf(from)) return "full";
+        return null;
+    }
+
     private async takeRequest(requestId: string, from: Device): Promise<void> {
-        if ([...this.pending.values()].some((r) => sameDevice(r.from, from))) {
-            // A device asks again (it may have missed the answer): its newest request replaces the old one.
-            for (const [id, request] of this.pending) if (sameDevice(request.from, from)) this.pending.delete(id);
+        if (this.cancelled.has(requestId)) return;
+        // A device asks again (it may have missed the answer): its newest request replaces the old one.
+        let replaced = false;
+        for (const [id, request] of this.pending) {
+            if (sameDevice(request.from, from)) replaced = this.pending.delete(id);
         }
-        if (!this.open) return this.refuse(requestId, from, "closed");
-        if (this.seats.full && !this.seats.holderOf(from)) return this.refuse(requestId, from, "full");
-        if (this.pending.size >= MAX_PENDING) return this.refuse(requestId, from, "full");
+        for (const [id, device] of this.checking) if (sameDevice(device, from)) this.checking.delete(id);
+        if (replaced) this.changed();
+        const refusal = this.refusalFor(from);
+        if (refusal) return this.refuse(requestId, from, refusal);
+        if (this.pending.size + this.checking.size >= MAX_PENDING) return this.refuse(requestId, from, "full");
+        this.checking.set(requestId, from);
         let trust: DeviceTrust = "unverified";
         try {
             trust = await this.deps.trustOf(from);
         } catch (error) {
             logger.warn("Remote play: could not check a device", error);
         }
-        if (this.stopped || !this.deps.control.isMember(from)) return;
+        // Meanwhile the request may have been cancelled or replaced, the host may have stopped taking requests or
+        // filled every seat, or the device may have left.
+        if (!this.checking.delete(requestId) || this.stopped || !this.deps.control.isMember(from)) return;
+        const late = this.refusalFor(from);
+        if (late) return this.refuse(requestId, from, late);
         const request: PendingRequest = { requestId, from, trust, at: this.now() };
         this.pending.set(requestId, request);
         this.changed();
@@ -314,7 +352,9 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
         clearInterval(this.offerTimer);
         for (const ended of this.seats.endAll()) void this.tell(ended, "stopped");
         for (const request of this.requests) void this.refuse(request.requestId, request.from, "closed");
+        for (const [requestId, device] of this.checking) void this.refuse(requestId, device, "closed");
         this.pending.clear();
+        this.checking.clear();
         // The last announcement: closed, nobody playing.
         void this.announce();
         this.stopped = true;

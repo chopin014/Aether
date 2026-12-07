@@ -190,6 +190,18 @@ describe("RemotePlayViewModel", () => {
         expect(vm.getSnapshot().guests[alice.userId]).toMatchObject({ kind: "offer" });
     });
 
+    it("tells the other side it is going before closing its messages", () => {
+        create();
+        const parts = vm as unknown as {
+            control: { dispose: () => void };
+            guest: { dispose: () => void };
+        };
+        const control = vi.spyOn(parts.control, "dispose");
+        const guest = vi.spyOn(parts.guest, "dispose");
+        release();
+        expect(guest.mock.invocationCallOrder[0]).toBeLessThan(control.mock.invocationCallOrder[0]);
+    });
+
     it("is shared by every view of a call and disposed with the last", () => {
         create();
         const second = RemotePlayViewModel.acquire({ client: fakeClient(), call: call as unknown as ElementCall });

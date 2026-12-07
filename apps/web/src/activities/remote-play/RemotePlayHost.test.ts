@@ -8,10 +8,10 @@ Please see LICENSE in the repository root for full details.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { FakeCall, FakeGamepad, RecordingSink, settle } from "./RemotePlayFakes";
-import { RemotePlayGuest } from "./RemotePlayGuest";
+import { ACK_TIMEOUT_MS, RemotePlayGuest } from "./RemotePlayGuest";
 import { HostEvent, REQUEST_TIMEOUT_MS, RemotePlayHost, type DeviceTrust } from "./RemotePlayHost";
 import { PadButton } from "./RemotePlayPad";
-import { LOST_SEAT_MS } from "./RemotePlaySeats";
+import { LOST_SEAT_MS, sameDevice } from "./RemotePlaySeats";
 
 const alice = { userId: "@alice:example.org", deviceId: "ALICE" };
 const bob = { userId: "@bob:example.org", deviceId: "BOB" };
@@ -24,11 +24,13 @@ describe("RemotePlayHost", () => {
     let sink: RecordingSink;
     let host: RemotePlayHost;
     let trust: Map<string, DeviceTrust>;
+    /** While set, checking a device waits for it. */
+    let trustGate: Promise<void> | undefined;
 
     function startGuest(device = bob): { guest: RemotePlayGuest; pad: FakeGamepad } {
-        const { control, transport, routes } = call.join(device);
+        const { control, transport, routes, self } = call.join(device);
         const pad = new FakeGamepad();
-        const guest = new RemotePlayGuest({ control, routes, gamepads: () => [pad], now: () => Date.now() });
+        const guest = new RemotePlayGuest({ control, routes, self, gamepads: () => [pad], now: () => Date.now() });
         guest.setTransport(transport);
         return { guest, pad };
     }
@@ -43,12 +45,16 @@ describe("RemotePlayHost", () => {
         call = new FakeCall();
         sink = new RecordingSink();
         trust = new Map();
+        trustGate = undefined;
         const { control, transport, routes } = call.join(alice);
         host = new RemotePlayHost({
             control,
             routes,
             sink,
-            trustOf: async (device) => trust.get(device.deviceId) ?? "signed",
+            trustOf: async (device) => {
+                await trustGate;
+                return trust.get(device.deviceId) ?? "signed";
+            },
             now: () => Date.now(),
         });
         host.setTransport(transport);
@@ -56,6 +62,7 @@ describe("RemotePlayHost", () => {
     });
 
     afterEach(() => {
+        vi.restoreAllMocks();
         host.stop();
         vi.useRealTimers();
     });
@@ -81,7 +88,7 @@ describe("RemotePlayHost", () => {
         await host.allow(host.requests[0].requestId);
         await advance(100);
         expect(guest.phase).toMatchObject({ kind: "playing", seat: 2, status: "waiting" });
-        expect(sink.log).toEqual([]);
+        expect(sink.log).not.toContain(`apply 2 ${PadButton.A}`);
 
         pad.press(A, false);
         await advance(100);
@@ -209,7 +216,7 @@ describe("RemotePlayHost", () => {
         guest.dispose();
     });
 
-    it("gives up a seat whose packets stopped arriving, and tells the guest", async () => {
+    it("releases stale input at once; a guest the host stops answering gives its seat back", async () => {
         const { guest } = await playing();
         call.dropInput = (from) => from === FakeCall.identityOf(bob);
         await advance(300);
@@ -217,9 +224,23 @@ describe("RemotePlayHost", () => {
         expect(sink.log.at(-1)).toBe("apply 2 0");
         await advance(1500);
         expect(guest.phase).toMatchObject({ kind: "playing", stalled: true });
+        await advance(ACK_TIMEOUT_MS);
+        expect(guest.phase).toMatchObject({ kind: "ended", reason: "unreachable" });
+        expect(host.seats.list).toEqual([]);
+        guest.dispose();
+    });
+
+    it("gives up a seat whose guest went silent, and tells the guest", async () => {
+        const { guest } = await playing();
+        // Neither the guest's packets nor its messages arrive any more.
+        call.dropInput = (from) => from === FakeCall.identityOf(bob);
+        const deliver = call.deliverControl.bind(call);
+        vi.spyOn(call, "deliverControl").mockImplementation((from, to, body) => {
+            if (!sameDevice(from, bob)) deliver(from, to, body);
+        });
         await advance(LOST_SEAT_MS);
         expect(host.seats.list).toEqual([]);
-        expect(guest.phase).toMatchObject({ kind: "ended", reason: "lost" });
+        expect(call.lastTo(bob, "revoke")).toMatchObject({ reason: "lost" });
         guest.dispose();
     });
 
@@ -263,6 +284,73 @@ describe("RemotePlayHost", () => {
     it("ignores control messages from another share", async () => {
         const { control } = call.join(bob);
         await control.send(alice, { op: "request", session: "someOtherSession", request_id: "request0001" });
+        await settle();
+        expect(host.requests).toEqual([]);
+    });
+
+    describe("while a requesting device is checked", () => {
+        let release: () => void;
+        beforeEach(() => {
+            trustGate = new Promise((resolve) => (release = resolve));
+        });
+
+        it("drops a request cancelled meanwhile", async () => {
+            const { guest } = startGuest();
+            await settle();
+            const requested = vi.fn();
+            host.on(HostEvent.Requested, requested);
+            await guest.request(alice);
+            await settle();
+            guest.cancel();
+            await settle();
+            release();
+            await settle();
+            expect(host.requests).toEqual([]);
+            expect(requested).not.toHaveBeenCalled();
+            guest.dispose();
+        });
+
+        it("refuses a request once the host stopped taking them", async () => {
+            const { guest } = startGuest();
+            await settle();
+            await guest.request(alice);
+            await settle();
+            host.setOpen(false);
+            release();
+            await settle();
+            expect(host.requests).toEqual([]);
+            expect(guest.phase).toMatchObject({ kind: "ended", reason: "closed" });
+            guest.dispose();
+        });
+
+        it("refuses a request once every seat is taken", async () => {
+            host.setCapacity(2);
+            const first = startGuest();
+            const second = startGuest(carol);
+            await settle();
+            // Bob's request is already waiting for the host when Carol asks.
+            const gate = trustGate;
+            trustGate = undefined;
+            await first.guest.request(alice);
+            await settle();
+            trustGate = gate;
+            await second.guest.request(alice);
+            await settle();
+            // The host lets Bob in, taking the last seat, while Carol's device is checked.
+            await host.allow(host.requests[0].requestId);
+            release();
+            await settle();
+            expect(host.requests).toEqual([]);
+            expect(second.guest.phase).toMatchObject({ kind: "ended", reason: "full" });
+            first.guest.dispose();
+            second.guest.dispose();
+        });
+    });
+
+    it("ignores a request whose cancel overtook it", async () => {
+        call.join(bob);
+        call.deliverControl(bob, alice, { op: "cancel", session: host.sessionId, request_id: "earlyRequest1" });
+        call.deliverControl(bob, alice, { op: "request", session: host.sessionId, request_id: "earlyRequest1" });
         await settle();
         expect(host.requests).toEqual([]);
     });

@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { decodeBase64 } from "matrix-js-sdk/src/matrix";
 
 import { PacketKind, RemotePlayChannel } from "./RemotePlayChannel";
@@ -45,6 +45,22 @@ class RecordingSink implements PadSink {
     public renew(): void {
         this.renewals++;
     }
+}
+
+/** Holds the next packet's decryption open until the returned function is called. */
+function holdDecryption(): () => void {
+    const original = RemotePlayChannel.prototype.open;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    vi.spyOn(RemotePlayChannel.prototype, "open").mockImplementationOnce(async function (
+        this: RemotePlayChannel,
+        packet: Uint8Array,
+    ) {
+        const opened = await original.call(this, packet);
+        await gate;
+        return opened;
+    });
+    return release;
 }
 
 const guestFor = (grant: NewGrant): Promise<RemotePlayChannel> =>
@@ -155,6 +171,57 @@ describe("RemotePlaySeats", () => {
         seats.end(grant.grantId);
         expect(await pending).toBeNull();
         expect(sink.log).toEqual([]);
+    });
+
+    describe("input that finishes decrypting", () => {
+        afterEach(() => {
+            vi.restoreAllMocks();
+        });
+
+        it("is dropped after a pause and resume", async () => {
+            const { guest } = await seated();
+            const packet = await guest.sealPad({ sentAt: sentAt++, state: HOLD_A });
+            const release = holdDecryption();
+            const pending = seats.take(packet, bob);
+            seats.setPaused(true);
+            seats.setPaused(false);
+            release();
+            expect(await pending).toBeNull();
+            expect(sink.log).not.toContain(`apply 2 ${PadButton.A}`);
+        });
+
+        it("is dropped once stale", async () => {
+            const { guest } = await seated();
+            const packet = await guest.sealPad({ sentAt: sentAt++, state: HOLD_A });
+            const release = holdDecryption();
+            const pending = seats.take(packet, bob);
+            now += STALE_INPUT_MS;
+            release();
+            expect(await pending).toBeNull();
+            expect(sink.log).not.toContain(`apply 2 ${PadButton.A}`);
+        });
+
+        it("is dropped when its sender is no longer routed to its seat", async () => {
+            const { guest } = await seated();
+            let routed = true;
+            const packet = await guest.sealPad({ sentAt: sentAt++, state: HOLD_A });
+            const release = holdDecryption();
+            const pending = seats.take(packet, bob, () => routed);
+            routed = false;
+            release();
+            expect(await pending).toBeNull();
+            expect(sink.log).not.toContain(`apply 2 ${PadButton.A}`);
+        });
+
+        it("is applied when nothing changed", async () => {
+            const { guest } = await seated();
+            const packet = await guest.sealPad({ sentAt: sentAt++, state: HOLD_A });
+            const release = holdDecryption();
+            const pending = seats.take(packet, bob, () => true);
+            release();
+            await pending;
+            expect(sink.log).toContain(`apply 2 ${PadButton.A}`);
+        });
     });
 
     it("does not create a controller for a seat that never drove one", async () => {

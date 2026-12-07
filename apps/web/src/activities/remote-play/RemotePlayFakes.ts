@@ -42,14 +42,14 @@ export class FakeCall {
         return `${device.userId}:${device.deviceId}`;
     }
 
-    public join(device: Device): { control: FakeControl; transport: FakeTransport; routes: Routes } {
+    public join(device: Device): { control: FakeControl; transport: FakeTransport; routes: Routes; self: Device } {
         this.members.push(device);
         const control = new FakeControl(this, device);
         this.controls.push(control);
         const transport = new FakeTransport(this, FakeCall.identityOf(device));
         for (const other of this.transports.values()) other.deliver("joined", null, transport.localIdentity);
         this.transports.set(transport.localIdentity, transport);
-        return { control, transport, routes: new Routes(() => this.members) };
+        return { control, transport, routes: new Routes(() => this.members), self: device };
     }
 
     public leave(device: Device): void {

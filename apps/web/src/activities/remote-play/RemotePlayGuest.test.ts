@@ -7,8 +7,9 @@ Please see LICENSE in the repository root for full details.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { RemotePlayChannel } from "./RemotePlayChannel";
 import { FakeCall, FakeGamepad, RecordingSink, settle, type FakeControl } from "./RemotePlayFakes";
-import { HEARTBEAT_MS, REQUEST_TIMEOUT_MS, RemotePlayGuest } from "./RemotePlayGuest";
+import { ACK_TIMEOUT_MS, HEARTBEAT_MS, REQUEST_TIMEOUT_MS, RemotePlayGuest } from "./RemotePlayGuest";
 import { RemotePlayHost } from "./RemotePlayHost";
 import { PadButton } from "./RemotePlayPad";
 
@@ -49,6 +50,7 @@ describe("RemotePlayGuest", () => {
     afterEach(() => {
         guest.dispose();
         host.stop();
+        vi.restoreAllMocks();
         vi.useRealTimers();
     });
 
@@ -109,7 +111,7 @@ describe("RemotePlayGuest", () => {
         expect(transport.lowLatency.size).toBe(0);
     });
 
-    it("holds the controller at rest while the app has no focus", async () => {
+    it("holds the controller at rest while the app has no focus, until it is let go", async () => {
         await play();
         pads[0]!.press(A);
         await advance(50);
@@ -117,9 +119,89 @@ describe("RemotePlayGuest", () => {
         guest.setFocused(false);
         await advance(50);
         expect(sink.log.at(-1)).toBe("apply 2 0");
+        // Back with the button still held: it does not reach the game until let go.
         guest.setFocused(true);
+        await advance(100);
+        expect(sink.log.at(-1)).toBe("apply 2 0");
+        expect(guest.phase).toMatchObject({ kind: "playing", status: "waiting" });
+        pads[0]!.press(A, false);
+        await advance(50);
+        pads[0]!.press(A);
         await advance(50);
         expect(sink.log.at(-1)).toBe(`apply 2 ${PadButton.A}`);
+    });
+
+    it("does not start the game on the rest it sends while unfocused", async () => {
+        // The button that asked is still held, and the app is in the background when the host answers.
+        pads[0]!.press(A);
+        guest.setFocused(false);
+        await play();
+        await advance(100);
+        guest.setFocused(true);
+        await advance(100);
+        expect(sink.log).not.toContain(`apply 2 ${PadButton.A}`);
+        expect(guest.phase).toMatchObject({ kind: "playing", status: "waiting" });
+        pads[0]!.press(A, false);
+        await advance(50);
+        pads[0]!.press(A);
+        await advance(50);
+        expect(sink.log.at(-1)).toBe(`apply 2 ${PadButton.A}`);
+    });
+
+    it("drops a press still being sealed when focus is lost", async () => {
+        await play();
+        const transport = call.transportOf(FakeCall.identityOf(bob))!;
+        const sent: number[] = [];
+        const original = transport.sendInput.bind(transport);
+        vi.spyOn(transport, "sendInput").mockImplementation(async (identity, payload) => {
+            sent.push(payload.byteLength);
+            return original(identity, payload);
+        });
+        // Hold the next seal open: it carries the press.
+        const channel = (guest as unknown as { playing: { channel: { sealPad: (p: unknown) => Promise<Uint8Array> } } })
+            .playing.channel;
+        const seal = channel.sealPad.bind(channel);
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        vi.spyOn(channel, "sealPad").mockImplementationOnce(async (pad) => {
+            const packet = await seal(pad);
+            await gate;
+            return packet;
+        });
+        pads[0]!.press(A);
+        await vi.advanceTimersByTimeAsync(8);
+        guest.setFocused(false);
+        release();
+        await advance(100);
+        expect(sink.log).not.toContain(`apply 2 ${PadButton.A}`);
+        expect(sink.log.at(-1)).toBe("apply 2 0");
+    });
+
+    it("sends the last resting state even while another packet is on its way", async () => {
+        await play();
+        pads[0]!.press(A);
+        await advance(50);
+        expect(sink.log.at(-1)).toBe(`apply 2 ${PadButton.A}`);
+        // The message saying the guest left is lost: only the resting state can release the button.
+        const deliver = call.deliverControl.bind(call);
+        vi.spyOn(call, "deliverControl").mockImplementation((from, to, body) => {
+            if (body.op !== "leave") deliver(from, to, body);
+        });
+        // A heartbeat is still being sealed when the guest stops playing.
+        const channel = (guest as unknown as { playing: { channel: { sealPad: (p: unknown) => Promise<Uint8Array> } } })
+            .playing.channel;
+        const seal = channel.sealPad.bind(channel);
+        const gate = new Promise<void>(() => {});
+        vi.spyOn(channel, "sealPad").mockImplementationOnce(async (pad) => {
+            const packet = await seal(pad);
+            await gate;
+            return packet;
+        });
+        await vi.advanceTimersByTimeAsync(HEARTBEAT_MS);
+        guest.leave();
+        await settle();
+        expect(sink.log.at(-1)).toBe("apply 2 0");
+        expect(host.seats.list).toHaveLength(1);
     });
 
     it("releases the controller and says so when it is unplugged", async () => {
@@ -174,5 +256,56 @@ describe("RemotePlayGuest", () => {
         });
         await settle();
         expect(guest.phase).toMatchObject({ kind: "requesting", host: alice });
+    });
+
+    describe("while the grant's keys are made", () => {
+        /** Holds the guest's next key derivation open until the returned function is called. */
+        function holdKeys(): () => void {
+            const create = RemotePlayChannel.create.bind(RemotePlayChannel);
+            let release!: () => void;
+            const gate = new Promise<void>((resolve) => (release = resolve));
+            vi.spyOn(RemotePlayChannel, "create").mockImplementation(async (role, grantId, secret) => {
+                const channel = await create(role, grantId, secret);
+                if (role === "guest") await gate;
+                return channel;
+            });
+            return release;
+        }
+
+        it("ends the game if the host takes the seat back", async () => {
+            const release = holdKeys();
+            await guest.request(alice);
+            await settle();
+            const seat = await host.allow(host.requests[0].requestId);
+            await settle();
+            host.remove(seat!.grantId);
+            await settle();
+            release();
+            await advance(50);
+            expect(guest.phase).toMatchObject({ kind: "ended", reason: "removed" });
+        });
+
+        it("hands the seat back if the request was cancelled", async () => {
+            const release = holdKeys();
+            await guest.request(alice);
+            await settle();
+            await host.allow(host.requests[0].requestId);
+            await settle();
+            guest.cancel();
+            release();
+            await advance(50);
+            expect(guest.phase).toEqual({ kind: "idle" });
+            expect(host.seats.list).toEqual([]);
+        });
+    });
+
+    it("gives up when the host stops answering", async () => {
+        await play();
+        // The host's answers no longer arrive, though it is still in the call.
+        call.dropInput = (from) => from === FakeCall.identityOf(alice);
+        await advance(ACK_TIMEOUT_MS / 2);
+        expect(guest.phase).toMatchObject({ kind: "playing", stalled: true });
+        await advance(ACK_TIMEOUT_MS / 2 + 100);
+        expect(guest.phase).toMatchObject({ kind: "ended", reason: "unreachable" });
     });
 });

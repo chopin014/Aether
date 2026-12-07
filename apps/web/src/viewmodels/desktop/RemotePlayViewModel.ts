@@ -102,9 +102,16 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
             aetherSendSealed: (devices, type, content) => call.session.aetherSendSealed(devices, type, content),
         };
         this.control = new RemotePlayControl(props.client, call.roomId, session);
-        this.disposables.track(() => this.control.dispose());
-        this.routes = new Routes(() => call.session.memberships);
-        this.guest = new RemotePlayGuest({ control: this.control, routes: this.routes, gamepads: readGamepads });
+        this.routes = new Routes(
+            () => call.session.memberships,
+            () => call.remotePlayTransport?.remoteIdentities() ?? [],
+        );
+        this.guest = new RemotePlayGuest({
+            control: this.control,
+            routes: this.routes,
+            gamepads: readGamepads,
+            self: { userId: props.client.getUserId() ?? "", deviceId: props.client.getDeviceId() ?? "" },
+        });
         this.disposables.track(() => this.guest.dispose());
         this.disposables.trackListener(this.guest, GuestEvent.Changed, this.onGuestChanged);
 
@@ -122,6 +129,8 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         });
         this.disposables.track(() => clearTimeout(this.endedTimer));
         this.disposables.track(this.stopHosting);
+        // Last: the guest and host above still tell the other side they are going.
+        this.disposables.track(() => this.control.dispose());
         this.guest.setFocused(typeof document === "undefined" || document.hasFocus());
         this.bindTransport();
         this.onScreenShare();
