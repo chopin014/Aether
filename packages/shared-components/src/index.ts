@@ -120,6 +120,7 @@ export * from "./desktop/DesktopAccountDockView";
 export * from "./desktop/ArrivalView";
 export * from "./desktop/DesktopContactsView";
 export * from "./desktop/DiscoverView";
+export * from "./desktop/DiscoverPreviewView";
 
 export * from "./desktop/DesktopVoiceControlsView";
 export * from "./desktop/DesktopVoiceVideoSettingsView";

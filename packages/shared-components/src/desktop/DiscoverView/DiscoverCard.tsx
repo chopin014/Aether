@@ -17,7 +17,7 @@ import styles from "./DiscoverView.module.css";
 const DECORATIVE_COLOURS = 6;
 
 /** Picks a stable decorative colour so a community keeps the same banner between visits. */
-function decorativeColour(roomId: string): number {
+export function decorativeColour(roomId: string): number {
     let hash = 0;
     for (const char of roomId) hash = (hash * 31 + char.charCodeAt(0)) | 0;
     return (Math.abs(hash) % DECORATIVE_COLOURS) + 1;
@@ -69,6 +69,16 @@ export function DiscoverCard({ entry, language, onOpen }: DiscoverCardProps): JS
                         <span className={styles.membersDot} />
                         {_t("desktop|discover|members", { count: entry.memberCount, formattedCount: members })}
                     </Text>
+                    {entry.origin && (
+                        <Text as="span" size="xs" className={styles.origin} title={entry.origin}>
+                            {entry.origin}
+                        </Text>
+                    )}
+                    {entry.language && (
+                        <Text as="span" size="xs" weight="semibold" className={styles.languageTag}>
+                            {entry.language.toUpperCase()}
+                        </Text>
+                    )}
                     {entry.joined && (
                         <Text as="span" size="xs" weight="semibold" className={styles.joined}>
                             <CheckIcon />

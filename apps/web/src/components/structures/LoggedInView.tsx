@@ -88,6 +88,7 @@ import { DiscoverViewModel } from "../../viewmodels/discover/DiscoverViewModel";
 import { DiscoverPage } from "./DiscoverPage";
 import { PageTypeContext } from "../../contexts/PageTypeContext";
 import { promptForDirectoryServer } from "../views/directory/NetworkDropdown";
+import { DesktopDiscoverPreviewDialog } from "../views/desktop/DesktopDiscoverPreviewDialog";
 
 // We need to fetch each pinned message individually (if we don't already have it)
 // so each pinned message may trigger a request. Limit the number per room for sanity.
@@ -179,9 +180,11 @@ class LoggedInView extends React.Component<IProps, IState> {
 
         // Created up front so the model hears the first request to open Discover. It loads nothing until shown.
         if (this.desktopShellEnabled) {
+            const client = this._matrixClient;
             this.discoverViewModel = new DiscoverViewModel({
-                client: this._matrixClient,
+                client,
                 promptForServer: promptForDirectoryServer,
+                openPreview: (target) => Modal.createDialog(DesktopDiscoverPreviewDialog, { client, target }),
                 spaceStore: context.spaceStore,
             });
         }
