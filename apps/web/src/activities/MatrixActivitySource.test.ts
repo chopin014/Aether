@@ -30,7 +30,15 @@ const running: DesktopActivitiesState = {
             store: { distributor: "steam", id: "427520" },
         },
     ],
-    candidates: [{ pid: 20, name: "indie", exePath: "/home/a/Games/Indie/indie", platform: "native" }],
+    candidates: [
+        {
+            pid: 20,
+            key: "exe:0123456789abcdef",
+            name: "indie",
+            exePath: "/home/a/Games/Indie/indie",
+            platform: "native",
+        },
+    ],
     richPresence: [],
     media: null,
     environment: { platform: "linux", detection: true, wayland: true, richPresence: true, media: true, knownGames: 9 },
@@ -131,13 +139,13 @@ describe("MatrixActivitySource", () => {
         source.updateGame("Q16972008", { name: "Factorio (modded)", sharing: false });
         await vi.advanceTimersByTimeAsync(0);
         expect(client.setAccountData).toHaveBeenLastCalledWith(ACTIVITY_SETTINGS_TYPE, {
-            added: { "exe:/home/a/games/indie/indie": "My Indie Game" },
+            added: { "exe:0123456789abcdef": "My Indie Game" },
             games: { Q16972008: { name: "Factorio (modded)", sharing: false } },
         });
         expect(desktop.configure).toHaveBeenLastCalledWith(
             expect.objectContaining({
                 overrides: {
-                    added: { "exe:/home/a/games/indie/indie": "My Indie Game" },
+                    added: { "exe:0123456789abcdef": "My Indie Game" },
                     renamed: { Q16972008: "Factorio (modded)" },
                     disabled: [],
                 },

@@ -37,7 +37,7 @@ export interface StoredGame extends GameSetting {
 export interface ActivitySettingsContent {
     privacy?: Partial<ActivityPrivacy>;
     games?: Record<string, StoredGame>;
-    /** Programs added by hand: `exe:<lower-case path>` → name. */
+    /** Programs added by hand: candidate key (a hash of the path) → name. */
     added?: Record<string, string>;
 }
 
@@ -216,6 +216,7 @@ export class MatrixActivitySource implements ActivitySource {
     public getCandidates(): GameCandidate[] {
         return (this.desktopState?.candidates ?? []).map((c) => ({
             pid: c.pid,
+            key: c.key,
             name: c.name,
             exePath: c.exePath,
             platform: c.platform,
@@ -225,7 +226,7 @@ export class MatrixActivitySource implements ActivitySource {
     public addCandidate(pid: number, name?: string): void {
         const candidate = this.desktopState?.candidates.find((c) => c.pid === pid);
         if (!candidate) return;
-        const key = `exe:${candidate.exePath.replace(/\\/g, "/").toLowerCase()}`;
+        const key = candidate.key;
         const games = { ...this.settings.games };
         if (games[key]?.removed) games[key] = { ...games[key], removed: false };
         this.saveSettings({

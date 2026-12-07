@@ -139,6 +139,13 @@ describe("GameDetector", () => {
         ]);
     });
 
+    it("keys programs by a hash of their path, never the path itself", () => {
+        const key = addedKey("/home/alice/Games/Indie/indie.x86_64");
+        expect(key).toMatch(/^exe:[0-9a-f]{16}$/);
+        expect(key).toBe(addedKey("/HOME/alice/Games/Indie/indie.x86_64"));
+        expect(key).not.toBe(addedKey("/home/alice/Games/Other/other"));
+    });
+
     it("offers unrecognised Wine programs and programs in game folders, never system or excluded ones", async () => {
         const { detector: d } = detector([
             proc({ pid: 60, exePath: "/home/a/Games/Unknown/unknown.exe", wine: true }),
@@ -154,6 +161,8 @@ describe("GameDetector", () => {
             [60, "unknown", "wine"],
             [61, "native-game", "native"],
         ]);
+        // Adding a candidate under its key makes the detector recognise it.
+        expect(snapshot.candidates[1].key).toBe(addedKey("/home/a/Games/Native/native-game"));
     });
 
     it("reports a change only when the running set changes", async () => {

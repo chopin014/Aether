@@ -57,7 +57,7 @@ export interface StoreRef {
 
 /** A game the detector currently sees running. */
 export interface RunningGame {
-    /** Stable key for this game on this machine: the canonical list id when known, else `exe:<path>`. */
+    /** Stable key for this game on this machine: the canonical list id when known, else `exe:<hash of the path>`. */
     key: string;
     /** Canonical id from the game list (`Q…`, `steam:…`, `gog:…`, …), when the list knows the game. */
     gameId?: string;
@@ -75,14 +75,16 @@ export interface RunningGame {
 /** An unrecognised process that looks like a game; the user can add it ("Add it!"). */
 export interface GameCandidate {
     pid: number;
+    /** The key the program gets once added; never the path itself. */
+    key: string;
     name: string;
     exePath: string;
     platform: GamePlatform;
 }
 
-/** Changes the user made to detection on this machine. Keys are {@link RunningGame.key} or `exe:<path>`. */
+/** Changes the user made to detection on this machine. Keys are {@link RunningGame.key}. */
 export interface DetectionOverrides {
-    /** Processes the user added by hand, keyed by `exe:<lower-case path>`, with the name to show. */
+    /** Processes the user added by hand, keyed by {@link GameCandidate.key}, with the name to show. */
     added: Record<string, string>;
     /** Games whose name the user changed. */
     renamed: Record<string, string>;

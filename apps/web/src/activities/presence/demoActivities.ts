@@ -170,6 +170,7 @@ export function buildDemoGames(now: number): { games: RegisteredGame[]; candidat
         candidates: [
             {
                 pid: 4242,
+                key: "exe:demo-balatro",
                 name: "Balatro.exe",
                 exePath: "/home/me/Games/balatro/Balatro.exe",
                 platform: "wine",

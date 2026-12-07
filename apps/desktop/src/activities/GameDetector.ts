@@ -5,6 +5,8 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
+import { createHash } from "node:crypto";
+
 import type { GameIndex, IndexOs } from "./GameIndex.js";
 import { normalisePath } from "./GameIndex.js";
 import type { InstallDirIdentifier } from "./InstallDirIdentifier.js";
@@ -68,9 +70,12 @@ interface Identity {
     store?: StoreRef;
 }
 
-/** The key of a game added by hand. */
+/**
+ * The key of a program by its path, for games added by hand or known only by their folder. A hash, not the path: keys
+ * are saved in account data and are part of the activity sent to friends, and paths name the person's account.
+ */
 export function addedKey(exePath: string): string {
-    return `exe:${normalisePath(exePath)}`;
+    return `exe:${createHash("sha256").update(normalisePath(exePath)).digest("hex").slice(0, 16)}`;
 }
 
 /** Map the current platform to the list's operating system name. */
@@ -217,6 +222,7 @@ export class GameDetector {
         const base = proc.exePath.replace(/\\/g, "/").split("/").pop() ?? proc.exePath;
         return {
             pid: proc.pid,
+            key: addedKey(proc.exePath),
             name: base.replace(/\.exe$/i, ""),
             exePath: proc.exePath,
             platform: platformOf(proc, byPid),

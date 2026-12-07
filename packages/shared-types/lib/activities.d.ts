@@ -40,6 +40,8 @@ export interface DesktopRunningGame {
 /** An unrecognised program that looks like a game; the user can add it. */
 export interface DesktopGameCandidate {
     pid: number;
+    /** The key the program gets once added (a hash of its path, never the path itself). */
+    key: string;
     name: string;
     exePath: string;
     platform: DesktopGamePlatform;
@@ -101,7 +103,7 @@ export interface DesktopActivitiesState {
 
 /** Detection changes made by the user, kept by the web app and synced between their devices. */
 export interface DesktopDetectionOverrides {
-    /** `exe:<lower-case path>` → name, for programs added by hand. */
+    /** Candidate key → name, for programs added by hand. */
     added: Record<string, string>;
     /** Game key → name shown. */
     renamed: Record<string, string>;
