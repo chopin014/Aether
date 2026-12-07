@@ -4392,7 +4392,71 @@
             "error": "Não foi possível criar seu servidor. Verifique sua conexão e tente novamente.",
             "invalid_invite": "Esse convite não parece válido. Cole o link de um servidor ou um endereço como #aether:matrix.org.",
             "text_channel_name": "geral",
-            "voice_channel_name": "Geral"
+            "voice_channel_name": "Geral",
+            "discord": {
+                "change_announcement": {
+                    "one": "%(count)s canal de anúncios vira um canal de texto em que só moderadores postam.",
+                    "other": "%(count)s canais de anúncios viram canais de texto em que só moderadores postam."
+                },
+                "change_forum": {
+                    "one": "%(count)s canal de fórum ou de mídia vira um canal de texto.",
+                    "other": "%(count)s canais de fórum ou de mídia viram canais de texto."
+                },
+                "change_private": {
+                    "one": "%(count)s canal privado passa a ser só por convite. Convide as pessoas para ele você mesmo.",
+                    "other": "%(count)s canais privados passam a ser só por convite. Convide as pessoas para eles você mesmo."
+                },
+                "change_read_only": {
+                    "one": "%(count)s canal em que @everyone não podia enviar mensagens deixa só moderadores postarem.",
+                    "other": "%(count)s canais em que @everyone não podia enviar mensagens deixam só moderadores postarem."
+                },
+                "change_stage": {
+                    "one": "%(count)s canal de palco vira um canal de voz.",
+                    "other": "%(count)s canais de palco viram canais de voz."
+                },
+                "converted_announcement": "Anúncios",
+                "converted_forum": "Fórum",
+                "converted_media": "Mídia",
+                "converted_stage": "Palco",
+                "creating_channel": "Criando o canal %(current)s de %(total)s: %(name)s",
+                "finishing": "Finalizando…",
+                "import_failed": "A importação parou antes de terminar. Verifique sua conexão e tente novamente.",
+                "invalid_link": "Isso não parece um link de modelo do Discord. Os links de modelo são assim: https://discord.new/…",
+                "load_failed": "Não foi possível carregar o modelo. Verifique sua conexão e tente novamente.",
+                "loading_template": "Carregando o modelo…",
+                "not_found": "O Discord não conhece esse modelo. Confira o link ou peça um novo aos admins do servidor.",
+                "not_imported_content": "Membros, mensagens, eventos, integração e tela de boas-vindas: os modelos guardam só a estrutura do servidor.",
+                "not_imported_look": "Ícone, banner, emojis e figurinhas do servidor: os modelos não os incluem.",
+                "not_imported_permissions": "Permissões além de quem pode ver ou postar em um canal.",
+                "not_imported_roles": "Cargos e suas permissões: o Aether ainda não tem cargos, então eles ficam guardados no servidor para depois.",
+                "not_imported_settings": "Configurações do servidor, como nível de verificação, canal de inatividade e mensagens do sistema.",
+                "rate_limited": "O Discord está ocupado agora. Tente de novo em um minuto.",
+                "skipped_age_restricted": {
+                    "one": "A restrição de idade em %(count)s canal.",
+                    "other": "A restrição de idade em %(count)s canais."
+                },
+                "skipped_bitrate": {
+                    "one": "A qualidade de áudio personalizada em %(count)s canal de voz.",
+                    "other": "A qualidade de áudio personalizada em %(count)s canais de voz."
+                },
+                "skipped_slow_mode": {
+                    "one": "O modo lento em %(count)s canal.",
+                    "other": "O modo lento em %(count)s canais."
+                },
+                "skipped_unsupported": {
+                    "one": "%(count)s canal de um tipo que o Aether não tem, como um tópico.",
+                    "other": "%(count)s canais de tipos que o Aether não tem, como tópicos."
+                },
+                "skipped_user_limit": {
+                    "one": "O limite de usuários em %(count)s canal de voz.",
+                    "other": "Os limites de usuários em %(count)s canais de voz."
+                },
+                "too_large": "Este modelo tem canais demais para importar.",
+                "waiting": {
+                    "one": "Seu homeserver pediu para ir mais devagar. Continuando em %(count)s segundo…",
+                    "other": "Seu homeserver pediu para ir mais devagar. Continuando em %(count)s segundos…"
+                }
+            }
         },
         "choose_channels": {
             "error": "Não foi possível entrar em nenhum dos canais. Verifique sua conexão e tente novamente.",

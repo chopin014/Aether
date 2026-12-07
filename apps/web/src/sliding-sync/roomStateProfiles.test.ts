@@ -42,6 +42,13 @@ describe("roomStateProfiles", () => {
         expect(SPACE_SUBSCRIPTION.timeline_limit).toBe(0);
     });
 
+    it("asks every Space for its Discord import, but not the template's roles", () => {
+        for (const requiredState of [SPACE_LIST_STATE, SPACE_SUBSCRIPTION.required_state]) {
+            expect(requiredState).toContainEqual(["io.aether.import.discord", ""]);
+            expect(requiredState).not.toContainEqual(["io.aether.import.discord", MSC3575_WILDCARD]);
+        }
+    });
+
     it("asks for no older rooms, which simplified sliding sync does not serve", () => {
         for (const subscription of NAMED_SUBSCRIPTIONS.values()) {
             expect(subscription).not.toHaveProperty("include_old_rooms");

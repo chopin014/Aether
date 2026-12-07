@@ -309,6 +309,16 @@ describe("createRoom", () => {
             expect(await create()).toBeNull();
             expect(addRoomToSpace).toHaveBeenCalledTimes(4);
         });
+
+        it("leaves the link to a caller that adds it itself", async () => {
+            const created = createRoom(client, { parentSpace, spinner: false, linkToParentSpace: false });
+            await vi.runAllTimersAsync();
+            expect(await created).not.toBeNull();
+            expect(addRoomToSpace).not.toHaveBeenCalled();
+            expect(client.createRoom.mock.calls.at(-1)![0].initial_state).toContainEqual(
+                expect.objectContaining({ type: "m.space.parent", state_key: parentSpace.roomId }),
+            );
+        });
     });
 
     describe("history visibility of server channels", () => {
@@ -460,6 +470,22 @@ describe("createRoom", () => {
             ],
             power_level_content_override: { events: POWER_LEVELS_WITH_CALL_MEMBER },
         });
+    });
+
+    it("lets only members with the given power level post", async () => {
+        await createRoom(client, { eventsDefault: 50 });
+        expect(client.createRoom).toHaveBeenCalledWith(
+            expect.objectContaining({
+                power_level_content_override: { events: POWER_LEVELS_WITH_CALL_MEMBER, events_default: 50 },
+            }),
+        );
+
+        client.createRoom.mockClear();
+        await createRoom(client, { eventsDefault: 50, roomType: RoomType.UnstableCall });
+        const override = client.createRoom.mock.calls[0][0].power_level_content_override;
+        expect(override?.events_default).toBe(50);
+        // Joining the call still needs no power.
+        expect(override?.events?.[ElementCallMemberEventType.name]).toBe(0);
     });
 
     it("sets up Jitsi video rooms correctly", async () => {

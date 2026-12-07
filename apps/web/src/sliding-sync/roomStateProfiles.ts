@@ -32,6 +32,7 @@ import { VOICE_STATE_EVENT_TYPE } from "../utils/call/publishedVoiceState";
 import { SERVER_VOICE_MUTE_EVENT_TYPE } from "../utils/call/serverVoiceMute";
 import { MEMBER_NICK_EVENT_TYPE } from "../utils/serverNickname";
 import { WIDGET_LAYOUT_EVENT_TYPE } from "../stores/widgets/types";
+import { DISCORD_IMPORT_EVENT_TYPE } from "../utils/servers/discord/discordImportRecord";
 
 /** Room settings its admins choose for everyone, read by the room settings handler. */
 const ROOM_SETTINGS_EVENT_TYPE = "im.vector.web.settings";
@@ -95,6 +96,12 @@ const SERVER_MEMBER_STATE: string[][] = [
 ];
 
 /**
+ * A server's Discord import, so its admins are offered to finish one that stopped part way. Only the plan: the
+ * template's roles, kept under another state key, are not read yet.
+ */
+const SERVER_IMPORT_STATE: string[][] = [[DISCORD_IMPORT_EVENT_TYPE, ""]];
+
+/**
  * State for every Space the user is in, in the Spaces list: the catalog, the Space's soundboard, which a voice
  * channel offers from every Space the user has joined, not only the one being looked at, and what its moderators
  * decided about its members.
@@ -103,6 +110,7 @@ export const SPACE_LIST_STATE: string[][] = [
     ...CATALOG_STATE,
     [SOUNDBOARD_EVENT, MSC3575_WILDCARD],
     ...SERVER_MEMBER_STATE,
+    ...SERVER_IMPORT_STATE,
 ];
 
 /**
@@ -173,7 +181,7 @@ export const CHANNEL_SUBSCRIPTION: MSC3575RoomSubscription = {
  */
 export const SPACE_SUBSCRIPTION: MSC3575RoomSubscription = {
     timeline_limit: 0,
-    required_state: [...ROOM_STATE, ...SERVER_MEMBER_STATE],
+    required_state: [...ROOM_STATE, ...SERVER_MEMBER_STATE, ...SERVER_IMPORT_STATE],
 };
 
 /**

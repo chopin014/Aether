@@ -9,6 +9,7 @@
         "click": "Select",
         "close": "Close",
         "collapse": "Collapse",
+        "continue": "Continue",
         "create": "Create",
         "delete": "Delete",
         "dismiss": "Dismiss",
@@ -449,6 +450,32 @@
             "customise_title": "Customise your server",
             "explore": "Explore public servers",
             "have_invite": "Have an invite already?",
+            "import_audience": "Who can join",
+            "import_changes": "What changes",
+            "import_channel_count": {
+                "one": "%(count)s channel",
+                "other": "%(count)s channels"
+            },
+            "import_channels": "Channels to create",
+            "import_create": "Create server",
+            "import_description": "Paste a Discord server template link to copy its categories, channels and topics. No Discord account needed.",
+            "import_discord": "Import from Discord",
+            "import_discord_description": "Copy a Discord server's layout from its template link",
+            "import_link_help": "Server admins find this link in Discord under Server Settings → Server Template.",
+            "import_link_label": "Template link",
+            "import_not_imported": "Not imported",
+            "import_preview_description": "Here is what will be created. You can change all of it later.",
+            "import_preview_title": "Review your server",
+            "import_private": "Private",
+            "import_read_only": "Moderators post",
+            "import_role_count": {
+                "one": "%(count)s role saved for later",
+                "other": "%(count)s roles saved for later"
+            },
+            "import_title": "Import from Discord",
+            "importing_description": "Channels are created one at a time. Large servers take a few minutes, because homeservers limit how fast new rooms are made.",
+            "importing_pause_note": "Closing this window pauses the import. To finish it later, open the server icon's menu.",
+            "importing_title": "Importing your server",
             "invite_examples": "Invites look like",
             "invite_label": "Invite link",
             "join_description": "Enter an invite below to join an existing server.",
@@ -474,22 +501,6 @@
             "description": "Delete %(name)s and every channel and nested server inside it? Everyone will be removed, including from channels shared with other servers. You will leave last. This cannot be undone.",
             "history_note": "Previously received messages may remain on other clients and homeservers. Deletion does not erase every copy.",
             "room_list": "Channels and nested servers to delete"
-        },
-        "dm_ongoing_call": {
-            "join_video": "Join call with video",
-            "join_voice": "Join call",
-            "label": "Call in progress"
-        },
-        "image_crop": {
-            "animated": "Editing keeps only a still frame of an animated image.",
-            "animation_kept": "Its animation is kept: the framing is applied wherever it is shown.",
-            "apply": "Apply",
-            "keep_original": "Use original",
-            "position": "Image position",
-            "position_hint": "Drag or use the arrow keys to move the image. Press + or - to zoom.",
-            "reset": "Reset",
-            "rotate": "Rotate",
-            "zoom": "Zoom"
         },
         "discover": {
             "add_server": "Add a server…",
@@ -558,6 +569,22 @@
             },
             "title": "Discover",
             "your_server": "Your server"
+        },
+        "dm_ongoing_call": {
+            "join_video": "Join call with video",
+            "join_voice": "Join call",
+            "label": "Call in progress"
+        },
+        "image_crop": {
+            "animated": "Editing keeps only a still frame of an animated image.",
+            "animation_kept": "Its animation is kept: the framing is applied wherever it is shown.",
+            "apply": "Apply",
+            "keep_original": "Use original",
+            "position": "Image position",
+            "position_hint": "Drag or use the arrow keys to move the image. Press + or - to zoom.",
+            "reset": "Reset",
+            "rotate": "Rotate",
+            "zoom": "Zoom"
         },
         "incoming_call": {
             "accept": "Accept",
@@ -1007,6 +1034,7 @@
         "server_menu": {
             "change_nickname": "Change nickname",
             "devtools": "View timeline (devtools)",
+            "finish_import": "Finish Discord import",
             "leave": "Leave server",
             "mark_read": "Mark as read",
             "mute": "Mute server",

@@ -39,7 +39,8 @@
         "start_chat": "Iniciar conversa",
         "unpin": "Desafixar",
         "view_source": "Ver fonte",
-        "yes": "Sim"
+        "yes": "Sim",
+        "continue": "Continuar"
     },
     "common": {
         "preferences": "Preferências",
@@ -1440,7 +1441,33 @@
             "start_title": "Crie seu servidor",
             "starter_channels": "Ele começa com um canal de texto geral e um canal de voz Geral.",
             "upload": "Enviar",
-            "upload_icon": "Enviar ícone do servidor"
+            "upload_icon": "Enviar ícone do servidor",
+            "import_audience": "Quem pode entrar",
+            "import_changes": "O que muda",
+            "import_channel_count": {
+                "one": "%(count)s canal",
+                "other": "%(count)s canais"
+            },
+            "import_channels": "Canais a criar",
+            "import_create": "Criar servidor",
+            "import_description": "Cole o link de um modelo de servidor do Discord para copiar as categorias, os canais e os tópicos dele. Não precisa de conta no Discord.",
+            "import_discord": "Importar do Discord",
+            "import_discord_description": "Copie a estrutura de um servidor do Discord pelo link do modelo",
+            "import_link_help": "Os admins do servidor encontram esse link no Discord em Configurações do servidor → Modelo de servidor.",
+            "import_link_label": "Link do modelo",
+            "import_not_imported": "Não é importado",
+            "import_preview_description": "Isto é o que será criado. Dá para mudar tudo depois.",
+            "import_preview_title": "Revise o seu servidor",
+            "import_private": "Privado",
+            "import_read_only": "Só moderadores postam",
+            "import_role_count": {
+                "one": "%(count)s cargo guardado para depois",
+                "other": "%(count)s cargos guardados para depois"
+            },
+            "import_title": "Importar do Discord",
+            "importing_description": "Os canais são criados um de cada vez. Servidores grandes levam alguns minutos, porque os homeservers limitam a velocidade de criação de salas.",
+            "importing_pause_note": "Fechar esta janela pausa a importação. Para concluir depois, abra o menu do ícone do servidor.",
+            "importing_title": "Importando seu servidor"
         },
         "choose_channels": {
             "description": {
@@ -1557,7 +1584,8 @@
             "unmute": "Reativar servidor",
             "devtools": "Ver linha do tempo (devtools)",
             "leave": "Sair do servidor",
-            "settings": "Configurações do servidor"
+            "settings": "Configurações do servidor",
+            "finish_import": "Concluir importação do Discord"
         },
         "unread_conversations": {
             "label": "Conversas não lidas",
