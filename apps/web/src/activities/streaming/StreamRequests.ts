@@ -11,6 +11,7 @@ import type { DesktopActivitiesApi } from "shared-types";
 
 import { CallEvent, ElementCall } from "../../models/Call";
 import { type CallStore, CallStoreEvent } from "../../stores/CallStore";
+import { encryptToReachableDevices } from "../transport/encryptToReachableDevices";
 import { type StreamableGame } from "./StreamableGame";
 import { streamGame } from "./streamGame";
 
@@ -262,7 +263,8 @@ export class StreamRequests {
             devices.push({ userId, deviceId });
         }
         if (devices.length === 0) throw new Error("None of their devices in the call can be reached");
-        const batch = await crypto.encryptToDeviceMessages(STREAM_REQUEST_EVENT_TYPE, devices, { ...content });
+        const batch = await encryptToReachableDevices(crypto, STREAM_REQUEST_EVENT_TYPE, devices, { ...content });
+        if (batch.batch.length === 0) throw new Error("None of their devices in the call can be reached");
         // Looking up and encrypting takes a while: only devices still in the same call get the request.
         const current = this.started && this.call === call ? this.devicesInCall(call, userId) : undefined;
         const forUser = new Map(

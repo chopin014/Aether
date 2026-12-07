@@ -146,6 +146,29 @@ describe("ActivityTransport", () => {
         await transport.stop();
     });
 
+    it("still reaches everyone else when one device cannot be encrypted for, and retries that person later", async () => {
+        const crypto = makeFakeCrypto({ [FRIEND]: ["F1"], [MEMBER]: ["M1"] });
+        const encrypt = crypto.encryptToDeviceMessages.getMockImplementation()!;
+        let broken = true;
+        // Like the SDK: one device without an Olm session fails the whole call.
+        crypto.encryptToDeviceMessages.mockImplementation(async (type, devices, payload) => {
+            if (broken && devices.some((d) => d.deviceId === "F1")) throw new Error("no valid Olm session");
+            return encrypt(type, devices, payload);
+        });
+        const { client, transport } = setup({ crypto });
+        const reached = (): string[] => vi.mocked(client.sendToDevice).mock.calls.flatMap(([, map]) => [...map.keys()]);
+        transport.start();
+        await flush();
+        expect(reached()).toEqual([MEMBER]);
+
+        // Nothing changed for the Space member, so the next update goes only to the friend who missed it.
+        broken = false;
+        transport.update();
+        await flush();
+        expect(reached()).toEqual([MEMBER, FRIEND]);
+        await transport.stop();
+    });
+
     it("sends nothing again when nothing changed, and clears people who may no longer see it", async () => {
         const { crypto, transport } = setup();
         transport.start();

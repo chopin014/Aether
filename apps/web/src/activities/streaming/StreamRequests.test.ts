@@ -218,6 +218,27 @@ describe("StreamRequests", () => {
             expect([...contentMap.get(PLAYER)!.keys()]).toEqual(["P1"]);
         });
 
+        it("still reaches their other devices in the call when one cannot be encrypted for", async () => {
+            const { requests, crypto, client } = setup({ people: { [ME]: ["MINE"], [PLAYER]: ["P1", "P2"] } });
+            const encrypt = crypto.encryptToDeviceMessages.getMockImplementation()!;
+            // Like the SDK: one device without an Olm session fails the whole call.
+            crypto.encryptToDeviceMessages.mockImplementation(async (type, devices, payload) => {
+                if (devices.some((d) => d.deviceId === "P1")) throw new Error("no valid Olm session");
+                return encrypt(type, devices, payload);
+            });
+            await expect(requests.ask(PLAYER)).resolves.toBe(true);
+            const [, contentMap] = vi.mocked(client.sendToDevice).mock.calls[0];
+            expect([...contentMap.get(PLAYER)!.keys()]).toEqual(["P2"]);
+
+            // With no device reachable at all, nothing is sent and asking again stays possible.
+            crypto.encryptToDeviceMessages.mockRejectedValue(new Error("no valid Olm session"));
+            now += STREAM_REQUEST_COOLDOWN_MS;
+            vi.advanceTimersByTime(STREAM_REQUEST_COOLDOWN_MS);
+            await expect(requests.ask(PLAYER)).resolves.toBe(false);
+            expect(client.sendToDevice).toHaveBeenCalledTimes(1);
+            expect(requests.askState(PLAYER)).toBe("ask");
+        });
+
         it("sends nothing when the person left the call while the request was encrypted", async () => {
             const { requests, crypto, client, fake } = setup();
             const encrypted = deferred<void>();

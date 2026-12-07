@@ -22,6 +22,7 @@ import { directPartners } from "../../presence/AetherPresenceRecipients";
 import { activitiesForViewer, recentForViewer, type ActivityPrivacy } from "../presence/ActivityPrivacy";
 import { type RecentActivityEntry, type UserActivity } from "../presence/UserActivity";
 import { selectActivityRecipients, type ActivityRecipient } from "./activityRecipients";
+import { encryptToReachableDevices } from "./encryptToReachableDevices";
 import {
     ACTIVITY_EVENT_TYPE,
     ACTIVITY_HEARTBEAT_MS,
@@ -277,8 +278,8 @@ export class ActivityTransport {
                 }
             }
             if (devices.length === 0 || !current()) continue;
-            const batch = await crypto.encryptToDeviceMessages(ACTIVITY_EVENT_TYPE, devices, { ...content });
-            if (!current()) continue;
+            const batch = await encryptToReachableDevices(crypto, ACTIVITY_EVENT_TYPE, devices, { ...content });
+            if (!current() || batch.batch.length === 0) continue;
             for (let i = 0; i < batch.batch.length; i += SEND_CHUNK) {
                 const contentMap: SendToDeviceContentMap = new Map();
                 for (const { userId, deviceId, payload } of batch.batch.slice(i, i + SEND_CHUNK)) {
@@ -288,7 +289,8 @@ export class ActivityTransport {
                 }
                 await this.opts.client.sendToDevice(batch.eventType, contentMap);
             }
-            for (const { userId } of devices) delivered.add(userId);
+            // Only people with at least one device that got it; the rest are tried again with the next update.
+            for (const { userId } of batch.batch) delivered.add(userId);
         }
         return delivered;
     }
