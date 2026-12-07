@@ -15,6 +15,8 @@ import type {
     DesktopAudioPacket,
     HomeserverFetchRequest,
     HomeserverFetchResponse,
+    RemotePlayPadApi,
+    RemotePlayPadEvent,
     SiteViewApi,
     SiteViewEvent,
     X509Api,
@@ -107,6 +109,20 @@ contextBridge.exposeInMainWorld("electron", {
                   },
               } satisfies DesktopAudioApi)
             : undefined,
+
+    // Virtual controllers for remote play. Linux helper only for now; the status explains anything else.
+    remotePlay: {
+        status: () => ipcRenderer.invoke("aether:remote-play-status"),
+        open: (seat: number) => ipcRenderer.send("aether:remote-play-pad", "open", seat),
+        apply: (seat: number, state: Uint8Array) => ipcRenderer.send("aether:remote-play-pad", "apply", seat, state),
+        close: (seat: number) => ipcRenderer.send("aether:remote-play-pad", "close", seat),
+        renew: () => ipcRenderer.send("aether:remote-play-pad", "renew"),
+        onEvent: (listener: (event: RemotePlayPadEvent) => void) => {
+            const handler = (_event: IpcRendererEvent, event: RemotePlayPadEvent): void => listener(event);
+            ipcRenderer.on("aether:remote-play-event", handler);
+            return () => ipcRenderer.removeListener("aether:remote-play-event", handler);
+        },
+    } satisfies RemotePlayPadApi,
 
     siteView: {
         open: (url: string) => ipcRenderer.invoke("aether:site-open", url),

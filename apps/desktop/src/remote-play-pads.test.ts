@@ -1,0 +1,300 @@
+/*
+Copyright 2026 Gabriel
+
+SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
+Please see LICENSE in the repository root for full details.
+*/
+
+import { execFileSync, spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { accessSync, constants, existsSync, mkdtempSync, openSync, closeSync, readdirSync, readFileSync, readSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { PassThrough } from "node:stream";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it, vi } from "vitest";
+import type { WebContents } from "electron";
+import type { RemotePlayPadEvent } from "shared-types";
+
+import { helperPath, RemotePlayPads, setupRemotePlayPads, type Helper } from "./remote-play-pads.js";
+
+const { handlers, listeners } = vi.hoisted(() => ({
+    handlers: new Map<string, (event: unknown, ...args: unknown[]) => unknown>(),
+    listeners: new Map<string, (event: unknown, ...args: unknown[]) => void>(),
+}));
+vi.mock("electron", () => ({
+    app: { isPackaged: false, on: vi.fn() },
+    ipcMain: {
+        handle: vi.fn((channel, callback) => handlers.set(channel, callback)),
+        removeHandler: vi.fn(),
+        on: vi.fn((channel, callback) => listeners.set(channel, callback)),
+        removeAllListeners: vi.fn(),
+    },
+}));
+
+/** A helper that records frames and answers as told. */
+class FakeHelper extends EventEmitter {
+    public readonly stdin = new PassThrough();
+    public readonly stdout = new PassThrough();
+    public readonly frames: number[][] = [];
+    public exitCode: number | null = null;
+    public signalCode: string | null = null;
+    public kill = vi.fn();
+
+    public constructor() {
+        super();
+        this.stdin.on("data", (chunk: Buffer) => {
+            for (let i = 0; i < chunk.byteLength; i += 16) this.frames.push([...chunk.subarray(i, i + 16)]);
+        });
+    }
+
+    public reply(kind: number, seat: number, code = 0): void {
+        this.stdout.write(Buffer.from([kind, seat, code & 0xff, code >> 8]));
+    }
+}
+
+const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 5));
+
+function fixture(platform: NodeJS.Platform = "linux") {
+    const events: RemotePlayPadEvent[] = [];
+    const helpers: FakeHelper[] = [];
+    const pads = new RemotePlayPads(
+        (event) => events.push(event),
+        () => {
+            const helper = new FakeHelper();
+            helpers.push(helper);
+            return helper as unknown as Helper;
+        },
+        platform,
+    );
+    return { pads, events, helpers };
+}
+
+const STATE = Uint8Array.from([0x00, 0x10, 1, 0, 2, 0, 3, 0, 4, 0, 5, 6, 0, 0]);
+
+describe("RemotePlayPads", () => {
+    it("says why other systems have no controllers yet", async () => {
+        expect(await fixture("win32").pads.status()).toEqual({ available: false, problem: "missing_driver" });
+        expect(await fixture("darwin").pads.status()).toEqual({ available: false, problem: "unsupported_os" });
+    });
+
+    it("reports a helper without access to uinput, and tries again next time", async () => {
+        const { pads, helpers } = fixture();
+        const first = pads.status();
+        helpers[0].reply(0, 0, 13);
+        expect(await first).toEqual({ available: false, problem: "no_permission" });
+        const second = pads.status();
+        expect(helpers).toHaveLength(2);
+        helpers[1].reply(0, 0, 0);
+        expect(await second).toEqual({ available: true });
+    });
+
+    it("opens, drives and closes seats in order, ignoring anything malformed", async () => {
+        const { pads, helpers, events } = fixture();
+        const status = pads.status();
+        helpers[0].reply(0, 0, 0);
+        await status;
+
+        pads.openSeat(2);
+        pads.apply(2, STATE);
+        pads.apply(3, STATE);
+        pads.apply(2, STATE.subarray(1));
+        pads.apply(2, [...STATE]);
+        pads.openSeat(5);
+        pads.openSeat(2.5);
+        pads.renew();
+        pads.closeSeat(2);
+        pads.closeSeat(2);
+        await settle();
+        expect(helpers[0].frames.map((frame) => frame.slice(0, 2))).toEqual([
+            [1, 2],
+            [2, 2],
+            [4, 0],
+            [3, 2],
+        ]);
+        expect(helpers[0].frames[1].slice(2)).toEqual([...STATE]);
+
+        helpers[0].reply(1, 2);
+        helpers[0].reply(2, 3);
+        await settle();
+        expect(events).toEqual([
+            { type: "opened", seat: 2 },
+            { type: "failed", seat: 3 },
+        ]);
+    });
+
+    it("does not renew when no controller is open", async () => {
+        const { pads, helpers } = fixture();
+        const status = pads.status();
+        helpers[0].reply(0, 0, 0);
+        await status;
+        pads.renew();
+        await settle();
+        expect(helpers[0].frames).toEqual([]);
+    });
+
+    it("opens a seat requested before the helper was ready, unless it closed meanwhile", async () => {
+        const { pads, helpers } = fixture();
+        pads.openSeat(2);
+        pads.openSeat(3);
+        pads.closeSeat(3);
+        helpers[0].reply(0, 0, 0);
+        await settle();
+        expect(helpers[0].frames.map((frame) => frame.slice(0, 2))).toEqual([
+            [3, 3],
+            [1, 2],
+        ]);
+    });
+
+    it("fails a seat when controllers are unavailable", async () => {
+        const { pads, helpers, events } = fixture();
+        pads.openSeat(2);
+        helpers[0].reply(0, 0, 1);
+        await settle();
+        expect(events).toEqual([{ type: "failed", seat: 2 }]);
+    });
+
+    it("reports lost controllers when the helper dies, and stops it with the renderer", async () => {
+        const { pads, helpers, events } = fixture();
+        const status = pads.status();
+        helpers[0].reply(0, 0, 0);
+        await status;
+        pads.openSeat(2);
+        helpers[0].emit("exit", 1);
+        expect(events).toEqual([{ type: "lost" }]);
+
+        const again = pads.status();
+        helpers[1].reply(0, 0, 0);
+        await again;
+        const ended = vi.fn();
+        helpers[1].stdin.on("finish", ended);
+        pads.stop();
+        await settle();
+        expect(ended).toHaveBeenCalled();
+    });
+
+    it("installs IPC that only the main frame of its renderer may use", async () => {
+        const owner = Object.assign(new EventEmitter(), {
+            mainFrame: {},
+            isDestroyed: () => false,
+            send: vi.fn(),
+        });
+        const helpers: FakeHelper[] = [];
+        setupRemotePlayPads(owner as unknown as WebContents, () => {
+            const helper = new FakeHelper();
+            helpers.push(helper);
+            return helper as unknown as Helper;
+        });
+        const status = handlers.get("aether:remote-play-status")!;
+        await expect(async () => status({ sender: owner, senderFrame: {} })).rejects.toThrow();
+        const pending = status({ sender: owner, senderFrame: owner.mainFrame }) as Promise<unknown>;
+        helpers[0].reply(0, 0, 0);
+        expect(await pending).toEqual({ available: true });
+
+        const pad = listeners.get("aether:remote-play-pad")!;
+        pad({ sender: {}, senderFrame: owner.mainFrame }, "open", 2);
+        pad({ sender: owner, senderFrame: owner.mainFrame }, "open", 3);
+        await settle();
+        expect(helpers[0].frames.map((frame) => frame.slice(0, 2))).toEqual([[1, 3]]);
+
+        helpers[0].reply(1, 3);
+        await settle();
+        expect(owner.send).toHaveBeenCalledWith("aether:remote-play-event", { type: "opened", seat: 3 });
+
+        owner.emit("render-process-gone");
+        await settle();
+        expect(helpers[0].stdin.writableEnded).toBe(true);
+    });
+
+    it("finds the bundled helper in the app's resources", () => {
+        expect(helperPath("/opt/Aether/resources")).toBe("/opt/Aether/resources/native/remote-play/aether-pad");
+        expect(helperPath(undefined)).toMatch(/native-pad\/aether-pad$/);
+    });
+});
+
+// The real helper against the real kernel, where this machine allows creating input devices.
+const canMakeDevices = ((): boolean => {
+    if (process.platform !== "linux") return false;
+    try {
+        accessSync("/dev/uinput", constants.W_OK);
+        execFileSync("cc", ["--version"], { stdio: "ignore" });
+        return true;
+    } catch {
+        return false;
+    }
+})();
+
+describe.skipIf(!canMakeDevices)("aether-pad on this kernel", () => {
+    const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../native/aether-pad.c");
+
+    /** Reads key and axis events from an input device until `count` arrive or the time runs out. */
+    function readEvents(fd: number, count: number, timeoutMs: number): [number, number, number][] {
+        const events: [number, number, number][] = [];
+        const buffer = Buffer.alloc(24 * 64);
+        const until = Date.now() + timeoutMs;
+        while (events.length < count && Date.now() < until) {
+            let read = 0;
+            try {
+                read = readSync(fd, buffer);
+            } catch {
+                // Nothing to read yet (non-blocking).
+            }
+            for (let i = 0; i + 24 <= read; i += 24) {
+                const type = buffer.readUInt16LE(i + 16);
+                if (type === 1 || type === 3) {
+                    events.push([type, buffer.readUInt16LE(i + 18), buffer.readInt32LE(i + 20)]);
+                }
+            }
+            if (read === 0) execFileSync("sleep", ["0.01"]);
+        }
+        return events;
+    }
+
+    it("makes an Xbox controller that games can read, releases it on its deadline and removes it", async () => {
+        const directory = mkdtempSync(path.join(tmpdir(), "aether-pad-"));
+        const binary = path.join(directory, "aether-pad");
+        execFileSync("cc", ["-O2", "-Wall", "-Wextra", "-Werror", source, "-o", binary]);
+        const events: RemotePlayPadEvent[] = [];
+        const pads = new RemotePlayPads(
+            (event) => events.push(event),
+            () => spawn(binary, [], { stdio: ["pipe", "pipe", "ignore"] }),
+        );
+        try {
+            expect(await pads.status()).toEqual({ available: true });
+            pads.openSeat(4);
+            await vi.waitFor(() => expect(events).toContainEqual({ type: "opened", seat: 4 }));
+            const node = readdirSync("/sys/class/input").find((name) => {
+                try {
+                    return readFileSync(`/sys/class/input/${name}/device/phys`, "utf8").trim() === "aether/remote-play/4";
+                } catch {
+                    return false;
+                }
+            });
+            expect(node).toMatch(/^event\d+$/);
+            expect(readFileSync(`/sys/class/input/${node}/device/name`, "utf8").trim()).toBe("Microsoft X-Box 360 pad");
+            expect(readFileSync(`/sys/class/input/${node}/device/id/vendor`, "utf8").trim()).toBe("045e");
+            // udev gives the new node its group a moment after the kernel makes it.
+            const fd = await vi.waitFor(() => openSync(`/dev/input/${node}`, constants.O_RDONLY | constants.O_NONBLOCK), {
+                timeout: 2000,
+            });
+            try {
+                // A pressed, left stick fully up, right trigger fully pressed.
+                pads.apply(4, Uint8Array.from([0x00, 0x10, 0, 0, 0xff, 0x7f, 0, 0, 0, 0, 0, 255, 0, 0]));
+                const pressed = readEvents(fd, 3, 1000);
+                expect(pressed).toContainEqual([1, 0x130, 1]);
+                expect(pressed).toContainEqual([3, 0x01, -32768]);
+                expect(pressed).toContainEqual([3, 0x05, 255]);
+                // No renewal: the helper lets go by itself.
+                const released = readEvents(fd, 3, 1500);
+                expect(released).toContainEqual([1, 0x130, 0]);
+                expect(released).toContainEqual([3, 0x05, 0]);
+            } finally {
+                closeSync(fd);
+            }
+            pads.closeSeat(4);
+            await vi.waitFor(() => expect(existsSync(`/sys/class/input/${node}`)).toBe(false));
+        } finally {
+            pads.stop();
+        }
+    });
+});

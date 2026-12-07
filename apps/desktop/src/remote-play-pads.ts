@@ -1,0 +1,245 @@
+/*
+Copyright 2026 Gabriel
+
+SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
+Please see LICENSE in the repository root for full details.
+*/
+
+import { spawn, type ChildProcessByStdio } from "node:child_process";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import type { Readable, Writable } from "node:stream";
+import { app, ipcMain, type WebContents } from "electron";
+import type { RemotePlayPadEvent, RemotePlayPadStatus } from "shared-types";
+
+/** The helper's request frame: operation, seat, 14 bytes of controller state. */
+const FRAME_BYTES = 16;
+const STATE_BYTES = 14;
+const REPLY_BYTES = 4;
+const FIRST_SEAT = 2;
+const LAST_SEAT = 4;
+/** How long the helper may take to say whether it can make controllers. */
+const READY_TIMEOUT_MS = 3000;
+
+const enum Op {
+    Open = 1,
+    State = 2,
+    Close = 3,
+    Renew = 4,
+}
+
+const enum Reply {
+    Ready = 0,
+    Opened = 1,
+    Failed = 2,
+    Closed = 3,
+}
+
+const EACCES = 13;
+const EPERM = 1;
+
+export type Helper = ChildProcessByStdio<Writable, Readable, null>;
+
+/** Where the controller helper is: in the app's resources once packaged, next to the build output otherwise. */
+export function helperPath(resourcesPath: string | undefined): string {
+    if (resourcesPath) return path.join(resourcesPath, "native", "remote-play", "aether-pad");
+    return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "native-pad", "aether-pad");
+}
+
+const isSeat = (seat: unknown): seat is number =>
+    typeof seat === "number" && Number.isInteger(seat) && seat >= FIRST_SEAT && seat <= LAST_SEAT;
+
+/**
+ * The host's virtual controllers, made by a small helper program that this class starts on demand and stops with
+ * the renderer that uses it. The helper releases every controller on its own when renewals stop, and removes them all
+ * when its input closes, so neither a stalled renderer nor a crashed app leaves a button held.
+ */
+export class RemotePlayPads {
+    private helper?: Helper;
+    private ready?: Promise<RemotePlayPadStatus>;
+    private replies = Buffer.alloc(0);
+    /** Whether the running helper said it can make controllers. */
+    private available = false;
+    private readonly open = new Set<number>();
+
+    public constructor(
+        private readonly emit: (event: RemotePlayPadEvent) => void,
+        private readonly start: () => Helper,
+        private readonly platform: NodeJS.Platform = process.platform,
+    ) {}
+
+    /** Whether controllers can be made here, starting the helper to find out. */
+    public status(): Promise<RemotePlayPadStatus> {
+        if (this.platform === "win32") return Promise.resolve({ available: false, problem: "missing_driver" });
+        if (this.platform !== "linux") return Promise.resolve({ available: false, problem: "unsupported_os" });
+        this.ready ??= this.launch();
+        return this.ready;
+    }
+
+    private launch(): Promise<RemotePlayPadStatus> {
+        return new Promise((resolve) => {
+            let settled = false;
+            const settle = (status: RemotePlayPadStatus): void => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                this.available = status.available;
+                // A helper that could not start is tried again next time: the user may have fixed the problem.
+                if (!status.available) this.ready = undefined;
+                resolve(status);
+            };
+            const timer = setTimeout(() => {
+                settle({ available: false, problem: "helper_failed" });
+                this.stop();
+            }, READY_TIMEOUT_MS);
+            let helper: Helper;
+            try {
+                helper = this.start();
+            } catch {
+                settle({ available: false, problem: "helper_failed" });
+                return;
+            }
+            this.helper = helper;
+            this.replies = Buffer.alloc(0);
+            helper.on("error", () => {
+                settle({ available: false, problem: "helper_failed" });
+                this.lost(helper);
+            });
+            helper.on("exit", () => {
+                settle({ available: false, problem: "helper_failed" });
+                this.lost(helper);
+            });
+            helper.stdin.on("error", () => this.lost(helper));
+            helper.stdout.on("data", (chunk: Buffer) => {
+                this.replies = Buffer.concat([this.replies, chunk]);
+                while (this.replies.byteLength >= REPLY_BYTES) {
+                    const [kind, seat] = this.replies;
+                    const code = this.replies.readUInt16LE(2);
+                    this.replies = this.replies.subarray(REPLY_BYTES);
+                    if (kind === Reply.Ready) {
+                        settle(
+                            code === 0
+                                ? { available: true }
+                                : {
+                                      available: false,
+                                      problem: code === EACCES || code === EPERM ? "no_permission" : "helper_failed",
+                                  },
+                        );
+                    } else if (kind === Reply.Opened) {
+                        this.emit({ type: "opened", seat });
+                    } else if (kind === Reply.Failed) {
+                        this.open.delete(seat);
+                        this.emit({ type: "failed", seat });
+                    }
+                }
+            });
+        });
+    }
+
+    /** The helper went away: its controllers went with it. */
+    private lost(helper: Helper): void {
+        if (this.helper !== helper) return;
+        this.helper = undefined;
+        this.ready = undefined;
+        this.available = false;
+        if (this.open.size > 0) {
+            this.open.clear();
+            this.emit({ type: "lost" });
+        }
+    }
+
+    private send(op: Op, seat: number, state?: Uint8Array): void {
+        const helper = this.helper;
+        if (!helper || helper.stdin.destroyed) return;
+        const frame = Buffer.alloc(FRAME_BYTES);
+        frame[0] = op;
+        frame[1] = seat;
+        if (state) frame.set(state, 2);
+        helper.stdin.write(frame);
+    }
+
+    public openSeat(seat: unknown): void {
+        if (!isSeat(seat) || this.open.has(seat)) return;
+        this.open.add(seat);
+        // Usually the host checked the status before seating anyone: open at once, so the first state follows it.
+        if (this.available) {
+            this.send(Op.Open, seat);
+            return;
+        }
+        void this.status().then((status) => {
+            // The seat may have closed while the helper started.
+            if (!this.open.has(seat)) return;
+            if (!status.available) {
+                this.open.delete(seat);
+                this.emit({ type: "failed", seat });
+                return;
+            }
+            this.send(Op.Open, seat);
+        });
+    }
+
+    public apply(seat: unknown, state: unknown): void {
+        if (!isSeat(seat) || !(state instanceof Uint8Array) || state.byteLength !== STATE_BYTES) return;
+        if (!this.open.has(seat)) return;
+        this.send(Op.State, seat, state);
+    }
+
+    public closeSeat(seat: unknown): void {
+        if (!isSeat(seat) || !this.open.delete(seat)) return;
+        this.send(Op.Close, seat);
+    }
+
+    public renew(): void {
+        if (this.open.size > 0) this.send(Op.Renew, 0);
+    }
+
+    /** Stops the helper, which removes every controller. */
+    public stop = (): void => {
+        const helper = this.helper;
+        this.helper = undefined;
+        this.ready = undefined;
+        this.available = false;
+        this.open.clear();
+        if (!helper) return;
+        helper.stdin.end();
+        // Closing its input is enough; make sure a stuck helper goes too.
+        setTimeout(() => {
+            if (helper.exitCode === null && helper.signalCode === null) helper.kill("SIGKILL");
+        }, 1000).unref();
+    };
+}
+
+/** Install the controller IPC, restricted to the app's top-level renderer, and tie the helper's life to it. */
+export function setupRemotePlayPads(owner: WebContents, start?: () => Helper): RemotePlayPads {
+    const pads = new RemotePlayPads(
+        (event) => {
+            if (!owner.isDestroyed()) owner.send("aether:remote-play-event", event);
+        },
+        start ??
+            ((): Helper =>
+                spawn(helperPath(app.isPackaged ? process.resourcesPath : undefined), [], {
+                    stdio: ["pipe", "pipe", "ignore"],
+                })),
+    );
+    const fromOwner = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean =>
+        event.sender === owner && event.senderFrame === owner.mainFrame;
+    ipcMain.removeHandler("aether:remote-play-status");
+    ipcMain.handle("aether:remote-play-status", (event) => {
+        if (!fromOwner(event)) throw new Error("Invalid remote play sender");
+        return pads.status();
+    });
+    ipcMain.removeAllListeners("aether:remote-play-pad");
+    ipcMain.on("aether:remote-play-pad", (event, op: unknown, seat: unknown, state: unknown) => {
+        if (!fromOwner(event)) return;
+        if (op === "open") pads.openSeat(seat);
+        else if (op === "apply") pads.apply(seat, state);
+        else if (op === "close") pads.closeSeat(seat);
+        else if (op === "renew") pads.renew();
+    });
+    // Controllers belong to the page that opened them.
+    owner.on("destroyed", pads.stop);
+    owner.on("render-process-gone", pads.stop);
+    owner.on("did-start-loading", pads.stop);
+    app.on("will-quit", pads.stop);
+    return pads;
+}

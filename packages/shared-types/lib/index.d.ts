@@ -15,3 +15,4 @@ export type * from "./desktop-updates.d.ts";
 export type * from "./homeserver-fetch.d.ts";
 export * from "./desktop-audio.js";
 export type * from "./site-view.d.ts";
+export type * from "./remote-play.d.ts";
