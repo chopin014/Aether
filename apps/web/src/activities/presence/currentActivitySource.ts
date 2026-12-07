@@ -73,6 +73,7 @@ export function getActivitySource(): ActivitySource {
             client,
             desktop: window.electron?.activities,
             storage: localStorageOrUndefined(),
+            onlySignedDevices: () => SettingsStore.getValue("feature_exclude_insecure_devices"),
         });
         current = matrixSource;
         flagWatcher ??= SettingsStore.watchSetting("feature_activities", null, applyFeatureFlag);
