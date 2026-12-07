@@ -88,6 +88,8 @@ export interface UserActivityViewSnapshot {
 export interface UserActivityViewActions {
     join(this: void, activityId: string): void;
     askToJoin(this: void, activityId: string): void;
+    /** Ask the person, in the same call, to stream the game. */
+    askToStream(this: void, activityId: string): void;
     openLink(this: void, url: string): void;
     /** Remove an entry from the viewer's own recent activity. */
     removeRecent(this: void, entryId: string): void;
@@ -283,6 +285,7 @@ export function UserActivityView({ vm, variant, now: frozen }: UserActivityViewP
                     activity={activity}
                     onJoin={vm.join}
                     onAskToJoin={vm.askToJoin}
+                    onAskToStream={vm.askToStream}
                     onOpenLink={vm.openLink}
                     menu={ownMenu(activity)}
                     now={frozen}

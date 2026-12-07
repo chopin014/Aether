@@ -25,6 +25,7 @@ const UserActivityViewWrapperImpl = ({
     now,
     join,
     askToJoin,
+    askToStream,
     openLink,
     removeRecent,
     clearRecent,
@@ -35,6 +36,7 @@ const UserActivityViewWrapperImpl = ({
     const vm = useMockedViewModel(snapshot, {
         join,
         askToJoin,
+        askToStream,
         openLink,
         removeRecent,
         clearRecent,
@@ -104,6 +106,7 @@ const meta = {
         ],
         join: fn(),
         askToJoin: fn(),
+        askToStream: fn(),
         openLink: fn(),
         removeRecent: fn(),
         clearRecent: fn(),
@@ -117,6 +120,16 @@ type Story = StoryObj<typeof meta>;
 
 /** Someone's profile card: only what they are doing now. */
 export const Popout: Story = {};
+
+/** Someone in the same call as the viewer, who can be asked to stream their game. */
+export const PopoutInCall: Story = {
+    args: { activities: meta.args.activities.map((activity) => ({ ...activity, stream: "ask" as const })) },
+};
+
+/** Just after asking them to stream. */
+export const PopoutAskedToStream: Story = {
+    args: { activities: meta.args.activities.map((activity) => ({ ...activity, stream: "asked" as const })) },
+};
 
 /** The full profile's Activity tab: now, then recent activity with its badges. */
 export const FullProfile: Story = { args: { variant: "profile" } };

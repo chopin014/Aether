@@ -14,7 +14,8 @@ import { fn } from "storybook/test";
 
 import * as stories from "./UserActivityView.stories";
 
-const { Popout, FullProfile, OwnProfile, OwnProfilePaused, PopoutWithCollection } = composeStories(stories);
+const { Popout, PopoutInCall, PopoutAskedToStream, FullProfile, OwnProfile, OwnProfilePaused, PopoutWithCollection } =
+    composeStories(stories);
 
 describe("UserActivityView", () => {
     it("shows only current activity in the popout", async () => {
@@ -24,6 +25,22 @@ describe("UserActivityView", () => {
         expect(screen.queryByText("Recent activity")).toBeNull();
         await userEvent.click(screen.getByRole("button", { name: "Ask to join" }));
         expect(askToJoin).toHaveBeenCalledWith("val");
+    });
+
+    it("offers to ask someone in the same call to stream, once", async () => {
+        const askToStream = fn();
+        const { unmount } = render(<PopoutInCall askToStream={askToStream} />);
+        await userEvent.click(screen.getByRole("button", { name: "Ask to stream" }));
+        expect(askToStream).toHaveBeenCalledWith("val");
+        unmount();
+
+        render(<PopoutAskedToStream askToStream={askToStream} />);
+        expect(screen.getByRole("button", { name: "Asked to stream" })).toBeDisabled();
+    });
+
+    it("does not offer to ask for a stream outside a call", () => {
+        render(<Popout />);
+        expect(screen.queryByRole("button", { name: "Ask to stream" })).toBeNull();
     });
 
     it("shows recent activity with Discord's badges on the full profile", () => {
