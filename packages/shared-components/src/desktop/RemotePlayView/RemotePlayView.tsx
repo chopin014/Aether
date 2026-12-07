@@ -140,8 +140,27 @@ export type RemotePlayGuestState =
           readonly control: boolean;
           /** Whether this device's keyboard and mouse go to the sharer right now. */
           readonly captured: boolean;
+          /**
+           * The game comes straight from the sharer's computer, with these figures, and shows in the picture that
+           * {@link RemotePlayViewActions.attachPicture} gets; null while it comes through the call.
+           */
+          readonly direct: RemotePlayDirect | null;
       }
     | { readonly kind: "ended"; readonly hostName: string; readonly reason: RemotePlayEndReason };
+
+/** A direct game connection's figures; each null until known. */
+export interface RemotePlayDirect {
+    /** Frames shown each second. */
+    readonly fps: number | null;
+    /** The network round trip between the two computers, in milliseconds. */
+    readonly rttMs: number | null;
+    /** Average time to decode a frame, in milliseconds. */
+    readonly decodeMs: number | null;
+    /** The picture's bitrate, in kilobits a second. */
+    readonly kbps: number | null;
+    /** The codec, such as "H264". */
+    readonly codec: string | null;
+}
 
 export interface RemotePlayViewSnapshot {
     /** The host's controls; null unless this device shares its screen. */
@@ -187,6 +206,8 @@ export interface RemotePlayViewActions {
     /** The wheel turned while captured, as a `WheelEvent` reports it. */
     controlWheel(deltaX: number, deltaY: number, deltaMode: number): void;
     setVoiceOverlay(overlay: RemotePlayVoiceOverlay): void;
+    /** Shows the game coming straight from the sharer in this video element, or stops with null. */
+    attachPicture(video: HTMLVideoElement | null): void;
     /**
      * Says which remote screen shares a stage shows with their remote play overlay, by media identity, until the
      * returned function is called. A button press only asks to join a game some stage shows.

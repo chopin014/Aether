@@ -1,5 +1,6 @@
 import { type MatrixClient } from "matrix-js-sdk/src/matrix";
 import { logger } from "matrix-js-sdk/src/logger";
+import { FALLBACK_ICE_SERVER } from "matrix-js-sdk/src/webrtc/call";
 import {
     BaseViewModel,
     type RemotePlayControlBlock,
@@ -38,6 +39,7 @@ import { buttonOfMouseButton, usageOfCode } from "../../activities/remote-play/R
 import { padStateFromGamepad, type GamepadLike } from "../../activities/remote-play/RemotePlayPad";
 import type { Device } from "../../activities/remote-play/RemotePlaySeats";
 import { Routes } from "../../activities/remote-play/RemotePlayTransport";
+import type { StreamOptions } from "../../activities/remote-play/RemotePlayStream";
 
 interface Props {
     client: MatrixClient;
@@ -162,6 +164,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
             routes: this.routes,
             gamepads: this.gamepads,
             self: { userId: props.client.getUserId() ?? "", deviceId: props.client.getDeviceId() ?? "" },
+            streamOptions: this.streamOptions,
         });
         this.disposables.track(() => this.guest.dispose());
         this.disposables.trackListener(this.guest, GuestEvent.Changed, this.onGuestChanged);
@@ -278,8 +281,38 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
             clearTimeout(this.endedTimer);
         }
         this.lastGuestPhase = phase;
+        this.showPicture();
         this.refresh();
     };
+
+    /**
+     * Where direct game connections may route through when the two computers cannot reach each other: the
+     * homeserver's relays, or the fallback server where the person allowed it in the call settings.
+     */
+    private readonly streamOptions = (): StreamOptions => {
+        const client = this.props.client;
+        const iceServers: RTCIceServer[] = client
+            .getTurnServers()
+            .map(({ urls, username, credential }) => ({ urls, username, credential }));
+        if (iceServers.length === 0 && client.isFallbackICEServerAllowed()) {
+            iceServers.push({ urls: [FALLBACK_ICE_SERVER] });
+        }
+        return { iceServers };
+    };
+
+    /** The video element showing the game straight from its host, while the view has one. */
+    private pictureElement: HTMLVideoElement | null = null;
+
+    public attachPicture = (video: HTMLVideoElement | null): void => {
+        this.pictureElement = video;
+        this.showPicture();
+    };
+
+    private showPicture(): void {
+        const video = this.pictureElement;
+        const picture = this.guest.directPicture;
+        if (video && video.srcObject !== picture) video.srcObject = picture;
+    }
 
     /**
      * Offers from devices whose screen share is shown here, freshest first. An offer belongs with a share: without
@@ -382,6 +415,16 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
                     reconnecting: phase.reconnecting,
                     control: phase.control,
                     captured: phase.captured,
+                    direct: this.guest.directPicture
+                        ? {
+                              fps: null,
+                              rttMs: null,
+                              decodeMs: null,
+                              kbps: null,
+                              codec: null,
+                              ...this.guest.directStats,
+                          }
+                        : null,
                 };
                 break;
             case "ended":
@@ -607,6 +650,10 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
             trustOf: this.trustOf,
             // Desktop apps from before keyboard and mouse control cannot give it.
             allowsControl: typeof pads.confirmControl === "function",
+            stream: {
+                tracks: () => this.props.call.remotePlayTransport?.localShareTracks?.() ?? [],
+                options: this.streamOptions,
+            },
         });
         host.on(HostEvent.Changed, this.onHostChanged);
         host.on(HostEvent.Requested, this.onRequested);

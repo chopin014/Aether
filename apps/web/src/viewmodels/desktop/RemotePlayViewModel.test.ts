@@ -66,6 +66,9 @@ class FakeElementCall extends EventEmitter {
 
 const queueToDevice = vi.fn(async () => {});
 
+let turnServers: { urls: string[]; username: string; credential: string }[] = [];
+let fallbackAllowed = false;
+
 function fakeClient(): MatrixClient {
     const emitter = new EventEmitter();
     const crypto = {
@@ -81,6 +84,8 @@ function fakeClient(): MatrixClient {
         getCrypto: () => crypto,
         getRoom: () => null,
         queueToDevice,
+        getTurnServers: () => turnServers,
+        isFallbackICEServerAllowed: () => fallbackAllowed,
     }) as unknown as MatrixClient;
 }
 
@@ -776,6 +781,66 @@ describe("RemotePlayViewModel", () => {
                 [-120, 0],
                 [0, 120],
             ]);
+        });
+    });
+
+    describe("a game that comes straight from its host", () => {
+        beforeEach(() => {
+            network.join(alice);
+            create();
+            call.remoteShare(alice, true);
+            vm.showShares([aliceShare]);
+        });
+
+        it("shows its picture, and its figures, while it comes that way", () => {
+            const guest = (vm as unknown as { guest: RemotePlayGuest }).guest;
+            const picture = new MediaStream();
+            let direct: MediaStream | null = null;
+            vi.spyOn(guest, "phase", "get").mockReturnValue({
+                kind: "playing",
+                host: alice,
+                seat: 2,
+                grantId: "grant",
+                status: "applying",
+                roundTripMs: 6,
+                controllerConnected: true,
+                stalled: false,
+                reconnecting: false,
+                control: false,
+                captured: false,
+            });
+            vi.spyOn(guest, "directPicture", "get").mockImplementation(() => direct);
+            const stats = { fps: 60, rttMs: 3, decodeMs: 1.1, kbps: 9000, codec: "H264" };
+            vi.spyOn(guest, "directStats", "get").mockImplementation(() => (direct ? stats : null));
+            const video = document.createElement("video");
+            vm.attachPicture(video);
+            guest.emit(GuestEvent.Changed);
+            expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ kind: "playing", direct: null });
+            expect(video.srcObject).toBeNull();
+
+            direct = picture;
+            guest.emit(GuestEvent.Changed);
+            expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ kind: "playing", direct: stats });
+            expect(video.srcObject).toBe(picture);
+
+            // The direct connection closed: back to the call's picture.
+            direct = null;
+            guest.emit(GuestEvent.Changed);
+            expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ kind: "playing", direct: null });
+            expect(video.srcObject).toBeNull();
+            vm.attachPicture(null);
+        });
+
+        it("routes direct connections through the homeserver's relays, or the allowed fallback", () => {
+            const options = (): { iceServers: RTCIceServer[] } =>
+                (vm as unknown as { streamOptions: () => { iceServers: RTCIceServer[] } }).streamOptions();
+            turnServers = [{ urls: ["turn:turn.example.org"], username: "u", credential: "c" }];
+            expect(options().iceServers).toEqual([{ urls: ["turn:turn.example.org"], username: "u", credential: "c" }]);
+            turnServers = [];
+            expect(options().iceServers).toEqual([]);
+            fallbackAllowed = true;
+            expect(options().iceServers).toEqual([{ urls: ["stun:turn.matrix.org"] }]);
+            fallbackAllowed = false;
         });
     });
 

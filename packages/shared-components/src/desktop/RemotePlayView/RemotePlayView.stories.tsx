@@ -30,6 +30,7 @@ const actions = {
     controlMove: fn(),
     controlWheel: fn(),
     setVoiceOverlay: fn(),
+    attachPicture: fn(),
     showShares: fn(() => () => {}),
     watchStageWindow: fn(() => () => {}),
     cancelRequest: fn(),
@@ -144,6 +145,7 @@ const playing = (extra: Partial<Extract<RemotePlayGuestState, { kind: "playing" 
         reconnecting: false,
         control: false,
         captured: false,
+        direct: null,
         ...extra,
     },
 });
@@ -257,6 +259,12 @@ export const GuestPlaying: Story = {
     args: { guests: playing({}) },
 };
 
+const DIRECT = { fps: 60, rttMs: 4, decodeMs: 1.2, kbps: 18_400, codec: "H264" };
+
+export const GuestPlayingDirect: Story = {
+    args: { guests: playing({ roundTripMs: 9, direct: DIRECT }) },
+};
+
 export const GuestWaitingForRest: Story = {
     args: { guests: playing({ status: "waiting", roundTripMs: 24 }) },
 };
@@ -278,6 +286,13 @@ export const GuestFullscreen: Story = {
 /** The applet opened: input, view, call, and stopping. */
 export const GuestFullscreenApplet: Story = {
     args: { fullscreen: true, voiceOverlay: "always", guests: playing({ control: true }) },
+    play: async ({ canvasElement }) => {
+        await userEvent.click(within(canvasElement).getByRole("button", { name: "Game controls" }));
+    },
+};
+
+export const GuestFullscreenAppletDirect: Story = {
+    args: { fullscreen: true, voiceOverlay: "off", guests: playing({ roundTripMs: 9, direct: DIRECT }) },
     play: async ({ canvasElement }) => {
         await userEvent.click(within(canvasElement).getByRole("button", { name: "Game controls" }));
     },

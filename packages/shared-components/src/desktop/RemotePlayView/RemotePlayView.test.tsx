@@ -36,6 +36,7 @@ function makeVm(overrides: Partial<RemotePlayViewSnapshot> = {}) {
         controlMove: vi.fn(),
         controlWheel: vi.fn(),
         setVoiceOverlay: vi.fn(),
+        attachPicture: vi.fn(),
         showShares: vi.fn(() => () => {}),
         watchStageWindow: vi.fn(() => () => {}),
         cancelRequest: vi.fn(),
@@ -310,6 +311,7 @@ describe("RemotePlayTileOverlay on someone else's share", () => {
                 reconnecting: false,
                 control: false,
                 captured: false,
+                direct: null,
             },
         });
         expect(screen.getByText("Player 3")).toBeInTheDocument();
@@ -332,6 +334,7 @@ describe("RemotePlayTileOverlay on someone else's share", () => {
                 reconnecting: false,
                 control: false,
                 captured: false,
+                direct: null,
             },
         });
         expect(screen.getByText("Controller disconnected")).toBeInTheDocument();
@@ -351,6 +354,7 @@ describe("RemotePlayTileOverlay on someone else's share", () => {
                 reconnecting: true,
                 control: false,
                 captured: false,
+                direct: null,
             },
         });
         expect(screen.getByText("Reconnecting to the call…")).toBeInTheDocument();
@@ -378,6 +382,7 @@ describe("RemotePlayDetachedStatus", () => {
         reconnecting: false,
         control: false,
         captured: false,
+        direct: null,
     };
 
     it("keeps a game whose share left the stage in reach", async () => {
@@ -512,6 +517,7 @@ describe("keyboard and mouse control, for a guest", () => {
         reconnecting: false,
         control: true,
         captured: false,
+        direct: null,
         ...extra,
     });
     const stage = (extra: Partial<RemotePlayStage> = {}): RemotePlayStage => ({
@@ -689,6 +695,48 @@ describe("keyboard and mouse control, for a guest", () => {
         renderGuest(playing(), withStage);
         await userEvent.click(screen.getByRole("button", { name: "Play fullscreen" }));
         expect(withStage.toggleFullscreen).toHaveBeenCalled();
+    });
+
+    it("shows the game straight from the host when it comes that way, with its figures", async () => {
+        const direct = { fps: 59.6, rttMs: 4.2, decodeMs: 1.24, kbps: 18_400, codec: "H264" };
+        const { vm, rerender } = renderGuest(playing({ direct }));
+        const picture = screen.getByTestId("remote-play-picture");
+        expect(picture.tagName).toBe("VIDEO");
+        expect(vm.attachPicture).toHaveBeenCalledWith(picture);
+        const summary = "Direct · 60 fps · H264 · 18.4 Mbps · network 4 ms · decode 1.2 ms";
+        expect(screen.getByText("Direct")).toHaveAttribute("title", summary);
+
+        // Fullscreen, the applet says how the game comes.
+        rerender(
+            <RemotePlayTileOverlay
+                vm={vm}
+                share={bob.userId}
+                displayName="Bob"
+                local={false}
+                stage={stage({ fullscreen: true })}
+            />,
+        );
+        await userEvent.click(screen.getByRole("button", { name: "Game controls" }));
+        expect(screen.getByTestId("remote-play-connection")).toHaveTextContent(summary);
+    });
+
+    it("leaves the call's picture alone, and says so, while the game comes through the call", async () => {
+        const { vm } = renderGuest(playing(), stage({ fullscreen: true }));
+        expect(screen.queryByTestId("remote-play-picture")).not.toBeInTheDocument();
+        expect(vm.attachPicture).not.toHaveBeenCalled();
+        await userEvent.click(screen.getByRole("button", { name: "Game controls" }));
+        expect(screen.getByTestId("remote-play-connection")).toHaveTextContent(
+            "Through the call server: a direct connection to Bob could not be made yet",
+        );
+    });
+
+    it("lets go of the picture when the direct connection closes", () => {
+        const direct = { fps: null, rttMs: null, decodeMs: null, kbps: null, codec: null };
+        const { vm } = renderGuest(playing({ direct }));
+        expect(screen.getByText("Direct")).toHaveAttribute("title", "Direct");
+        act(() => vm.setSnapshot({ ...vm.getSnapshot(), guests: { [bob.userId]: playing() } }));
+        expect(screen.queryByTestId("remote-play-picture")).not.toBeInTheDocument();
+        expect(vm.attachPicture).toHaveBeenLastCalledWith(null);
     });
 
     it("in fullscreen, shows who talks and folds the controls into an applet", async () => {

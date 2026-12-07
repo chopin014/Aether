@@ -1,4 +1,12 @@
-import React, { type JSX, type PointerEvent as ReactPointerEvent, useEffect, useId, useRef, useState } from "react";
+import React, {
+    type JSX,
+    type PointerEvent as ReactPointerEvent,
+    useCallback,
+    useEffect,
+    useId,
+    useRef,
+    useState,
+} from "react";
 import { Text } from "@vector-im/compound-web";
 import {
     ChevronDownIcon,
@@ -15,6 +23,7 @@ import { useViewModel } from "../../core/viewmodel";
 import { useI18n } from "../../core/i18n/i18nContext";
 import { GamepadIcon } from "./GamepadIcon";
 import type {
+    RemotePlayDirect,
     RemotePlayGuestState,
     RemotePlayStage,
     RemotePlayViewModel,
@@ -73,6 +82,40 @@ function Latency({ ms }: { ms: number }): JSX.Element {
     );
 }
 
+/** The direct connection's figures in one line, leaving out those not known yet. */
+function directSummary(_t: Translate, direct: RemotePlayDirect): string {
+    const parts = [_t("desktop|remote_play|direct")];
+    if (direct.fps !== null) parts.push(_t("desktop|remote_play|stats_fps", { fps: Math.round(direct.fps) }));
+    if (direct.codec) parts.push(direct.codec);
+    if (direct.kbps !== null) {
+        parts.push(_t("desktop|remote_play|stats_mbps", { mbps: (direct.kbps / 1000).toFixed(1) }));
+    }
+    if (direct.rttMs !== null) {
+        parts.push(_t("desktop|remote_play|stats_network", { ms: Math.round(direct.rttMs) }));
+    }
+    if (direct.decodeMs !== null) {
+        parts.push(_t("desktop|remote_play|stats_decode", { ms: direct.decodeMs.toFixed(1) }));
+    }
+    return parts.join(" · ");
+}
+
+/** The game straight from the sharer's computer, over the call's own picture of it. */
+function DirectPicture({ vm }: { vm: RemotePlayViewModel }): JSX.Element {
+    const attach = useCallback((video: HTMLVideoElement | null) => vm.attachPicture(video), [vm]);
+    return (
+        <video
+            ref={attach}
+            className={styles.picture}
+            autoPlay
+            muted
+            playsInline
+            disablePictureInPicture
+            aria-hidden="true"
+            data-testid="remote-play-picture"
+        />
+    );
+}
+
 /** Props for {@link RemotePlayGame}. */
 interface RemotePlayGameProps {
     vm: RemotePlayViewModel;
@@ -98,6 +141,7 @@ export function RemotePlayGame({ vm, state, hostName, stage }: RemotePlayGamePro
 
     return (
         <>
+            {state.direct && <DirectPicture vm={vm} />}
             {state.control && (
                 <ControlCapture
                     layerRef={captureRef}
@@ -133,6 +177,11 @@ export function RemotePlayGame({ vm, state, hostName, stage }: RemotePlayGamePro
                         </span>
                     )}
                     {state.roundTripMs !== null && !hint?.warn && <Latency ms={state.roundTripMs} />}
+                    {state.direct && (
+                        <span className={styles.directBadge} title={directSummary(_t, state.direct)}>
+                            {_t("desktop|remote_play|direct")}
+                        </span>
+                    )}
                     {hint && (
                         <Text size="sm" className={hint.warn ? styles.warning : styles.muted} role="status">
                             {hint.text}
@@ -563,6 +612,12 @@ function PlayApplet({ vm, state, hostName, stage, hint, voiceOverlay, onCapture 
                             {hint.text}
                         </Text>
                     )}
+
+                    <Text size="xs" className={styles.muted} data-testid="remote-play-connection">
+                        {state.direct
+                            ? directSummary(_t, state.direct)
+                            : _t("desktop|remote_play|through_call", { name: hostName })}
+                    </Text>
 
                     <section className={styles.section} aria-label={_t("desktop|remote_play|section_input")}>
                         <Text size="xs" weight="semibold" className={styles.sectionTitle} aria-hidden="true">

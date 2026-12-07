@@ -228,6 +228,7 @@ function makeRemotePlay() {
         controlMove: vi.fn(),
         controlWheel: vi.fn(),
         setVoiceOverlay: vi.fn(),
+        attachPicture: vi.fn(),
         showShares: vi.fn(() => () => {}),
         watchStageWindow: vi.fn(() => () => {}),
         cancelRequest: vi.fn(),
