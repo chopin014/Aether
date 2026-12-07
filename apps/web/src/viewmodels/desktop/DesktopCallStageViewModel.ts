@@ -47,6 +47,7 @@ import { appearanceFromRichProfile } from "../../profile/richProfileView";
 
 import { SoundboardViewModel } from "./SoundboardViewModel";
 import { WatchTogetherViewModel } from "./WatchTogetherViewModel";
+import { RemotePlayViewModel } from "./RemotePlayViewModel";
 import { VoiceUserMenuViewModel } from "./VoiceUserMenuViewModel";
 import {
     MAX_USER_VOLUME,
@@ -381,6 +382,9 @@ export class DesktopCallStageViewModel
             watchTogetherActive: watchTogether.vm.getSnapshot().active,
         });
         this.disposables.track(watchTogether.vm.subscribe(this.onWatchTogetherChanged));
+        const remotePlay = RemotePlayViewModel.acquire({ client: props.client, call: props.call });
+        this.disposables.track(remotePlay.release);
+        this.snapshot.merge({ remotePlay: remotePlay.vm });
         if (watchTogether.vm.getSnapshot().active) {
             this.snapshot.merge({ layoutMode: "spotlight", spotlightTileId: WATCH_TOGETHER_TILE_ID });
         }

@@ -85,6 +85,11 @@ const watchTogether = vi.hoisted(() => {
 vi.mock("./WatchTogetherViewModel", () => ({
     WatchTogetherViewModel: { acquire: vi.fn(() => ({ vm: watchTogether.vm, release: vi.fn() })) },
 }));
+const remotePlay = vi.hoisted(() => ({ vm: { getSnapshot: () => ({ host: null, requests: [], guests: {} }) } }));
+const releaseRemotePlay = vi.hoisted(() => vi.fn());
+vi.mock("./RemotePlayViewModel", () => ({
+    RemotePlayViewModel: { acquire: vi.fn(() => ({ vm: remotePlay.vm, release: releaseRemotePlay })) },
+}));
 
 function createVolumeController(initialVolume = 1, initialMuted = false): AetherMediaVolumeController {
     let volume = initialVolume;
@@ -252,6 +257,14 @@ describe("DesktopCallStageViewModel", () => {
         expect(vm.getSnapshot().participants[0].appearance).toBeUndefined();
         expect(unsubscribe).toHaveBeenCalledOnce();
         vm.dispose();
+    });
+
+    it("shares the call's remote play with the stage and lets it go with the stage", () => {
+        const vm = new DesktopCallStageViewModel({ client: mockClient, call: mockCall, bridge: createBridge({}) });
+        expect(vm.getSnapshot().remotePlay).toBe(remotePlay.vm);
+        releaseRemotePlay.mockClear();
+        vm.dispose();
+        expect(releaseRemotePlay).toHaveBeenCalledOnce();
     });
 
     it("does not load ignored profiles and unsubscribes when a participant leaves", () => {

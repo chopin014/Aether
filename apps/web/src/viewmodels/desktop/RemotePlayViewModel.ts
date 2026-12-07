@@ -1,0 +1,396 @@
+/*
+Copyright 2026 Gabriel
+
+SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
+Please see LICENSE in the repository root for full details.
+*/
+
+import { type MatrixClient } from "matrix-js-sdk/src/matrix";
+import { logger } from "matrix-js-sdk/src/logger";
+import {
+    BaseViewModel,
+    type RemotePlayGuestState,
+    type RemotePlayHostState,
+    type RemotePlayPerson,
+    type RemotePlayUnavailableReason,
+    type RemotePlayViewActions,
+    type RemotePlayViewSnapshot,
+} from "@element-hq/web-shared-components";
+import type { RemotePlayPadApi, RemotePlayPadEvent } from "shared-types";
+
+import { CallEvent, type ElementCall } from "../../models/Call";
+import { mediaFromMxc } from "../../customisations/Media";
+import { getInitialLetter } from "../../Avatar";
+import PlatformPeg from "../../PlatformPeg";
+import { _t } from "../../languageHandler";
+import { DesktopPadSink } from "../../activities/remote-play/DesktopPadSink";
+import { RemotePlayControl, type ControlSession } from "../../activities/remote-play/RemotePlayControl";
+import { GuestEvent, RemotePlayGuest, type HostOffer } from "../../activities/remote-play/RemotePlayGuest";
+import {
+    HostEvent,
+    RemotePlayHost,
+    type DeviceTrust,
+    type PendingRequest,
+} from "../../activities/remote-play/RemotePlayHost";
+import { padStateFromGamepad, type GamepadLike } from "../../activities/remote-play/RemotePlayPad";
+import type { Device } from "../../activities/remote-play/RemotePlaySeats";
+import { Routes } from "../../activities/remote-play/RemotePlayTransport";
+
+interface Props {
+    client: MatrixClient;
+    call: ElementCall;
+}
+
+/** A finished game's message goes away by itself after this long. */
+const ENDED_MESSAGE_MS = 8_000;
+
+/** The browser's controllers; empty where the Gamepad API is missing. */
+function readGamepads(): readonly (GamepadLike | null)[] {
+    return typeof navigator !== "undefined" && navigator.getGamepads ? navigator.getGamepads() : [];
+}
+
+/**
+ * Remote play for one call: lets the person sharing a game take others as players, each with their own controller,
+ * and lets everyone else join a sharer's game. Nobody plays without the sharer allowing it, and the sharer can take
+ * any seat back, pause everyone, or stop, at any time.
+ */
+export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, Props> implements RemotePlayViewActions {
+    private static readonly shared = new WeakMap<ElementCall, { vm: RemotePlayViewModel; owners: number }>();
+
+    /** One per call, shared by every view of it, so moving between views never ends a game. */
+    public static acquire(props: Props): { vm: RemotePlayViewModel; release: () => void } {
+        let entry = this.shared.get(props.call);
+        if (!entry) {
+            entry = { vm: new RemotePlayViewModel(props), owners: 0 };
+            this.shared.set(props.call, entry);
+        }
+        entry.owners++;
+        let released = false;
+        return {
+            vm: entry.vm,
+            release: () => {
+                if (released) return;
+                released = true;
+                if (--entry.owners === 0) {
+                    entry.vm.dispose();
+                    this.shared.delete(props.call);
+                }
+            },
+        };
+    }
+
+    private readonly control: RemotePlayControl;
+    private readonly routes: Routes;
+    private readonly guest: RemotePlayGuest;
+    private readonly pads: RemotePlayPadApi | undefined;
+    private host: RemotePlayHost | null = null;
+    private unavailable: RemotePlayUnavailableReason | null;
+    private starting = false;
+    private stopPadEvents?: () => void;
+    private joinTarget: string | null = null;
+    private endedTimer?: ReturnType<typeof setTimeout>;
+    private readonly notifications = new Map<string, Notification>();
+
+    public constructor(props: Props) {
+        super(props, { host: null, requests: [], guests: {} });
+        const call = props.call;
+        // The call's session object can be replaced on reconnection; always ask the call for the current one.
+        const session: ControlSession = {
+            get memberships() {
+                return call.session.memberships;
+            },
+            aetherSendSealed: (devices, type, content) => call.session.aetherSendSealed(devices, type, content),
+        };
+        this.control = new RemotePlayControl(props.client, call.roomId, session);
+        this.disposables.track(() => this.control.dispose());
+        this.routes = new Routes(() => call.session.memberships);
+        this.guest = new RemotePlayGuest({ control: this.control, routes: this.routes, gamepads: readGamepads });
+        this.disposables.track(() => this.guest.dispose());
+        this.disposables.trackListener(this.guest, GuestEvent.Changed, this.onGuestChanged);
+
+        this.pads = window.electron?.remotePlay;
+        this.unavailable = this.pads ? null : "not_desktop";
+
+        this.disposables.trackListener(call, CallEvent.RemotePlayTransport, this.bindTransport);
+        this.disposables.trackListener(call, CallEvent.ScreenShare, this.onScreenShare);
+        const windowEvents: [string, () => void][] = [
+            ["focus", this.onFocus],
+            ["blur", this.onFocus],
+            ["gamepadconnected", this.refresh],
+            ["gamepaddisconnected", this.refresh],
+        ];
+        for (const [name, listener] of windowEvents) window.addEventListener(name, listener);
+        this.disposables.track(() => {
+            for (const [name, listener] of windowEvents) window.removeEventListener(name, listener);
+        });
+        this.disposables.track(() => clearTimeout(this.endedTimer));
+        this.disposables.track(this.stopHosting);
+        this.guest.setFocused(typeof document === "undefined" || document.hasFocus());
+        this.bindTransport();
+        this.onScreenShare();
+    }
+
+    private readonly bindTransport = (): void => {
+        const transport = this.props.call.remotePlayTransport;
+        this.guest.setTransport(transport);
+        this.host?.setTransport(transport);
+    };
+
+    private readonly onFocus = (): void => {
+        this.guest.setFocused(document.hasFocus());
+    };
+
+    private readonly onScreenShare = (): void => {
+        // A game share ends with the screen share: every player's controller goes with it.
+        if (!this.props.call.screenShare.sharing && this.host) this.stopHosting();
+        else this.refresh();
+    };
+
+    private readonly onGuestChanged = (): void => {
+        const phase = this.guest.phase;
+        clearTimeout(this.endedTimer);
+        if (phase.kind === "ended") this.endedTimer = setTimeout(() => this.guest.dismiss(), ENDED_MESSAGE_MS);
+        this.refresh();
+    };
+
+    private person(userId: string): RemotePlayPerson {
+        const member = this.props.client.getRoom(this.props.call.roomId)?.getMember(userId);
+        const displayName = member?.rawDisplayName || member?.name || userId;
+        const mxc = member?.getMxcAvatarUrl();
+        return {
+            userId,
+            displayName,
+            avatarUrl: mxc ? (mediaFromMxc(mxc, this.props.client).getSquareThumbnailHttp(96) ?? undefined) : undefined,
+            initialLetter: getInitialLetter(displayName) || "?",
+        };
+    }
+
+    private hostState(): RemotePlayHostState | null {
+        if (!this.props.call.screenShare.sharing) return null;
+        const host = this.host;
+        if (!host) return { kind: "off", unavailable: this.unavailable, starting: this.starting };
+        return {
+            kind: "on",
+            open: host.isOpen,
+            paused: host.seats.isPaused,
+            seats: host.seats.capacity,
+            players: host.seats.list.map((seat) => ({
+                ...this.person(seat.holder.userId),
+                grantId: seat.grantId,
+                seat: seat.seat,
+                phase: seat.phase,
+            })),
+        };
+    }
+
+    private guestStates(): Record<string, RemotePlayGuestState> {
+        const ownUserId = this.props.client.getUserId();
+        const states: Record<string, RemotePlayGuestState> = {};
+        const hasController = this.guest.hasController;
+        // Offers come freshest first: a person sharing from two devices is shown by their latest.
+        for (const offer of this.guest.offers) {
+            if (offer.host.userId === ownUserId || states[offer.host.userId]) continue;
+            states[offer.host.userId] = {
+                kind: "offer",
+                open: offer.open,
+                full: offer.players.length + 1 >= offer.seats,
+                hasController,
+            };
+        }
+        const phase = this.guest.phase;
+        switch (phase.kind) {
+            case "requesting":
+                states[phase.host.userId] = { kind: "requesting" };
+                break;
+            case "playing":
+                states[phase.host.userId] = {
+                    kind: "playing",
+                    seat: phase.seat,
+                    status: phase.status ?? "starting",
+                    roundTripMs: phase.roundTripMs,
+                    controllerConnected: phase.controllerConnected,
+                    stalled: phase.stalled,
+                };
+                break;
+            case "ended":
+                states[phase.host.userId] = { kind: "ended", reason: phase.reason };
+                break;
+        }
+        return states;
+    }
+
+    private readonly refresh = (): void => {
+        this.snapshot.merge({
+            host: this.hostState(),
+            requests: (this.host?.requests ?? []).map((request) => ({
+                ...this.person(request.from.userId),
+                id: request.requestId,
+                trust: request.trust,
+            })),
+            guests: this.guestStates(),
+        });
+        this.updateJoinGesture();
+    };
+
+    /** Offers that a button press would ask to join. */
+    private joinableOffers(): HostOffer[] {
+        const ownUserId = this.props.client.getUserId();
+        return this.guest.offers.filter(
+            (offer) => offer.host.userId !== ownUserId && offer.open && offer.players.length + 1 < offer.seats,
+        );
+    }
+
+    /**
+     * While exactly one sharer takes players and this device is not playing, any button pressed on a controller asks
+     * that sharer to play. With several, the person picks one with its button.
+     */
+    private updateJoinGesture(): void {
+        const joinable = this.guest.phase.kind === "idle" ? this.joinableOffers() : [];
+        const target = joinable.length === 1 ? joinable[0].host : null;
+        const key = target ? `${target.userId}|${target.deviceId}` : null;
+        if (key === this.joinTarget) return;
+        this.joinTarget = key;
+        if (!target) {
+            this.guest.watchForJoin(false);
+            return;
+        }
+        this.guest.watchForJoin(true, (padIndex) => void this.guest.request(target, padIndex));
+    }
+
+    private readonly trustOf = async (device: Device): Promise<DeviceTrust> => {
+        const status = await this.props.client.getCrypto()?.getDeviceVerificationStatus(device.userId, device.deviceId);
+        if (!status) return "unverified";
+        if (status.crossSigningVerified || status.localVerified) return "verified";
+        return status.signedByOwner ? "signed" : "unverified";
+    };
+
+    /** The sharer is probably in their game, not looking at the call: a request must reach them there. */
+    private readonly onRequested = (request: PendingRequest): void => {
+        this.refresh();
+        if (typeof document === "undefined" || document.hasFocus()) return;
+        const platform = PlatformPeg.get();
+        const room = this.props.client.getRoom(this.props.call.roomId);
+        if (!platform?.supportsNotifications() || !platform.maySendNotifications() || !room) return;
+        const person = this.person(request.from.userId);
+        try {
+            const notification = platform.displayNotification(
+                _t("voip|remote_play_request_title", { name: person.displayName }),
+                _t("voip|remote_play_request_body"),
+                person.avatarUrl ?? null,
+                room,
+            );
+            this.notifications.set(request.requestId, notification);
+        } catch (error) {
+            logger.warn("Remote play: could not show a notification", error);
+        }
+    };
+
+    private readonly onHostChanged = (): void => {
+        // Answered and expired requests take their notifications with them.
+        const waiting = new Set(this.host?.requests.map((request) => request.requestId));
+        for (const [id, notification] of this.notifications) {
+            if (waiting.has(id)) continue;
+            notification.close();
+            this.notifications.delete(id);
+        }
+        this.refresh();
+    };
+
+    private readonly onPadEvent = (event: RemotePlayPadEvent): void => {
+        if (event.type === "lost") this.host?.controllersLost();
+        else if (event.type === "failed") this.host?.controllerFailed(event.seat);
+    };
+
+    public startHosting = async (): Promise<void> => {
+        if (this.host || this.starting || !this.pads || !this.props.call.screenShare.sharing) return;
+        this.starting = true;
+        this.refresh();
+        try {
+            const status = await this.pads.status();
+            this.unavailable = status.available ? null : status.problem;
+        } catch (error) {
+            logger.warn("Remote play: could not check the virtual controllers", error);
+            this.unavailable = "helper_failed";
+        } finally {
+            this.starting = false;
+        }
+        // The share may have stopped while the controllers were checked.
+        if (this.unavailable || this.host || this.isDisposed || !this.props.call.screenShare.sharing) {
+            this.refresh();
+            return;
+        }
+        this.beginHosting(this.pads);
+    };
+
+    private beginHosting(pads: RemotePlayPadApi): void {
+        const host = new RemotePlayHost({
+            control: this.control,
+            routes: this.routes,
+            sink: new DesktopPadSink(pads),
+            trustOf: this.trustOf,
+        });
+        host.on(HostEvent.Changed, this.onHostChanged);
+        host.on(HostEvent.Requested, this.onRequested);
+        this.host = host;
+        this.stopPadEvents = pads.onEvent(this.onPadEvent);
+        host.setTransport(this.props.call.remotePlayTransport);
+        this.refresh();
+    }
+
+    public stopHosting = (): void => {
+        const host = this.host;
+        this.host = null;
+        this.stopPadEvents?.();
+        this.stopPadEvents = undefined;
+        if (host) {
+            host.off(HostEvent.Changed, this.onHostChanged);
+            host.off(HostEvent.Requested, this.onRequested);
+            host.stop();
+        }
+        for (const notification of this.notifications.values()) notification.close();
+        this.notifications.clear();
+        this.refresh();
+    };
+
+    public setOpen = (open: boolean): void => {
+        this.host?.setOpen(open);
+    };
+
+    public setPaused = (paused: boolean): void => {
+        this.host?.setPaused(paused);
+        this.refresh();
+    };
+
+    public allow = (requestId: string): void => {
+        void this.host?.allow(requestId);
+    };
+
+    public decline = (requestId: string): void => {
+        void this.host?.decline(requestId);
+    };
+
+    public removePlayer = (grantId: string): void => {
+        this.host?.remove(grantId);
+    };
+
+    public requestToPlay = (hostUserId: string): void => {
+        const offer = this.guest.offers.find((candidate) => candidate.host.userId === hostUserId);
+        if (!offer) return;
+        // The first controller the app can read plays; a button press picks one instead.
+        const pads = readGamepads();
+        const padIndex = pads.findIndex((pad) => pad !== null && padStateFromGamepad(pad) !== null);
+        void this.guest.request(offer.host, Math.max(0, padIndex));
+    };
+
+    public cancelRequest = (): void => {
+        this.guest.cancel();
+    };
+
+    public leaveGame = (): void => {
+        this.guest.leave();
+    };
+
+    public dismiss = (): void => {
+        this.guest.dismiss();
+    };
+}

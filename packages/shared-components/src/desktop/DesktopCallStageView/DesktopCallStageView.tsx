@@ -46,6 +46,7 @@ import {
     WatchTogetherPlayer,
     type WatchTogetherViewModel,
 } from "../WatchTogetherView";
+import { RemotePlayRequests, RemotePlayTileOverlay, type RemotePlayViewModel } from "../RemotePlayView";
 import { AnimatedDeviceIcon, HangUpIcon, ReactionIcon, ScreenShareIcon } from "../LiveIcons";
 import { VoicePopover } from "../DesktopVoiceControlsView/VoicePopover";
 import {
@@ -177,6 +178,8 @@ export interface DesktopCallStageViewSnapshot {
     readonly watchTogether?: WatchTogetherViewModel;
     /** Something is queued in the shared player, so it has a tile on the stage. */
     readonly watchTogetherActive?: boolean;
+    /** Letting others in the call play the game on a shared screen with their own controllers. */
+    readonly remotePlay?: RemotePlayViewModel;
     /** Conversation calls share the main column with the timeline; channels use the full stage. */
     readonly presentation: "conversation" | "channel";
     readonly phase: DesktopCallStagePhase;
@@ -767,6 +770,14 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
                         </div>
                     </StagePopover>
                 )}
+                {!preview && snapshot.remotePlay && (
+                    <RemotePlayTileOverlay
+                        vm={snapshot.remotePlay}
+                        userId={tile.userId}
+                        displayName={tile.displayName}
+                        local={tile.local}
+                    />
+                )}
                 <div className={styles.tileBottomBar}>
                     <div className={styles.nameBadge}>
                         <ShareScreenSolidIcon width={14} height={14} />
@@ -1111,6 +1122,7 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
             data-hovered-tile={hoveredTileId ?? undefined}
             data-testid="aether-call-stage"
         >
+            {snapshot.remotePlay && <RemotePlayRequests vm={snapshot.remotePlay} />}
             {/* Preserve MatrixAudioRenderer + Ringing audio (validIdentities filtering, multiple rooms, global deafen/output) */}
 
             {snapshot.phase === "lobby" && !snapshot.fatalError && (
