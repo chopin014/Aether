@@ -5,8 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import { TypedEventEmitter } from "matrix-js-sdk/src/matrix";
-import { decodeBase64 } from "matrix-js-sdk/src/base64";
+import { decodeBase64, TypedEventEmitter } from "matrix-js-sdk/src/matrix";
 
 import {
     GRANT_ID_BYTES,
@@ -307,7 +306,8 @@ export class RemotePlaySeats extends TypedEventEmitter<SeatsEvent, Events> {
     public tick(): void {
         const now = this.now();
         let changed = false;
-        for (const entry of [...this.seats.values()]) {
+        // Ending a seat while iterating is safe: a Map visits each remaining entry once.
+        for (const entry of this.seats.values()) {
             const silentFor = now - entry.lastInputAt;
             if (silentFor >= LOST_SEAT_MS) {
                 const ended = this.end(entry.grantId);

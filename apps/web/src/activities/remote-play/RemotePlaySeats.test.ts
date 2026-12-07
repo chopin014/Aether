@@ -6,7 +6,7 @@ Please see LICENSE in the repository root for full details.
 */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { decodeBase64 } from "matrix-js-sdk/src/base64";
+import { decodeBase64 } from "matrix-js-sdk/src/matrix";
 
 import { PacketKind, RemotePlayChannel } from "./RemotePlayChannel";
 import { NEUTRAL_PAD, PadButton, type PadState } from "./RemotePlayPad";

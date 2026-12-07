@@ -68,12 +68,7 @@ describe("RemotePlayPad", () => {
             }),
         )!;
         expect(state.buttons).toBe(
-            PadButton.A |
-                PadButton.Y |
-                PadButton.LeftShoulder |
-                PadButton.Start |
-                PadButton.DpadUp |
-                PadButton.Guide,
+            PadButton.A | PadButton.Y | PadButton.LeftShoulder | PadButton.Start | PadButton.DpadUp | PadButton.Guide,
         );
         expect(state).toMatchObject({ lx: 32767, ly: 32767, rx: -16383, ry: -8192, lt: 0, rt: 128 });
     });

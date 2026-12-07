@@ -62,7 +62,14 @@ describe("RemotePlayProtocol", () => {
         const session = randomId();
         const grant = controlContent(
             ROOM,
-            { op: "grant", session, request_id: randomId(), grant_id: randomBase64(16), secret: randomBase64(32), seat: 2 },
+            {
+                op: "grant",
+                session,
+                request_id: randomId(),
+                grant_id: randomBase64(16),
+                secret: randomBase64(32),
+                seat: 2,
+            },
             NOW,
         );
         expect(parseControl(grant, NOW)).not.toBeNull();
@@ -76,7 +83,10 @@ describe("RemotePlayProtocol", () => {
 
     it("tells which side takes a message", () => {
         const session = randomId();
-        const request = parseControl(controlContent(ROOM, { op: "request", session, request_id: randomId() }, NOW), NOW);
+        const request = parseControl(
+            controlContent(ROOM, { op: "request", session, request_id: randomId() }, NOW),
+            NOW,
+        );
         const deny = parseControl(
             controlContent(ROOM, { op: "deny", session, request_id: randomId(), reason: "declined" }, NOW),
             NOW,

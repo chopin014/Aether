@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import { decodeBase64, encodeUnpaddedBase64 } from "matrix-js-sdk/src/base64";
+import { decodeBase64, encodeUnpaddedBase64 } from "matrix-js-sdk/src/matrix";
 
 import { GRANT_ID_BYTES, GRANT_SECRET_BYTES } from "./RemotePlayChannel";
 
@@ -103,13 +103,7 @@ export interface LeaveMessage extends Base {
     readonly grant_id: string;
 }
 
-export type ControlMessage =
-    | RequestMessage
-    | CancelMessage
-    | GrantMessage
-    | DenyMessage
-    | RevokeMessage
-    | LeaveMessage;
+export type ControlMessage = RequestMessage | CancelMessage | GrantMessage | DenyMessage | RevokeMessage | LeaveMessage;
 
 /** Messages a host takes; the others are only taken by guests. */
 export type ToHostMessage = RequestMessage | CancelMessage | LeaveMessage;
@@ -251,5 +245,12 @@ export function parseOffer(payload: Uint8Array): OfferMessage | null {
         if (players.some((p) => p.seat === entry.seat)) return null;
         players.push({ seat: entry.seat, user_id: entry.user_id, device_id: entry.device_id });
     }
-    return { type: REMOTE_PLAY_OFFER, v: PROTOCOL_VERSION, session: raw.session, open: raw.open, seats: raw.seats, players };
+    return {
+        type: REMOTE_PLAY_OFFER,
+        v: PROTOCOL_VERSION,
+        session: raw.session,
+        open: raw.open,
+        seats: raw.seats,
+        players,
+    };
 }

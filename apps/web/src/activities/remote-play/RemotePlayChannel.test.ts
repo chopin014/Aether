@@ -79,6 +79,8 @@ describe("RemotePlayChannel", () => {
         expect(guest.tag).toHaveLength(16);
         expect(grantTagOf(new Uint8Array(200))).toBeNull();
         expect(grantTagOf(packet.subarray(0, 20))).toBeNull();
-        await expect(RemotePlayChannel.create("host", grantId.subarray(1), random(GRANT_SECRET_BYTES))).rejects.toThrow();
+        await expect(
+            RemotePlayChannel.create("host", grantId.subarray(1), random(GRANT_SECRET_BYTES)),
+        ).rejects.toThrow();
     });
 });
