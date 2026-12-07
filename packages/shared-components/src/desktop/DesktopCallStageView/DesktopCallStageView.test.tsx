@@ -219,14 +219,30 @@ function makeRemotePlay() {
         allow: vi.fn(),
         decline: vi.fn(),
         removePlayer: vi.fn(),
+        takeBackControl: vi.fn(),
         requestToPlay: vi.fn(),
+        requestControl: vi.fn(),
+        setControlCaptured: vi.fn(),
+        controlKey: vi.fn(),
+        controlButton: vi.fn(),
+        controlMove: vi.fn(),
+        controlWheel: vi.fn(),
+        setVoiceOverlay: vi.fn(),
         showShares: vi.fn(() => () => {}),
         watchStageWindow: vi.fn(() => () => {}),
         cancelRequest: vi.fn(),
         leaveGame: vi.fn(),
         dismiss: vi.fn(),
     };
-    return Object.assign(new MockViewModel<RemotePlayViewSnapshot>({ host: null, requests: [], guests: {} }), actions);
+    return Object.assign(
+        new MockViewModel<RemotePlayViewSnapshot>({
+            host: null,
+            requests: [],
+            guests: {},
+            voiceOverlay: "speaking",
+        }),
+        actions,
+    );
 }
 
 describe("DesktopCallStageView", () => {

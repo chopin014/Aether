@@ -1,11 +1,15 @@
-import React, { type JSX, useState } from "react";
+import React, { type JSX, useId, useState } from "react";
 import { Text } from "@vector-im/compound-web";
-import { CloseIcon, ErrorSolidIcon } from "@vector-im/compound-design-tokens/assets/web/icons";
+import { CloseIcon, ErrorSolidIcon, KeyboardIcon } from "@vector-im/compound-design-tokens/assets/web/icons";
 
 import { type ViewModel, useViewModel } from "../../core/viewmodel";
 import { useI18n } from "../../core/i18n/i18nContext";
 import { GamepadIcon } from "./GamepadIcon";
+import { RemotePlayGame } from "./RemotePlayGame";
 import styles from "./RemotePlayView.module.css";
+
+/** The key that takes back control of the host's computer from anywhere, as people read it. */
+const STOP_KEY = "Ctrl+Alt+Shift+Esc";
 
 /** How far the host can trust that the device asking is who it says. */
 export type RemotePlayTrust = "verified" | "signed" | "unverified";
@@ -29,10 +33,22 @@ export interface RemotePlayPerson {
     readonly initialLetter: string;
 }
 
+/**
+ * Why the host cannot give a request control of their keyboard and mouse: the device is not verified, someone else has
+ * control, or this computer cannot give control.
+ */
+export type RemotePlayControlBlock = "unverified" | "taken" | "unavailable";
+
 /** Someone asking the host to play. */
 export interface RemotePlayRequestEntry extends RemotePlayPerson {
     readonly id: string;
     readonly trust: RemotePlayTrust;
+    /** Whether they ask to use the host's keyboard and mouse too. */
+    readonly control: boolean;
+    /** Why control cannot be given, for a request asking for it; null when it can. */
+    readonly controlBlocked: RemotePlayControlBlock | null;
+    /** Whether the host is answering the desktop app's own question about giving control. */
+    readonly confirming: boolean;
 }
 
 /** Someone playing on the host's game. */
@@ -42,6 +58,8 @@ export interface RemotePlayPlayerEntry extends RemotePlayPerson {
     readonly seat: number;
     /** Waiting for their controller to be at rest, playing, or idle. */
     readonly phase: "waiting" | "active" | "idle";
+    /** Whether they control the host's keyboard and mouse. */
+    readonly control: boolean;
 }
 
 /**
@@ -70,6 +88,8 @@ export type RemotePlayHostState =
           /** Seats, counting the host's. */
           readonly seats: number;
           readonly players: readonly RemotePlayPlayerEntry[];
+          /** Someone the host just took control back from, by name, until the message goes away. */
+          readonly tookBackFrom: string | null;
       };
 
 /** Why a guest is not playing any more. */
@@ -84,7 +104,8 @@ export type RemotePlayEndReason =
     | "lost"
     | "timeout"
     | "unreachable"
-    | "host_left";
+    | "host_left"
+    | "reclaimed";
 
 /** A guest's view of one sharer's game. */
 export type RemotePlayGuestState =
@@ -98,8 +119,10 @@ export type RemotePlayGuestState =
           readonly pressToJoin: boolean;
           /** Whether this device is already asking to play, or playing, another game, so it cannot ask this one. */
           readonly busy: boolean;
+          /** Whether the sharer can give someone their keyboard and mouse now. */
+          readonly control: boolean;
       }
-    | { readonly kind: "requesting"; readonly hostName: string }
+    | { readonly kind: "requesting"; readonly hostName: string; readonly control: boolean }
     | {
           readonly kind: "playing";
           /** The sharer's name, for when their share is not on screen. */
@@ -113,6 +136,10 @@ export type RemotePlayGuestState =
           readonly stalled: boolean;
           /** This device's call connection dropped; the game goes on once it is back. */
           readonly reconnecting: boolean;
+          /** Whether the sharer gave this device their keyboard and mouse. */
+          readonly control: boolean;
+          /** Whether this device's keyboard and mouse go to the sharer right now. */
+          readonly captured: boolean;
       }
     | { readonly kind: "ended"; readonly hostName: string; readonly reason: RemotePlayEndReason };
 
@@ -123,7 +150,12 @@ export interface RemotePlayViewSnapshot {
     readonly requests: readonly RemotePlayRequestEntry[];
     /** This device's state with each screen share offering to let people play, by the sharer's media identity. */
     readonly guests: Readonly<Record<string, RemotePlayGuestState>>;
+    /** Which voice members show over a game played fullscreen. */
+    readonly voiceOverlay: RemotePlayVoiceOverlay;
 }
+
+/** Who shows over a game played fullscreen: nobody, everyone in the call, or only people talking. */
+export type RemotePlayVoiceOverlay = "off" | "always" | "speaking";
 
 export interface RemotePlayViewActions {
     /** Lets others ask to play on the shared screen. */
@@ -134,11 +166,27 @@ export interface RemotePlayViewActions {
     stopHosting(): void;
     setOpen(open: boolean): void;
     setPaused(paused: boolean): void;
-    allow(requestId: string): void;
+    /** Lets a request's device play; with `control`, use the keyboard and mouse too, once the host confirms. */
+    allow(requestId: string, control?: boolean): void;
     decline(requestId: string): void;
     removePlayer(grantId: string): void;
+    /** Takes back the keyboard and mouse: the player who has them stops playing. */
+    takeBackControl(): void;
     /** Asks the device behind a screen share to play. */
     requestToPlay(share: string): void;
+    /** Asks the device behind a screen share to play and use its keyboard and mouse. */
+    requestControl(share: string): void;
+    /** The game's view has this device's keyboard and mouse, or let go of them. */
+    setControlCaptured(captured: boolean): void;
+    /** A key, by its `KeyboardEvent.code`, went down or up while captured. */
+    controlKey(code: string, down: boolean): void;
+    /** A mouse button, by its `MouseEvent.button`, went down or up while captured. */
+    controlButton(button: number, down: boolean): void;
+    /** The mouse moved while captured, by its `movementX` and `movementY`. */
+    controlMove(dx: number, dy: number): void;
+    /** The wheel turned while captured, as a `WheelEvent` reports it. */
+    controlWheel(deltaX: number, deltaY: number, deltaMode: number): void;
+    setVoiceOverlay(overlay: RemotePlayVoiceOverlay): void;
     /**
      * Says which remote screen shares a stage shows with their remote play overlay, by media identity, until the
      * returned function is called. A button press only asks to join a game some stage shows.
@@ -164,6 +212,113 @@ function Avatar({ person, size = 32 }: { person: RemotePlayPerson; size?: number
     );
 }
 
+function controlBlockText(_t: Translate, block: RemotePlayControlBlock, name: string): string {
+    switch (block) {
+        case "unverified":
+            return _t("desktop|remote_play|control_blocked_unverified", { name });
+        case "taken":
+            return _t("desktop|remote_play|control_blocked_taken", { name });
+        case "unavailable":
+            return _t("desktop|remote_play|control_blocked_unavailable", { name });
+    }
+}
+
+type Translate = ReturnType<typeof useI18n>["translate"];
+
+/** One request's card: who asks, what for, and the host's answers. */
+function RequestCard({
+    vm,
+    request,
+    nextSeat,
+}: {
+    vm: RemotePlayViewModel;
+    request: RemotePlayRequestEntry;
+    nextSeat: number | null;
+}): JSX.Element {
+    const { translate: _t } = useI18n();
+    const titleId = useId();
+    const detailId = useId();
+    const name = request.displayName;
+    const canControl = request.control && request.controlBlocked === null;
+    let detail: string;
+    if (request.control) detail = _t("desktop|remote_play|request_control_detail", { name });
+    else if (nextSeat) detail = _t("desktop|remote_play|request_detail_seat", { seat: nextSeat });
+    else detail = _t("desktop|remote_play|request_detail");
+    return (
+        <div
+            className={styles.requestCard}
+            data-control={canControl || undefined}
+            role="alertdialog"
+            aria-labelledby={titleId}
+            aria-describedby={detailId}
+            data-testid="remote-play-request"
+        >
+            <div className={styles.requestHeader}>
+                <Avatar person={request} size={40} />
+                <div className={styles.requestText}>
+                    <Text size="md" weight="semibold" id={titleId}>
+                        {request.control
+                            ? _t("desktop|remote_play|request_control_title", { name })
+                            : _t("desktop|remote_play|request_title", { name })}
+                    </Text>
+                    <Text size="sm" className={styles.muted} id={detailId}>
+                        {detail}
+                    </Text>
+                </div>
+            </div>
+            {request.trust === "unverified" && (
+                <div className={styles.trustWarning} role="note">
+                    <ErrorSolidIcon width={16} height={16} aria-hidden="true" />
+                    <Text size="sm">{_t("desktop|remote_play|unverified_warning", { name })}</Text>
+                </div>
+            )}
+            {canControl && (
+                <div className={styles.controlWarning} role="note">
+                    <KeyboardIcon width={16} height={16} aria-hidden="true" />
+                    <Text size="sm">{_t("desktop|remote_play|request_control_warning", { stopKey: STOP_KEY })}</Text>
+                </div>
+            )}
+            {request.control && request.controlBlocked && (
+                <Text size="sm" className={styles.blockedNote} role="note">
+                    {controlBlockText(_t, request.controlBlocked, name)}
+                </Text>
+            )}
+            {request.confirming ? (
+                <div className={styles.confirming} role="status">
+                    <span className={styles.spinner} aria-hidden="true" />
+                    <Text size="sm">{_t("desktop|remote_play|request_confirming")}</Text>
+                </div>
+            ) : (
+                <div className={styles.requestActions}>
+                    <button type="button" className={styles.secondaryButton} onClick={() => vm.decline(request.id)}>
+                        {_t("desktop|remote_play|decline")}
+                    </button>
+                    <button
+                        type="button"
+                        className={canControl ? styles.secondaryButton : styles.primaryButton}
+                        onClick={() => vm.allow(request.id, false)}
+                        data-testid="remote-play-allow"
+                    >
+                        {!canControl && <GamepadIcon width={16} height={16} aria-hidden="true" />}
+                        {canControl ? _t("desktop|remote_play|allow_controller_only") : _t("desktop|remote_play|allow")}
+                    </button>
+                    {canControl && (
+                        <button
+                            type="button"
+                            className={styles.dangerButton}
+                            onClick={() => vm.allow(request.id, true)}
+                            data-testid="remote-play-allow-control"
+                        >
+                            <KeyboardIcon width={16} height={16} aria-hidden="true" />
+                            {_t("desktop|remote_play|allow_control")}
+                        </button>
+                    )}
+                </div>
+            )}
+        </div>
+    );
+}
+
 /**
  * The host's answer cards: each request to play waits here until the host allows or declines it. Shown over the call
  * stage, in front of everything else, since nobody plays without the host's answer.
@@ -176,46 +331,50 @@ export function RemotePlayRequests({ vm }: { vm: RemotePlayViewModel }): JSX.Ele
     return (
         <section className={styles.requests} aria-label={_t("desktop|remote_play|requests_label")}>
             {requests.map((request) => (
-                <div
-                    key={request.id}
-                    className={styles.requestCard}
-                    role="alertdialog"
-                    aria-labelledby={`remote-play-request-${request.id}`}
-                    data-testid="remote-play-request"
-                >
-                    <div className={styles.requestHeader}>
-                        <Avatar person={request} size={40} />
-                        <div className={styles.requestText}>
-                            <Text size="md" weight="semibold" id={`remote-play-request-${request.id}`}>
-                                {_t("desktop|remote_play|request_title", { name: request.displayName })}
-                            </Text>
-                            <Text size="sm" className={styles.muted}>
-                                {nextSeat
-                                    ? _t("desktop|remote_play|request_detail_seat", { seat: nextSeat })
-                                    : _t("desktop|remote_play|request_detail")}
-                            </Text>
-                        </div>
-                    </div>
-                    {request.trust === "unverified" && (
-                        <div className={styles.trustWarning} role="note">
-                            <ErrorSolidIcon width={16} height={16} aria-hidden="true" />
-                            <Text size="sm">
-                                {_t("desktop|remote_play|unverified_warning", { name: request.displayName })}
-                            </Text>
-                        </div>
-                    )}
-                    <div className={styles.requestActions}>
-                        <button type="button" className={styles.secondaryButton} onClick={() => vm.decline(request.id)}>
-                            {_t("desktop|remote_play|decline")}
-                        </button>
-                        <button type="button" className={styles.primaryButton} onClick={() => vm.allow(request.id)}>
-                            <GamepadIcon width={16} height={16} aria-hidden="true" />
-                            {_t("desktop|remote_play|allow")}
-                        </button>
-                    </div>
-                </div>
+                <RequestCard key={request.id} vm={vm} request={request} nextSeat={nextSeat} />
             ))}
         </section>
+    );
+}
+
+/**
+ * While someone controls the host's computer, a banner at the top of the stage says who, how to take control back
+ * from anywhere, and takes it back on a click. After the host takes it back, it says so for a moment.
+ */
+export function RemotePlayControlBanner({ vm }: { vm: RemotePlayViewModel }): JSX.Element | null {
+    const { translate: _t } = useI18n();
+    const { host } = useViewModel(vm);
+    if (host?.kind !== "on") return null;
+    const controller = host.players.find((player) => player.control);
+    if (controller) {
+        return (
+            <div
+                className={styles.controlBanner}
+                role="region"
+                aria-label={_t("desktop|remote_play|control_banner_label")}
+                data-testid="remote-play-control-banner"
+            >
+                <Avatar person={controller} size={24} />
+                <div className={styles.controlBannerText}>
+                    <Text size="sm" weight="semibold">
+                        {_t("desktop|remote_play|control_banner", { name: controller.displayName })}
+                    </Text>
+                    <Text size="xs">{_t("desktop|remote_play|control_banner_hint", { stopKey: STOP_KEY })}</Text>
+                </div>
+                <button type="button" className={styles.bannerButton} onClick={() => vm.takeBackControl()}>
+                    {_t("desktop|remote_play|take_back_control")}
+                </button>
+            </div>
+        );
+    }
+    if (!host.tookBackFrom) return null;
+    return (
+        <div className={styles.controlBanner} data-done="true" role="status">
+            <KeyboardIcon width={18} height={18} aria-hidden="true" />
+            <Text size="sm" weight="semibold">
+                {_t("desktop|remote_play|took_back_control", { name: host.tookBackFrom })}
+            </Text>
+        </div>
     );
 }
 
@@ -226,6 +385,31 @@ function freeSeat(host: Extract<RemotePlayHostState, { kind: "on" }>): number | 
     return null;
 }
 
+/** Someone in the call, as the voice overlay over a fullscreen game shows them. */
+export interface RemotePlayVoiceMember extends RemotePlayPerson {
+    readonly id: string;
+    readonly speaking: boolean;
+    readonly muted: boolean;
+    readonly deafened: boolean;
+}
+
+/** What the call stage around a game's tile lets the game's controls show and do. */
+export interface RemotePlayStage {
+    /** Whether the stage is fullscreen with this tile in focus. */
+    readonly fullscreen: boolean;
+    /** Puts this tile in focus fullscreen, or leaves fullscreen. */
+    toggleFullscreen(): void;
+    /** The game sound's volume in percent, or null when it has no sound of its own. */
+    readonly volumePercent: number | null;
+    setVolume(percent: number): void;
+    readonly micMuted: boolean;
+    toggleMic(): void;
+    readonly deafened: boolean;
+    toggleDeafened?(): void;
+    /** Everyone in the call, for the voice overlay. */
+    readonly members: readonly RemotePlayVoiceMember[];
+}
+
 /** Props for {@link RemotePlayTileOverlay}. */
 export interface RemotePlayTileOverlayProps {
     vm: RemotePlayViewModel;
@@ -234,6 +418,8 @@ export interface RemotePlayTileOverlayProps {
     displayName: string;
     /** The tile is this device's own share. */
     local: boolean;
+    /** The call stage around the tile, for playing fullscreen. */
+    stage?: RemotePlayStage;
 }
 
 /**
@@ -405,6 +591,15 @@ function HostControls({ vm }: RemotePlayTileOverlayProps): JSX.Element | null {
                                             <Text size="sm" weight="medium" className={styles.seatName}>
                                                 {player.displayName}
                                             </Text>
+                                            {player.control && (
+                                                <KeyboardIcon
+                                                    width={16}
+                                                    height={16}
+                                                    className={styles.seatControl}
+                                                    role="img"
+                                                    aria-label={_t("desktop|remote_play|control_seat")}
+                                                />
+                                            )}
                                             <span
                                                 className={styles.phaseDot}
                                                 data-phase={player.phase}
@@ -490,10 +685,12 @@ function endText(_t: ReturnType<typeof useI18n>["translate"], reason: RemotePlay
             return _t("desktop|remote_play|ended_unreachable", { name });
         case "left":
             return _t("desktop|remote_play|ended_left");
+        case "reclaimed":
+            return _t("desktop|remote_play|ended_reclaimed", { name });
     }
 }
 
-function GuestStatus({ vm, share, displayName }: RemotePlayTileOverlayProps): JSX.Element | null {
+function GuestStatus({ vm, share, displayName, stage }: RemotePlayTileOverlayProps): JSX.Element | null {
     const { translate: _t } = useI18n();
     const { guests } = useViewModel(vm);
     const state = guests[share];
@@ -514,66 +711,23 @@ function GuestStatus({ vm, share, displayName }: RemotePlayTileOverlayProps): JS
                     </div>
                 );
             }
-            return (
-                <div className={styles.guestBar} data-invite="true" data-testid="remote-play-offer">
-                    <GamepadIcon width={18} height={18} aria-hidden="true" className={styles.pulse} />
-                    <Text size="sm" weight="medium">
-                        {state.pressToJoin
-                            ? _t("desktop|remote_play|offer_press_any_button")
-                            : state.hasController
-                              ? _t("desktop|remote_play|offer_ask", { name: displayName })
-                              : _t("desktop|remote_play|offer_connect_controller", { name: displayName })}
-                    </Text>
-                    <button type="button" className={styles.primaryButton} onClick={() => vm.requestToPlay(share)}>
-                        {_t("desktop|remote_play|ask_to_play")}
-                    </button>
-                </div>
-            );
+            return <Offer vm={vm} share={share} displayName={displayName} state={state} />;
         case "requesting":
             return (
                 <div className={styles.guestBar} role="status" data-testid="remote-play-requesting">
                     <span className={styles.spinner} aria-hidden="true" />
-                    <Text size="sm">{_t("desktop|remote_play|requesting", { name: displayName })}</Text>
+                    <Text size="sm">
+                        {state.control
+                            ? _t("desktop|remote_play|requesting_control", { name: displayName })
+                            : _t("desktop|remote_play|requesting", { name: displayName })}
+                    </Text>
                     <button type="button" className={styles.secondaryButton} onClick={() => vm.cancelRequest()}>
                         {_t("desktop|remote_play|cancel")}
                     </button>
                 </div>
             );
-        case "playing": {
-            let hint: string | null = null;
-            if (state.reconnecting) hint = _t("desktop|remote_play|reconnecting");
-            else if (!state.controllerConnected) hint = _t("desktop|remote_play|controller_disconnected");
-            else if (state.stalled) hint = _t("desktop|remote_play|stalled", { name: displayName });
-            else if (state.status === "paused") hint = _t("desktop|remote_play|paused_by_host", { name: displayName });
-            else if (state.status === "waiting") hint = _t("desktop|remote_play|release_to_start");
-            else if (state.status === "starting") hint = _t("desktop|remote_play|connecting");
-            const warn = state.reconnecting || !state.controllerConnected || state.stalled;
-            return (
-                <div className={styles.guestBar} data-playing="true" data-testid="remote-play-playing">
-                    <span className={styles.playerBadge}>
-                        <GamepadIcon width={16} height={16} aria-hidden="true" />
-                        {_t("desktop|remote_play|player_number", { seat: state.seat })}
-                    </span>
-                    {state.roundTripMs !== null && !warn && (
-                        <span
-                            className={styles.latency}
-                            data-quality={state.roundTripMs < 60 ? "good" : state.roundTripMs < 120 ? "fair" : "poor"}
-                            title={_t("desktop|remote_play|latency_title")}
-                        >
-                            {_t("desktop|remote_play|latency", { ms: Math.round(state.roundTripMs) })}
-                        </span>
-                    )}
-                    {hint && (
-                        <Text size="sm" className={warn ? styles.warning : styles.muted} role="status">
-                            {hint}
-                        </Text>
-                    )}
-                    <button type="button" className={styles.secondaryButton} onClick={() => vm.leaveGame()}>
-                        {_t("desktop|remote_play|leave")}
-                    </button>
-                </div>
-            );
-        }
+        case "playing":
+            return <RemotePlayGame vm={vm} state={state} hostName={displayName} stage={stage} />;
         case "ended":
             return (
                 <div className={styles.guestBar} role="status" data-testid="remote-play-ended">
@@ -589,4 +743,64 @@ function GuestStatus({ vm, share, displayName }: RemotePlayTileOverlayProps): JS
                 </div>
             );
     }
+}
+
+/**
+ * A sharer's invitation to play: with a controller, and, where the sharer can give it, with this device's keyboard
+ * and mouse on their computer. With no controller, control is the way to play, so it leads.
+ */
+function Offer({
+    vm,
+    share,
+    displayName,
+    state,
+}: {
+    vm: RemotePlayViewModel;
+    share: string;
+    displayName: string;
+    state: Extract<RemotePlayGuestState, { kind: "offer" }>;
+}): JSX.Element {
+    const { translate: _t } = useI18n();
+    const controlId = useId();
+    const controlLeads = state.control && !state.hasController;
+    let text: string;
+    if (state.pressToJoin) text = _t("desktop|remote_play|offer_press_any_button");
+    else if (controlLeads) text = _t("desktop|remote_play|offer_control", { name: displayName });
+    else if (state.hasController) text = _t("desktop|remote_play|offer_ask", { name: displayName });
+    else text = _t("desktop|remote_play|offer_connect_controller", { name: displayName });
+    const askControl = state.control && (
+        <button
+            type="button"
+            className={controlLeads ? styles.primaryButton : styles.secondaryButton}
+            aria-describedby={controlId}
+            onClick={() => vm.requestControl(share)}
+            data-testid="remote-play-ask-control"
+        >
+            <KeyboardIcon width={16} height={16} aria-hidden="true" />
+            {_t("desktop|remote_play|ask_for_control")}
+        </button>
+    );
+    return (
+        <div className={styles.guestBar} data-invite="true" data-testid="remote-play-offer">
+            <GamepadIcon width={18} height={18} aria-hidden="true" className={styles.pulse} />
+            <Text size="sm" weight="medium">
+                {text}
+            </Text>
+            {controlLeads ? (
+                askControl
+            ) : (
+                <>
+                    {askControl}
+                    <button type="button" className={styles.primaryButton} onClick={() => vm.requestToPlay(share)}>
+                        {_t("desktop|remote_play|ask_to_play")}
+                    </button>
+                </>
+            )}
+            {state.control && (
+                <span id={controlId} className={styles.visuallyHidden}>
+                    {_t("desktop|remote_play|ask_for_control_description", { name: displayName })}
+                </span>
+            )}
+        </div>
+    );
 }

@@ -2,6 +2,7 @@ import { type MatrixClient } from "matrix-js-sdk/src/matrix";
 import { logger } from "matrix-js-sdk/src/logger";
 import {
     BaseViewModel,
+    type RemotePlayControlBlock,
     type RemotePlayGuestState,
     type RemotePlayHostState,
     type RemotePlayPerson,
@@ -9,6 +10,7 @@ import {
     type RemotePlayUnavailableReason,
     type RemotePlayViewActions,
     type RemotePlayViewSnapshot,
+    type RemotePlayVoiceOverlay,
 } from "@element-hq/web-shared-components";
 import type { RemotePlayDriverInstallResult, RemotePlayPadApi, RemotePlayPadEvent } from "shared-types";
 
@@ -28,9 +30,11 @@ import {
 import {
     HostEvent,
     RemotePlayHost,
+    mayControl,
     type DeviceTrust,
     type PendingRequest,
 } from "../../activities/remote-play/RemotePlayHost";
+import { buttonOfMouseButton, usageOfCode } from "../../activities/remote-play/RemotePlayDesk";
 import { padStateFromGamepad, type GamepadLike } from "../../activities/remote-play/RemotePlayPad";
 import type { Device } from "../../activities/remote-play/RemotePlaySeats";
 import { Routes } from "../../activities/remote-play/RemotePlayTransport";
@@ -42,6 +46,25 @@ interface Props {
 
 /** A finished game's message goes away by itself after this long. */
 const ENDED_MESSAGE_MS = 8_000;
+
+/** Where this device remembers who shows over a game played fullscreen. */
+const VOICE_OVERLAY_KEY = "aether_remote_play_voice_overlay";
+const VOICE_OVERLAYS: readonly RemotePlayVoiceOverlay[] = ["off", "always", "speaking"];
+
+function storedVoiceOverlay(): RemotePlayVoiceOverlay {
+    try {
+        const stored = localStorage.getItem(VOICE_OVERLAY_KEY);
+        return VOICE_OVERLAYS.find((overlay) => overlay === stored) ?? "speaking";
+    } catch {
+        return "speaking";
+    }
+}
+
+/**
+ * Wheel turning in 120ths of a notch, by `WheelEvent.deltaMode`: browsers report a notch as about 100 pixels or
+ * three lines, and a page as a few notches.
+ */
+const WHEEL_SCALE = [1.2, 40, 360];
 
 /** A window's controllers; empty where the Gamepad API is missing. */
 function readGamepads(source: Navigator | undefined): readonly (GamepadLike | null)[] {
@@ -109,9 +132,18 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
     private endedTimer?: ReturnType<typeof setTimeout>;
     private lastGuestPhase?: GuestPhase;
     private readonly notifications = new Map<string, Notification>();
+    /** The request whose control the host is being asked about in the desktop app's own dialog. */
+    private confirmingRequest: string | null = null;
+    /** Who last had control of this computer, while hosting: when they no longer do, the desktop app lets go. */
+    private controlGrant: string | null = null;
+    /** Someone the host just took control back from, for a moment. */
+    private tookBackFrom: string | null = null;
+    private tookBackTimer?: ReturnType<typeof setTimeout>;
+    /** Pointer and wheel movement smaller than a unit, carried to the next event. */
+    private motionRest = { x: 0, y: 0, wheel: 0, hwheel: 0 };
 
     public constructor(props: Props) {
-        super(props, { host: null, requests: [], guests: {} });
+        super(props, { host: null, requests: [], guests: {}, voiceOverlay: storedVoiceOverlay() });
         const call = props.call;
         // The call's session object can be replaced on reconnection; always ask the call for the current one.
         const session: ControlSession = {
@@ -140,6 +172,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         this.disposables.track(() => {
             clearTimeout(this.endedTimer);
             clearTimeout(this.focusTimer);
+            clearTimeout(this.tookBackTimer);
         });
         this.disposables.track(this.stopHosting);
         // Last: the guest and host above still tell the other side they are going.
@@ -289,8 +322,21 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
                 grantId: seat.grantId,
                 seat: seat.seat,
                 phase: seat.phase,
+                control: seat.control !== null,
             })),
+            tookBackFrom: this.tookBackFrom,
         };
+    }
+
+    /** Why a request asking for control cannot have it now, or null when it can. */
+    private controlBlock(host: RemotePlayHost, request: PendingRequest): RemotePlayControlBlock | null {
+        if (!request.control) return null;
+        if (!this.pads?.confirmControl) return "unavailable";
+        if (!mayControl(request.trust)) return "unverified";
+        if (host.seats.controlHolder || (this.confirmingRequest && this.confirmingRequest !== request.requestId)) {
+            return "taken";
+        }
+        return host.canGrantControl(request.requestId) ? null : "unavailable";
     }
 
     /** The key of a host's screen share tile: its media identity. */
@@ -313,6 +359,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
                 hasController,
                 pressToJoin: offer.identity === pressTarget,
                 busy,
+                control: offer.control,
             };
         }
         switch (phase.kind) {
@@ -320,6 +367,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
                 states[this.shareOf(phase.host)] = {
                     kind: "requesting",
                     hostName: this.person(phase.host.userId).displayName,
+                    control: phase.control,
                 };
                 break;
             case "playing":
@@ -332,6 +380,8 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
                     controllerConnected: phase.controllerConnected,
                     stalled: phase.stalled,
                     reconnecting: phase.reconnecting,
+                    control: phase.control,
+                    captured: phase.captured,
                 };
                 break;
             case "ended":
@@ -352,12 +402,16 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
     };
 
     private readonly refresh = (): void => {
+        const host = this.host;
         this.snapshot.merge({
             host: this.hostState(),
-            requests: (this.host?.requests ?? []).map((request) => ({
+            requests: (host?.requests ?? []).map((request) => ({
                 ...this.person(request.from.userId),
                 id: request.requestId,
                 trust: request.trust,
+                control: request.control,
+                controlBlocked: this.controlBlock(host!, request),
+                confirming: this.confirmingRequest === request.requestId,
             })),
             guests: this.guestStates(),
         });
@@ -438,14 +492,63 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
             notification.close();
             this.notifications.delete(id);
         }
+        this.followControl();
         this.refresh();
     };
 
+    /**
+     * Whoever had control no longer does, however that came about: the desktop app lets go of the keyboard and mouse
+     * and forgets the host's agreement, even when they were never made.
+     */
+    private followControl(): void {
+        const grant = this.host?.seats.controlHolder?.grantId ?? null;
+        if (grant === this.controlGrant) return;
+        if (this.controlGrant !== null) this.pads?.closeDesk();
+        this.controlGrant = grant;
+    }
+
     private onPadEvent(host: RemotePlayHost, sink: DesktopPadSink, event: RemotePlayPadEvent): void {
-        if (event.type === "lost") host.controllersLost();
-        // Only a failure of the seat's current controller ends it, not one of a controller closed since.
-        else if (event.type === "failed" && sink.isCurrent(event.seat, event.id)) host.controllerFailed(event.seat);
-        else if (event.type === "rested" && sink.isCurrent(event.seat, event.id)) host.controllerRested(event.seat);
+        switch (event.type) {
+            case "lost":
+                host.controllersLost();
+                break;
+            // Only a failure of the seat's current controller ends it, not one of a controller closed since.
+            case "failed":
+                if (sink.isCurrent(event.seat, event.id)) host.controllerFailed(event.seat);
+                break;
+            case "rested":
+                if (sink.isCurrent(event.seat, event.id)) host.controllerRested(event.seat);
+                break;
+            case "desk-opened":
+                break;
+            case "desk-failed": {
+                const holder = host.seats.controlHolder;
+                if (!sink.isCurrentDesk(event.id) || !holder) break;
+                logger.warn("Remote play: the keyboard and mouse could not be made");
+                host.remove(holder.grantId, "lost");
+                break;
+            }
+            case "desk-rested":
+                if (sink.isCurrentDesk(event.id)) host.deskRested();
+                break;
+            case "control-ended":
+                // The host took control back outside the page, with the stop key, the tray or the lock screen.
+                this.tookBack();
+                break;
+        }
+    }
+
+    /** Ends the seat that has control, and tells the host they have their computer back. */
+    private tookBack(): void {
+        const holder = this.host?.seats.controlHolder;
+        if (!holder) return;
+        clearTimeout(this.tookBackTimer);
+        this.tookBackFrom = this.person(holder.holder.userId).displayName;
+        this.tookBackTimer = setTimeout(() => {
+            this.tookBackFrom = null;
+            if (!this.isDisposed) this.refresh();
+        }, ENDED_MESSAGE_MS);
+        this.host?.reclaimControl();
     }
 
     public startHosting = async (): Promise<void> => {
@@ -502,6 +605,8 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
             routes: this.routes,
             sink,
             trustOf: this.trustOf,
+            // Desktop apps from before keyboard and mouse control cannot give it.
+            allowsControl: typeof pads.confirmControl === "function",
         });
         host.on(HostEvent.Changed, this.onHostChanged);
         host.on(HostEvent.Requested, this.onRequested);
@@ -523,6 +628,9 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         }
         for (const notification of this.notifications.values()) notification.close();
         this.notifications.clear();
+        if (this.controlGrant !== null || this.confirmingRequest !== null) this.pads?.closeDesk();
+        this.controlGrant = null;
+        this.confirmingRequest = null;
         this.refresh();
     };
 
@@ -535,8 +643,41 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         this.refresh();
     };
 
-    public allow = (requestId: string): void => {
-        void this.host?.allow(requestId);
+    public allow = async (requestId: string, control = false): Promise<void> => {
+        const host = this.host;
+        if (!host || this.confirmingRequest) return;
+        if (!control) {
+            await host.allow(requestId, false);
+            return;
+        }
+        const pads = this.pads;
+        const request = host.requests.find((candidate) => candidate.requestId === requestId);
+        if (!pads?.confirmControl || !request || !host.canGrantControl(requestId)) return;
+        const person = this.person(request.from.userId);
+        // The desktop app asks again, in a dialog of its own, which a page cannot draw or answer.
+        this.confirmingRequest = requestId;
+        this.refresh();
+        let agreed = false;
+        try {
+            agreed = await pads.confirmControl(person.displayName, person.userId);
+        } catch (error) {
+            logger.warn("Remote play: could not ask about control", error);
+        }
+        this.confirmingRequest = null;
+        if (this.host !== host || this.isDisposed) {
+            if (agreed) pads.closeDesk();
+            return;
+        }
+        if (!agreed) {
+            // The card stays: they may still let them play with a controller, or decline.
+            this.refresh();
+            return;
+        }
+        const seat = await host.allow(requestId, true);
+        // The request went, or control went to nobody: the agreement must not wait for someone else.
+        if (!seat || !host.seats.controlHolder || this.host !== host) pads.closeDesk();
+        this.followControl();
+        this.refresh();
     };
 
     public decline = (requestId: string): void => {
@@ -547,6 +688,10 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         this.host?.remove(grantId);
     };
 
+    public takeBackControl = (): void => {
+        this.tookBack();
+    };
+
     public requestToPlay = (share: string): void => {
         // Checked again now: the share on screen must still be the device that offers.
         const offer = this.visibleOffers().find((candidate) => candidate.identity === share);
@@ -555,6 +700,61 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         const pads = this.gamepads();
         const padIndex = pads.findIndex((pad) => pad !== null && padStateFromGamepad(pad) !== null);
         void this.guest.request(offer.host, Math.max(0, padIndex));
+    };
+
+    public requestControl = (share: string): void => {
+        const offer = this.visibleOffers().find((candidate) => candidate.identity === share);
+        if (!offer?.control) return;
+        const pads = this.gamepads();
+        const padIndex = pads.findIndex((pad) => pad !== null && padStateFromGamepad(pad) !== null);
+        void this.guest.request(offer.host, Math.max(0, padIndex), true);
+    };
+
+    public setControlCaptured = (captured: boolean): void => {
+        this.motionRest = { x: 0, y: 0, wheel: 0, hwheel: 0 };
+        this.guest.setCaptured(captured);
+    };
+
+    public controlKey = (code: string, down: boolean): void => {
+        const usage = usageOfCode(code);
+        if (usage !== null) this.guest.deskKey(usage, down);
+    };
+
+    public controlButton = (button: number, down: boolean): void => {
+        const bit = buttonOfMouseButton(button);
+        if (bit) this.guest.deskButton(bit, down);
+    };
+
+    public controlMove = (dx: number, dy: number): void => {
+        const rest = this.motionRest;
+        const x = rest.x + dx;
+        const y = rest.y + dy;
+        const whole = { x: Math.trunc(x), y: Math.trunc(y) };
+        rest.x = x - whole.x;
+        rest.y = y - whole.y;
+        if (whole.x || whole.y) this.guest.deskMove(whole.x || 0, whole.y || 0);
+    };
+
+    public controlWheel = (deltaX: number, deltaY: number, deltaMode: number): void => {
+        const scale = WHEEL_SCALE[deltaMode] ?? WHEEL_SCALE[0];
+        const rest = this.motionRest;
+        // Scrolling down reports a positive delta; a wheel turned down is negative.
+        const wheel = rest.wheel - deltaY * scale;
+        const hwheel = rest.hwheel + deltaX * scale;
+        const whole = { wheel: Math.trunc(wheel), hwheel: Math.trunc(hwheel) };
+        rest.wheel = wheel - whole.wheel;
+        rest.hwheel = hwheel - whole.hwheel;
+        // A whole unit or nothing: never a negative zero.
+        if (whole.wheel || whole.hwheel) this.guest.deskWheel(whole.wheel || 0, whole.hwheel || 0);
+    };
+
+    public setVoiceOverlay = (voiceOverlay: RemotePlayVoiceOverlay): void => {
+        try {
+            localStorage.setItem(VOICE_OVERLAY_KEY, voiceOverlay);
+        } catch {
+            // Without storage the choice lasts until the app restarts.
+        }
+        this.snapshot.merge({ voiceOverlay });
     };
 
     public cancelRequest = (): void => {

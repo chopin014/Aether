@@ -11,10 +11,6 @@
     color: var(--cpd-color-text-secondary);
 }
 
-.warning {
-    color: var(--cpd-color-text-critical-primary);
-}
-
 .avatar {
     display: inline-grid;
     flex: none;
@@ -120,7 +116,7 @@
     display: flex;
     flex-direction: column;
     gap: var(--cpd-space-2x);
-    width: min(340px, calc(100% - 2 * var(--cpd-space-4x)));
+    width: min(380px, calc(100% - 2 * var(--cpd-space-4x)));
     pointer-events: none;
 }
 .requestCard {
@@ -152,10 +148,10 @@
     flex-direction: column;
     min-width: 0;
 }
+/* What a request is for must be read in full before answering: it wraps rather than being cut short. */
 .requestText > * {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    margin: 0;
+    overflow-wrap: anywhere;
 }
 .trustWarning {
     display: flex;
@@ -166,14 +162,106 @@
     background: var(--cpd-color-bg-critical-subtle);
     color: var(--cpd-color-text-critical-primary);
 }
+.trustWarning p,
+.controlWarning p,
+.confirming p {
+    margin: 0;
+}
 .trustWarning svg {
     flex: none;
     margin-top: 2px;
 }
 .requestActions {
     display: flex;
+    flex-wrap: wrap;
     justify-content: flex-end;
     gap: var(--cpd-space-2x);
+}
+/* A request for control is about the whole computer: its card says so in its edge. */
+.requestCard[data-control="true"] {
+    box-shadow:
+        0 0 0 var(--cpd-border-width-1) var(--cpd-color-border-critical-primary),
+        0 12px 32px rgb(0 0 0 / 35%);
+}
+.controlWarning {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--cpd-space-2x);
+    padding: var(--cpd-space-2x) var(--cpd-space-3x);
+    border-radius: var(--cpd-space-2x);
+    background: var(--cpd-color-bg-critical-subtle);
+    color: var(--cpd-color-text-primary);
+}
+.controlWarning svg {
+    flex: none;
+    margin-top: 2px;
+    color: var(--cpd-color-icon-critical-primary);
+}
+.blockedNote {
+    margin: 0;
+    padding: var(--cpd-space-2x) var(--cpd-space-3x);
+    border-radius: var(--cpd-space-2x);
+    background: var(--cpd-color-bg-subtle-secondary);
+    color: var(--cpd-color-text-secondary);
+}
+.confirming {
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-2x);
+    color: var(--cpd-color-text-secondary);
+}
+
+/* Someone controls this computer: a banner at the top centre of the stage, above everything but the requests. */
+.controlBanner {
+    position: absolute;
+    top: var(--cpd-space-4x);
+    left: 50%;
+    z-index: 21;
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-3x);
+    max-width: calc(100% - 2 * var(--cpd-space-4x));
+    padding: var(--cpd-space-1-5x) var(--cpd-space-1-5x) var(--cpd-space-1-5x) var(--cpd-space-2x);
+    border-radius: 999px;
+    background: var(--cpd-color-bg-critical-primary);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
+    color: var(--cpd-color-text-on-solid-primary);
+    transform: translateX(-50%);
+    white-space: nowrap;
+}
+.controlBanner[data-done="true"] {
+    padding-right: var(--cpd-space-4x);
+    background: var(--cpd-color-bg-canvas-default);
+    color: var(--cpd-color-text-primary);
+}
+.controlBannerText {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+.controlBannerText > * {
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.bannerButton {
+    flex: none;
+    min-height: var(--cpd-space-8x);
+    padding: 0 var(--cpd-space-3x);
+    border: 0;
+    border-radius: 999px;
+    background: var(--cpd-color-bg-canvas-default);
+    color: var(--cpd-color-text-critical-primary);
+    font: var(--cpd-font-body-sm-semibold);
+    cursor: pointer;
+}
+.bannerButton:focus-visible {
+    outline: 2px solid var(--cpd-color-bg-canvas-default);
+    outline-offset: 2px;
+}
+.seatControl {
+    flex: none;
+    color: var(--cpd-color-icon-critical-primary);
 }
 
 /* Tile overlays sit above the name bar, clear of the tile's own controls. */
@@ -332,29 +420,6 @@
         opacity: 0.45;
         transform: scale(0.9);
     }
-}
-.playerBadge {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--cpd-space-1x);
-    padding: 2px var(--cpd-space-2x);
-    border-radius: 999px;
-    background: var(--cpd-color-bg-accent-rest);
-    color: var(--cpd-color-text-on-solid-primary);
-    font: var(--cpd-font-body-sm-semibold);
-}
-.latency {
-    font: var(--cpd-font-body-xs-semibold);
-    font-variant-numeric: tabular-nums;
-}
-.latency[data-quality="good"] {
-    color: var(--cpd-color-text-success-primary);
-}
-.latency[data-quality="fair"] {
-    color: var(--cpd-color-text-secondary);
-}
-.latency[data-quality="poor"] {
-    color: var(--cpd-color-text-critical-primary);
 }
 .spinner {
     flex: none;

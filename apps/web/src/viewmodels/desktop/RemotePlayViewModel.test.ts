@@ -10,8 +10,10 @@ import { CallEvent, type ElementCall } from "../../models/Call";
 import { RemotePlayViewModel } from "./RemotePlayViewModel";
 import { FakeCall, FakeGamepad, settle, type FakeTransport } from "../../activities/remote-play/remote-play-mocks";
 import { encodeOffer } from "../../activities/remote-play/RemotePlayProtocol";
-import { GuestEvent } from "../../activities/remote-play/RemotePlayGuest";
-import { sameDevice, type Device, type PadSink } from "../../activities/remote-play/RemotePlaySeats";
+import { GuestEvent, type RemotePlayGuest } from "../../activities/remote-play/RemotePlayGuest";
+import { HostEvent, type PendingRequest, type RemotePlayHost } from "../../activities/remote-play/RemotePlayHost";
+import { DeskButton } from "../../activities/remote-play/RemotePlayDesk";
+import { sameDevice, type Device, type PadSink, type SeatInfo } from "../../activities/remote-play/RemotePlaySeats";
 
 const me = { userId: "@me:example.org", deviceId: "ME" };
 const alice = { userId: "@alice:example.org", deviceId: "ALICE" };
@@ -93,6 +95,10 @@ function fakePads(available = true): RemotePlayPadApi & { emit: (event: RemotePl
         close: vi.fn(),
         renew: vi.fn(),
         installDriver: vi.fn(async () => "installed" as const),
+        confirmControl: vi.fn(async () => true),
+        openDesk: vi.fn(),
+        applyDesk: vi.fn(),
+        closeDesk: vi.fn(),
         onEvent: (listener) => {
             listeners.add(listener);
             return () => listeners.delete(listener);
@@ -146,7 +152,14 @@ describe("RemotePlayViewModel", () => {
         expect(vm.getSnapshot().host).toEqual({ kind: "off", unavailable: null, starting: false, driver: null });
 
         await vm.startHosting();
-        expect(vm.getSnapshot().host).toEqual({ kind: "on", open: true, paused: false, seats: 4, players: [] });
+        expect(vm.getSnapshot().host).toEqual({
+            kind: "on",
+            open: true,
+            paused: false,
+            seats: 4,
+            players: [],
+            tookBackFrom: null,
+        });
         call.share(false);
         expect(vm.getSnapshot().host).toBeNull();
     });
@@ -293,6 +306,7 @@ describe("RemotePlayViewModel", () => {
                 hasController: false,
                 pressToJoin: false,
                 busy: false,
+                control: false,
             },
         });
 
@@ -303,7 +317,11 @@ describe("RemotePlayViewModel", () => {
         expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ hasController: true, pressToJoin: true });
         pad.press(0);
         await vi.waitFor(() =>
-            expect(vm.getSnapshot().guests[aliceShare]).toEqual({ kind: "requesting", hostName: alice.userId }),
+            expect(vm.getSnapshot().guests[aliceShare]).toEqual({
+                kind: "requesting",
+                hostName: alice.userId,
+                control: false,
+            }),
         );
         expect(queueToDevice).toHaveBeenLastCalledWith(
             expect.objectContaining({
@@ -566,6 +584,210 @@ describe("RemotePlayViewModel", () => {
         } finally {
             vi.useRealTimers();
         }
+    });
+
+    describe("giving control of this computer", () => {
+        const bob = { userId: "@bob:example.org", deviceId: "BOB" };
+        const request = (extra: Partial<PendingRequest> = {}): PendingRequest => ({
+            requestId: "r1",
+            from: bob,
+            trust: "verified",
+            control: true,
+            at: 0,
+            ...extra,
+        });
+        const seat = { seat: 2, holder: bob, grantId: "g1", phase: "active" as const, control: "active" as const };
+        let host: RemotePlayHost;
+        let holder: SeatInfo | undefined;
+        let requests: PendingRequest[];
+
+        beforeEach(async () => {
+            create();
+            call.share(true);
+            await vm.startHosting();
+            host = (vm as unknown as { host: RemotePlayHost }).host;
+            holder = undefined;
+            vi.spyOn(host.seats, "controlHolder", "get").mockImplementation(() => holder);
+            requests = [request()];
+            vi.spyOn(host, "requests", "get").mockImplementation(() => requests);
+            vi.spyOn(host, "canGrantControl").mockImplementation(() => !holder);
+            vi.spyOn(host, "allow").mockImplementation(async (_id, control) => {
+                if (control) holder = seat;
+                return seat;
+            });
+            host.emit(HostEvent.Changed);
+        });
+
+        it("asks the desktop app's own question before giving control", async () => {
+            expect(vm.getSnapshot().requests).toEqual([
+                expect.objectContaining({ id: "r1", control: true, controlBlocked: null, confirming: false }),
+            ]);
+            let answer!: (agreed: boolean) => void;
+            vi.mocked(pads.confirmControl).mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+            const allowing = vm.allow("r1", true);
+            expect(pads.confirmControl).toHaveBeenCalledWith(bob.userId, bob.userId);
+            expect(vm.getSnapshot().requests[0]).toMatchObject({ confirming: true });
+            // Nothing is given while the question is open, not even to a second click.
+            void vm.allow("r1", true);
+            expect(pads.confirmControl).toHaveBeenCalledOnce();
+            expect(host.allow).not.toHaveBeenCalled();
+            answer(true);
+            await allowing;
+            expect(host.allow).toHaveBeenCalledWith("r1", true);
+            expect(pads.closeDesk).not.toHaveBeenCalled();
+        });
+
+        it("gives nothing when the host says no in the desktop app, and keeps the request", async () => {
+            vi.mocked(pads.confirmControl).mockResolvedValueOnce(false);
+            await vm.allow("r1", true);
+            expect(host.allow).not.toHaveBeenCalled();
+            expect(vm.getSnapshot().requests[0]).toMatchObject({ id: "r1", confirming: false });
+        });
+
+        it("forgets the host's agreement when the request went meanwhile", async () => {
+            vi.mocked(host.allow).mockResolvedValueOnce(null);
+            await vm.allow("r1", true);
+            expect(pads.closeDesk).toHaveBeenCalled();
+        });
+
+        it("lets them play with a controller only, without asking", async () => {
+            await vm.allow("r1", false);
+            expect(pads.confirmControl).not.toHaveBeenCalled();
+            expect(host.allow).toHaveBeenCalledWith("r1", false);
+        });
+
+        it("says why control cannot be given", () => {
+            requests = [request({ trust: "unverified" }), request({ requestId: "r2", trust: "signed" })];
+            holder = { ...seat, holder: { userId: "@carol:example.org", deviceId: "CAROL" } };
+            host.emit(HostEvent.Changed);
+            expect(vm.getSnapshot().requests.map((entry) => entry.controlBlocked)).toEqual(["unverified", "taken"]);
+        });
+
+        it("lets go of the keyboard and mouse in the desktop app once nobody has control", async () => {
+            await vm.allow("r1", true);
+            expect(vm.getSnapshot().host).toMatchObject({ players: [] });
+            holder = undefined;
+            host.emit(HostEvent.Changed);
+            expect(pads.closeDesk).toHaveBeenCalledOnce();
+        });
+
+        it("takes control back from the stop key, and says so for a moment", async () => {
+            vi.useFakeTimers();
+            try {
+                await vm.allow("r1", true);
+                const reclaim = vi.spyOn(host, "reclaimControl").mockImplementation(() => {
+                    holder = undefined;
+                    host.emit(HostEvent.Changed);
+                });
+                pads.emit({ type: "control-ended", reason: "stop_key" });
+                expect(reclaim).toHaveBeenCalled();
+                expect(vm.getSnapshot().host).toMatchObject({ tookBackFrom: bob.userId });
+                vi.advanceTimersByTime(8000);
+                expect(vm.getSnapshot().host).toMatchObject({ tookBackFrom: null });
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        it("takes control back from the banner", async () => {
+            await vm.allow("r1", true);
+            const reclaim = vi.spyOn(host, "reclaimControl");
+            vm.takeBackControl();
+            expect(reclaim).toHaveBeenCalled();
+        });
+
+        it("ends the seat when the keyboard and mouse cannot be made, and passes on their rests", async () => {
+            await vm.allow("r1", true);
+            const remove = vi.spyOn(host, "remove");
+            const rested = vi.spyOn(host, "deskRested");
+            const sink = (host as unknown as { deps: { sink: PadSink } }).deps.sink;
+            sink.openDesk();
+            const [id] = vi.mocked(pads.openDesk).mock.calls.at(-1)!;
+            pads.emit({ type: "desk-rested", id: id + 1 });
+            expect(rested).not.toHaveBeenCalled();
+            pads.emit({ type: "desk-rested", id });
+            expect(rested).toHaveBeenCalledOnce();
+            pads.emit({ type: "desk-failed", id: id + 1 });
+            expect(remove).not.toHaveBeenCalled();
+            pads.emit({ type: "desk-failed", id });
+            expect(remove).toHaveBeenCalledWith("g1", "lost");
+        });
+
+        it("lets go when hosting stops", async () => {
+            await vm.allow("r1", true);
+            vm.stopHosting();
+            expect(pads.closeDesk).toHaveBeenCalled();
+        });
+    });
+
+    describe("controlling someone's computer", () => {
+        beforeEach(async () => {
+            const host = network.join(alice);
+            create();
+            call.remoteShare(alice, true);
+            vm.showShares([aliceShare]);
+            await host.transport.sendOffer(
+                encodeOffer({ session: "aliceSession1", open: true, seats: 4, players: [], control: true }),
+            );
+            await settle();
+        });
+
+        it("offers control and asks for it", async () => {
+            expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ kind: "offer", control: true });
+            vm.requestControl(aliceShare);
+            await vi.waitFor(() =>
+                expect(vm.getSnapshot().guests[aliceShare]).toEqual({
+                    kind: "requesting",
+                    hostName: alice.userId,
+                    control: true,
+                }),
+            );
+            expect(queueToDevice).toHaveBeenLastCalledWith(
+                expect.objectContaining({
+                    batch: [
+                        expect.objectContaining({ payload: expect.objectContaining({ op: "request", control: true }) }),
+                    ],
+                }),
+            );
+        });
+
+        it("turns keys, buttons, movement and the wheel into what the guest sends", () => {
+            const guest = (vm as unknown as { guest: RemotePlayGuest }).guest;
+            const key = vi.spyOn(guest, "deskKey");
+            const button = vi.spyOn(guest, "deskButton");
+            const move = vi.spyOn(guest, "deskMove");
+            const wheel = vi.spyOn(guest, "deskWheel");
+            vm.controlKey("KeyW", true);
+            vm.controlKey("BrowserBack", true);
+            expect(key.mock.calls).toEqual([[0x1a, true]]);
+            vm.controlButton(2, true);
+            vm.controlButton(7, true);
+            expect(button.mock.calls).toEqual([[DeskButton.Right, true]]);
+            // Fractions of a pixel add up rather than get lost.
+            vm.controlMove(0.6, -0.6);
+            vm.controlMove(0.6, -0.6);
+            expect(move.mock.calls).toEqual([[1, -1]]);
+            // One notch down, in pixels and in lines; then sideways.
+            vm.controlWheel(0, 100, 0);
+            vm.controlWheel(0, 3, 1);
+            vm.controlWheel(100, 0, 0);
+            expect(wheel.mock.calls).toEqual([
+                [-120, 0],
+                [-120, 0],
+                [0, 120],
+            ]);
+        });
+    });
+
+    it("remembers who shows over a fullscreen game", () => {
+        create();
+        expect(vm.getSnapshot().voiceOverlay).toBe("speaking");
+        vm.setVoiceOverlay("always");
+        expect(vm.getSnapshot().voiceOverlay).toBe("always");
+        release();
+        create();
+        expect(vm.getSnapshot().voiceOverlay).toBe("always");
+        localStorage.removeItem("aether_remote_play_voice_overlay");
     });
 
     it("is shared by every view of a call and disposed with the last", () => {

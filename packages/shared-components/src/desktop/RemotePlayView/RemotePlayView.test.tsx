@@ -1,13 +1,15 @@
 import React from "react";
-import { describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@test-utils";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@test-utils";
 import userEvent from "@testing-library/user-event";
 
-import { MockViewModel } from "../../core/viewmodel";
 import {
+    RemotePlayControlBanner,
     RemotePlayDetachedStatus,
     RemotePlayRequests,
     RemotePlayTileOverlay,
+    type RemotePlayPlayerEntry,
+    type RemotePlayStage,
     type RemotePlayViewActions,
     type RemotePlayViewSnapshot,
 } from "./RemotePlayView";
@@ -25,30 +27,61 @@ function makeVm(overrides: Partial<RemotePlayViewSnapshot> = {}) {
         allow: vi.fn(),
         decline: vi.fn(),
         removePlayer: vi.fn(),
+        takeBackControl: vi.fn(),
         requestToPlay: vi.fn(),
+        requestControl: vi.fn(),
+        setControlCaptured: vi.fn(),
+        controlKey: vi.fn(),
+        controlButton: vi.fn(),
+        controlMove: vi.fn(),
+        controlWheel: vi.fn(),
+        setVoiceOverlay: vi.fn(),
         showShares: vi.fn(() => () => {}),
         watchStageWindow: vi.fn(() => () => {}),
         cancelRequest: vi.fn(),
         leaveGame: vi.fn(),
         dismiss: vi.fn(),
     };
+    let snapshot: RemotePlayViewSnapshot = {
+        host: null,
+        requests: [],
+        guests: {},
+        voiceOverlay: "speaking",
+        ...overrides,
+    };
+    const listeners = new Set<() => void>();
     const vm = Object.assign(
-        new MockViewModel<RemotePlayViewSnapshot>({ host: null, requests: [], guests: {}, ...overrides }),
+        {
+            getSnapshot: () => snapshot,
+            subscribe: (listener: () => void) => {
+                listeners.add(listener);
+                return () => void listeners.delete(listener);
+            },
+            /** Changes what the view model shows, as a real one does. */
+            setSnapshot: (next: RemotePlayViewSnapshot) => {
+                snapshot = next;
+                act(() => listeners.forEach((listener) => listener()));
+            },
+        },
         actions,
     );
     return vm;
 }
 
-const hostOn = (players = [{ ...bob, grantId: "g1", seat: 2, phase: "active" as const }]) =>
-    ({ kind: "on", open: true, paused: false, seats: 4, players }) as const;
+const noControl = { control: false, controlBlocked: null, confirming: false } as const;
+
+const hostOn = (
+    players: RemotePlayPlayerEntry[] = [{ ...bob, grantId: "g1", seat: 2, phase: "active", control: false }],
+    tookBackFrom: string | null = null,
+) => ({ kind: "on", open: true, paused: false, seats: 4, players, tookBackFrom }) as const;
 
 describe("RemotePlayRequests", () => {
     it("asks the host about each request and answers it", async () => {
         const vm = makeVm({
             host: hostOn([]),
             requests: [
-                { ...bob, id: "r1", trust: "signed" },
-                { ...carol, id: "r2", trust: "verified" },
+                { ...bob, id: "r1", trust: "signed", ...noControl },
+                { ...carol, id: "r2", trust: "verified", ...noControl },
             ],
         });
         render(<RemotePlayRequests vm={vm} />);
@@ -58,13 +91,13 @@ describe("RemotePlayRequests", () => {
         expect(screen.getAllByText("They'll join your game as player 2, with their own controller.")).toHaveLength(2);
 
         await userEvent.click(screen.getAllByRole("button", { name: "Let them play" })[0]);
-        expect(vm.allow).toHaveBeenCalledWith("r1");
+        expect(vm.allow).toHaveBeenCalledWith("r1", false);
         await userEvent.click(screen.getAllByRole("button", { name: "Decline" })[1]);
         expect(vm.decline).toHaveBeenCalledWith("r2");
     });
 
     it("warns about an unverified device", () => {
-        const vm = makeVm({ requests: [{ ...bob, id: "r1", trust: "unverified" }] });
+        const vm = makeVm({ requests: [{ ...bob, id: "r1", trust: "unverified", ...noControl }] });
         render(<RemotePlayRequests vm={vm} />);
         expect(
             within(screen.getByRole("note")).getByText(
@@ -187,6 +220,7 @@ describe("RemotePlayTileOverlay on someone else's share", () => {
                 hasController: true,
                 pressToJoin: true,
                 busy: false,
+                control: false,
             },
         });
         expect(screen.getByText("Press any button on your controller to play")).toBeInTheDocument();
@@ -203,6 +237,7 @@ describe("RemotePlayTileOverlay on someone else's share", () => {
                 hasController: true,
                 pressToJoin: false,
                 busy: false,
+                control: false,
             },
         });
         expect(screen.queryByText("Press any button on your controller to play")).not.toBeInTheDocument();
@@ -218,6 +253,7 @@ describe("RemotePlayTileOverlay on someone else's share", () => {
                 hasController: true,
                 pressToJoin: false,
                 busy: true,
+                control: false,
             },
         });
         expect(screen.getByText("Bob is taking players too")).toBeInTheDocument();
@@ -233,6 +269,7 @@ describe("RemotePlayTileOverlay on someone else's share", () => {
                 hasController: false,
                 pressToJoin: false,
                 busy: false,
+                control: false,
             },
         });
         expect(screen.getByText("Connect a controller to play with Bob")).toBeInTheDocument();
@@ -247,13 +284,14 @@ describe("RemotePlayTileOverlay on someone else's share", () => {
                 hasController: true,
                 pressToJoin: true,
                 busy: false,
+                control: false,
             },
         });
         expect(screen.queryByTestId("remote-play-offer")).not.toBeInTheDocument();
     });
 
     it("waits for the host, and can take the request back", async () => {
-        const vm = renderGuest({ [bob.userId]: { kind: "requesting", hostName: "Bob" } });
+        const vm = renderGuest({ [bob.userId]: { kind: "requesting", hostName: "Bob", control: false } });
         expect(screen.getByText("Waiting for Bob to let you in…")).toBeInTheDocument();
         await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
         expect(vm.cancelRequest).toHaveBeenCalled();
@@ -270,6 +308,8 @@ describe("RemotePlayTileOverlay on someone else's share", () => {
                 controllerConnected: true,
                 stalled: false,
                 reconnecting: false,
+                control: false,
+                captured: false,
             },
         });
         expect(screen.getByText("Player 3")).toBeInTheDocument();
@@ -290,6 +330,8 @@ describe("RemotePlayTileOverlay on someone else's share", () => {
                 controllerConnected: false,
                 stalled: false,
                 reconnecting: false,
+                control: false,
+                captured: false,
             },
         });
         expect(screen.getByText("Controller disconnected")).toBeInTheDocument();
@@ -307,6 +349,8 @@ describe("RemotePlayTileOverlay on someone else's share", () => {
                 controllerConnected: true,
                 stalled: true,
                 reconnecting: true,
+                control: false,
+                captured: false,
             },
         });
         expect(screen.getByText("Reconnecting to the call…")).toBeInTheDocument();
@@ -332,6 +376,8 @@ describe("RemotePlayDetachedStatus", () => {
         controllerConnected: true,
         stalled: true,
         reconnecting: false,
+        control: false,
+        captured: false,
     };
 
     it("keeps a game whose share left the stage in reach", async () => {
@@ -353,10 +399,345 @@ describe("RemotePlayDetachedStatus", () => {
                     hasController: true,
                     pressToJoin: true,
                     busy: false,
+                    control: false,
                 },
             },
         });
         render(<RemotePlayDetachedStatus vm={vm} shares={[bob.userId]} />);
         expect(screen.queryByTestId("remote-play-detached")).not.toBeInTheDocument();
+    });
+});
+
+describe("keyboard and mouse control, for the host", () => {
+    const ask = {
+        ...bob,
+        id: "r1",
+        trust: "verified" as const,
+        control: true,
+        controlBlocked: null,
+        confirming: false,
+    };
+
+    it("says what control means and how to take it back, and answers with or without it", async () => {
+        const vm = makeVm({ host: hostOn([]), requests: [ask] });
+        render(<RemotePlayRequests vm={vm} />);
+        const card = screen.getByRole("alertdialog", { name: "Bob wants to control your computer" });
+        expect(card).toHaveAccessibleDescription(
+            "They'll use your keyboard and mouse, and can play with a controller too.",
+        );
+        expect(
+            within(within(card).getByRole("note")).getByText(
+                "With control they can do anything you can, like opening apps and files. Take it back at any time with Ctrl+Alt+Shift+Esc.",
+            ),
+        ).toBeInTheDocument();
+        await userEvent.click(within(card).getByRole("button", { name: "Controller only" }));
+        expect(vm.allow).toHaveBeenLastCalledWith("r1", false);
+        await userEvent.click(within(card).getByRole("button", { name: "Allow control" }));
+        expect(vm.allow).toHaveBeenLastCalledWith("r1", true);
+    });
+
+    it("offers only a controller when control cannot be given, and says why", () => {
+        const vm = makeVm({
+            host: hostOn([]),
+            requests: [
+                { ...ask, trust: "unverified", controlBlocked: "unverified" },
+                { ...ask, ...carol, id: "r2", controlBlocked: "taken" },
+            ],
+        });
+        render(<RemotePlayRequests vm={vm} />);
+        expect(screen.queryByRole("button", { name: "Allow control" })).not.toBeInTheDocument();
+        expect(screen.getAllByRole("button", { name: "Let them play" })).toHaveLength(2);
+        expect(
+            screen.getByText("Control needs a verified device. Bob can still play with a controller."),
+        ).toBeInTheDocument();
+        expect(
+            screen.getByText("Someone else has control right now. Carol can still play with a controller."),
+        ).toBeInTheDocument();
+    });
+
+    it("waits for the desktop app's own question", () => {
+        const vm = makeVm({ host: hostOn([]), requests: [{ ...ask, confirming: true }] });
+        render(<RemotePlayRequests vm={vm} />);
+        expect(within(screen.getByRole("status")).getByText("Confirm in the window Aether opened")).toBeInTheDocument();
+        expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    });
+
+    it("shows who controls the computer, takes it back, and says so after", async () => {
+        const controlled = hostOn([{ ...bob, grantId: "g1", seat: 2, phase: "active", control: true }]);
+        const vm = makeVm({ host: controlled });
+        const { rerender } = render(<RemotePlayControlBanner vm={vm} />);
+        const banner = screen.getByRole("region", { name: "Remote control" });
+        expect(within(banner).getByText("Bob is controlling your computer")).toBeInTheDocument();
+        expect(within(banner).getByText("Press Ctrl+Alt+Shift+Esc anywhere to take it back")).toBeInTheDocument();
+        await userEvent.click(within(banner).getByRole("button", { name: "Take back control" }));
+        expect(vm.takeBackControl).toHaveBeenCalled();
+
+        vm.setSnapshot({ ...vm.getSnapshot(), host: hostOn([], "Bob") });
+        rerender(<RemotePlayControlBanner vm={vm} />);
+        expect(within(screen.getByRole("status")).getByText("You took back control from Bob")).toBeInTheDocument();
+    });
+
+    it("shows nothing while nobody has control", () => {
+        const { container } = render(<RemotePlayControlBanner vm={makeVm({ host: hostOn() })} />);
+        expect(container).toBeEmptyDOMElement();
+    });
+
+    it("marks the player with control in the seat list", async () => {
+        const vm = makeVm({ host: hostOn([{ ...bob, grantId: "g1", seat: 2, phase: "active", control: true }]) });
+        render(<RemotePlayTileOverlay vm={vm} share="@alice:example.org:ALICE" displayName="Alice" local />);
+        await userEvent.click(screen.getByRole("button", { name: "Players 2/4" }));
+        expect(screen.getByRole("img", { name: "Has your keyboard and mouse" })).toBeInTheDocument();
+    });
+});
+
+describe("keyboard and mouse control, for a guest", () => {
+    const offer = (extra: object = {}): RemotePlayViewSnapshot["guests"][string] => ({
+        kind: "offer",
+        open: true,
+        full: false,
+        hasController: true,
+        pressToJoin: false,
+        busy: false,
+        control: true,
+        ...extra,
+    });
+    const playing = (extra: object = {}): RemotePlayViewSnapshot["guests"][string] => ({
+        kind: "playing",
+        hostName: "Bob",
+        seat: 2,
+        status: "applying",
+        roundTripMs: 20,
+        controllerConnected: true,
+        stalled: false,
+        reconnecting: false,
+        control: true,
+        captured: false,
+        ...extra,
+    });
+    const stage = (extra: Partial<RemotePlayStage> = {}): RemotePlayStage => ({
+        fullscreen: false,
+        toggleFullscreen: vi.fn(),
+        volumePercent: 80,
+        setVolume: vi.fn(),
+        micMuted: false,
+        toggleMic: vi.fn(),
+        deafened: false,
+        toggleDeafened: vi.fn(),
+        members: [
+            { ...bob, id: "bob", speaking: true, muted: false, deafened: false },
+            { ...carol, id: "carol", speaking: false, muted: true, deafened: false },
+        ],
+        ...extra,
+    });
+    const renderGuest = (state: RemotePlayViewSnapshot["guests"][string], withStage?: RemotePlayStage) => {
+        const vm = makeVm({ guests: { [bob.userId]: state } });
+        const view = render(
+            <RemotePlayTileOverlay vm={vm} share={bob.userId} displayName="Bob" local={false} stage={withStage} />,
+        );
+        return { vm, ...view };
+    };
+
+    it("offers to ask for control next to asking to play, saying who decides", async () => {
+        const { vm } = renderGuest(offer());
+        const button = screen.getByRole("button", { name: "Ask for control" });
+        expect(button).toHaveAccessibleDescription(
+            "Ask to use Bob's keyboard and mouse. They decide, and can take control back at any time.",
+        );
+        expect(screen.getByRole("button", { name: "Ask to play" })).toBeInTheDocument();
+        await userEvent.click(button);
+        expect(vm.requestControl).toHaveBeenCalledWith(bob.userId);
+    });
+
+    it("leads with control when no controller is connected", () => {
+        renderGuest(offer({ hasController: false }));
+        expect(screen.getByText("Play Bob's game with your keyboard and mouse")).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Ask for control" })).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Ask to play" })).not.toBeInTheDocument();
+    });
+
+    it("does not offer control the sharer cannot give", () => {
+        renderGuest(offer({ control: false }));
+        expect(screen.queryByRole("button", { name: "Ask for control" })).not.toBeInTheDocument();
+    });
+
+    it("waits for control", () => {
+        renderGuest({ kind: "requesting", hostName: "Bob", control: true });
+        expect(screen.getByText("Waiting for Bob to give you control…")).toBeInTheDocument();
+    });
+
+    it("says nothing about a missing controller while playing with the keyboard and mouse", () => {
+        renderGuest(playing({ controllerConnected: false, status: "waiting" }));
+        expect(screen.queryByText("Controller disconnected")).not.toBeInTheDocument();
+        expect(screen.queryByText("Let go of every button to start")).not.toBeInTheDocument();
+        expect(screen.getByText("Control")).toBeInTheDocument();
+    });
+
+    it("says the sharer took back control", () => {
+        renderGuest({ kind: "ended", hostName: "Bob", reason: "reclaimed" });
+        expect(screen.getByText("Bob took back control")).toBeInTheDocument();
+    });
+
+    describe("capturing", () => {
+        let lockedElement: Element | null = null;
+        beforeEach(() => {
+            lockedElement = null;
+            vi.spyOn(document, "pointerLockElement", "get").mockImplementation(() => lockedElement);
+            vi.spyOn(HTMLElement.prototype, "requestPointerLock").mockImplementation(() => {
+                lockedElement = screen.getByTestId("remote-play-capture");
+                document.dispatchEvent(new Event("pointerlockchange"));
+                return Promise.resolve();
+            });
+            vi.spyOn(document, "exitPointerLock").mockImplementation(() => {
+                lockedElement = null;
+                document.dispatchEvent(new Event("pointerlockchange"));
+            });
+        });
+        afterEach(() => {
+            vi.restoreAllMocks();
+            vi.useRealTimers();
+        });
+
+        it("takes the keyboard and mouse on a click, sends them, and tells how to let go", async () => {
+            const { vm } = renderGuest(playing());
+            const layer = screen.getByRole("button", { name: "Click to control Bob's computer" });
+            expect(layer).toHaveAccessibleDescription("Esc gives your mouse back");
+            await userEvent.click(layer);
+            expect(vm.setControlCaptured).toHaveBeenLastCalledWith(true);
+            expect(
+                within(screen.getByRole("status")).getByText("You're controlling Bob's computer"),
+            ).toBeInTheDocument();
+            expect(screen.getByText("Esc to release")).toBeInTheDocument();
+
+            fireEvent.keyDown(document, { code: "KeyW" });
+            fireEvent.keyDown(document, { code: "KeyW", repeat: true });
+            fireEvent.keyUp(document, { code: "KeyW" });
+            expect(vi.mocked(vm.controlKey).mock.calls).toEqual([
+                ["KeyW", true],
+                ["KeyW", false],
+            ]);
+            // Escape belongs to the browser here: it gives the pointer back and the game never sees it.
+            fireEvent.keyDown(document, { code: "Escape" });
+            expect(vm.controlKey).not.toHaveBeenCalledWith("Escape", true);
+
+            fireEvent.mouseMove(document, { movementX: 3, movementY: -2 });
+            expect(vm.controlMove).toHaveBeenCalledWith(3, -2);
+            fireEvent.mouseDown(document, { button: 2 });
+            expect(vm.controlButton).toHaveBeenCalledWith(2, true);
+            fireEvent.wheel(document, { deltaY: 100, deltaMode: 0 });
+            expect(vm.controlWheel).toHaveBeenCalledWith(0, 100, 0);
+
+            document.exitPointerLock();
+            await screen.findByRole("button", { name: "Click to control Bob's computer" });
+            expect(vm.setControlCaptured).toHaveBeenLastCalledWith(false);
+            fireEvent.keyDown(document, { code: "KeyA" });
+            expect(vm.controlKey).not.toHaveBeenCalledWith("KeyA", true);
+        });
+
+        it("gives the pointer back when the game lets go by itself", async () => {
+            const { vm, rerender } = renderGuest(playing());
+            await userEvent.click(screen.getByRole("button", { name: "Click to control Bob's computer" }));
+            vm.setSnapshot({ ...vm.getSnapshot(), guests: { [bob.userId]: playing({ captured: true }) } });
+            rerender(<RemotePlayTileOverlay vm={vm} share={bob.userId} displayName="Bob" local={false} />);
+            vm.setSnapshot({ ...vm.getSnapshot(), guests: { [bob.userId]: playing({ captured: false }) } });
+            rerender(<RemotePlayTileOverlay vm={vm} share={bob.userId} displayName="Bob" local={false} />);
+            expect(document.exitPointerLock).toHaveBeenCalled();
+        });
+
+        it("gives the pointer back when the game ends", async () => {
+            const { vm, rerender } = renderGuest(playing());
+            await userEvent.click(screen.getByRole("button", { name: "Click to control Bob's computer" }));
+            vm.setSnapshot({
+                ...vm.getSnapshot(),
+                guests: { [bob.userId]: { kind: "ended", hostName: "Bob", reason: "reclaimed" } },
+            });
+            rerender(<RemotePlayTileOverlay vm={vm} share={bob.userId} displayName="Bob" local={false} />);
+            expect(document.exitPointerLock).toHaveBeenCalled();
+            expect(vm.setControlCaptured).toHaveBeenLastCalledWith(false);
+        });
+
+        it("in fullscreen with the keyboard locked, sends a tap of Escape and lets go on holding it", async () => {
+            const keyboard = { lock: vi.fn(async () => {}), unlock: vi.fn() };
+            Object.defineProperty(navigator, "keyboard", { configurable: true, value: keyboard });
+            try {
+                const { vm } = renderGuest(playing(), stage({ fullscreen: true }));
+                await userEvent.click(screen.getByRole("button", { name: "Click to control Bob's computer" }));
+                await screen.findByText("Hold Esc to release");
+                expect(keyboard.lock).toHaveBeenCalled();
+
+                fireEvent.keyDown(document, { code: "Escape" });
+                fireEvent.keyUp(document, { code: "Escape" });
+                expect(vi.mocked(vm.controlKey).mock.calls).toEqual([
+                    ["Escape", true],
+                    ["Escape", false],
+                ]);
+
+                vi.useFakeTimers();
+                fireEvent.keyDown(document, { code: "Escape" });
+                vi.advanceTimersByTime(1000);
+                expect(document.exitPointerLock).toHaveBeenCalled();
+                expect(vm.controlKey).toHaveBeenCalledTimes(2);
+                vi.useRealTimers();
+                await waitFor(() => expect(keyboard.unlock).toHaveBeenCalled());
+            } finally {
+                Reflect.deleteProperty(navigator, "keyboard");
+            }
+        });
+    });
+
+    it("goes fullscreen from the bar", async () => {
+        const withStage = stage();
+        renderGuest(playing(), withStage);
+        await userEvent.click(screen.getByRole("button", { name: "Play fullscreen" }));
+        expect(withStage.toggleFullscreen).toHaveBeenCalled();
+    });
+
+    it("in fullscreen, shows who talks and folds the controls into an applet", async () => {
+        const withStage = stage({ fullscreen: true });
+        const { vm } = renderGuest(playing(), withStage);
+        expect(screen.queryByRole("button", { name: "Stop playing" })).not.toBeInTheDocument();
+        const voice = screen.getByRole("list", { name: "Voice" });
+        expect(within(voice).getByText("Bob")).toBeInTheDocument();
+        expect(within(voice).queryByText("Carol")).not.toBeInTheDocument();
+
+        const applet = screen.getByRole("button", { name: "Game controls" });
+        expect(applet).toHaveAttribute("aria-expanded", "false");
+        await userEvent.click(applet);
+        const panel = screen.getByRole("dialog", { name: "Bob's game" });
+        expect(applet).toHaveAttribute("aria-expanded", "true");
+        expect(within(within(panel).getByRole("region", { name: "Input" })).getByText("Connected")).toBeInTheDocument();
+        expect(panel).toContainElement(document.activeElement as HTMLElement);
+
+        await userEvent.click(within(panel).getByRole("radio", { name: "Always" }));
+        expect(vm.setVoiceOverlay).toHaveBeenCalledWith("always");
+        await userEvent.click(within(panel).getByRole("button", { name: "Mute" }));
+        expect(withStage.toggleMic).toHaveBeenCalled();
+        await userEvent.click(within(panel).getByRole("button", { name: "Deafen" }));
+        expect(withStage.toggleDeafened).toHaveBeenCalled();
+        fireEvent.change(within(panel).getByRole("slider", { name: "Game sound" }), { target: { value: "40" } });
+        expect(withStage.setVolume).toHaveBeenCalledWith(40);
+        await userEvent.click(within(panel).getByRole("button", { name: "Exit fullscreen" }));
+        expect(withStage.toggleFullscreen).toHaveBeenCalled();
+
+        await userEvent.keyboard("{Escape}");
+        expect(screen.queryByRole("dialog", { name: "Bob's game" })).not.toBeInTheDocument();
+        expect(applet).toHaveFocus();
+
+        await userEvent.click(applet);
+        await userEvent.click(screen.getByRole("button", { name: "Stop playing" }));
+        expect(vm.leaveGame).toHaveBeenCalled();
+    });
+
+    it("hides the voice overlay when turned off", () => {
+        const vm = makeVm({ guests: { [bob.userId]: playing() }, voiceOverlay: "off" });
+        render(
+            <RemotePlayTileOverlay
+                vm={vm}
+                share={bob.userId}
+                displayName="Bob"
+                local={false}
+                stage={stage({ fullscreen: true })}
+            />,
+        );
+        expect(screen.queryByRole("list", { name: "Voice" })).not.toBeInTheDocument();
     });
 });

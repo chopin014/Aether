@@ -40,9 +40,11 @@ import {
     type WatchTogetherViewModel,
 } from "../WatchTogetherView";
 import {
+    RemotePlayControlBanner,
     RemotePlayDetachedStatus,
     RemotePlayRequests,
     RemotePlayTileOverlay,
+    type RemotePlayStage,
     type RemotePlayViewModel,
 } from "../RemotePlayView";
 import { AnimatedDeviceIcon, HangUpIcon, ReactionIcon, ScreenShareIcon } from "../LiveIcons";
@@ -239,6 +241,8 @@ export interface DesktopCallStageViewActions {
     leaveCall(): void;
     reconnect(): void;
     toggleLocalAudio(): void;
+    /** Deafens or undeafens this device, as the voice controls do. */
+    toggleDeafened?(): void;
     toggleLocalVideo(): void;
     toggleScreenShare(): void;
     startScreenShareWithQuality(quality: Partial<DesktopCallStageQualityState>): void;
@@ -538,6 +542,31 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
         if (!snapshot.isFullscreen) vm.setSpotlightTileId(tileId);
         vm.toggleFullscreen(stageRef.current);
     };
+    /** What a game played on a screen share tile can do with the stage around it. */
+    const remotePlayStage = (tile: DesktopCallStageScreenShareTile): RemotePlayStage => ({
+        fullscreen: snapshot.isFullscreen && snapshot.spotlightTileId === tile.id,
+        toggleFullscreen: () => focusFullscreen(tile.id),
+        volumePercent: tile.hasStreamAudioVolumeControl
+            ? tile.streamAudioMuted
+                ? 0
+                : tile.streamAudioVolumePercent
+            : null,
+        setVolume: (percent) => vm.setScreenShareAudioVolume(tile.id, percent),
+        micMuted: !snapshot.localAudioEnabled,
+        toggleMic: () => vm.toggleLocalAudio(),
+        deafened: snapshot.localDeafened,
+        toggleDeafened: vm.toggleDeafened ? () => vm.toggleDeafened?.() : undefined,
+        members: snapshot.participants.map((participant) => ({
+            id: participant.id,
+            userId: participant.userId,
+            displayName: participant.displayName,
+            avatarUrl: participant.avatarUrl,
+            initialLetter: participant.initialLetter,
+            speaking: participant.speaking,
+            muted: !participant.audioEnabled,
+            deafened: participant.deafened,
+        })),
+    });
     const openParticipantMenu = (tileId: string, point: { x: number; y: number }): void => {
         setParticipantMenuPoint(point);
         vm.setOpenTileMenuId(tileId);
@@ -776,6 +805,7 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
                         share={tile.sharerIdentity ?? tile.userId}
                         displayName={tile.displayName}
                         local={tile.local}
+                        stage={tile.local ? undefined : remotePlayStage(tile)}
                     />
                 )}
                 <div className={styles.tileBottomBar}>
@@ -1142,6 +1172,7 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
             data-testid="aether-call-stage"
         >
             {snapshot.remotePlay && <RemotePlayRequests vm={snapshot.remotePlay} />}
+            {snapshot.remotePlay && <RemotePlayControlBanner vm={snapshot.remotePlay} />}
             {remotePlayVm && <RemotePlayDetachedStatus vm={remotePlayVm} shares={shownShares} />}
             {/* Preserve MatrixAudioRenderer + Ringing audio (validIdentities filtering, multiple rooms, global deafen/output) */}
 

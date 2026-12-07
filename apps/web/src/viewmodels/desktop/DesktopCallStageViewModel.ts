@@ -830,6 +830,11 @@ export class DesktopCallStageViewModel
         this.bridge.actions.toggleLocalAudio();
     };
 
+    public toggleDeafened = (): void => {
+        // The voice controls own deafening: they also mute the microphone and play its sound.
+        defaultDispatcher.dispatch({ action: Action.ToggleDesktopDeafen });
+    };
+
     public toggleLocalVideo = (): void => {
         this.bridge.actions.toggleLocalVideo();
     };
