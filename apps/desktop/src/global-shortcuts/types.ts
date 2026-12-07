@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 /** Actions accepted from the desktop shell renderer. */
 export const ACTION_IDS = [
     "push_to_talk",

@@ -1,10 +1,3 @@
-/*
-Copyright 2026 chopin014
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 // What the navigation benchmark counts as a message being readable, checked against small pages built for it: no app
 // or homeserver is needed.
 import { expect, type Page, test } from "@playwright/test";

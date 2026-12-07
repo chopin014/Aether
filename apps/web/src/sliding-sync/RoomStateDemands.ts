@@ -1,10 +1,3 @@
-/*
-Copyright 2026 chopin014
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import { MSC3575_STATE_KEY_LAZY, MSC3575_STATE_KEY_ME, MSC3575_WILDCARD } from "matrix-js-sdk/src/sliding-sync";
 
 import { type LeaseClock } from "./RoomSubscriptionLeases";

@@ -1,11 +1,4 @@
 /*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
-/*
  * Sized like the rail's server icons: 48px circles, 12px from the rail's edge, that round into squares on hover with
  * a pill at the edge, as in Discord. The rail sets --mx-desktop-rail-icon, --mx-desktop-rail-inset and its background.
  */

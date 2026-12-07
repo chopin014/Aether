@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import { ClientEvent, EventType, type MatrixClient, type MatrixEvent } from "matrix-js-sdk/src/matrix";
 import { MatrixRTCSessionEvent, type CallMembership, type SessionMembershipData } from "matrix-js-sdk/src/matrixrtc";
 import { logger } from "matrix-js-sdk/src/logger";
