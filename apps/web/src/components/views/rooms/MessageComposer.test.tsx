@@ -168,7 +168,7 @@ describe("MessageComposer", () => {
             wrapAndRender({ room }, false);
             viewedAsPermissions.mockReturnValue(undefined);
             expect(
-                screen.getByText("The roles you're viewing this server as can't send messages here."),
+                screen.getByText("You do not have permission to send messages in this channel."),
             ).toBeInTheDocument();
         });
 

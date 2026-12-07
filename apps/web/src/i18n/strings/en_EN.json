@@ -671,7 +671,7 @@
         "stop_voice_message": "Stop recording",
         "timed_out_notice": "You're in timeout until %(time)s. You can read this server, but not send messages or react.",
         "upload_folder": "Share a folder",
-        "viewing_as_role_notice": "The roles you're viewing this server as can't send messages here.",
+        "viewing_as_role_notice": "You do not have permission to send messages in this channel.",
         "voice_message_button": "Voice Message"
     },
     "console_scam_warning": "If someone told you to copy/paste something here, there is a high likelihood you're being scammed!",
