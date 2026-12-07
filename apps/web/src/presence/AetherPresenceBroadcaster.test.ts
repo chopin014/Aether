@@ -7,6 +7,7 @@ Please see LICENSE in the repository root for full details.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SetPresence } from "matrix-js-sdk/src/matrix";
+import { CryptoEvent } from "matrix-js-sdk/src/crypto-api";
 import { logger } from "matrix-js-sdk/src/logger";
 
 import { AetherPresenceBroadcaster } from "./AetherPresenceBroadcaster";
@@ -96,6 +97,40 @@ describe("AetherPresenceBroadcaster", () => {
             "@carol:example.org:DEV",
         ]);
         broadcaster.stop();
+    });
+
+    it("tells a device a recipient signs in on at once, not at the next heartbeat", async () => {
+        const devices: Record<string, string[]> = { "@bob:example.org": ["A"], "@carol:example.org": ["C"] };
+        const { client, broadcaster } = setup(makeFakeCrypto(devices));
+        broadcaster.start(SetPresence.Online);
+        await flush();
+        expect(client.queueToDevice).toHaveBeenCalledTimes(1);
+
+        devices["@bob:example.org"] = ["A", "NEW"];
+        client.emit(CryptoEvent.DevicesUpdated, ["@bob:example.org", "@stranger:example.org"], false);
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(client.queueToDevice).toHaveBeenCalledTimes(2);
+        const [batch] = vi.mocked(client.queueToDevice).mock.calls[1];
+        expect(batch.batch.map(({ userId, deviceId }) => `${userId}:${deviceId}`)).toEqual(["@bob:example.org:NEW"]);
+
+        // Told once: the same device list again sends nothing.
+        client.emit(CryptoEvent.DevicesUpdated, ["@bob:example.org"], false);
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(client.queueToDevice).toHaveBeenCalledTimes(2);
+
+        // Invisible: a new device already sees us as offline, so it is not told anything.
+        broadcaster.setPresence(SetPresence.Offline);
+        await flush();
+        devices["@carol:example.org"] = ["C", "NEW"];
+        client.emit(CryptoEvent.DevicesUpdated, ["@carol:example.org"], false);
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(client.queueToDevice).toHaveBeenCalledTimes(3);
+        broadcaster.stop();
+
+        // Stopped: device changes are no longer followed.
+        client.emit(CryptoEvent.DevicesUpdated, ["@carol:example.org"], false);
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(client.queueToDevice).toHaveBeenCalledTimes(3);
     });
 
     it("never sends in plaintext when crypto is unavailable", async () => {
