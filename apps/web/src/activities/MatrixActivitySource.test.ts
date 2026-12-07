@@ -132,6 +132,25 @@ describe("MatrixActivitySource", () => {
         expect(desktop.configure).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: false }));
     });
 
+    it("offers a running game to stream only to someone who may see it being played", () => {
+        const { source, push } = setup();
+        source.start();
+        push(running);
+        expect(source.streamableGameFor(FRIEND)).toEqual({ name: "Factorio", pid: 11 });
+        // Someone who does not receive the activity cannot learn of the game by asking.
+        expect(source.streamableGameFor("@stranger:example.org")).toBeUndefined();
+
+        source.setPrivacy({ hiddenFrom: [FRIEND] });
+        expect(source.streamableGameFor(FRIEND)).toBeUndefined();
+        source.setPrivacy({ hiddenFrom: [], kinds: { ...source.getPrivacy().kinds, playing: false } });
+        expect(source.streamableGameFor(FRIEND)).toBeUndefined();
+        source.setPrivacy({ kinds: { ...source.getPrivacy().kinds, playing: true } });
+        expect(source.streamableGameFor(FRIEND)).toEqual({ name: "Factorio", pid: 11 });
+
+        source.updateGame("Q16972008", { sharing: false });
+        expect(source.streamableGameFor(FRIEND)).toBeUndefined();
+    });
+
     it("saves choices in account data and hands detection changes to the desktop", async () => {
         const { source, desktop, client, push } = setup();
         source.start();

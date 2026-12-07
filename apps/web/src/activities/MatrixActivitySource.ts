@@ -10,17 +10,20 @@ import { logger as rootLogger } from "matrix-js-sdk/src/logger";
 import type { DesktopActivitiesApi, DesktopActivitiesConfig, DesktopActivitiesState } from "shared-types";
 
 import { ActivityHistory, historyKey } from "./local/ActivityHistory";
-import { composeLocalActivities, type GameSetting } from "./local/composeLocalActivities";
+import { composeLocalActivities, type GameSetting, isFromGame } from "./local/composeLocalActivities";
 import { type ActivitySource, OWN_SETTINGS_CHANGED, type RegisteredGameChange } from "./presence/ActivitySource";
 import {
+    activitiesForViewer,
     type ActivityPrivacy,
     DEFAULT_ACTIVITY_PRIVACY,
     isKindShared,
     isSharingPaused,
 } from "./presence/ActivityPrivacy";
 import { type ActivityEnvironment, type GameCandidate, type RegisteredGame } from "./presence/RegisteredGame";
-import { type GamePlatform, type RecentActivityEntry, type UserActivity } from "./presence/UserActivity";
+import { ActivityKind, type GamePlatform, type RecentActivityEntry, type UserActivity } from "./presence/UserActivity";
+import { type StreamableGame } from "./streaming/StreamableGame";
 import { ActivityTransport } from "./transport/ActivityTransport";
+import { selectActivityRecipients } from "./transport/activityRecipients";
 
 const logger = rootLogger.getChild("MatrixActivitySource");
 
@@ -170,6 +173,25 @@ export class MatrixActivitySource implements ActivitySource {
     public getActiveUserIds(): string[] {
         const ids = this.transport.getActiveUserIds();
         return this.local.length ? [this.ownUserId, ...ids] : ids;
+    }
+
+    /**
+     * The game someone could ask to see streamed: the oldest running game whose "Playing" activity they may see under
+     * the privacy choices, with its process. Undefined when they may see none.
+     */
+    public streamableGameFor(userId: string): StreamableGame | undefined {
+        const privacy = this.getPrivacy();
+        const recipient = selectActivityRecipients(this.opts.client, privacy).find((r) => r.userId === userId);
+        if (!recipient) return undefined;
+        const visible = activitiesForViewer(privacy, recipient.viewer, this.local, this.now()).filter(
+            (activity) => activity.kind === ActivityKind.Playing,
+        );
+        const games = [...(this.desktopState?.games ?? [])].sort((a, b) => a.startedAt - b.startedAt);
+        for (const game of games) {
+            const activity = visible.find((a) => isFromGame(a, game.key));
+            if (activity) return { name: activity.name, pid: game.pid };
+        }
+        return undefined;
     }
 
     public getPrivacy(): ActivityPrivacy {

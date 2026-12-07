@@ -16,6 +16,9 @@ import { MatrixClientPeg } from "../../MatrixClientPeg";
 import { SDKContextClass } from "../../contexts/SDKContextClass";
 import SettingsStore from "../../settings/SettingsStore";
 import { MatrixActivitySource } from "../MatrixActivitySource";
+import { CallStore } from "../../stores/CallStore";
+import { StreamRequests } from "../streaming/StreamRequests";
+import { hideStreamRequestToast, showStreamRequestToast } from "../streaming/streamRequestToast";
 
 /** Developer helpers on `window.mxActivities`, for trying the activity screens by hand. */
 export interface ActivityDevtools {
@@ -28,6 +31,7 @@ let current: ActivitySource | undefined;
 /** A source set with {@link setActivitySource} (tests, other hosts) wins over the automatic choice. */
 let override: ActivitySource | undefined;
 let matrixSource: MatrixActivitySource | undefined;
+let streamRequests: StreamRequests | undefined;
 let flagWatcher: string | undefined;
 
 function localStorageOrUndefined(): Storage | undefined {
@@ -39,11 +43,16 @@ function localStorageOrUndefined(): Storage | undefined {
     }
 }
 
-/** Start or stop detection and sending with the activities feature, so nothing runs while it is off. */
+/** Start or stop detection, sending and stream requests with the activities feature, so nothing runs while it is off. */
 function applyFeatureFlag(): void {
     if (!matrixSource) return;
-    if (SettingsStore.getValue("feature_activities")) matrixSource.start();
-    else void matrixSource.stop();
+    if (SettingsStore.getValue("feature_activities")) {
+        matrixSource.start();
+        streamRequests?.start();
+    } else {
+        streamRequests?.stop();
+        void matrixSource.stop();
+    }
 }
 
 /** Demo data for the developer console: the real source puts it in its received store, the memory one keeps it. */
@@ -68,12 +77,24 @@ export function getActivitySource(): ActivitySource {
     const client = MatrixClientPeg.get();
     if (client && matrixSource?.client !== client) {
         // A new session (login, account switch): stop the old one so it sends a last empty update.
+        streamRequests?.stop();
         void matrixSource?.stop();
-        matrixSource = new MatrixActivitySource({
+        const onlySignedDevices = (): boolean => SettingsStore.getValue("feature_exclude_insecure_devices");
+        const source = new MatrixActivitySource({
             client,
             desktop: window.electron?.activities,
             storage: localStorageOrUndefined(),
-            onlySignedDevices: () => SettingsStore.getValue("feature_exclude_insecure_devices"),
+            onlySignedDevices,
+        });
+        matrixSource = source;
+        streamRequests = new StreamRequests({
+            client,
+            callStore: CallStore.instance,
+            desktop: window.electron?.activities,
+            streamableGameFor: (userId) => source.streamableGameFor(userId),
+            show: showStreamRequestToast,
+            hide: hideStreamRequestToast,
+            onlySignedDevices,
         });
         current = matrixSource;
         flagWatcher ??= SettingsStore.watchSetting("feature_activities", null, applyFeatureFlag);
@@ -108,9 +129,17 @@ export function getActivitySource(): ActivitySource {
  */
 export async function stopActivitySource(): Promise<void> {
     const source = matrixSource;
+    streamRequests?.stop();
+    streamRequests = undefined;
     matrixSource = undefined;
     current = undefined;
     await source?.stop();
+}
+
+/** "Ask to stream" for the signed-in session, or undefined before a session exists or with another source in use. */
+export function getStreamRequests(): StreamRequests | undefined {
+    getActivitySource();
+    return override ? undefined : streamRequests;
 }
 
 /**

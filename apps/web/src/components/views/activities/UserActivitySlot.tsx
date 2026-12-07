@@ -10,7 +10,7 @@ import { UserActivityView, useCreateAutoDisposedViewModel, useViewModel } from "
 import { type MatrixClient } from "matrix-js-sdk/src/matrix";
 
 import { OWN_SETTINGS_CHANGED } from "../../../activities/presence/ActivitySource";
-import { getActivitySource } from "../../../activities/presence/currentActivitySource";
+import { getActivitySource, getStreamRequests } from "../../../activities/presence/currentActivitySource";
 import { UserActivityViewModel } from "../../../viewmodels/activities/UserActivityViewModel";
 import { RichProfileStore } from "../../../profile/RichProfileStore";
 import type { RichGame, RichProfile } from "../../../profile/richProfile";
@@ -60,6 +60,7 @@ export function UserActivitySlot({
                 source: getActivitySource(),
                 message,
                 onClose,
+                streamRequests: getStreamRequests(),
                 // The popout's game strip; the full profile shows these games on its board instead.
                 ...(variant === "popout"
                     ? {

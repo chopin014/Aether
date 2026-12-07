@@ -4480,6 +4480,12 @@
         "settings_privacy_description": "Escolha quem vê o que você está jogando, ouvindo ou assistindo.",
         "settings_privacy_keywords": "atividade jogos jogando ouvindo status compartilhar privacidade pausar",
         "settings_privacy_title": "Privacidade da atividade",
+        "stream_request": {
+            "accept": "Transmitir",
+            "decline": "Agora não",
+            "description": "%(name)s pediu para você transmitir %(game)s.",
+            "title": "Pedido de transmissão"
+        },
         "summary_friends": "Visível para seus amigos",
         "summary_friends_spaces": {
             "one": "Visível para seus amigos e %(count)s Espaço",

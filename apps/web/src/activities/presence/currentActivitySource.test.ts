@@ -7,10 +7,10 @@ Please see LICENSE in the repository root for full details.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { getActivitySource, stopActivitySource } from "./currentActivitySource";
+import { getActivitySource, getStreamRequests, stopActivitySource } from "./currentActivitySource";
 import { InMemoryActivitySource } from "./InMemoryActivitySource";
 
-const { peg, settings, sources } = vi.hoisted(() => ({
+const { peg, settings, sources, requests } = vi.hoisted(() => ({
     peg: { get: vi.fn() },
     settings: {
         getValue: vi.fn(() => true),
@@ -21,6 +21,7 @@ const { peg, settings, sources } = vi.hoisted(() => ({
         onChange: undefined as (() => void) | undefined,
     },
     sources: [] as { client: unknown; start: () => void; stop: () => Promise<void> }[],
+    requests: [] as { start: () => void; stop: () => void }[],
 }));
 
 vi.mock("../../MatrixClientPeg", () => ({ MatrixClientPeg: peg }));
@@ -38,6 +39,21 @@ vi.mock("../MatrixActivitySource", () => ({
     },
 }));
 
+vi.mock("../../stores/CallStore", () => ({ CallStore: { instance: {} } }));
+vi.mock("../streaming/streamRequestToast", () => ({
+    showStreamRequestToast: vi.fn(),
+    hideStreamRequestToast: vi.fn(),
+}));
+vi.mock("../streaming/StreamRequests", () => ({
+    StreamRequests: class {
+        public start = vi.fn();
+        public stop = vi.fn();
+        public constructor() {
+            requests.push(this);
+        }
+    },
+}));
+
 describe("currentActivitySource", () => {
     afterEach(() => {
         vi.unstubAllGlobals();
@@ -49,12 +65,17 @@ describe("currentActivitySource", () => {
         peg.get.mockReturnValue(client);
         expect(getActivitySource()).toBe(sources[0]);
         expect(sources[0].start).toHaveBeenCalledTimes(1);
+        // Stream requests run with the source.
+        expect(getStreamRequests()).toBe(requests[0]);
+        expect(requests[0].start).toHaveBeenCalledTimes(1);
 
         await stopActivitySource();
         expect(sources[0].stop).toHaveBeenCalledTimes(1);
+        expect(requests[0].stop).toHaveBeenCalledTimes(1);
         // The activities setting changing later must not wake the stopped session.
         settings.onChange?.();
         expect(sources[0].start).toHaveBeenCalledTimes(1);
+        expect(requests[0].start).toHaveBeenCalledTimes(1);
 
         // Signed out: the screens get an empty source, not the old session's.
         peg.get.mockReturnValue(null);
@@ -64,5 +85,19 @@ describe("currentActivitySource", () => {
         peg.get.mockReturnValue(client);
         expect(getActivitySource()).toBe(sources[1]);
         expect(sources[1].start).toHaveBeenCalledTimes(1);
+        expect(getStreamRequests()).toBe(requests[1]);
+        expect(requests[1].start).toHaveBeenCalledTimes(1);
+    });
+
+    it("stops stream requests when the activities feature is turned off", async () => {
+        vi.stubGlobal("window", globalThis);
+        peg.get.mockReturnValue({ getUserId: () => "@other:example.org" });
+        getActivitySource();
+        const current = requests[requests.length - 1];
+        settings.getValue.mockReturnValue(false);
+        settings.onChange?.();
+        expect(current.stop).toHaveBeenCalled();
+        settings.getValue.mockReturnValue(true);
+        await stopActivitySource();
     });
 });

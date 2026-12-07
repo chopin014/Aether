@@ -62,6 +62,11 @@ function fromPresence(
     return activity;
 }
 
+/** Whether one of the activities made here comes from the running game with this key. */
+export function isFromGame(activity: Pick<UserActivity, "id">, gameKey: string): boolean {
+    return activity.id.startsWith(`detected:${gameKey}:`) || activity.id.startsWith(`rich-presence:${gameKey}:`);
+}
+
 /**
  * The person's current activities from what the desktop host reports: detected games (with their Rich Presence when a
  * game sends it; Rich Presence replaces plain detection as on Discord), Rich Presence from apps that are not detected

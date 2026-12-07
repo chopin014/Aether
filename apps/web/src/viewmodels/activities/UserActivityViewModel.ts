@@ -6,6 +6,7 @@ Please see LICENSE in the repository root for full details.
 */
 
 import {
+    type ActivityCardData,
     BaseViewModel,
     type UserActivityViewActions,
     type UserActivityViewSnapshot,
@@ -14,6 +15,8 @@ import {
 
 import { type ActivitySource, OWN_SETTINGS_CHANGED } from "../../activities/presence/ActivitySource";
 import { isSharedInSpace, isSharingPaused } from "../../activities/presence/ActivityPrivacy";
+import { ActivityKind } from "../../activities/presence/UserActivity";
+import { type StreamRequests } from "../../activities/streaming/StreamRequests";
 import defaultDispatcher from "../../dispatcher/dispatcher";
 import { Action } from "../../dispatcher/actions";
 import { type ViewRoomPayload } from "../../dispatcher/payloads/ViewRoomPayload";
@@ -46,6 +49,8 @@ interface Props {
     favourites?: () => RichGame[] | undefined;
     /** Called when the favourites may have changed; returns the unsubscribe function. */
     subscribeFavourites?: (listener: () => void) => () => void;
+    /** "Ask to stream" while both people are in the same call. */
+    streamRequests?: Pick<StreamRequests, "askState" | "ask" | "subscribe">;
 }
 
 /** What a person is doing now and did recently, for their profile card and full profile. */
@@ -62,6 +67,11 @@ export class UserActivityViewModel
                 }
             }),
         );
+        if (props.streamRequests && !props.isMe) {
+            this.disposables.track(
+                props.streamRequests.subscribe(() => this.snapshot.set(UserActivityViewModel.compute(this.props))),
+            );
+        }
         if (props.subscribeFavourites) {
             this.disposables.track(
                 props.subscribeFavourites(() => this.snapshot.set(UserActivityViewModel.compute(this.props))),
@@ -95,7 +105,14 @@ export class UserActivityViewModel
             props,
             activities.filter((a) => a.kind === "playing").map((a) => a.name),
         );
-        if (!isMe) return { isMe, activities, recent, ...(collection ? { collection } : {}) };
+        if (!isMe) {
+            return {
+                isMe,
+                activities: UserActivityViewModel.withStream(props, activities),
+                recent,
+                ...(collection ? { collection } : {}),
+            };
+        }
         const privacy = source.getPrivacy();
         const now = props.now?.() ?? Date.now();
         return {
@@ -107,6 +124,14 @@ export class UserActivityViewModel
             sharingSummary: UserActivityViewModel.summary(props),
             ...(collection ? { collection } : {}),
         };
+    }
+
+    /** Someone in the same call can be asked to stream the game they play; the first game card carries the button. */
+    private static withStream(props: Props, activities: ActivityCardData[]): ActivityCardData[] {
+        const stream = props.streamRequests?.askState(props.userId);
+        const index = activities.findIndex((activity) => activity.kind === "playing");
+        if (!stream || index < 0) return activities;
+        return activities.map((activity, i) => (i === index ? { ...activity, stream } : activity));
     }
 
     /** "Visible to friends and 3 Spaces", in words, for the person's own profile. */
@@ -147,6 +172,11 @@ export class UserActivityViewModel
         const activity = this.find(activityId);
         if (!activity) return;
         this.props.message(_t("activities|ask_to_join_message", { name: activity.name }));
+    };
+
+    public askToStream = (activityId: string): void => {
+        if (this.props.isMe || this.find(activityId)?.kind !== ActivityKind.Playing) return;
+        void this.props.streamRequests?.ask(this.props.userId);
     };
 
     public openLink = (url: string): void => {
