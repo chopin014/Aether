@@ -12,6 +12,7 @@ import userEvent from "@testing-library/user-event";
 
 import { MockViewModel } from "../../core/viewmodel";
 import {
+    RemotePlayDetachedStatus,
     RemotePlayRequests,
     RemotePlayTileOverlay,
     type RemotePlayViewActions,
@@ -142,24 +143,38 @@ describe("RemotePlayTileOverlay on someone else's share", () => {
     };
 
     it("invites a guest with a controller to press a button, or ask", async () => {
-        const vm = renderGuest({ [bob.userId]: { kind: "offer", open: true, full: false, hasController: true } });
+        const vm = renderGuest({
+            [bob.userId]: { kind: "offer", open: true, full: false, hasController: true, pressToJoin: true },
+        });
         expect(screen.getByText("Press any button on your controller to play")).toBeInTheDocument();
         await userEvent.click(screen.getByRole("button", { name: "Ask to play" }));
         expect(vm.requestToPlay).toHaveBeenCalledWith(bob.userId);
     });
 
+    it("does not promise that a button press joins when another game is on offer too", () => {
+        renderGuest({
+            [bob.userId]: { kind: "offer", open: true, full: false, hasController: true, pressToJoin: false },
+        });
+        expect(screen.queryByText("Press any button on your controller to play")).not.toBeInTheDocument();
+        expect(screen.getByText("Play Bob's game with your controller")).toBeInTheDocument();
+    });
+
     it("asks for a controller when none is connected", () => {
-        renderGuest({ [bob.userId]: { kind: "offer", open: true, full: false, hasController: false } });
+        renderGuest({
+            [bob.userId]: { kind: "offer", open: true, full: false, hasController: false, pressToJoin: false },
+        });
         expect(screen.getByText("Connect a controller to play with Bob")).toBeInTheDocument();
     });
 
     it("shows nothing for a closed game", () => {
-        renderGuest({ [bob.userId]: { kind: "offer", open: false, full: false, hasController: true } });
+        renderGuest({
+            [bob.userId]: { kind: "offer", open: false, full: false, hasController: true, pressToJoin: true },
+        });
         expect(screen.queryByTestId("remote-play-offer")).not.toBeInTheDocument();
     });
 
     it("waits for the host, and can take the request back", async () => {
-        const vm = renderGuest({ [bob.userId]: { kind: "requesting" } });
+        const vm = renderGuest({ [bob.userId]: { kind: "requesting", hostName: "Bob" } });
         expect(screen.getByText("Waiting for Bob to let you in…")).toBeInTheDocument();
         await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
         expect(vm.cancelRequest).toHaveBeenCalled();
@@ -169,6 +184,7 @@ describe("RemotePlayTileOverlay on someone else's share", () => {
         const vm = renderGuest({
             [bob.userId]: {
                 kind: "playing",
+                hostName: "Bob",
                 seat: 3,
                 status: "waiting",
                 roundTripMs: 23.4,
@@ -188,6 +204,7 @@ describe("RemotePlayTileOverlay on someone else's share", () => {
         renderGuest({
             [bob.userId]: {
                 kind: "playing",
+                hostName: "Bob",
                 seat: 2,
                 status: "applying",
                 roundTripMs: 20,
@@ -204,6 +221,7 @@ describe("RemotePlayTileOverlay on someone else's share", () => {
         renderGuest({
             [bob.userId]: {
                 kind: "playing",
+                hostName: "Bob",
                 seat: 2,
                 status: "applying",
                 roundTripMs: 20,
@@ -218,9 +236,41 @@ describe("RemotePlayTileOverlay on someone else's share", () => {
     });
 
     it("says why a game ended", async () => {
-        const vm = renderGuest({ [bob.userId]: { kind: "ended", reason: "removed" } });
+        const vm = renderGuest({ [bob.userId]: { kind: "ended", hostName: "Bob", reason: "removed" } });
         expect(screen.getByText("Bob took your seat back")).toBeInTheDocument();
         await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
         expect(vm.dismiss).toHaveBeenCalledWith(bob.userId);
+    });
+});
+
+describe("RemotePlayDetachedStatus", () => {
+    const playing: RemotePlayViewSnapshot["guests"][string] = {
+        kind: "playing",
+        hostName: "Bob",
+        seat: 2,
+        status: "applying",
+        roundTripMs: 20,
+        controllerConnected: true,
+        stalled: true,
+        reconnecting: false,
+    };
+
+    it("keeps a game whose share left the stage in reach", async () => {
+        const vm = makeVm({ guests: { [bob.userId]: playing } });
+        render(<RemotePlayDetachedStatus vm={vm} shares={[]} />);
+        expect(screen.getByText("Connection to Bob is struggling")).toBeInTheDocument();
+        await userEvent.click(screen.getByRole("button", { name: "Stop playing" }));
+        expect(vm.leaveGame).toHaveBeenCalled();
+    });
+
+    it("leaves a game whose share is on the stage, and offers, to their tiles", () => {
+        const vm = makeVm({
+            guests: {
+                [bob.userId]: playing,
+                [carol.userId]: { kind: "offer", open: true, full: false, hasController: true, pressToJoin: true },
+            },
+        });
+        render(<RemotePlayDetachedStatus vm={vm} shares={[bob.userId]} />);
+        expect(screen.queryByTestId("remote-play-detached")).not.toBeInTheDocument();
     });
 });

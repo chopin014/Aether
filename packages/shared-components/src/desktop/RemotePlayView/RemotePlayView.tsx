@@ -93,10 +93,14 @@ export type RemotePlayGuestState =
           readonly full: boolean;
           /** Whether a controller this app can read is connected. */
           readonly hasController: boolean;
+          /** Whether pressing a button on a controller asks to play this game: it is the only one on offer. */
+          readonly pressToJoin: boolean;
       }
-    | { readonly kind: "requesting" }
+    | { readonly kind: "requesting"; readonly hostName: string }
     | {
           readonly kind: "playing";
+          /** The sharer's name, for when their share is not on screen. */
+          readonly hostName: string;
           readonly seat: number;
           /** Starting: no answer from the host yet. Waiting: the host waits for the controller to be at rest. */
           readonly status: "starting" | "waiting" | "applying" | "paused";
@@ -107,7 +111,7 @@ export type RemotePlayGuestState =
           /** This device's call connection dropped; the game goes on once it is back. */
           readonly reconnecting: boolean;
       }
-    | { readonly kind: "ended"; readonly reason: RemotePlayEndReason };
+    | { readonly kind: "ended"; readonly hostName: string; readonly reason: RemotePlayEndReason };
 
 export interface RemotePlayViewSnapshot {
     /** The host's controls; null unless this device shares its screen. */
@@ -215,6 +219,30 @@ export interface RemotePlayTileOverlayProps {
     displayName: string;
     /** The tile is this device's own share. */
     local: boolean;
+}
+
+/**
+ * This device's game with a sharer whose screen share is not on the stage right now, say while their connection
+ * drops: shown above the stage, so its state and its Stop button stay in reach.
+ */
+export function RemotePlayDetachedStatus({
+    vm,
+    shares,
+}: {
+    vm: RemotePlayViewModel;
+    /** The remote screen shares the stage shows, as given to their {@link RemotePlayTileOverlay}s. */
+    shares: readonly string[];
+}): JSX.Element | null {
+    const { guests } = useViewModel(vm);
+    const detached = Object.entries(guests).find(([share, state]) => state.kind !== "offer" && !shares.includes(share));
+    if (!detached) return null;
+    const [share, state] = detached;
+    if (state.kind === "offer") return null;
+    return (
+        <div className={styles.detached} data-testid="remote-play-detached">
+            <GuestStatus vm={vm} share={share} displayName={state.hostName} local={false} />
+        </div>
+    );
 }
 
 /**
@@ -434,9 +462,11 @@ function GuestStatus({ vm, share, displayName }: RemotePlayTileOverlayProps): JS
                 <div className={styles.guestBar} data-invite="true" data-testid="remote-play-offer">
                     <GamepadIcon width={18} height={18} aria-hidden="true" className={styles.pulse} />
                     <Text size="sm" weight="medium">
-                        {state.hasController
+                        {state.pressToJoin
                             ? _t("desktop|remote_play|offer_press_any_button")
-                            : _t("desktop|remote_play|offer_connect_controller", { name: displayName })}
+                            : state.hasController
+                              ? _t("desktop|remote_play|offer_ask", { name: displayName })
+                              : _t("desktop|remote_play|offer_connect_controller", { name: displayName })}
                     </Text>
                     <button type="button" className={styles.primaryButton} onClick={() => vm.requestToPlay(share)}>
                         {_t("desktop|remote_play|ask_to_play")}

@@ -211,13 +211,18 @@ describe("RemotePlayViewModel", () => {
         await host.transport.sendOffer(encodeOffer({ session: "aliceSession1", open: true, seats: 4, players: [] }));
         await settle();
         expect(vm.getSnapshot().guests).toEqual({
-            [aliceShare]: { kind: "offer", open: true, full: false, hasController: false },
+            [aliceShare]: { kind: "offer", open: true, full: false, hasController: false, pressToJoin: false },
         });
 
         const pad = new FakeGamepad();
         gamepads = [pad];
+        window.dispatchEvent(new Event("gamepadconnected"));
+        // The only game on offer: a press on the new controller asks to join it.
+        expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ hasController: true, pressToJoin: true });
         pad.press(0);
-        await vi.waitFor(() => expect(vm.getSnapshot().guests[aliceShare]).toEqual({ kind: "requesting" }));
+        await vi.waitFor(() =>
+            expect(vm.getSnapshot().guests[aliceShare]).toEqual({ kind: "requesting", hostName: alice.userId }),
+        );
         expect(queueToDevice).toHaveBeenLastCalledWith(
             expect.objectContaining({
                 batch: [
@@ -283,8 +288,13 @@ describe("RemotePlayViewModel", () => {
         pad.press(0);
         await new Promise((resolve) => setTimeout(resolve, 120));
         expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ kind: "offer" });
-        // Each share has its own state and button: asking on the phone's share asks the phone.
-        expect(vm.getSnapshot().guests[FakeCall.identityOf(alicePhone)]).toMatchObject({ kind: "offer" });
+        // Each share has its own state and button: asking on the phone's share asks the phone. Neither promises
+        // that a button press joins.
+        expect(vm.getSnapshot().guests[FakeCall.identityOf(alicePhone)]).toMatchObject({
+            kind: "offer",
+            pressToJoin: false,
+        });
+        expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ pressToJoin: false });
         queueToDevice.mockClear();
         vm.requestToPlay(FakeCall.identityOf(alicePhone));
         await vi.waitFor(() =>

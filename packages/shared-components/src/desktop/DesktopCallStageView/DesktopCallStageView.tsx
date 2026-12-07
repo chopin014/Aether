@@ -46,7 +46,12 @@ import {
     WatchTogetherPlayer,
     type WatchTogetherViewModel,
 } from "../WatchTogetherView";
-import { RemotePlayRequests, RemotePlayTileOverlay, type RemotePlayViewModel } from "../RemotePlayView";
+import {
+    RemotePlayDetachedStatus,
+    RemotePlayRequests,
+    RemotePlayTileOverlay,
+    type RemotePlayViewModel,
+} from "../RemotePlayView";
 import { AnimatedDeviceIcon, HangUpIcon, ReactionIcon, ScreenShareIcon } from "../LiveIcons";
 import { VoicePopover } from "../DesktopVoiceControlsView/VoicePopover";
 import {
@@ -1125,6 +1130,14 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
             data-testid="aether-call-stage"
         >
             {snapshot.remotePlay && <RemotePlayRequests vm={snapshot.remotePlay} />}
+            {snapshot.remotePlay && (
+                <RemotePlayDetachedStatus
+                    vm={snapshot.remotePlay}
+                    shares={(hasSpotlight ? (spotlightShare ? [spotlightShare] : []) : allScreenShares)
+                        .filter((tile) => !tile.local)
+                        .map((tile) => tile.sharerIdentity ?? tile.userId)}
+                />
+            )}
             {/* Preserve MatrixAudioRenderer + Ringing audio (validIdentities filtering, multiple rooms, global deafen/output) */}
 
             {snapshot.phase === "lobby" && !snapshot.fatalError && (

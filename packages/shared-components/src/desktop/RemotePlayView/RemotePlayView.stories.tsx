@@ -94,15 +94,19 @@ export const HostWithRequests: Story = {
 };
 
 export const GuestInvited: Story = {
-    args: { guests: { [bob.userId]: { kind: "offer", open: true, full: false, hasController: true } } },
+    args: {
+        guests: { [bob.userId]: { kind: "offer", open: true, full: false, hasController: true, pressToJoin: true } },
+    },
 };
 
 export const GuestNoController: Story = {
-    args: { guests: { [bob.userId]: { kind: "offer", open: true, full: false, hasController: false } } },
+    args: {
+        guests: { [bob.userId]: { kind: "offer", open: true, full: false, hasController: false, pressToJoin: false } },
+    },
 };
 
 export const GuestRequesting: Story = {
-    args: { guests: { [bob.userId]: { kind: "requesting" } } },
+    args: { guests: { [bob.userId]: { kind: "requesting", hostName: "Bob" } } },
 };
 
 export const GuestPlaying: Story = {
@@ -110,6 +114,7 @@ export const GuestPlaying: Story = {
         guests: {
             [bob.userId]: {
                 kind: "playing",
+                hostName: "Bob",
                 seat: 2,
                 status: "applying",
                 roundTripMs: 21,
@@ -126,6 +131,7 @@ export const GuestWaitingForRest: Story = {
         guests: {
             [bob.userId]: {
                 kind: "playing",
+                hostName: "Bob",
                 seat: 2,
                 status: "waiting",
                 roundTripMs: 24,
@@ -142,6 +148,7 @@ export const GuestReconnecting: Story = {
         guests: {
             [bob.userId]: {
                 kind: "playing",
+                hostName: "Bob",
                 seat: 2,
                 status: "applying",
                 roundTripMs: 21,
@@ -154,5 +161,5 @@ export const GuestReconnecting: Story = {
 };
 
 export const GuestEnded: Story = {
-    args: { guests: { [bob.userId]: { kind: "ended", reason: "declined" } } },
+    args: { guests: { [bob.userId]: { kind: "ended", hostName: "Bob", reason: "declined" } } },
 };

@@ -228,22 +228,29 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
     private guestStates(): Record<string, RemotePlayGuestState> {
         const states: Record<string, RemotePlayGuestState> = {};
         const hasController = this.guest.hasController;
+        const joinable = this.guest.phase.kind === "idle" ? this.joinableOffers() : [];
+        const pressTarget = hasController && joinable.length === 1 ? joinable[0].identity : null;
         for (const offer of this.visibleOffers()) {
             states[offer.identity] = {
                 kind: "offer",
                 open: offer.open,
                 full: offer.players.length + 1 >= offer.seats,
                 hasController,
+                pressToJoin: offer.identity === pressTarget,
             };
         }
         const phase = this.guest.phase;
         switch (phase.kind) {
             case "requesting":
-                states[this.shareOf(phase.host)] = { kind: "requesting" };
+                states[this.shareOf(phase.host)] = {
+                    kind: "requesting",
+                    hostName: this.person(phase.host.userId).displayName,
+                };
                 break;
             case "playing":
                 states[this.shareOf(phase.host)] = {
                     kind: "playing",
+                    hostName: this.person(phase.host.userId).displayName,
                     seat: phase.seat,
                     status: phase.status ?? "starting",
                     roundTripMs: phase.roundTripMs,
@@ -253,7 +260,11 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
                 };
                 break;
             case "ended":
-                states[this.shareOf(phase.host)] = { kind: "ended", reason: phase.reason };
+                states[this.shareOf(phase.host)] = {
+                    kind: "ended",
+                    hostName: this.person(phase.host.userId).displayName,
+                    reason: phase.reason,
+                };
                 break;
         }
         return states;

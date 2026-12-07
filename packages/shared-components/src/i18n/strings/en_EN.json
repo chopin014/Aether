@@ -705,6 +705,7 @@
             "latency_title": "Time for your controller to reach the game and back",
             "leave": "Stop playing",
             "let_others_play": "Let others play",
+            "offer_ask": "Play %(name)s's game with your controller",
             "offer_connect_controller": "Connect a controller to play with %(name)s",
             "offer_full": "Every seat in %(name)s's game is taken",
             "offer_press_any_button": "Press any button on your controller to play",

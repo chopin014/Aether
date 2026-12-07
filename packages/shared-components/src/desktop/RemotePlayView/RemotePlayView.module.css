@@ -103,6 +103,21 @@ Please see LICENSE in the repository root for full details.
     color: var(--cpd-color-icon-primary);
 }
 
+/* A game whose share is not on the stage: its bar sits at the top centre of the stage instead of on a tile. */
+.detached {
+    position: absolute;
+    top: var(--cpd-space-4x);
+    left: 50%;
+    z-index: 20;
+    max-width: calc(100% - 2 * var(--cpd-space-4x));
+    transform: translateX(-50%);
+}
+.detached .guestBar {
+    position: static;
+    max-width: none;
+    transform: none;
+}
+
 /* Host answer cards, stacked at the top right of the stage, above the tiles. */
 .requests {
     position: absolute;
