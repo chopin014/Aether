@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import React from "react";
-import { act, render } from "test-utils-rtl";
+import { act, fireEvent, render, screen, within } from "test-utils-rtl";
 import parse from "html-react-parser";
 import { EventType, MatrixEvent, Room, RoomStateEvent, type MatrixClient } from "matrix-js-sdk/src/matrix";
 import { sanitizeHtml } from "@element-hq/element-web-shared-utils";
@@ -11,9 +11,11 @@ import { stubClient } from "test-utils";
 import { combineRenderers, roleMentionRenderer } from "./index";
 import { sanitizeHtmlParams } from "../Linkify";
 import { RoleStore } from "../roles/RoleStore";
-import { ROLE_EVENT_TYPE } from "../roles/roleEvents";
+import { ROLE_EVENT_TYPE, ROLE_MEMBER_EVENT_TYPE } from "../roles/roleEvents";
 
 const OWNER = "@owner:test";
+const ALICE = "@alice:test";
+const BOB = "@bob:test";
 const SPACE = "!space:test";
 const TEXT = "!text:test";
 
@@ -77,8 +79,34 @@ describe("role mentions in messages", () => {
         expect(pill.textContent).toBe("@Raid Squad");
         expect(pill.style.getPropertyValue("--mx-role-colour")).toBe("");
 
+        // Deleted, it is plain text, as on Discord, with the name it was sent with.
         act(() => set(SPACE, ROLE_EVENT_TYPE, {}, "raid"));
         expect(container.textContent).toBe("go @Raiders!");
+        expect(container.querySelector(".mx_RolePill")).toBeNull();
+    });
+
+    it("opens the role's members when clicked, as Discord's role popout", () => {
+        // The owner's grants count once the power levels say who owns the server.
+        set(SPACE, EventType.RoomPowerLevels, { users: { [OWNER]: 100 } });
+        for (const [userId, name] of [
+            [BOB, "Bob"],
+            [ALICE, "Alice"],
+        ]) {
+            set(SPACE, EventType.RoomMember, { membership: "join", displayname: name }, userId);
+            set(SPACE, ROLE_MEMBER_EVENT_TYPE, { v: 1 }, `raid:${userId}`);
+        }
+        const { container } = show('<span data-aether-role="raid">@Raid Team</span>');
+        const pill = within(container).getByRole("button", { name: "@Raid Team" });
+        fireEvent.click(pill);
+        const popout = screen.getByRole("dialog", { name: "Raid Team — 2" });
+        expect(within(popout).getByRole("heading").textContent).toBe("Raid Team — 2");
+        expect(
+            within(popout)
+                .getAllByRole("option")
+                .map((row) => row.textContent),
+        ).toEqual([expect.stringContaining("Alice"), expect.stringContaining("Bob")]);
+        fireEvent.keyDown(document, { key: "Escape" });
+        expect(screen.queryByRole("dialog")).toBeNull();
     });
 
     it("leaves a span naming no usable role as text", () => {

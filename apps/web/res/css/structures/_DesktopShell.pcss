@@ -1204,37 +1204,82 @@ body.mx_DesktopShell [class*="_arrow_"]:has(~ [class*="_caption_"] > [data-serve
     }
 
     /*
-     * A role mention takes the role's colour, as in Discord: its text in the colour and a wash of it behind. A role
-     * without a colour reads like any other mention. It isn't a link, so hovering changes nothing.
+     * A role mention, as Discord draws it: a role without a colour reads like any mention and fills with the accent on
+     * hover; a coloured one has its text in the role's colour on a 10% wash of it, 30% on hover. A gradient role keeps
+     * the wash of its first colour behind gradient text. Clicking opens the role's members.
      */
-    .mx_Pill.mx_Pill_desktopMention.mx_RolePill,
-    .mx_BasicMessageComposer .mx_BasicMessageComposer_input span.mx_RolePill {
-        --mx-desktop-mention-text: color-mix(
-            in srgb,
-            var(--mx-role-colour, var(--cpd-color-text-action-accent)) 75%,
-            var(--cpd-color-text-primary)
-        );
+    .mx_Pill.mx_Pill_desktopMention.mx_RolePill {
+        cursor: pointer;
+
+        &:is(:hover, :focus-visible):not([style*="--mx-role-colour"]) {
+            color: var(--cpd-color-text-on-solid-primary) !important; /* To override .markdown-body */
+            background-color: var(--cpd-color-bg-accent-rest) !important; /* To override .markdown-body */
+        }
+    }
+
+    .mx_Pill.mx_Pill_desktopMention.mx_RolePill[style*="--mx-role-colour"],
+    .mx_BasicMessageComposer .mx_BasicMessageComposer_input span.mx_RolePill[style*="--mx-role-colour"] {
+        --mx-desktop-mention-text: var(--mx-role-colour, var(--cpd-color-text-action-accent));
         --mx-desktop-mention-background: color-mix(
             in srgb,
-            var(--mx-role-colour, var(--cpd-color-bg-accent-rest)) 22%,
+            var(--mx-role-colour, var(--cpd-color-bg-accent-rest)) 10%,
             transparent
         );
-
-        cursor: default;
     }
 
-    /* A role in the "@" suggestions: its name in its colour, after a dot of it. */
+    .mx_Pill.mx_Pill_desktopMention.mx_RolePill[style*="--mx-role-colour"]:is(:hover, :focus-visible) {
+        --mx-desktop-mention-background: color-mix(
+            in srgb,
+            var(--mx-role-colour, var(--cpd-color-bg-accent-rest)) 30%,
+            transparent
+        );
+    }
+
+    /* Discord's role popout: 240px beside the mention, the role's heading over its members as member list rows. */
+    .mx_RoleMentionPopout {
+        position: fixed;
+        z-index: 5000;
+        display: flex;
+        flex-direction: column;
+        box-sizing: border-box;
+        width: 240px;
+        max-height: calc(100vh - 20px);
+        border: 1px solid var(--cpd-color-border-interactive-secondary);
+        border-radius: 8px;
+        background-color: var(--cpd-color-bg-canvas-default);
+        box-shadow: 0 8px 16px rgb(0 0 0 / 24%);
+        overflow: hidden;
+
+        .mx_RoleMentionPopout_heading {
+            display: flex;
+            flex: none;
+            align-items: center;
+            gap: var(--cpd-space-1x);
+            box-sizing: border-box;
+            height: 40px;
+            margin: 0;
+            padding-block: 12px 0;
+            padding-inline: 16px 8px;
+            font: var(--cpd-font-body-sm-medium);
+            color: var(--cpd-color-text-secondary);
+
+            > span {
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+            }
+        }
+
+        .mx_RoleMentionPopout_members {
+            flex: 1 1 auto;
+            margin-block: 4px 8px;
+            overflow-y: auto;
+        }
+    }
+
+    /* A role in the "@" suggestions: "@Name" in its colours, then what mentioning it does. */
     .mx_Autocomplete_rolePill .mx_Autocomplete_Completion_title {
-        color: var(--mx-role-colour, var(--cpd-color-text-primary));
-    }
-
-    .mx_Autocomplete_roleIcon {
-        flex: 0 0 auto;
-        width: 12px;
-        height: 12px;
-        margin: 6px;
-        border-radius: 50%;
-        background-color: var(--mx-role-colour, var(--cpd-color-icon-secondary));
+        color: var(--cpd-color-text-primary);
     }
 
     /* In the composer the avatar slot carries the mention's sigil instead. */

@@ -4149,6 +4149,12 @@
             "in_reply_to": "<a>In reply to</a> <pill>",
             "in_reply_to_for_export": "In reply to <a>this message</a>"
         },
+        "role_mention": {
+            "members": {
+                "one": "%(name)s — %(count)s",
+                "other": "%(name)s — %(count)s"
+            }
+        },
         "self_redaction": "Message deleted",
         "send_state_encrypting": "Encrypting your message…",
         "send_state_failed": "Failed to send",
