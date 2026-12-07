@@ -1228,6 +1228,7 @@
         "pinned_identity_changed": "%(displayName)s's (<b>%(userId)s</b>) digital identity was reset. <a>Learn more</a>",
         "pinned_identity_changed_no_displayname": "<b>%(userId)s</b>'s digital identity was reset. <a>Learn more</a>",
         "recovery_key_description": "Your chats are automatically backed up with end-to-end encryption. To restore this backup and retain your digital identity when you lose access to all your devices, you will need your recovery key.",
+        "recovery_kit_file": "This is your Aether recovery key for %(userId)s, made on %(date)s.\n\n%(key)s\n\nIt unlocks your messages if you lose this device or sign in somewhere new. Keep it somewhere only you can reach: anyone with this key can read your messages.",
         "recovery_method_removed": {
             "description_1": "This device has detected that your Security Phrase and key for Secure Messages have been removed.",
             "description_2": "If you did this accidentally, you can setup Secure Messages on this device which will re-encrypt this device's message history with a new recovery method.",

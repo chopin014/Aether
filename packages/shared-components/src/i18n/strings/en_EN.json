@@ -780,6 +780,31 @@
             },
             "type_to_confirm": "To confirm, type this sentence:"
         },
+        "recovery_kit": {
+            "card_aria": "Recovery key: %(key)s",
+            "card_label": "Recovery key",
+            "confirm": "I've saved it somewhere safe",
+            "confirming": "Locking it in…",
+            "copied": "Copied",
+            "copy": "Copy",
+            "creating": "Making your key…",
+            "done": "Done",
+            "done_body": "If you ever lose this device, your recovery key brings every message back.",
+            "done_title": "You're all set",
+            "error_body": "Aether couldn't save your recovery key. Check your connection and try again.",
+            "error_title": "That didn't work",
+            "intro_body": "Your conversations are locked so only you and the people in them can read them. A recovery key unlocks them again if you lose this device or sign in somewhere new.",
+            "intro_note": "It takes a minute, and you only do it once.",
+            "intro_title": "Keep your messages yours, for good",
+            "kicker": "Your recovery key",
+            "kit_body": "Keep it somewhere only you can reach, like a password manager, or print it and put it away. Anyone with this key can read your messages.",
+            "kit_title": "Here's your recovery key",
+            "make_key": "Make my recovery key",
+            "remind_later": "Remind me later",
+            "save_file": "Save as file",
+            "saved_file": "Saved",
+            "try_again": "Try again"
+        },
         "search": {
             "box": {
                 "clear": "Clear search",
