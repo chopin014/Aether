@@ -78,13 +78,12 @@ const REPEATS = 2;
 export const REQUEST_TIMEOUT_MS = 35_000;
 /** The host answers states every 200 ms; this much silence means trouble. */
 const STALL_MS = 1500;
-/** With no answer from the host for this long, the game is given up: the host or the seat is gone. */
-export const ACK_TIMEOUT_MS = 10_000;
 /**
- * While this device's call media is reconnecting, the game waits this long for it. The host keeps a silent seat for
- * {@link LOST_SEAT_MS}, so the seat is still there when the media comes back in time.
+ * With no answer from the host for this long, the game is given up: the host or the seat is gone. Either side's media
+ * may be reconnecting meanwhile; the host keeps a silent seat for {@link LOST_SEAT_MS}, so a game that comes back in
+ * time goes on.
  */
-export const RECONNECT_TIMEOUT_MS = LOST_SEAT_MS - 5000;
+export const ACK_TIMEOUT_MS = LOST_SEAT_MS - 5000;
 /** How often to look for a button press that asks to play. */
 const JOIN_WATCH_MS = 50;
 
@@ -131,8 +130,8 @@ interface Playing {
     controllerConnected: boolean;
     /** When the host last answered, or this device's media came back if that is later. */
     lastAckAt: number;
-    /** When this device's call media dropped, while it is reconnecting. */
-    offlineSince: number | null;
+    /** Whether this device's call media dropped and is reconnecting. */
+    offline: boolean;
     lastSent: PadState;
     lastSentAt: number;
     repeats: number;
@@ -218,8 +217,11 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         this.setLowLatency(false);
         this.transport = transport;
         this.setLowLatency(true);
-        if (transport) this.unsubscribe = transport.subscribe(this.onTransport);
-        else this.offersByIdentity.clear();
+        if (transport) {
+            this.unsubscribe = transport.subscribe(this.onTransport);
+            // A new transport may already be connected, or not yet: a game follows what it says now.
+            this.mediaChanged(transport.connected);
+        } else this.offersByIdentity.clear();
         this.emit(GuestEvent.Changed);
     }
 
@@ -246,13 +248,11 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
      */
     private mediaChanged(online: boolean): void {
         const playing = this.playing;
-        if (!playing || (playing.offlineSince === null) === online) return;
+        if (!playing || playing.offline === !online) return;
+        playing.offline = !online;
         if (online) {
-            playing.offlineSince = null;
             playing.lastAckAt = Math.max(playing.lastAckAt, this.now());
             playing.repeats = REPEATS + 1;
-        } else {
-            playing.offlineSince = this.now();
         }
         this.publishPlaying();
         if (online) this.poll();
@@ -450,7 +450,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             roundTripMs: null,
             controllerConnected: true,
             lastAckAt: this.now(),
-            offlineSince: this.transport?.connected === false ? this.now() : null,
+            offline: this.transport?.connected === false,
             lastSent: NEUTRAL_PAD,
             lastSentAt: -Infinity,
             repeats: 0,
@@ -482,7 +482,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             roundTripMs: playing.roundTripMs,
             controllerConnected: playing.controllerConnected,
             stalled: this.now() - playing.lastAckAt > STALL_MS,
-            reconnecting: playing.offlineSince !== null,
+            reconnecting: playing.offline,
         });
     }
 
@@ -498,13 +498,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             this.end(playing.host, "host_left");
             return;
         }
-        const offlineSince = playing.offlineSince;
-        const reconnecting = offlineSince !== null;
-        if (
-            reconnecting
-                ? this.now() - offlineSince > RECONNECT_TIMEOUT_MS
-                : this.now() - playing.lastAckAt > ACK_TIMEOUT_MS
-        ) {
+        if (this.now() - playing.lastAckAt > ACK_TIMEOUT_MS) {
             // The host may still hear control messages: give the seat back rather than leave it held.
             this.end(playing.host, "unreachable");
             this.handBack(playing.host, playing.session, playing.grantId);
@@ -524,7 +518,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         if (changed || stalled !== (this._phase.kind === "playing" && this._phase.stalled)) this.publishPlaying();
         const state = read && this.focused && playing.armed ? read : NEUTRAL_PAD;
         // One packet in flight at a time: the next poll carries anything newer. Nothing can go out while reconnecting.
-        if (playing.inFlight > 0 || reconnecting) return;
+        if (playing.inFlight > 0 || playing.offline) return;
         if (!samePadState(state, playing.lastSent)) playing.repeats = REPEATS + 1;
         if (playing.repeats > 0 || this.now() - playing.lastSentAt >= HEARTBEAT_MS) {
             if (playing.repeats > 0) playing.repeats--;

@@ -334,7 +334,7 @@ index 0000000..201f68f
 +    };
 +}
 diff --git a/dist/element-call.js b/dist/element-call.js
-index e597a18..7f9561d 100644
+index e597a18..242cac2 100644
 --- a/dist/element-call.js
 +++ b/dist/element-call.js
 @@ -1,3 +1,4 @@
@@ -1256,7 +1256,7 @@ index e597a18..7f9561d 100644
  		return t && n ? e.localParticipant.enableCameraAndMicrophone() : t ? e.localParticipant.setMicrophoneEnabled(!0) : n && e.localParticipant.setCameraEnabled(!0), Promise.resolve();
  	}
  	async pauseUpstreams(e, t) {
-@@ -43118,6 +43680,572 @@ function _3(e, t) {
+@@ -43118,6 +43680,579 @@ function _3(e, t) {
  }
  //#endregion
  //#region src/state/media/UserMediaViewModel.ts
@@ -1567,9 +1567,13 @@ index e597a18..7f9561d 100644
 +const aetherRemotePlayMaxInput = 128;
 +const aetherRemotePlayMaxOffer = 4096;
 +function aetherCreateRemotePlayTransport(local) {
++	// Remote play needs the media room's data channels only: a Matrix sync interruption must not stop a game while
++	// they keep working. While just the signalling connection reconnects, data still flows.
++	const roomOnline = (room) => room?.state === "connected" || room?.state === "signalReconnecting";
++	const currentRoom = () => local.connection$.value?.livekitRoom;
 +	const publisher = () => {
 +		const participant = local.participant$.value;
-+		return local.connected$.value && participant?.publishData ? participant : null;
++		return roomOnline(currentRoom()) && participant?.publishData ? participant : null;
 +	};
 +	const sent = (operation) => Promise.resolve(operation).then(() => true, () => false);
 +	// Sharers whose stream this device plays a game on: their frames are shown as soon as they arrive.
@@ -1590,9 +1594,9 @@ index e597a18..7f9561d 100644
 +		get localIdentity() {
 +			return local.participant$.value?.identity ?? null;
 +		},
-+		/** Whether this device's call media is connected, so data can be sent now. */
++		/** Whether this device's media room is connected, so data can be sent now. */
 +		get connected() {
-+			return local.connected$.value === !0;
++			return roomOnline(currentRoom());
 +		},
 +		sendInput(identity, payload, reliable) {
 +			const participant = publisher();
@@ -1601,7 +1605,7 @@ index e597a18..7f9561d 100644
 +		},
 +		sendOffer(payload, identities) {
 +			const participant = publisher();
-+			const room = local.connection$.value?.livekitRoom;
++			const room = currentRoom();
 +			if (!participant || !(payload instanceof Uint8Array) || payload.byteLength > aetherRemotePlayMaxOffer) return Promise.resolve(false);
 +			// An announcement names the people playing: never send it in the clear in an encrypted call.
 +			if (room?.isE2EEEnabled && !room.engine?.e2eeManager?.isDataChannelEncryptionEnabled) return Promise.resolve(false);
@@ -1631,6 +1635,13 @@ index e597a18..7f9561d 100644
 +					listener("offer", payload, identity);
 +				}
 +			};
++			// Tell remote play when the media drops and comes back in place, which keeps this transport bound.
++			let online = !1;
++			const onState = () => {
++				if (roomOnline(room) === online) return;
++				online = !online;
++				listener(online ? "online" : "offline", null, local.participant$.value?.identity ?? "");
++			};
 +			const onJoined = (participant) => typeof participant?.identity === "string" && listener("joined", null, participant.identity);
 +			const onLeft = (participant) => typeof participant?.identity === "string" && listener("left", null, participant.identity);
 +			// Follow the media room across reconnections and transport changes.
@@ -1640,23 +1651,19 @@ index e597a18..7f9561d 100644
 +				room?.off(q.ParticipantConnected, onJoined);
 +				room?.off(q.ParticipantDisconnected, onLeft);
 +				room?.off(q.TrackSubscribed, onSubscribed);
++				room?.off(q.ConnectionStateChanged, onState);
 +				room = next ?? null;
 +				room?.on(q.DataReceived, onData);
 +				room?.on(q.ParticipantConnected, onJoined);
 +				room?.on(q.ParticipantDisconnected, onLeft);
 +				room?.on(q.TrackSubscribed, onSubscribed);
++				room?.on(q.ConnectionStateChanged, onState);
++				onState();
 +			};
++			// The first state is reported too, so a listener bound while offline hears when the media comes back.
 +			const subscription = local.connection$.subscribe((connection) => attach(connection?.livekitRoom));
-+			// Tell remote play when the media drops and comes back in place, which keeps this transport bound.
-+			let online = local.connected$.value === !0;
-+			const connectedSubscription = local.connected$.subscribe((connected) => {
-+				if ((connected === !0) === online) return;
-+				online = connected === !0;
-+				listener(online ? "online" : "offline", null, local.participant$.value?.identity ?? "");
-+			});
 +			return () => {
 +				subscription.unsubscribe();
-+				connectedSubscription.unsubscribe();
 +				attach(null);
 +			};
 +		},
@@ -1829,7 +1836,7 @@ index e597a18..7f9561d 100644
  function v3(e, { rtcBackendIdentity: t, handRaised$: n, reaction$: r, statsType: i, ...a }) {
  	let { participant$: o } = a, s = e.behavior(o.pipe(wA((e) => (e && aL(e)) ?? Ck(void 0)))), c = new He(), l = new Rt(NaN), u = (e, t) => e.behavior(Lk([o, Et.value$]).pipe(wA(([e, n]) => e && n ? p3(e, t, i) : Ck(void 0))));
  	return {
-@@ -43127,6 +44255,7 @@ function v3(e, { rtcBackendIdentity: t, handRaised$: n, reaction$: r, statsType:
+@@ -43127,6 +44262,7 @@ function v3(e, { rtcBackendIdentity: t, handRaised$: n, reaction$: r, statsType:
  			videoSource: Z.Source.Camera
  		}),
  		type: "user",
@@ -1837,7 +1844,7 @@ index e597a18..7f9561d 100644
  		speaking$: e.behavior(o.pipe(wA((e) => e ? iL(e, J.IsSpeakingChanged).pipe(F((e) => e.isSpeaking)) : Ck(!1)))),
  		audioEnabled$: e.behavior(s.pipe(F((e) => e?.microphoneTrack?.isMuted === !1))),
  		videoEnabled$: e.behavior(s.pipe(F((e) => e?.cameraTrack?.isMuted === !1))),
-@@ -43153,7 +44282,7 @@ function y3(e, { mediaDevices: t, ...n }) {
+@@ -43153,7 +44289,7 @@ function y3(e, { mediaDevices: t, ...n }) {
  	return {
  		...r,
  		local: !0,
@@ -1846,7 +1853,7 @@ index e597a18..7f9561d 100644
  		alwaysShow$: se.value$,
  		setAlwaysShow: se.setValue,
  		switchCamera$: e.behavior(Wt === "desktop" ? Ck(null) : i.pipe(F((e) => {
-@@ -43209,7 +44338,7 @@ function x3(e, { pretendToBeDisconnected$: t, ...n }) {
+@@ -43209,7 +44345,7 @@ function x3(e, { pretendToBeDisconnected$: t, ...n }) {
  		...r,
  		...b3(e, {
  			pretendToBeDisconnected$: t,
@@ -1855,7 +1862,7 @@ index e597a18..7f9561d 100644
  		}),
  		local: !1,
  		speaking$: e.behavior(t.pipe(wA((e) => e ? Ck(!1) : r.speaking$))),
-@@ -43234,6 +44363,7 @@ function S3(e, t) {
+@@ -43234,6 +44370,7 @@ function S3(e, t) {
  function C3(e, t) {
  	return {
  		...S3(e, t),
@@ -1863,7 +1870,7 @@ index e597a18..7f9561d 100644
  		local: !0
  	};
  }
-@@ -43244,9 +44374,11 @@ function w3(e, { pretendToBeDisconnected$: t, ...n }) {
+@@ -43244,9 +44381,11 @@ function w3(e, { pretendToBeDisconnected$: t, ...n }) {
  		...S3(e, n),
  		...b3(e, {
  			pretendToBeDisconnected$: t,
@@ -1876,7 +1883,7 @@ index e597a18..7f9561d 100644
  		videoEnabled$: e.behavior(t.pipe(F((e) => !e))),
  		audioEnabled$: e.behavior(n.participant$.pipe(wA((e) => e ? s3(e, Z.Source.ScreenShareAudio) : Ck(null)), F(Boolean)))
  	};
-@@ -43344,7 +44476,7 @@ function k3(e, t, n, r, i, a, o, s, c) {
+@@ -43344,7 +44483,7 @@ function k3(e, t, n, r, i, a, o, s, c) {
  		}
  	}), A = w4({
  		scope: e,
@@ -1885,7 +1892,7 @@ index e597a18..7f9561d 100644
  		muteStates: i,
  		joinMatrixRTC: (e, n) => D4(t, E, e, {
  			encryptMedia: b !== void 0,
-@@ -43611,7 +44743,118 @@ function k3(e, t, n, r, i, a, o, s, c) {
+@@ -43611,7 +44750,118 @@ function k3(e, t, n, r, i, a, o, s, c) {
  		let t = {};
  		return e instanceof hX ? { transportError: e } : e === C4.Waiting ? null : (e.matrix instanceof hX && (t.matrixError = e.matrix), e.media instanceof hX ? t.publishError = e.media : typeof e.media == "object" && e.media.connection instanceof hX && (t.connectionError = e.media.connection), t);
  	})), null);
@@ -2004,7 +2011,7 @@ index e597a18..7f9561d 100644
  		autoLeave$: ie,
  		ringingVm$: de,
  		ringingStatusLocation: h === Ut.AppBar ? "app_bar" : "tile",
-@@ -45408,18 +46651,31 @@ function J8(e, t, n, r, i) {
+@@ -45408,18 +46658,31 @@ function J8(e, t, n, r, i) {
  		s?.abort(), await a, await o;
  	};
  }
@@ -2039,7 +2046,7 @@ index e597a18..7f9561d 100644
  		};
  	}, c = [e.sounds, e.latencyHint], t[0] = e.latencyHint, t[1] = e.sounds, t[2] = s, t[3] = c) : (s = t[2], c = t[3]), z(s, c);
  	let l = P(XL().audioOutput.selected$)?.id, { controlledAudioDevices: u } = k(), d, f;
-@@ -45955,7 +47211,7 @@ var k5 = (e) => {
+@@ -45955,7 +47218,7 @@ var k5 = (e) => {
  		n
  	], t[30] = u, t[31] = e.client, t[32] = e.e2eeSystem, t[33] = e.matrixRoom, t[34] = e.muteStates, t[35] = e.onLeft, t[36] = e.rtcSession, t[37] = d, t[38] = c, t[39] = n, t[40] = g) : g = t[40], z(h, g), n === null || i === null || o === null) return null;
  	let _;
@@ -2048,7 +2055,7 @@ index e597a18..7f9561d 100644
  		...e,
  		vm: n,
  		footerVm: i,
-@@ -45967,6 +47223,315 @@ var k5 = (e) => {
+@@ -45967,6 +47230,315 @@ var k5 = (e) => {
  		rtcSession: e.rtcSession,
  		children: _
  	}), t[46] = e.rtcSession, t[47] = _, t[48] = n, t[49] = v) : v = t[49], v;
@@ -2364,7 +2371,7 @@ index e597a18..7f9561d 100644
  }, A5 = ({ client: e, vm: t, footerVm: n, developerSettingsVm: r, matrixInfo: i, matrixRoom: a, muteStates: o, onShareClick: s }) => {
  	let c = V.getChild("[InCallView]"), { t: l } = Je(), u = pe(), { sendReaction: d, toggleRaisedHand: f } = rZ();
  	N2();
-@@ -47656,6 +49221,8 @@ var L5 = /* @__PURE__ */ c(((e, t) => {
+@@ -47656,6 +49228,8 @@ var L5 = /* @__PURE__ */ c(((e, t) => {
  	}) }), t[23] = n.localisedTitle, t[24] = a, t[25] = c, t[26] = u, t[27] = d, t[28] = f, t[29] = p) : p = t[29], p;
  }, v7 = (e) => {
  	let t = I(8), { recoveryActionHandler: n, onError: r, children: i } = e, a;
@@ -2373,7 +2380,7 @@ index e597a18..7f9561d 100644
  	t[0] === n ? a = t[1] : (a = (e) => {
  		let { error: t, resetError: r } = e, i = t instanceof hX ? t : new xX(t instanceof Error ? t : /* @__PURE__ */ Error());
  		return /* @__PURE__ */ H(_7, {
-@@ -47692,8 +49259,14 @@ var b7 = async (e) => Promise.resolve(e), x7 = class {
+@@ -47692,8 +49266,14 @@ var b7 = async (e) => Promise.resolve(e), x7 = class {
  	unsetHandler() {
  		this.handler$.next(b7);
  	}
@@ -2390,7 +2397,7 @@ index e597a18..7f9561d 100644
  			if (V.info(`MuteState: canControlDevices: ${e}, enabled by default: ${this.enabledByDefault}`), !e) return V.info(`MuteState: devices connected: ${e}, disabling`), this.handler$.value(!1).catch((e) => {
  				V.error("MuteState-disable: handler error", e);
  			}), {
-@@ -47737,7 +49310,7 @@ var b7 = async (e) => Promise.resolve(e), x7 = class {
+@@ -47737,7 +49317,7 @@ var b7 = async (e) => Promise.resolve(e), x7 = class {
  			if (!t?.id) return !1;
  			let n = e.get(t.id);
  			return V.info("MuteStates: selected audio output device:", n), n?.type === "earpiece";
@@ -2399,7 +2406,7 @@ index e597a18..7f9561d 100644
  		let i = Lk([this.audio.enabled$, this.video.enabled$], (e, t) => ({
  			audio_enabled: e,
  			video_enabled: t
-@@ -47874,8 +49447,8 @@ var T7 = (e) => {
+@@ -47874,8 +49454,8 @@ var T7 = (e) => {
  		s
  	]);
  	let [ee, te] = B(!1), ne = st(), M = nn((e) => {
@@ -2410,7 +2417,7 @@ index e597a18..7f9561d 100644
  			case "allOthersLeft":
  				r = g.current?.playSound("left", 0);
  				break;
-@@ -47925,7 +49498,8 @@ var T7 = (e) => {
+@@ -47925,7 +49505,8 @@ var T7 = (e) => {
  		a
  	]);
  	let ie = F5(_), [ae, oe] = B(!1), se = nn(() => oe(!1), [oe]), ce = nn(() => oe(!0), [oe]), le = ie === Hn.Public ? ce : null;
@@ -2420,7 +2427,7 @@ index e597a18..7f9561d 100644
  	let ue = /* @__PURE__ */ H(g7, {
  		room: _,
  		open: ae,
-@@ -47940,9 +49514,26 @@ var T7 = (e) => {
+@@ -47940,9 +49521,26 @@ var T7 = (e) => {
  		participantCount: D,
  		onShareClick: le
  	})] }), fe;
@@ -2448,7 +2455,7 @@ index e597a18..7f9561d 100644
  		client: e,
  		matrixInfo: E,
  		rtcSession: a,
-@@ -47950,6 +49541,7 @@ var T7 = (e) => {
+@@ -47950,6 +49548,7 @@ var T7 = (e) => {
  		onLeft: M,
  		muteStates: c,
  		e2eeSystem: T,
@@ -2456,7 +2463,7 @@ index e597a18..7f9561d 100644
  		onShareClick: le
  	})] }) : ee && !m ? t || tt.instance.isEnabled() ? /* @__PURE__ */ H(sQ, {
  		endedCallId: a.room.roomId,
-@@ -47964,7 +49556,10 @@ var T7 = (e) => {
+@@ -47964,7 +49563,10 @@ var T7 = (e) => {
  			}));
  		},
  		onError: (e) => {
@@ -2468,7 +2475,7 @@ index e597a18..7f9561d 100644
  		},
  		children: fe
  	});
-@@ -48021,7 +49616,9 @@ function j7(e, t, n) {
+@@ -48021,7 +49623,9 @@ function j7(e, t, n) {
  		themeChange$: new FO(1),
  		join$: new He(),
  		hangUp$: new He(),
@@ -2479,7 +2486,7 @@ index e597a18..7f9561d 100644
  	}));
  	z(() => {
  		n !== void 0 && i.themeChange$.next({
-@@ -48045,6 +49642,32 @@ function j7(e, t, n) {
+@@ -48045,6 +49649,32 @@ function j7(e, t, n) {
  		notifyDeviceMute: async (e) => {
  			await r.current.notifyDeviceMute?.(e);
  		},
@@ -2512,7 +2519,7 @@ index e597a18..7f9561d 100644
  		get close() {
  			let e = r.current.close;
  			return e === void 0 ? void 0 : async () => await e();
-@@ -48061,7 +49684,20 @@ function j7(e, t, n) {
+@@ -48061,7 +49691,20 @@ function j7(e, t, n) {
  	return on(t, () => ({
  		join: async (e) => await A7(i.join$, "join a call", e),
  		hangUp: async () => await A7(i.hangUp$, "hang up", {}),
@@ -2534,7 +2541,7 @@ index e597a18..7f9561d 100644
  	}), [i]), a;
  }
  //#endregion
-@@ -48173,7 +49809,7 @@ var I7 = (e) => {
+@@ -48173,7 +49816,7 @@ var I7 = (e) => {
  		children: /* @__PURE__ */ H(dt, {
  			value: m,
  			children: /* @__PURE__ */ H(oo, {
@@ -2543,7 +2550,7 @@ index e597a18..7f9561d 100644
  				onError: () => void d.setAlwaysOnScreen(!1),
  				children: /* @__PURE__ */ H(I7, { children: /* @__PURE__ */ H(zn, { children: /* @__PURE__ */ H(Mt, {
  					client: n,
-@@ -48219,6 +49855,6 @@ function z7(e) {
+@@ -48219,6 +49862,6 @@ function z7(e) {
  	return /* @__PURE__ */ H(S, { error: e });
  }
  //#endregion

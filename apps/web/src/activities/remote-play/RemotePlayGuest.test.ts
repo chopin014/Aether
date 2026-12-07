@@ -8,14 +8,16 @@ Please see LICENSE in the repository root for full details.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { RemotePlayChannel } from "./RemotePlayChannel";
-import { advance, FakeCall, FakeGamepad, RecordingSink, settle, type FakeControl } from "./RemotePlayFakes";
 import {
-    ACK_TIMEOUT_MS,
-    HEARTBEAT_MS,
-    RECONNECT_TIMEOUT_MS,
-    REQUEST_TIMEOUT_MS,
-    RemotePlayGuest,
-} from "./RemotePlayGuest";
+    advance,
+    FakeCall,
+    FakeGamepad,
+    FakeTransport,
+    RecordingSink,
+    settle,
+    type FakeControl,
+} from "./RemotePlayFakes";
+import { ACK_TIMEOUT_MS, HEARTBEAT_MS, REQUEST_TIMEOUT_MS, RemotePlayGuest } from "./RemotePlayGuest";
 import { RemotePlayHost } from "./RemotePlayHost";
 import { PadButton } from "./RemotePlayPad";
 
@@ -363,8 +365,8 @@ describe("RemotePlayGuest", () => {
             media.setConnected(false);
             await settle();
             expect(guest.phase).toMatchObject({ kind: "playing", reconnecting: true });
-            // Longer than the host may stay silent while this device is connected.
-            await advance(ACK_TIMEOUT_MS + 1000);
+            // Longer than a short blip, well within the host's patience.
+            await advance(12_000);
             expect(guest.phase).toMatchObject({ kind: "playing", reconnecting: true });
             expect(sent).not.toHaveBeenCalled();
             expect(sink.log.at(-1)).toBe("apply 2 0");
@@ -378,12 +380,24 @@ describe("RemotePlayGuest", () => {
         it("gives the seat back when it does not come back in time", async () => {
             await play();
             call.transportOf(FakeCall.identityOf(bob))!.setConnected(false);
-            await advance(RECONNECT_TIMEOUT_MS - 1000);
+            await advance(ACK_TIMEOUT_MS - 1000);
             expect(guest.phase).toMatchObject({ kind: "playing", reconnecting: true });
             await advance(1100);
             expect(guest.phase).toMatchObject({ kind: "ended", reason: "unreachable" });
             await settle();
             expect(host.seats.list).toEqual([]);
+        });
+
+        it("follows a transport bound in its place, connected or not", async () => {
+            await play();
+            const media = call.transportOf(FakeCall.identityOf(bob))!;
+            const down = new FakeTransport(call, FakeCall.identityOf(bob));
+            down.connected = false;
+            guest.setTransport(down);
+            expect(guest.phase).toMatchObject({ kind: "playing", reconnecting: true });
+            // The call engine hands over a transport that is already connected, with no change to report.
+            guest.setTransport(media);
+            expect(guest.phase).toMatchObject({ kind: "playing", reconnecting: false });
         });
 
         it("starts a game granted meanwhile as reconnecting", async () => {
@@ -394,6 +408,21 @@ describe("RemotePlayGuest", () => {
             await advance(50);
             expect(guest.phase).toMatchObject({ kind: "playing", reconnecting: true });
         });
+    });
+
+    it("plays on when the host's media comes back after a long drop", async () => {
+        await play();
+        pads[0]!.press(A);
+        await advance(50);
+        const hostMedia = call.transportOf(FakeCall.identityOf(alice))!;
+        hostMedia.setConnected(false);
+        await advance(15_000);
+        expect(guest.phase).toMatchObject({ kind: "playing", stalled: true, reconnecting: false });
+        expect(sink.log.at(-1)).toBe("apply 2 0");
+        hostMedia.setConnected(true);
+        await advance(100);
+        expect(sink.log.at(-1)).toBe(`apply 2 ${PadButton.A}`);
+        expect(guest.phase).toMatchObject({ kind: "playing", stalled: false });
     });
 
     it("asks to play on a controller plugged in with a button already down", async () => {

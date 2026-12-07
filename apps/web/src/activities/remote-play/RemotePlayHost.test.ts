@@ -187,6 +187,26 @@ describe("RemotePlayHost", () => {
         guest.dispose();
     });
 
+    it("takes no input while its own media is down, even input still queued for it", async () => {
+        const { guest, pad } = await playing();
+        const sent = vi.spyOn(call.transportOf(FakeCall.identityOf(bob))!, "sendInput");
+        // Bob's next press is held up on its way.
+        call.dropInput = (from) => from === FakeCall.identityOf(bob);
+        pad.press(B);
+        await advance(20);
+        call.dropInput = undefined;
+        const held = sent.mock.calls.at(-1)![1];
+        const media = call.transportOf(FakeCall.identityOf(alice))!;
+        media.setConnected(false);
+        await settle();
+        expect(sink.log.at(-1)).toBe("apply 2 0");
+        media.deliver("input", held, FakeCall.identityOf(bob));
+        await settle();
+        expect(sink.log.at(-1)).toBe("apply 2 0");
+        expect(sink.log.some((line) => line.startsWith("apply 2 ") && Number(line.slice(8)) & PadButton.B)).toBe(false);
+        guest.dispose();
+    });
+
     it("releases the controller at once when the host removes a player", async () => {
         const { guest } = await playing();
         expect(sink.log.at(-1)).toBe(`apply 2 ${PadButton.A}`);

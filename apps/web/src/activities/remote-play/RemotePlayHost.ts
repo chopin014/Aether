@@ -161,12 +161,15 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
             return;
         }
         if (kind !== "input" || !payload) return;
+        const transport = this.transport;
+        // Input is taken only while this device's media is connected, whatever is still in the room's queues.
+        if (!transport?.connected) return;
         const from = this.deps.routes.deviceOf(identity);
         if (!from) return;
         const generation = this.transportGeneration;
         // Checked again after decryption: the connection, the call's memberships or this share may have changed.
         const stillValid = (): boolean => {
-            if (this.stopped || this.transportGeneration !== generation) return false;
+            if (this.stopped || this.transportGeneration !== generation || !transport.connected) return false;
             const now = this.deps.routes.deviceOf(identity);
             return !!now && sameDevice(now, from) && this.deps.control.isMember(from);
         };
