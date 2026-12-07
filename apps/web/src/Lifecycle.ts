@@ -37,6 +37,7 @@ import { RoleStore } from "./roles/RoleStore";
 import { RoleRepair } from "./roles/RoleRepair";
 import { TimeoutKeeper } from "./roles/TimeoutKeeper";
 import { ChannelAccessKeeper } from "./roles/ChannelAccessKeeper";
+import { setImagePackSpaceStore } from "./stores/image-packs/ImagePackStore";
 import dis from "./dispatcher/dispatcher";
 import DMRoomMap from "./utils/DMRoomMap";
 import { NewChannelJoiner } from "./stores/spaces/NewChannelJoiner";
@@ -1191,6 +1192,8 @@ async function startMatrixClient(
 
     // Aether's recovery kit offers a recovery key after the person's first conversation.
     if (SettingsStore.getValue("feature_desktop_shell")) RecoveryKitPrompter.instance.start(client);
+    // Emoji and sticker packs can come from the servers a room is in.
+    setImagePackSpaceStore(() => SDKContextClass.instance.spaceStore);
 
     // Similarly, don't start sending presence updates until we've started the client
     if (!SettingsStore.getValue("lowBandwidth")) {
@@ -1366,6 +1369,7 @@ export function stopMatrixClient(unsetClient = true): void {
     TimeoutKeeper.instance.stop();
     ChannelAccessKeeper.instance.stop();
     RoleStore.instance.stop();
+    setImagePackSpaceStore(undefined);
     Presence.stop();
     ActiveWidgetStore.instance.stop();
     IntegrationManagers.sharedInstance().stopWatching();
