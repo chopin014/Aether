@@ -200,6 +200,18 @@ describe("RemotePlayPads", () => {
         expect(events).toEqual([{ type: "lost" }]);
     });
 
+    it("does not let a helper that failed to start fail a seat opened again with the next one", async () => {
+        const { pads, helpers, events } = fixture();
+        pads.openSeat(2);
+        // The first helper dies before it is ready; the seat is asked for again at once and a second helper starts.
+        helpers[0].emit("exit", 1);
+        pads.openSeat(2);
+        helpers[1].reply(0, 0, 0);
+        await settle();
+        expect(events).not.toContainEqual({ type: "failed", seat: 2 });
+        expect(helpers[1].frames.map((frame) => frame.slice(0, 2))).toEqual([[1, 2]]);
+    });
+
     it("does not let a helper that never answered stop the one after it", async () => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         try {

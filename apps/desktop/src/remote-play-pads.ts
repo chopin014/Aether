@@ -59,7 +59,8 @@ export class RemotePlayPads {
     private ready?: Promise<RemotePlayPadStatus>;
     /** Whether the running helper said it can make controllers. */
     private available = false;
-    private readonly open = new Set<number>();
+    /** Seats opened or being opened, each with the reservation that opened it. */
+    private readonly open = new Map<number, symbol>();
 
     public constructor(
         private readonly emit: (event: RemotePlayPadEvent) => void,
@@ -170,15 +171,16 @@ export class RemotePlayPads {
 
     public openSeat(seat: unknown): void {
         if (!isSeat(seat) || this.open.has(seat)) return;
-        this.open.add(seat);
+        const reservation = Symbol(`seat ${seat}`);
+        this.open.set(seat, reservation);
         // Usually the host checked the status before seating anyone: open at once, so the first state follows it.
         if (this.available) {
             this.send(Op.Open, seat);
             return;
         }
         void this.status().then((status) => {
-            // The seat may have closed while the helper started.
-            if (!this.open.has(seat)) return;
+            // The seat may have closed while the helper started, and been opened again with another helper.
+            if (this.open.get(seat) !== reservation) return;
             if (!status.available) {
                 this.open.delete(seat);
                 this.emit({ type: "failed", seat });
