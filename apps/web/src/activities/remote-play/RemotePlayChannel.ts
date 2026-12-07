@@ -230,8 +230,9 @@ export class RemotePlayChannel {
             this.receivedSeq = seq;
             return { kind, seq, pad: { sentAt: view.getUint32(0, false), state } };
         }
+        if (plaintext.byteLength !== ACK_PLAINTEXT_BYTES) return null;
         const status = STATUSES[view.getUint8(10)];
-        if (plaintext.byteLength !== ACK_PLAINTEXT_BYTES || !status) return null;
+        if (!status) return null;
         this.receivedSeq = seq;
         return {
             kind: PacketKind.Ack,

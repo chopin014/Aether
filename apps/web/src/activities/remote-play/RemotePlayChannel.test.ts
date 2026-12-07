@@ -83,4 +83,12 @@ describe("RemotePlayChannel", () => {
             RemotePlayChannel.create("host", grantId.subarray(1), random(GRANT_SECRET_BYTES)),
         ).rejects.toThrow();
     });
+
+    it("refuses a sealed acknowledgement of the wrong length", async () => {
+        const { host, guest } = await pair();
+        // A host with the grant secret could seal any plaintext; the guest must not read past a short one.
+        const seal = (host as unknown as { seal(kind: PacketKind, plaintext: Uint8Array): Promise<Uint8Array> }).seal;
+        const short = await seal.call(host, PacketKind.Ack, new Uint8Array(4));
+        await expect(guest.open(short)).resolves.toBeNull();
+    });
 });
