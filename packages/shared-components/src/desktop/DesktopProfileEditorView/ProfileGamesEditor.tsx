@@ -13,6 +13,8 @@ import { GameCover } from "../../activities/ProfileGamesView/ProfileGamesView";
 import {
     MAX_GAME_COMMENT_LENGTH,
     PROFILE_GAME_TAG_GROUPS,
+    PROFILE_GAME_TAG_GROUP_LABELS,
+    PROFILE_GAME_TAG_LABELS,
     type ProfileGameTag,
 } from "../../activities/ProfileGamesView/profileGameTags";
 import styles from "./ProfileGamesEditor.module.css";
@@ -184,7 +186,7 @@ function EntryEditor({
                 />
                 {PROFILE_GAME_TAG_GROUPS.map((group) => (
                     <fieldset key={group.id} className={styles.tagGroup}>
-                        <legend className={styles.tagGroupLabel}>{_t(`activities|widgets|group_${group.id}`)}</legend>
+                        <legend className={styles.tagGroupLabel}>{_t(PROFILE_GAME_TAG_GROUP_LABELS[group.id])}</legend>
                         {group.tags.map((tag) => (
                             <button
                                 key={tag}
@@ -193,7 +195,7 @@ function EntryEditor({
                                 aria-pressed={game.tags.includes(tag)}
                                 onClick={() => vm.toggleGameTag(list, index, tag)}
                             >
-                                {_t(`activities|widgets|tag_${tag}`)}
+                                {_t(PROFILE_GAME_TAG_LABELS[tag])}
                             </button>
                         ))}
                     </fieldset>

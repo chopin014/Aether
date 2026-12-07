@@ -10,7 +10,7 @@ import { Text } from "@vector-im/compound-web";
 
 import { useViewModel, type ViewModel } from "../../core/viewmodel";
 import { useI18n } from "../../core/i18n/i18nContext";
-import { type ProfileGameTag, profileGameTagGroup } from "./profileGameTags";
+import { PROFILE_GAME_TAG_LABELS, type ProfileGameTag, profileGameTagGroup } from "./profileGameTags";
 import styles from "./ProfileGamesView.module.css";
 
 /** A game shown on someone's profile. */
@@ -107,7 +107,7 @@ export function GameTagChips({ tags }: { tags: readonly ProfileGameTag[] }): JSX
             {tags.map((tag) => (
                 <li key={tag} className={styles.tag}>
                     <TagIcon tag={tag} />
-                    {_t(`activities|widgets|tag_${tag}`)}
+                    {_t(PROFILE_GAME_TAG_LABELS[tag])}
                 </li>
             ))}
         </ul>
