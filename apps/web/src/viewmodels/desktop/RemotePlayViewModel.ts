@@ -56,7 +56,8 @@ function readGamepads(source: Navigator | undefined): readonly (GamepadLike | nu
 
 /**
  * Moving focus between the call's windows blurs one before the other gains it, in no set order and not always
- * within one task: focus counts as lost only once no call window has had it for this long.
+ * within one task: while the stage is popped out, focus counts as lost only once no call window has had it for this
+ * long.
  */
 const FOCUS_HANDOFF_MS = 50;
 
@@ -215,8 +216,9 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
 
     private readonly onFocus = (): void => {
         clearTimeout(this.focusTimer);
-        if (this.hasFocus()) {
-            this.guest.setFocused(true);
+        // With the call in one window there is nothing to hand over to: let go at once.
+        if (this.hasFocus() || this.stageWindows.size === 0) {
+            this.guest.setFocused(this.hasFocus());
             return;
         }
         this.focusTimer = setTimeout(() => {

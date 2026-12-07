@@ -377,6 +377,17 @@ describe("RemotePlayViewModel", () => {
         expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ pressToJoin: false });
     });
 
+    it("lets go of the controller at once when the call's only window loses focus", () => {
+        create();
+        const setFocused = vi.spyOn(
+            (vm as unknown as { guest: { setFocused: (focused: boolean) => void } }).guest,
+            "setFocused",
+        );
+        vi.spyOn(document, "hasFocus").mockReturnValue(false);
+        window.dispatchEvent(new Event("blur"));
+        expect(setFocused).toHaveBeenLastCalledWith(false);
+    });
+
     describe("with the stage popped out", () => {
         let popout: Window;
         let setFocused: ReturnType<typeof vi.fn>;
