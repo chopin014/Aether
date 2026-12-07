@@ -53,6 +53,7 @@ const state: DesktopActivitiesState = {
             gameKey: "Q16972008",
         },
         { connectionId: 2, clientId: "456", type: 0, name: "Visual Studio Code", details: "Editing main.ts" },
+        { connectionId: 4, clientId: "999", pid: 12, type: 0, name: "Hades", details: "Escaping", gameKey: "Q2" },
         { connectionId: 3, clientId: "789", type: 0 },
     ],
     media: {

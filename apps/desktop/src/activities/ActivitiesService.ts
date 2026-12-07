@@ -161,10 +161,9 @@ export class ActivitiesService {
         const richPresence: DesktopRichPresence[] = [];
         for (const [connectionId, activity] of this.presence) {
             // Tie the presence to the detected game running under the same process, which also names it when the
-            // game did not send a name (Discord fills it from the developer portal; we fill it from detection).
-            const game =
-                snapshot.games.find((g) => activity.pid !== undefined && g.pid === activity.pid) ??
-                (snapshot.games.length === 1 ? snapshot.games[0] : undefined);
+            // game did not send a name (Discord fills it from the developer portal; we fill it from detection). Only
+            // by process: guessing would attach another app's presence to a game, or a hidden game's to nothing.
+            const game = snapshot.games.find((g) => activity.pid !== undefined && g.pid === activity.pid);
             richPresence.push({
                 connectionId,
                 ...activity,

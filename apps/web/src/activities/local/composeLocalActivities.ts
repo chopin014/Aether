@@ -109,6 +109,8 @@ export function composeLocalActivities(
     }
 
     for (const rp of state.richPresence) {
+        // Rich Presence from a game the person chose not to share stays private too, not shown as a separate app.
+        if (rp.gameKey && settings[rp.gameKey]?.sharing === false) continue;
         if (usedPresence.has(rp.connectionId) || !rp.name) continue;
         activities.push(fromPresence(rp, { updatedAt: now, expiresAt }, rp.name, `rpc:${rp.clientId}`));
     }

@@ -98,6 +98,20 @@ describe("ActivitiesService", () => {
         await vi.waitFor(() => expect(t.states.at(-1)?.richPresence).toEqual([]));
     });
 
+    it("leaves Rich Presence from another process unattached, even with one game running", async () => {
+        const t = setup();
+        service = t.service;
+        await t.service.configure(ON);
+        t.presence()(1, { clientId: "c", pid: 99, type: 0, name: "Music app" });
+        t.presence()(2, { clientId: "d", type: 0, name: "Editor" });
+        await vi.waitFor(() =>
+            expect(t.states.at(-1)?.richPresence).toEqual([
+                { connectionId: 1, clientId: "c", pid: 99, type: 0, name: "Music app" },
+                { connectionId: 2, clientId: "d", type: 0, name: "Editor" },
+            ]),
+        );
+    });
+
     it("stops everything and clears the state when detection is turned off", async () => {
         const t = setup();
         service = t.service;
