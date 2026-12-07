@@ -15,6 +15,12 @@ export const Op = { Handshake: 0, Frame: 1, Close: 2, Ping: 3, Pong: 4 } as cons
 /** Largest frame we accept. Discord allows 3 MiB; Rich Presence payloads are a few hundred bytes. */
 const MAX_FRAME = 64 * 1024;
 const MAX_CONNECTIONS = 32;
+/** Replies waiting for a client that does not read them; past this the client is cut off rather than buffered. */
+const MAX_PENDING_OUTPUT = 1024 * 1024;
+/** A connection that has not said who it is by then is closed, so idle connections cannot use up the slots. */
+const HANDSHAKE_TIMEOUT_MS = 10_000;
+/** How long a closed connection gets to read the close frame before it is cut off. */
+const CLOSE_GRACE_MS = 1000;
 
 /** A Rich Presence activity after validation; Discord's field names and limits. */
 export interface RichPresenceActivity {
@@ -151,7 +157,10 @@ export class RichPresenceServer {
     private nextId = 1;
     public readonly paths: string[] = [];
 
-    public constructor(private readonly events: RichPresenceEvents) {}
+    public constructor(
+        private readonly events: RichPresenceEvents,
+        private readonly options: { handshakeTimeoutMs?: number } = {},
+    ) {}
 
     public async start(): Promise<void> {
         if (process.platform === "win32") {
@@ -212,16 +221,30 @@ export class RichPresenceServer {
         let buffer = Buffer.alloc(0);
         let clientId: string | undefined;
         let hasActivity = false;
+        let closed = false;
 
         const send = (op: number, payload: unknown): void => {
-            if (!socket.destroyed) socket.write(encodeFrame(op, payload));
+            if (socket.destroyed) return;
+            // A client that keeps asking (pings) without reading would otherwise make us hold every reply.
+            if (socket.writableLength > MAX_PENDING_OUTPUT) return void socket.destroy();
+            socket.write(encodeFrame(op, payload));
         };
         const close = (code: number, message: string): void => {
+            if (closed) return;
+            closed = true;
             send(Op.Close, { code, message });
             socket.end();
+            setTimeout(() => socket.destroy(), CLOSE_GRACE_MS).unref();
         };
+        const handshakeTimer = setTimeout(
+            () => clientId === undefined && close(1003, "no handshake"),
+            this.options.handshakeTimeoutMs ?? HANDSHAKE_TIMEOUT_MS,
+        );
+        handshakeTimer.unref();
 
         socket.on("data", (chunk: Buffer) => {
+            // Nothing more is read from a connection being closed.
+            if (closed) return;
             buffer = Buffer.concat([buffer, chunk]);
             while (buffer.length >= 8) {
                 const op = buffer.readInt32LE(0);
@@ -230,20 +253,26 @@ export class RichPresenceServer {
                 if (buffer.length < 8 + length) return;
                 const body = buffer.subarray(8, 8 + length).toString("utf8");
                 buffer = buffer.subarray(8 + length);
-                let message: Record<string, unknown>;
+                let parsed: unknown;
                 try {
-                    message = JSON.parse(body || "{}");
+                    parsed = JSON.parse(body || "{}");
                 } catch {
                     return close(1003, "protocol error");
                 }
+                // Every message is a JSON object; `null`, numbers and lists would otherwise throw below.
+                if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+                    return close(1003, "protocol error");
+                const message = parsed as Record<string, unknown>;
                 if (op === Op.Ping) {
                     send(Op.Pong, message);
                 } else if (op === Op.Close) {
-                    socket.end();
+                    closed = true;
+                    return void socket.end();
                 } else if (op === Op.Handshake) {
-                    if (clientId !== undefined || typeof message.client_id !== "string")
-                        return close(1003, "bad handshake");
-                    clientId = message.client_id;
+                    const handshakeId = str(message.client_id, 1, 64);
+                    if (clientId !== undefined || !handshakeId) return close(1003, "bad handshake");
+                    clientId = handshakeId;
+                    clearTimeout(handshakeTimer);
                     send(Op.Frame, {
                         cmd: "DISPATCH",
                         evt: "READY",
@@ -274,6 +303,7 @@ export class RichPresenceServer {
             }
         });
         const cleanup = (): void => {
+            clearTimeout(handshakeTimer);
             this.sockets.delete(socket);
             if (hasActivity) this.events.onActivity(id, null);
             hasActivity = false;

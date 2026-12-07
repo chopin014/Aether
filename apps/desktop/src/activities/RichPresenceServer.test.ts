@@ -160,6 +160,42 @@ describe.skipIf(process.platform === "win32")("RichPresenceServer", () => {
         socket.destroy();
     });
 
+    it("closes connections that send something other than a JSON object", async () => {
+        for (const op of [Op.Handshake, Op.Frame, Op.Ping]) {
+            const socket = connect(server.paths[0]);
+            const next = reader(socket);
+            if (op === Op.Frame) {
+                socket.write(encodeFrame(Op.Handshake, { v: 1, client_id: "1" }));
+                await next();
+            }
+            socket.write(encodeFrame(op, null));
+            expect(await next()).toMatchObject({ op: Op.Close, data: { message: "protocol error" } });
+            socket.destroy();
+        }
+        expect(onActivity).not.toHaveBeenCalled();
+    });
+
+    it("cuts off a client that does not read its replies", async () => {
+        const socket = connect(server.paths[0]);
+        const closed = new Promise<void>((resolve) => socket.on("close", () => resolve()));
+        socket.on("error", () => undefined);
+        socket.pause();
+        const ping = encodeFrame(Op.Ping, { pad: "x".repeat(60_000) });
+        for (let i = 0; i < 200 && !socket.destroyed; i++) socket.write(ping);
+        await closed;
+        expect(socket.destroyed).toBe(true);
+    });
+
+    it("closes a connection that never says who it is", async () => {
+        const quick = new RichPresenceServer({ onActivity: vi.fn() }, { handshakeTimeoutMs: 50 });
+        await quick.start();
+        const socket = connect(quick.paths[0]);
+        const next = reader(socket);
+        expect(await next()).toMatchObject({ op: Op.Close, data: { message: "no handshake" } });
+        socket.destroy();
+        await quick.stop();
+    });
+
     it("leaves discord-ipc-0 to a client that is already listening and takes the next free one", async () => {
         const second = new RichPresenceServer({ onActivity: vi.fn() });
         await second.start();
