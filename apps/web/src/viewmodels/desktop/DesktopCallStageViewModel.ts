@@ -316,6 +316,8 @@ export class DesktopCallStageViewModel
     private remotePlay?: RemotePlayViewModel;
     /** The share's frame rate before others started playing on it, to go back to when they stop. */
     private frameRateBeforeRemotePlay: number | null = null;
+    /** Whether this device was hosting remote play when last checked. */
+    private remotePlayHosting = false;
     private participantsOpenBeforeFullscreen = true;
 
     public constructor(props: DesktopCallStageViewModelProps) {
@@ -474,18 +476,25 @@ export class DesktopCallStageViewModel
      */
     private readonly onRemotePlayChanged = (): void => {
         const hosting = this.remotePlay?.getSnapshot().host?.kind === "on";
-        const { frameRate } = this.snapshot.current.screenShareQuality;
-        if (hosting && this.frameRateBeforeRemotePlay === null) {
-            this.frameRateBeforeRemotePlay = frameRate;
-            if (frameRate < REMOTE_PLAY_FRAME_RATE)
-                void this.updateScreenShareQuality({ frameRate: REMOTE_PLAY_FRAME_RATE });
-        } else if (!hosting && this.frameRateBeforeRemotePlay !== null) {
-            const previous = this.frameRateBeforeRemotePlay;
-            this.frameRateBeforeRemotePlay = null;
-            if (this.snapshot.current.sharingScreen && previous !== frameRate) {
-                void this.updateScreenShareQuality({ frameRate: previous });
+        if (hosting === this.remotePlayHosting) return;
+        this.remotePlayHosting = hosting;
+        // Decided in the quality queue, after any change before it has landed: hosting may start and stop again
+        // while the engine applies a frame rate.
+        this.qualityUpdate = this.qualityUpdate.then(async () => {
+            if (this.isDisposed) return;
+            const { frameRate } = this.snapshot.current.screenShareQuality;
+            if (this.remotePlayHosting && this.frameRateBeforeRemotePlay === null) {
+                this.frameRateBeforeRemotePlay = frameRate;
+                if (frameRate < REMOTE_PLAY_FRAME_RATE)
+                    await this.applyScreenShareQuality({ frameRate: REMOTE_PLAY_FRAME_RATE });
+            } else if (!this.remotePlayHosting && this.frameRateBeforeRemotePlay !== null) {
+                const previous = this.frameRateBeforeRemotePlay;
+                this.frameRateBeforeRemotePlay = null;
+                if (this.snapshot.current.sharingScreen && previous !== frameRate) {
+                    await this.applyScreenShareQuality({ frameRate: previous });
+                }
             }
-        }
+        });
     };
 
     /**
@@ -829,29 +838,31 @@ export class DesktopCallStageViewModel
 
     public updateScreenShareQuality = (quality: Partial<DesktopCallStageQualityState>): Promise<void> => {
         // Each partial choice builds on the previous engine-confirmed quality, including rapid successive clicks.
-        this.qualityUpdate = this.qualityUpdate.then(async () => {
-            if (this.isDisposed) return;
-            const resolved = resolveScreenShareQuality(
-                { ...this.snapshot.current.screenShareQuality, ...quality },
-                this.snapshot.current.screenSharePolicyLimits,
-            );
-            const merged = {
-                ...resolved,
-                includeSystemAudio: this.snapshot.current.canShareSystemAudio && resolved.includeSystemAudio,
-            };
-            try {
-                const confirmed = await this.bridge.actions.updateScreenShareQuality(merged);
-                if (this.isDisposed) return;
-                const applied = confirmed ?? merged;
-                DesktopVoicePipeline.instance.setScreenShareQuality(applied);
-                this.snapshot.merge({ screenShareQuality: applied });
-            } catch (error) {
-                if (!(error instanceof Error && error.name === "ScreenShareCancelledError"))
-                    this.reportActionError(error);
-            }
-        });
+        this.qualityUpdate = this.qualityUpdate.then(() => this.applyScreenShareQuality(quality));
         return this.qualityUpdate;
     };
+
+    /** Applies a quality change now. Only from the quality queue, {@link qualityUpdate}. */
+    private async applyScreenShareQuality(quality: Partial<DesktopCallStageQualityState>): Promise<void> {
+        if (this.isDisposed) return;
+        const resolved = resolveScreenShareQuality(
+            { ...this.snapshot.current.screenShareQuality, ...quality },
+            this.snapshot.current.screenSharePolicyLimits,
+        );
+        const merged = {
+            ...resolved,
+            includeSystemAudio: this.snapshot.current.canShareSystemAudio && resolved.includeSystemAudio,
+        };
+        try {
+            const confirmed = await this.bridge.actions.updateScreenShareQuality(merged);
+            if (this.isDisposed) return;
+            const applied = confirmed ?? merged;
+            DesktopVoicePipeline.instance.setScreenShareQuality(applied);
+            this.snapshot.merge({ screenShareQuality: applied });
+        } catch (error) {
+            if (!(error instanceof Error && error.name === "ScreenShareCancelledError")) this.reportActionError(error);
+        }
+    }
 
     public dismissScreenShareError = (): void => {
         this.bridge.actions.dismissScreenShareError();
