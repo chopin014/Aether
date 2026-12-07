@@ -14,6 +14,7 @@ import { logger } from "matrix-js-sdk/src/logger";
 import { findLinksInString } from "@element-hq/web-shared-components";
 
 import { EMOTE_HTML_REGEX } from "./stores/image-packs/emoteHtml";
+import { ROLE_MENTION_OPEN_TAG_REGEX } from "./roles/roleMentions";
 
 const ALLOWED_HTML_TAGS = ["sub", "sup", "del", "s", "u", "br", "br/"];
 
@@ -31,6 +32,11 @@ function isAllowedHtmlTag(node: commonmark.Node): boolean {
 
     // A custom emoji the composer wrote. Only its exact form counts, so a typed image tag still shows as text.
     if (EMOTE_HTML_REGEX.test(node.literal)) {
+        return true;
+    }
+
+    // A role mention the composer wrote. Its closing tag is allowed above.
+    if (ROLE_MENTION_OPEN_TAG_REGEX.test(node.literal)) {
         return true;
     }
 
