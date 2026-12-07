@@ -17,7 +17,10 @@ export type IndexOs = "win32" | "linux" | "darwin";
 export interface GameIndexData {
     v: 1;
     built: string;
-    /** `[canonical id, name, flags]`; flag bit 1 = popular. The position is the game's index. */
+    /**
+     * `[canonical id, name, flags]`; flag 1 = popular, flag 2 = software (an app sold on Steam, such as an editor or a
+     * wallpaper app, never shown as Playing). The position is the game's index.
+     */
     games: [string, string, number][];
     /** Lower-case executable file name → `[game index, parent folder or "", required arguments or ""]`. */
     exe: Partial<Record<IndexOs, Record<string, [number, string, string][]>>>;
@@ -33,6 +36,8 @@ export interface IndexedGame {
     id: string;
     name: string;
     popular: boolean;
+    /** Not a game but software the list knows (editors, wallpaper and streaming apps): never shown as Playing. */
+    software: boolean;
 }
 
 /** A search result: the game and, where the list knows it, its Steam app id (used for cover art). */
@@ -113,7 +118,9 @@ export class GameIndex {
 
     public game(index: number): IndexedGame | undefined {
         const row = this.data.games[index];
-        return row ? { index, id: row[0], name: row[1], popular: (row[2] & 1) === 1 } : undefined;
+        return row
+            ? { index, id: row[0], name: row[1], popular: (row[2] & 1) === 1, software: (row[2] & 2) === 2 }
+            : undefined;
     }
 
     /** Find a game by its canonical id (linear; used rarely, e.g. for favourites). */
@@ -213,6 +220,8 @@ export class GameIndex {
         this.searchKeys ??= this.data.games.map((row) => searchKey(row[1]));
         const scored: { index: number; score: number }[] = [];
         for (let i = 0; i < this.searchKeys.length; i++) {
+            // Software is not offered as a favourite game.
+            if ((this.data.games[i][2] & 2) === 2) continue;
             const name = this.searchKeys[i];
             let score: number;
             if (name === key) score = 0;

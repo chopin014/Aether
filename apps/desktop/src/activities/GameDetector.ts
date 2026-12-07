@@ -63,6 +63,11 @@ export interface DetectionSnapshot {
     candidates: GameCandidate[];
 }
 
+/** A program the list knows as software (an editor, a wallpaper or streaming app), not a game. */
+const SOFTWARE = "software";
+/** What a process is: a game, known software, or `null` for unknown. */
+type Recognition = Identity | typeof SOFTWARE | null;
+
 interface Identity {
     source: MatchSource;
     gameId?: string;
@@ -89,7 +94,7 @@ export function indexOs(platform: NodeJS.Platform): IndexOs {
  * Everything else that looks like a game becomes a candidate the user can add.
  */
 export class GameDetector {
-    private readonly identities = new Map<string, Identity | null>();
+    private readonly identities = new Map<string, Recognition>();
     private last: DetectionSnapshot = { games: [], candidates: [] };
 
     public constructor(
@@ -119,6 +124,8 @@ export class GameDetector {
 
         for (const proc of processes) {
             const identity = await this.identify(proc);
+            // Known software is neither a game nor something to offer as one.
+            if (identity === SOFTWARE) continue;
             if (identity === null) {
                 const candidate = this.candidate(proc, byPid);
                 if (candidate) candidates.push(candidate);
@@ -158,7 +165,7 @@ export class GameDetector {
     }
 
     /** `null` = not a game we know. Cached per executable, environment and arguments. */
-    private async identify(proc: ProcessInfo): Promise<Identity | null> {
+    private async identify(proc: ProcessInfo): Promise<Recognition> {
         const added = this.overrides.added[addedKey(proc.exePath)];
         if (added) return { source: "user", name: added };
 
@@ -176,7 +183,7 @@ export class GameDetector {
         return identity;
     }
 
-    private fromEnvironment(proc: ProcessInfo): Identity | null {
+    private fromEnvironment(proc: ProcessInfo): Recognition {
         const env = proc.env;
         if (!env) return null;
         const steamId = [env.SteamAppId, env.SteamGameId, env.STEAM_COMPAT_APP_ID].find(
@@ -191,15 +198,16 @@ export class GameDetector {
         return null;
     }
 
-    private fromStore(store: StoreRef, source: MatchSource, storeName?: string): Identity | null {
+    private fromStore(store: StoreRef, source: MatchSource, storeName?: string): Recognition {
         const known = this.index?.byStore(store);
+        if (known?.software) return SOFTWARE;
         if (known) return { source, gameId: known.id, name: known.name, store };
         if (store.distributor === "steam")
             return { source, gameId: `steam:${store.id}`, name: storeName ?? `Steam app ${store.id}`, store };
         return storeName ? { source, name: storeName, store } : null;
     }
 
-    private async fromInstallDir(proc: ProcessInfo): Promise<Identity | null> {
+    private async fromInstallDir(proc: ProcessInfo): Promise<Recognition> {
         // Only paths this machine can read: drive paths on Windows, absolute paths elsewhere. Wine's `C:/…` paths on
         // Linux live inside a prefix we cannot resolve here, so they go to the index instead.
         const path = proc.exePath;
@@ -209,8 +217,9 @@ export class GameDetector {
         return match ? this.fromStore(match.store, "install-dir", match.name) : null;
     }
 
-    private fromIndex(proc: ProcessInfo): Identity | null {
+    private fromIndex(proc: ProcessInfo): Recognition {
         const game = this.index?.matchExecutable(proc.wine ? "win32" : this.os, proc.exePath, proc.args);
+        if (game?.software) return SOFTWARE;
         return game ? { source: "index", gameId: game.id, name: game.name } : null;
     }
 

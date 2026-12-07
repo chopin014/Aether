@@ -23,6 +23,7 @@ export const SAMPLE_INDEX: GameIndexData = {
         ["steam:999", "Obscure Thing", 0],
         ["Q1", "Hades", 1],
         ["Q2", "Hades II", 1],
+        ["steam:431960", "Wallpaper Engine", 3],
     ],
     exe: {
         win32: {
@@ -30,11 +31,12 @@ export const SAMPLE_INDEX: GameIndexData = {
             "javaw.exe": [[1, "", "net.minecraft"]],
             "valorant.exe": [[2, "valorant", ""]],
             "hades.exe": [[4, "x64", ""]],
+            "wallpaper64.exe": [[6, "", ""]],
         },
         linux: { factorio: [[0, "x64", ""]] },
     },
     sku: {
-        steam: { "427520": 0, "1145360": 5 },
+        steam: { "427520": 0, "1145360": 5, "431960": 6 },
         epic: { "9773aa1aa54f4f7b80e44bef04986cea": 3 },
         umu: { "umu-1": 4 },
         xbox_pfn: { "microsoft.minecraftuwp_8wekyb3d8bbwe": 1 },
@@ -92,6 +94,13 @@ describe("GameIndex", () => {
         // Patterns written for the file name match it anywhere.
         expect(index.isExcluded("C:/Games/Hades/unins000.exe")).toBe(true);
         expect(index.nonGame("win32", "C:/Program Files/Mozilla Firefox/firefox.exe")?.name).toBe("Firefox");
+    });
+
+    it("marks software and never offers it as a game to pick", () => {
+        expect(index.byStore({ distributor: "steam", id: "431960" })).toMatchObject({ software: true });
+        expect(index.matchExecutable("win32", "C:/S/wallpaper_engine/wallpaper64.exe")?.software).toBe(true);
+        expect(index.game(0)?.software).toBe(false);
+        expect(index.search("wallpaper")).toEqual([]);
     });
 
     it("searches names with exact and prefix matches first", () => {

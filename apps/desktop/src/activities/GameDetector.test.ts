@@ -20,9 +20,17 @@ const index = new GameIndex({
         ["Q1", "Hades", 1],
         ["Q86919275", "Valorant", 1],
         ["Q2", "Rocket League", 1],
+        ["steam:431960", "Wallpaper Engine", 3],
     ],
-    exe: { win32: { "valorant.exe": [[2, "valorant", ""]] }, linux: { factorio: [[0, "x64", ""]] } },
-    sku: { steam: { "427520": 0 }, umu: { "umu-1145360": 1 }, epic: { "9773aa1aa54f4f7b80e44bef04986cea": 3 } },
+    exe: {
+        win32: { "valorant.exe": [[2, "valorant", ""]] },
+        linux: { factorio: [[0, "x64", ""]], wallpaper: [[4, "", ""]] },
+    },
+    sku: {
+        steam: { "427520": 0, "431960": 4 },
+        umu: { "umu-1145360": 1 },
+        epic: { "9773aa1aa54f4f7b80e44bef04986cea": 3 },
+    },
     nonGames: [{ id: "aether:browser-firefox", name: "Firefox", executables: [{ os: "linux", name: "firefox" }] }],
     exclusions: { executables: ["unitycrashhandler64.exe"], patterns: [] },
 });
@@ -44,6 +52,16 @@ function detector(processes: ProcessInfo[], overrides = NO_OVERRIDES, installDir
 }
 
 describe("GameDetector", () => {
+    it("never shows known software as a game or offers it as one", async () => {
+        const { detector: d } = detector([
+            proc({ pid: 70, exePath: "/s/steamapps/common/wallpaper_engine/launcher", env: { SteamAppId: "431960" } }),
+            proc({ pid: 71, exePath: "/home/a/Games/Wallpaper/wallpaper" }),
+        ]);
+        const { snapshot } = await d.detect();
+        expect(snapshot.games).toEqual([]);
+        expect(snapshot.candidates).toEqual([]);
+    });
+
     it("identifies Steam games from the launcher environment and reports the game's own process", async () => {
         const env = { SteamAppId: "427520" };
         const { detector: d } = detector([
