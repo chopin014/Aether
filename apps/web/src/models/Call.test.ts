@@ -1227,6 +1227,28 @@ describe("ElementCall with the React component embedding", () => {
         expect(changed).toHaveBeenCalledTimes(2);
     });
 
+    it("clears the remote play transport when closing and refuses it after destruction", () => {
+        const transport = {
+            localIdentity: "me",
+            sendInput: vi.fn(),
+            sendOffer: vi.fn(),
+            subscribe: vi.fn(),
+            remoteIdentities: vi.fn(),
+        };
+        const changed = vi.fn();
+        call.on(CallEvent.RemotePlayTransport, changed);
+        call.handleRemotePlayTransport(transport);
+        call.handleRemotePlayTransport(transport);
+        expect(call.remotePlayTransport).toBe(transport);
+        expect(changed).toHaveBeenCalledOnce();
+        call.close();
+        expect(call.remotePlayTransport).toBeNull();
+        expect(changed).toHaveBeenCalledTimes(2);
+        call.destroy();
+        call.handleRemotePlayTransport(transport);
+        expect(call.remotePlayTransport).toBeNull();
+    });
+
     /** Runs with the real Element Call component selected, which the test setup otherwise swaps for its mock. */
     function withRealComponent(): () => void {
         const getValue = vi.mocked(SettingsStore.getValue).getMockImplementation()!;

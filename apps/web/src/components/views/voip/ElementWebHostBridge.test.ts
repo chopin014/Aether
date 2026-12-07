@@ -32,6 +32,7 @@ describe("ElementWebHostBridge", () => {
         handleVoiceStates: ReturnType<typeof vi.fn>;
         handleConnectionStats: ReturnType<typeof vi.fn>;
         handleSoundboardTransport: ReturnType<typeof vi.fn>;
+        handleRemotePlayTransport: ReturnType<typeof vi.fn>;
     };
     let setWidgetPersistence: ReturnType<typeof vi.spyOn>;
     let bridge: ElementWebHostBridge;
@@ -49,6 +50,7 @@ describe("ElementWebHostBridge", () => {
             handleVoiceStates: vi.fn(),
             handleConnectionStats: vi.fn(),
             handleSoundboardTransport: vi.fn(),
+            handleRemotePlayTransport: vi.fn(),
         };
         setWidgetPersistence = vi
             .spyOn(ActiveWidgetStore.instance, "setWidgetPersistence")
@@ -66,6 +68,14 @@ describe("ElementWebHostBridge", () => {
         expect(call.handleSoundboardTransport).toHaveBeenCalledWith(transport);
         await bridge.notifySoundboardTransport(null);
         expect(call.handleSoundboardTransport).toHaveBeenLastCalledWith(null);
+    });
+
+    it("binds and releases remote play's transport", async () => {
+        const transport = { sendInput: vi.fn(), subscribe: vi.fn() };
+        await bridge.notifyRemotePlayTransport(transport);
+        expect(call.handleRemotePlayTransport).toHaveBeenCalledWith(transport);
+        await bridge.notifyRemotePlayTransport(null);
+        expect(call.handleRemotePlayTransport).toHaveBeenLastCalledWith(null);
     });
 
     it("forwards what Element Call tells the host to the call model", async () => {

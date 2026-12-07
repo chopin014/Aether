@@ -1,0 +1,57 @@
+/*
+Copyright 2026 Gabriel
+
+SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
+Please see LICENSE in the repository root for full details.
+*/
+
+import type { Device } from "./RemotePlaySeats";
+
+/** What arrives on the transport: a controller packet, an announcement, or a participant coming or going. */
+export type TransportEventKind = "input" | "offer" | "joined" | "left";
+
+/**
+ * Remote play's data in the call's media room, provided by the call engine while connected. Participants are named
+ * by their media identities; see {@link Routes} for the devices behind them.
+ */
+export interface RemotePlayTransport {
+    /** This device's media identity, once connected. */
+    readonly localIdentity: string | null;
+    /** Sends a sealed controller packet or acknowledgement to one participant. Lossy unless `reliable`. */
+    sendInput(identity: string, payload: Uint8Array, reliable?: boolean): Promise<boolean>;
+    /** Sends an announcement to everyone, or to the given participants, reliably and encrypted. */
+    sendOffer(payload: Uint8Array, identities?: string[]): Promise<boolean>;
+    subscribe(listener: (kind: TransportEventKind, payload: Uint8Array | null, identity: string) => void): () => void;
+    /** Everyone else in the media room right now. */
+    remoteIdentities(): string[];
+}
+
+/** A call membership, as far as routing needs it. */
+export interface RoutedMembership {
+    readonly userId: string;
+    readonly deviceId: string;
+    /** The media identity the call engine gives this membership. */
+    readonly rtcBackendIdentity?: string;
+}
+
+/** Media identity to device, both ways, from the call's current memberships. */
+export class Routes {
+    public constructor(private readonly memberships: () => readonly RoutedMembership[]) {}
+
+    private static identityOf(membership: RoutedMembership): string {
+        return membership.rtcBackendIdentity || `${membership.userId}:${membership.deviceId}`;
+    }
+
+    /** The device behind a media identity, or undefined unless exactly one membership has it. */
+    public deviceOf(identity: string): Device | undefined {
+        const matches = this.memberships().filter((membership) => Routes.identityOf(membership) === identity);
+        if (matches.length !== 1) return undefined;
+        return { userId: matches[0].userId, deviceId: matches[0].deviceId };
+    }
+
+    /** The media identity of a device in the call, or undefined if it is not in the call. */
+    public identityOf(device: Device): string | undefined {
+        const membership = this.memberships().find((m) => m.userId === device.userId && m.deviceId === device.deviceId);
+        return membership && Routes.identityOf(membership);
+    }
+}
