@@ -395,6 +395,14 @@ export class DesktopCallStageViewModel
         this.disposables.track(watchTogether.vm.subscribe(this.onWatchTogetherChanged));
         const remotePlay = RemotePlayViewModel.acquire({ client: props.client, call: props.call });
         this.disposables.track(remotePlay.release);
+        this.disposables.track(() => {
+            // Leaving while others play: the next share starts from the sharer's own rate, unless they chose since.
+            const previous = this.frameRateBeforeRemotePlay;
+            const pipeline = DesktopVoicePipeline.instance;
+            if (previous !== null && pipeline.screenShareQualityRevision === this.savedQualityRevision) {
+                pipeline.setScreenShareQuality({ frameRate: previous });
+            }
+        });
         this.remotePlay = remotePlay.vm;
         this.snapshot.merge({ remotePlay: remotePlay.vm });
         this.disposables.track(remotePlay.vm.subscribe(this.onRemotePlayChanged));
@@ -870,11 +878,15 @@ export class DesktopCallStageViewModel
             ...resolved,
             includeSystemAudio: this.snapshot.current.canShareSystemAudio && resolved.includeSystemAudio,
         };
+        const revision = DesktopVoicePipeline.instance.screenShareQualityRevision;
         try {
             const confirmed = await this.bridge.actions.updateScreenShareQuality(merged);
             if (this.isDisposed) return;
             const applied = confirmed ?? merged;
-            this.saveScreenShareQuality(applied);
+            // A quality saved meanwhile, such as in the source picker, is newer than this one: it is not saved over.
+            if (DesktopVoicePipeline.instance.screenShareQualityRevision === revision) {
+                this.saveScreenShareQuality(applied);
+            }
             this.snapshot.merge({ screenShareQuality: applied });
         } catch (error) {
             if (!(error instanceof Error && error.name === "ScreenShareCancelledError")) this.reportActionError(error);

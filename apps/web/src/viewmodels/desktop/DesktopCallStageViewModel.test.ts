@@ -12,7 +12,7 @@ Please see LICENSE in the repository root for full details.
 import { EventEmitter } from "events";
 import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
 import type { MatrixClient } from "matrix-js-sdk/src/matrix";
-import { WATCH_TOGETHER_TILE_ID } from "@element-hq/web-shared-components";
+import { WATCH_TOGETHER_TILE_ID, type DesktopCallStageQualityState } from "@element-hq/web-shared-components";
 
 import { DesktopCallStageViewModel } from "./DesktopCallStageViewModel";
 import type {
@@ -367,6 +367,47 @@ describe("DesktopCallStageViewModel", () => {
         expect(vi.mocked(bridge.actions.updateScreenShareQuality).mock.calls.slice(calls)).toEqual([]);
         expect(DesktopVoicePipeline.instance.getScreenShareQuality().frameRate).toBe(15);
         vm.dispose();
+    });
+
+    it("does not save over a rate picked while one of its own changes was on its way", async () => {
+        const bridge = createBridge({
+            sharingScreen: true,
+            screenShareQuality: { resolutionHeight: 1080, frameRate: 30, maxBitrate: null, includeSystemAudio: false },
+        });
+        const vm = new DesktopCallStageViewModel({ client: mockClient, call: mockCall, bridge });
+        remotePlay.setHost({ kind: "on" });
+        await vi.waitFor(() => expect(vm.getSnapshot().screenShareQuality.frameRate).toBe(60));
+        await vm.updateScreenShareQuality({});
+        let confirm!: (quality: DesktopCallStageQualityState) => void;
+        vi.mocked(bridge.actions.updateScreenShareQuality).mockImplementationOnce(
+            () => new Promise((resolve) => (confirm = resolve)),
+        );
+        const pending = vm.updateScreenShareQuality({ includeSystemAudio: true });
+        await vi.waitFor(() => expect(confirm).toBeDefined());
+        // The share restarts through the source picker meanwhile, which saves its own rate.
+        DesktopVoicePipeline.instance.setScreenShareQuality({ frameRate: 15 });
+        confirm({ resolutionHeight: 1080, frameRate: 15, maxBitrate: null, includeSystemAudio: true });
+        await pending;
+        const calls = vi.mocked(bridge.actions.updateScreenShareQuality).mock.calls.length;
+        remotePlay.setHost(null);
+        await (vm as unknown as { qualityUpdate: Promise<void> }).qualityUpdate;
+        expect(vi.mocked(bridge.actions.updateScreenShareQuality).mock.calls.slice(calls)).toEqual([]);
+        vm.dispose();
+    });
+
+    it("leaves the sharer's own rate saved when the stage goes while others play", async () => {
+        const bridge = createBridge({
+            sharingScreen: true,
+            screenShareQuality: { resolutionHeight: 1080, frameRate: 30, maxBitrate: null, includeSystemAudio: false },
+        });
+        const vm = new DesktopCallStageViewModel({ client: mockClient, call: mockCall, bridge });
+        remotePlay.setHost({ kind: "on" });
+        await vi.waitFor(() => expect(vm.getSnapshot().screenShareQuality.frameRate).toBe(60));
+        await vm.updateScreenShareQuality({});
+        const save = vi.spyOn(DesktopVoicePipeline.instance, "setScreenShareQuality");
+        vm.dispose();
+        expect(save).toHaveBeenLastCalledWith({ frameRate: 30 });
+        remotePlay.setHost(null);
     });
 
     it("keeps the hosting rate when the source picker of a restarted share chose that same rate", async () => {
