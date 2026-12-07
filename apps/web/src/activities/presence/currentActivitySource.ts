@@ -103,6 +103,17 @@ export function getActivitySource(): ActivitySource {
 }
 
 /**
+ * The session is ending (logout, a locked or soft-logged-out session): stop detection and sending now, rather than
+ * when the next session first asks for a source. The next {@link getActivitySource} starts afresh.
+ */
+export async function stopActivitySource(): Promise<void> {
+    const source = matrixSource;
+    matrixSource = undefined;
+    current = undefined;
+    await source?.stop();
+}
+
+/**
  * Use another source, such as the desktop host's detector with the Matrix transport, which plugs in here.
  * @public
  */

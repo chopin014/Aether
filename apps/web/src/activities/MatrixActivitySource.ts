@@ -131,8 +131,10 @@ export class MatrixActivitySource implements ActivitySource {
         this.opts.client.off(ClientEvent.AccountData, this.onAccountData);
         this.unsubscribeDesktop?.();
         clearInterval(this.minuteTimer);
+        // The transport stops sending at once; its last (empty) update goes out while detection is turned off.
+        const transportStopped = this.transport.stop();
         await this.opts.desktop?.configure({ ...this.desktopConfig(), enabled: false });
-        await this.transport.stop();
+        await transportStopped;
         this.desktopState = null;
         this.local = [];
         this.emit([this.ownUserId]);

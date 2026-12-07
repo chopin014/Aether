@@ -29,6 +29,7 @@ import UserActivity from "./UserActivity";
 import Presence from "./Presence";
 import { RichProfileStore } from "./profile/RichProfileStore";
 import { AetherPresenceService } from "./presence/AetherPresenceService";
+import { stopActivitySource } from "./activities/presence/currentActivitySource";
 import { ServerNicknameKeeper } from "./models/ServerNicknameKeeper";
 import dis from "./dispatcher/dispatcher";
 import DMRoomMap from "./utils/DMRoomMap";
@@ -1331,6 +1332,8 @@ export function stopMatrixClient(unsetClient = true): void {
     UserActivity.sharedInstance().stop();
     SDKContextClass.instance.typingStore.reset();
     AetherPresenceService.instance.stop();
+    // Before the client stops, so friends still get the update that clears this session's activity.
+    void stopActivitySource();
     ServerNicknameKeeper.instance.stop();
     Presence.stop();
     ActiveWidgetStore.instance.stop();
