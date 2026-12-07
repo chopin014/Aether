@@ -13,6 +13,7 @@ import { ControlEvent, type ControlLink } from "./RemotePlayControl";
 import {
     isPadResting,
     NEUTRAL_PAD,
+    onlyLetsGo,
     padStateFromGamepad,
     pressedControls,
     samePadState,
@@ -139,8 +140,10 @@ interface Playing {
     /** Whether this device's call media dropped and is reconnecting. */
     offline: boolean;
     lastSent: PadState;
-    /** The last state handed to the transport, as opposed to one still being sealed that may yet be dropped. */
+    /** The last state the transport took, as opposed to one still being sealed that may yet be dropped. */
     lastHanded: PadState;
+    /** Counts states handed to the transport, so an older one finishing late does not replace {@link lastHanded}. */
+    handOrder: number;
     lastSentAt: number;
     repeats: number;
     /** Packets being sealed. Only one at a time, except a resting state that must go at once. */
@@ -537,6 +540,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             offline: this.transport?.connected === false,
             lastSent: NEUTRAL_PAD,
             lastHanded: NEUTRAL_PAD,
+            handOrder: 0,
             lastSentAt: -Infinity,
             repeats: 0,
             inFlight: 0,
@@ -597,7 +601,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             return;
         }
         if (this.focus === "moving") {
-            // Hold what was sent last: keep it alive for the host without reading anything new.
+            // Hold what the transport took last: keep it alive for the host without reading anything new.
             if (playing.inFlight > 0 || playing.offline) return;
             if (playing.repeats > 0 || this.now() - playing.lastSentAt >= HEARTBEAT_MS) {
                 if (playing.repeats > 0) playing.repeats--;
@@ -649,14 +653,21 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             // Sealed: the next state may be sealed now, whatever the network does with this one.
             sealing = false;
             playing.inFlight--;
-            const stale = epoch !== playing.epoch || generation !== this.mediaGeneration;
-            if (stale && !samePadState(state, NEUTRAL_PAD)) {
+            const moved = generation !== this.mediaGeneration;
+            // Letting go of controls is never held back: a focus move that voids presses still passes a release, or
+            // the fuller state before it would be held instead.
+            const lettingGo = moved ? samePadState(state, NEUTRAL_PAD) : onlyLetsGo(state, playing.lastHanded);
+            if ((moved || epoch !== playing.epoch) && !lettingGo) {
                 // After a media change, whatever is held now goes on the next polls instead.
-                if (generation !== this.mediaGeneration) playing.repeats = REPEATS + 1;
+                if (moved) playing.repeats = REPEATS + 1;
                 return;
             }
-            playing.lastHanded = state;
-            await transport.sendInput(identity, packet);
+            const order = ++playing.handOrder;
+            const handed = await transport.sendInput(identity, packet);
+            // What a focus move holds: a press the transport refused is not repeated, unless newer states came since.
+            if (order === playing.handOrder && (handed || onlyLetsGo(state, playing.lastHanded))) {
+                playing.lastHanded = state;
+            }
         } catch (error) {
             logger.warn("Remote play: could not send controller input", error);
         } finally {

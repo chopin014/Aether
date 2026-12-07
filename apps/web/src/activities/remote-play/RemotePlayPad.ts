@@ -69,6 +69,21 @@ export function isNeutral(state: PadState): boolean {
     return samePadState(state, NEUTRAL_PAD);
 }
 
+/** Whether going from `from` to `state` only lets go of controls: no button newly pressed, nothing pushed further. */
+export function onlyLetsGo(state: PadState, from: PadState): boolean {
+    const eased = (axis: number, before: number): boolean =>
+        axis === 0 || (Math.sign(axis) === Math.sign(before) && Math.abs(axis) <= Math.abs(before));
+    return (
+        (state.buttons & ~from.buttons) === 0 &&
+        state.lt <= from.lt &&
+        state.rt <= from.rt &&
+        eased(state.lx, from.lx) &&
+        eased(state.ly, from.ly) &&
+        eased(state.rx, from.rx) &&
+        eased(state.ry, from.ry)
+    );
+}
+
 /** Writes a state at `offset`: buttons u16, four sticks i16, two triggers u8, little endian. */
 export function writePadState(view: DataView, offset: number, state: PadState): void {
     view.setUint16(offset, state.buttons & PAD_BUTTON_MASK, true);

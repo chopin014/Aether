@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import {
     NEUTRAL_PAD,
     PAD_STATE_BYTES,
+    onlyLetsGo,
     PadButton,
     padStateFromGamepad,
     pressedControls,
@@ -91,6 +92,17 @@ describe("RemotePlayPad", () => {
     it("ignores controllers without a known layout", () => {
         expect(padStateFromGamepad(gamepad({ mapping: "" }))).toBeNull();
         expect(padStateFromGamepad(gamepad({ connected: false }))).toBeNull();
+    });
+
+    it("tells a change that only lets go of controls from one that presses or pushes further", () => {
+        const held = { ...NEUTRAL_PAD, buttons: PadButton.A | PadButton.B, lx: -20000, lt: 200 };
+        expect(onlyLetsGo({ ...held, buttons: PadButton.B }, held)).toBe(true);
+        expect(onlyLetsGo({ ...held, lx: -5000, lt: 10 }, held)).toBe(true);
+        expect(onlyLetsGo(NEUTRAL_PAD, held)).toBe(true);
+        expect(onlyLetsGo({ ...held, buttons: held.buttons | PadButton.X }, held)).toBe(false);
+        expect(onlyLetsGo({ ...held, lx: -25000 }, held)).toBe(false);
+        expect(onlyLetsGo({ ...held, lx: 5000 }, held)).toBe(false);
+        expect(onlyLetsGo({ ...held, rt: 1 }, held)).toBe(false);
     });
 
     it("tells resting controllers from ones in use", () => {

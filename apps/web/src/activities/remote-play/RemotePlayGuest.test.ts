@@ -174,6 +174,37 @@ describe("RemotePlayGuest", () => {
         expect(sink.log.at(-1)).toBe("apply 2 0");
     });
 
+    it("passes on a release still being sealed when focus starts moving", async () => {
+        await play();
+        pads[0]!.press(A);
+        pads[0]!.press(B);
+        await advance(50);
+        expect(sink.log.at(-1)).toBe(`apply 2 ${PadButton.A | PadButton.B}`);
+        const release = holdNextSeal();
+        pads[0]!.press(A, false);
+        await vi.advanceTimersByTimeAsync(8);
+        guest.focusMoving();
+        release();
+        await advance(300);
+        expect(sink.log.at(-1)).toBe(`apply 2 ${PadButton.B}`);
+    });
+
+    it("does not hold a press the transport refused while focus moves", async () => {
+        await play();
+        const transport = call.transportOf(FakeCall.identityOf(bob))!;
+        const original = transport.sendInput.bind(transport);
+        let refuse = true;
+        vi.spyOn(transport, "sendInput").mockImplementation(async (identity, payload) =>
+            refuse ? false : original(identity, payload),
+        );
+        pads[0]!.press(A);
+        await advance(30);
+        refuse = false;
+        guest.focusMoving();
+        await advance(300);
+        expect(pressedWith(PadButton.A)).toEqual([]);
+    });
+
     it("asks to play when another button is pressed on a controller already in use", async () => {
         pads[0]!.press(A);
         const onPress = vi.fn();
