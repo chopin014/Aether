@@ -1,0 +1,1201 @@
+/*
+Copyright 2026 Gabriel
+
+SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
+Please see LICENSE in the repository root for full details.
+*/
+
+/*
+ * The arrival's later panels: unlocking messages on a new device, and making Aether yours. They sit inside the
+ * arrival's root and use its palette, type and easing (--gelo, --polar, --sans, --spring and the rest).
+ */
+
+/* Glass over the sky: light enough to show the stars moving behind, dark enough to read. */
+.glass {
+    border: 1px solid rgb(236 234 246 / 0.11);
+    background: linear-gradient(180deg, rgb(236 234 246 / 0.065), rgb(236 234 246 / 0.025));
+    backdrop-filter: blur(14px) saturate(1.15);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06);
+}
+
+.fieldLabel {
+    display: block;
+    font-size: 11.5px;
+    font-weight: 500;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--lunar);
+}
+
+.fieldNote {
+    margin: 2px 0 0 4px;
+    font-size: 13.5px;
+    line-height: 1.5;
+    color: var(--lunar);
+    animation: settleIn 0.5s var(--settle) both;
+}
+
+.fieldError {
+    margin: 10px 0 0 4px;
+    font-size: 13.5px;
+    line-height: 1.5;
+    color: #ffc4c4;
+    animation: settleIn 0.5s var(--settle) both;
+}
+
+.links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin: 22px 0 0 -12px;
+}
+
+/* A full button leading a row of quiet links, which sit flush with the text by their padding. */
+.leadButton {
+    margin: 0 8px 0 12px;
+}
+
+@keyframes settleIn {
+    from {
+        opacity: 0;
+        transform: translateY(6px);
+    }
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}
+
+/* --- Unlocking: the two ways to confirm it's you. */
+
+.choices {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin-top: 30px;
+}
+
+.choice {
+    composes: glass;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    width: 100%;
+    padding: 16px 18px 16px 16px;
+    border-radius: 18px;
+    color: var(--gelo);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition:
+        border-color 0.25s ease,
+        background 0.25s ease,
+        box-shadow 0.3s ease,
+        translate 0.4s var(--spring);
+}
+
+/* `translate`, not `transform`: the rise animation holds the transform. */
+.choice:hover:not(:disabled) {
+    translate: 0 -2px;
+    border-color: rgb(142 216 234 / 0.42);
+    background: linear-gradient(180deg, rgb(142 216 234 / 0.12), rgb(142 216 234 / 0.04));
+    box-shadow:
+        inset 0 1px 0 rgb(255 255 255 / 0.08),
+        0 18px 44px -20px rgb(142 216 234 / 0.55);
+}
+
+.choice:active:not(:disabled) {
+    translate: 0 0;
+    scale: 0.985;
+}
+
+.choice:disabled {
+    cursor: default;
+    color: var(--lunar);
+}
+
+.choice:disabled .choiceIcon {
+    color: var(--lunar-dim);
+    background: rgb(236 234 246 / 0.04);
+    box-shadow: none;
+}
+
+.choice:focus-visible {
+    outline: 2px solid var(--polar);
+    outline-offset: 3px;
+}
+
+.choiceIcon {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 14px;
+    color: var(--polar);
+    background: radial-gradient(circle at 30% 25%, rgb(142 216 234 / 0.26), rgb(142 216 234 / 0.08));
+    box-shadow: inset 0 0 0 1px rgb(142 216 234 / 0.25);
+}
+
+.choiceIcon svg {
+    width: 22px;
+    height: 22px;
+}
+
+.choiceText {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.choiceTitle {
+    font-size: 16px;
+    font-weight: 500;
+    letter-spacing: -0.005em;
+}
+
+.choiceDetail {
+    font-size: 13.5px;
+    line-height: 1.45;
+    color: var(--lunar);
+}
+
+.choiceChevron {
+    flex: none;
+    width: 20px;
+    height: 20px;
+    color: var(--lunar);
+    transition:
+        color 0.2s ease,
+        translate 0.4s var(--spring);
+}
+
+.choice:hover .choiceChevron {
+    color: var(--gelo);
+    translate: 3px 0;
+}
+
+/* --- Unlocking: the recovery key. */
+
+.keyForm {
+    margin-top: 28px;
+}
+
+.keyInput {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    height: 58px;
+    padding: 0 18px;
+    border-radius: 16px;
+    border: 1px solid rgb(236 234 246 / 0.16);
+    background: rgb(5 6 12 / 0.55);
+    color: var(--nevoa);
+    font:
+        500 17px/1 ui-monospace,
+        "SF Mono",
+        "JetBrains Mono",
+        "Cascadia Mono",
+        Menlo,
+        monospace;
+    letter-spacing: 0.05em;
+    outline: none;
+    user-select: text;
+    transition:
+        border-color 0.2s ease,
+        box-shadow 0.25s ease;
+}
+
+.keyInput::placeholder {
+    color: var(--lunar-dim);
+}
+
+.keyInput:focus {
+    border-color: rgb(142 216 234 / 0.6);
+    box-shadow: 0 0 0 4px rgb(142 216 234 / 0.12);
+}
+
+.keyInput:disabled {
+    color: var(--lunar);
+}
+
+.keyInputError {
+    border-color: rgb(255 140 140 / 0.55);
+    animation: shake 0.42s cubic-bezier(0.36, 0.07, 0.19, 0.97);
+}
+
+@keyframes shake {
+    20%,
+    60% {
+        translate: -5px 0;
+    }
+    40%,
+    80% {
+        translate: 4px 0;
+    }
+}
+
+.formActions {
+    margin-top: 22px;
+}
+
+/* --- Unlocking: the emoji both devices show. */
+
+.emoji {
+    list-style: none;
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 8px;
+    margin: 28px 0 0;
+    padding: 0;
+}
+
+.emojiTile {
+    composes: glass;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 7px;
+    padding: 13px 2px 10px;
+    border-radius: 14px;
+}
+
+.emojiSymbol {
+    font-size: 30px;
+    line-height: 1;
+}
+
+.emojiName {
+    max-width: 100%;
+    font-size: 11px;
+    line-height: 1.2;
+    text-align: center;
+    color: var(--lunar);
+    overflow-wrap: anywhere;
+}
+
+/* --- Unlocking: waiting for the other device. A light travels from this computer to the phone. */
+
+.signal {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-top: 30px;
+    color: var(--gelo);
+}
+
+.signal svg {
+    width: 26px;
+    height: 26px;
+    flex: none;
+}
+
+.signalPath {
+    position: relative;
+    width: 120px;
+    height: 2px;
+    border-radius: 1px;
+    background: repeating-linear-gradient(90deg, rgb(236 234 246 / 0.22) 0 4px, transparent 4px 9px);
+}
+
+.signalPath::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 0;
+    width: 7px;
+    height: 7px;
+    margin: -3.5px 0 0 -3.5px;
+    border-radius: 50%;
+    background: var(--polar);
+    box-shadow: 0 0 10px var(--polar);
+    animation: travel 1.8s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+@keyframes travel {
+    0% {
+        left: 0;
+        opacity: 0;
+    }
+    15%,
+    85% {
+        opacity: 1;
+    }
+    100% {
+        left: 100%;
+        opacity: 0;
+    }
+}
+
+/* --- Unlocking: done. A ring draws itself round, then the tick. */
+
+.unlockedMarkWrap {
+    margin-bottom: 22px;
+}
+
+.unlockedMark {
+    display: block;
+    overflow: visible;
+}
+
+.unlockedRing {
+    fill: rgb(142 216 234 / 0.06);
+    stroke: var(--polar);
+    stroke-width: 2;
+    stroke-dasharray: 208;
+    stroke-dashoffset: 208;
+    filter: drop-shadow(0 0 6px rgb(142 216 234 / 0.7));
+    transform-origin: center;
+    rotate: -90deg;
+    animation: draw 0.9s var(--settle) 0.1s forwards;
+}
+
+.unlockedTick {
+    fill: none;
+    stroke: var(--nevoa);
+    stroke-width: 3;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-dasharray: 40;
+    stroke-dashoffset: 40;
+    animation: draw 0.5s var(--settle) 0.6s forwards;
+}
+
+@keyframes draw {
+    to {
+        stroke-dashoffset: 0;
+    }
+}
+
+/* --- Making it yours. */
+
+.setupPanel {
+    width: min(480px, 46vw);
+}
+
+/*
+ * On a short window the steps scroll. Scrolling clips whatever reaches past the panel's padding, so the padding
+ * leaves room for the primary button's glow, which spreads about 64px on hover.
+ */
+@media (max-height: 820px) {
+    .setupPanel {
+        max-height: calc(100vh - 128px);
+        overflow-y: auto;
+        padding: 64px;
+        margin: -64px;
+        scrollbar-width: none;
+    }
+}
+
+.setupPanel::-webkit-scrollbar {
+    display: none;
+}
+
+.steps {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 20px;
+}
+
+.stepsLabel {
+    font-size: 12.5px;
+    font-weight: 500;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--polar);
+}
+
+.stepMarks {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.stepMark {
+    width: 20px;
+    height: 3px;
+    border-radius: 2px;
+    background: rgb(236 234 246 / 0.16);
+}
+
+.stepMarkDone {
+    background: rgb(236 234 246 / 0.6);
+}
+
+.stepMarkCurrent {
+    background: var(--polar);
+    box-shadow: 0 0 10px rgb(142 216 234 / 0.6);
+    animation: markGrow 0.8s var(--spring) 0.25s both;
+}
+
+@keyframes markGrow {
+    from {
+        width: 20px;
+        background: rgb(236 234 246 / 0.16);
+        box-shadow: none;
+    }
+    to {
+        width: 34px;
+    }
+}
+
+.stepActions {
+    margin-top: 32px;
+}
+
+/* A round picture, or a first letter on the arrival's light. */
+.avatar {
+    width: var(--size);
+    height: var(--size);
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    border-radius: 50%;
+    background: radial-gradient(circle at 30% 24%, #d6f5fc, var(--polar) 42%, #5d6fd6 100%);
+    color: #0a0b15;
+    font: 500 calc(var(--size) * 0.42) / 1 var(--sans);
+    letter-spacing: -0.02em;
+}
+
+.avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.profileCard {
+    position: relative;
+    margin-top: 28px;
+    padding: 0 22px 20px;
+    border-radius: 22px;
+    overflow: hidden;
+    border: 1px solid rgb(236 234 246 / 0.1);
+    background: rgb(13 15 31 / 0.78);
+    backdrop-filter: blur(18px);
+    box-shadow:
+        inset 0 1px 0 rgb(255 255 255 / 0.05),
+        0 34px 80px -34px rgb(0 0 0 / 0.9);
+}
+
+/* The banner: the arrival's light caught in two colours. */
+.profileBanner {
+    height: 88px;
+    margin: 0 -22px;
+    background:
+        radial-gradient(90% 160% at 8% 0%, rgb(142 216 234 / 0.62), transparent 62%),
+        radial-gradient(80% 170% at 100% 10%, rgb(162 140 255 / 0.5), transparent 58%),
+        linear-gradient(115deg, #1a2448, #291f4e);
+}
+
+.profileAvatarRow {
+    display: flex;
+    margin-top: -46px;
+}
+
+.avatarButton {
+    position: relative;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: none;
+    cursor: pointer;
+}
+
+.avatarButton .avatar {
+    box-shadow: 0 0 0 5px #0e1021;
+    transition: filter 0.25s ease;
+}
+
+.avatarButton:hover .avatar {
+    filter: brightness(1.08);
+}
+
+.avatarButton:focus-visible {
+    outline: 2px solid var(--polar);
+    outline-offset: 7px;
+}
+
+.avatarBadge {
+    position: absolute;
+    right: -1px;
+    bottom: 1px;
+    width: 30px;
+    height: 30px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background: var(--gelo);
+    color: #0a0b15;
+    box-shadow: 0 0 0 3px #0e1021;
+    transition: scale 0.4s var(--spring);
+}
+
+.avatarBadge svg {
+    width: 16px;
+    height: 16px;
+}
+
+.avatarButton:hover .avatarBadge {
+    scale: 1.1;
+}
+
+.nameField {
+    display: block;
+    margin-top: 16px;
+}
+
+.nameInput {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    margin-top: 6px;
+    padding: 4px 0 8px;
+    border: none;
+    border-bottom: 1px solid rgb(236 234 246 / 0.14);
+    background: none;
+    color: var(--nevoa);
+    font: 500 26px/1.2 var(--sans);
+    letter-spacing: -0.02em;
+    outline: none;
+    user-select: text;
+    transition: border-color 0.25s ease;
+}
+
+.nameInput::placeholder {
+    color: var(--lunar-dim);
+}
+
+.nameInput:hover {
+    border-bottom-color: rgb(236 234 246 / 0.3);
+}
+
+.nameInput:focus {
+    border-bottom-color: var(--polar);
+}
+
+.handle {
+    margin: 10px 0 0;
+    font-size: 13.5px;
+    color: var(--lunar);
+    user-select: text;
+}
+
+/* --- The looks. */
+
+.themes {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    margin-top: 28px;
+}
+
+.theme {
+    composes: glass;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 8px 8px 11px;
+    border-radius: 16px;
+    color: var(--texto);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition:
+        border-color 0.25s ease,
+        background 0.25s ease,
+        box-shadow 0.3s ease,
+        color 0.2s ease,
+        translate 0.4s var(--spring);
+}
+
+.theme:hover {
+    translate: 0 -2px;
+    border-color: rgb(236 234 246 / 0.28);
+}
+
+.theme:focus-visible {
+    outline: 2px solid var(--polar);
+    outline-offset: 3px;
+}
+
+.themeSelected,
+.themeSelected:hover {
+    border-color: var(--polar);
+    background: linear-gradient(180deg, rgb(142 216 234 / 0.12), rgb(142 216 234 / 0.04));
+    box-shadow:
+        0 0 0 1px var(--polar),
+        0 20px 44px -20px rgb(142 216 234 / 0.6);
+    color: var(--nevoa);
+}
+
+.preview {
+    position: relative;
+    display: flex;
+    height: 80px;
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.07);
+}
+
+.preview i,
+.preview b {
+    display: block;
+}
+
+.previewRail {
+    width: 16px;
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding-top: 7px;
+}
+
+.previewRail i {
+    width: 9px;
+    height: 9px;
+    border-radius: 3px;
+}
+
+.previewSidebar {
+    width: 30%;
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 9px 6px;
+}
+
+.previewSidebar i {
+    height: 3px;
+    border-radius: 2px;
+    opacity: 0.55;
+}
+
+.previewSidebar i:nth-child(1) {
+    width: 80%;
+}
+
+.previewSidebar i:nth-child(2) {
+    width: 62%;
+    opacity: 0.9;
+}
+
+.previewSidebar i:nth-child(3) {
+    width: 70%;
+}
+
+.previewChat {
+    position: relative;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 8px;
+}
+
+.previewChat > i {
+    height: 3px;
+    border-radius: 2px;
+    opacity: 0.5;
+}
+
+.previewChat > i:nth-child(1) {
+    width: 72%;
+}
+
+.previewChat > i:nth-child(2) {
+    width: 56%;
+    opacity: 0.8;
+}
+
+.previewChat > i:nth-child(3) {
+    width: 40%;
+}
+
+.previewChat > b {
+    position: absolute;
+    left: 7px;
+    right: 7px;
+    bottom: 7px;
+    height: 13px;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    padding-right: 3px;
+    border-radius: 4px;
+}
+
+.previewChat > b > i {
+    width: 13px;
+    height: 7px;
+    border-radius: 3px;
+}
+
+.themeName {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 0 3px 0 4px;
+    font-size: 14px;
+    font-weight: 500;
+}
+
+.themeCheck {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background: var(--polar);
+    color: var(--void);
+    opacity: 0;
+    scale: 0.5;
+    transition:
+        opacity 0.2s ease,
+        scale 0.45s var(--spring);
+}
+
+.themeCheck svg {
+    width: 12px;
+    height: 12px;
+}
+
+.themeSelected .themeCheck {
+    opacity: 1;
+    scale: 1;
+}
+
+/* --- The sound check. */
+
+.soundCheck {
+    display: flex;
+    align-items: center;
+    gap: 30px;
+    margin-top: 30px;
+}
+
+/* The microphone in the middle of an orbit: its ring and glow follow how loud it is (--level, 0 to 1). */
+.orb {
+    position: relative;
+    width: 128px;
+    height: 128px;
+    flex: none;
+}
+
+.orb::before {
+    content: "";
+    position: absolute;
+    inset: -12px;
+    border-radius: 50%;
+    border: 1px dashed rgb(236 234 246 / 0.1);
+    animation: orbit 24s linear infinite;
+}
+
+.orbGlow {
+    position: absolute;
+    inset: -20px;
+    border-radius: 50%;
+    background: radial-gradient(closest-side, rgb(142 216 234 / 0.5), rgb(142 216 234 / 0.12) 60%, transparent);
+    opacity: calc(var(--level) * 1.3);
+    scale: calc(0.75 + var(--level) * 0.5);
+    transition:
+        opacity 0.12s linear,
+        scale 0.12s linear;
+}
+
+.orbRing {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    border: 1.5px solid rgb(236 234 246 / 0.2);
+    scale: calc(1 + var(--level) * 0.14);
+    transition:
+        scale 0.1s linear,
+        border-color 0.3s ease,
+        box-shadow 0.3s ease;
+}
+
+.orbHearing .orbRing {
+    border-color: var(--polar);
+    box-shadow:
+        0 0 24px rgb(142 216 234 / 0.5),
+        inset 0 0 18px rgb(142 216 234 / 0.25);
+}
+
+.orbCore {
+    position: absolute;
+    inset: 22px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    border: 1px solid rgb(236 234 246 / 0.12);
+    background: radial-gradient(circle at 35% 28%, #262b56, #0d0f20 72%);
+    color: var(--gelo);
+    transition: color 0.3s ease;
+}
+
+.orbCore svg {
+    width: 34px;
+    height: 34px;
+}
+
+.orbHearing .orbCore {
+    color: var(--polar);
+}
+
+@keyframes orbit {
+    to {
+        rotate: 360deg;
+    }
+}
+
+.devices {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.device {
+    composes: glass;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 14px;
+    border-radius: 14px;
+    cursor: pointer;
+    transition:
+        border-color 0.2s ease,
+        background 0.2s ease;
+}
+
+.device:hover {
+    border-color: rgb(236 234 246 / 0.26);
+}
+
+.device:focus-within {
+    outline: 2px solid var(--polar);
+    outline-offset: 2px;
+}
+
+.deviceIcon {
+    display: flex;
+    color: var(--lunar);
+}
+
+.deviceIcon svg {
+    width: 18px;
+    height: 18px;
+}
+
+.deviceText {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.device select {
+    width: 100%;
+    padding: 1px 20px 0 0;
+    appearance: none;
+    border: none;
+    outline: none;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    color: var(--gelo);
+    font: 400 14px/1.35 var(--sans);
+    cursor: pointer;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239a9cc0' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")
+        no-repeat right 2px center;
+}
+
+.device option {
+    background: #12142a;
+    color: var(--gelo);
+}
+
+.testSound {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    align-self: flex-start;
+    height: 40px;
+    padding: 0 16px 0 13px;
+}
+
+.testSound svg {
+    width: 18px;
+    height: 18px;
+}
+
+.soundNote {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.55;
+    color: var(--lunar);
+}
+
+/* --- Finding people. */
+
+.address {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    margin-top: 28px;
+    padding: 14px 14px 14px 18px;
+    border-radius: 18px;
+    border: 1px solid rgb(142 216 234 / 0.24);
+    background: linear-gradient(100deg, rgb(142 216 234 / 0.12), rgb(142 216 234 / 0.03));
+    backdrop-filter: blur(14px);
+}
+
+.addressText {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.addressValue {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    color: var(--nevoa);
+    font: 500 17px/1.25 var(--sans);
+    letter-spacing: -0.01em;
+    user-select: text;
+}
+
+.copy {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 36px;
+    padding: 0 15px 0 12px;
+    border: none;
+    border-radius: 999px;
+    background: var(--gelo);
+    color: #0a0b15;
+    font: 500 13.5px/1 var(--sans);
+    cursor: pointer;
+    transition:
+        scale 0.3s var(--spring),
+        background 0.2s ease;
+}
+
+.copy svg {
+    width: 16px;
+    height: 16px;
+}
+
+.copy:hover {
+    background: #ffffff;
+}
+
+.copy:active {
+    scale: 0.95;
+}
+
+.copy:focus-visible,
+.sayHi:focus-visible,
+.inlineForm button:focus-visible {
+    outline: 2px solid var(--polar);
+    outline-offset: 2px;
+}
+
+.find {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 22px;
+}
+
+.inlineForm {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 5px 5px 16px;
+    border-radius: 999px;
+    border: 1px solid rgb(236 234 246 / 0.14);
+    background: rgb(5 6 12 / 0.5);
+    transition:
+        border-color 0.2s ease,
+        box-shadow 0.25s ease;
+}
+
+.inlineForm:focus-within {
+    border-color: rgb(142 216 234 / 0.6);
+    box-shadow: 0 0 0 4px rgb(142 216 234 / 0.12);
+}
+
+.inlineForm input {
+    flex: 1;
+    min-width: 0;
+    border: none;
+    outline: none;
+    background: none;
+    color: var(--gelo);
+    font: 400 14.5px/1.3 var(--sans);
+    user-select: text;
+}
+
+.inlineForm input::placeholder {
+    color: var(--lunar-dim);
+}
+
+.inlineForm button {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 34px;
+    min-width: 66px;
+    padding: 0 15px;
+    border-radius: 999px;
+    border: 1px solid rgb(236 234 246 / 0.2);
+    background: rgb(236 234 246 / 0.07);
+    color: var(--gelo);
+    font: 500 13.5px/1 var(--sans);
+    cursor: pointer;
+    transition:
+        background 0.2s ease,
+        opacity 0.2s ease;
+}
+
+.inlineForm button:hover:not(:disabled) {
+    background: rgb(236 234 246 / 0.14);
+}
+
+.inlineForm button:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.person {
+    composes: glass;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 10px 10px 12px;
+    border-radius: 18px;
+    animation: settleIn 0.55s var(--settle) both;
+}
+
+.personText {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.personName {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    color: var(--nevoa);
+    font-size: 14.5px;
+    font-weight: 500;
+}
+
+.personId {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    color: var(--lunar);
+    font-size: 12.5px;
+}
+
+.sayHi {
+    flex: none;
+    height: 34px;
+    padding: 0 16px;
+    border: none;
+    border-radius: 999px;
+    background: var(--gelo);
+    color: #0a0b15;
+    font: 500 13.5px/1 var(--sans);
+    cursor: pointer;
+    transition: scale 0.3s var(--spring);
+}
+
+.sayHi:active {
+    scale: 0.95;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .keyInputError,
+    .stepMarkCurrent,
+    .orb::before {
+        animation: none;
+    }
+
+    .signalPath::after {
+        animation-duration: 4s;
+    }
+
+    .stepMarkCurrent {
+        width: 34px;
+    }
+
+    .unlockedRing,
+    .unlockedTick {
+        animation-duration: 0.01s;
+    }
+}
+
+@media (max-width: 720px) {
+    .setupPanel {
+        width: auto;
+        top: 56px;
+        bottom: 24px;
+        max-height: none;
+    }
+
+    .soundCheck {
+        gap: 20px;
+    }
+
+    .orb {
+        width: 96px;
+        height: 96px;
+    }
+
+    .orbCore {
+        inset: 16px;
+    }
+}
+
+@media (max-width: 520px) {
+    .emoji {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+
+    .soundCheck {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .orb {
+        align-self: center;
+    }
+}

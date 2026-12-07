@@ -88,6 +88,7 @@ import CreateRoomDialog from "../../components/views/dialogs/CreateRoomDialog";
 import { SDKContextClass } from "../../contexts/SDKContextClass";
 import { type QrLoginCredentials } from "../../components/views/auth/LoginWithQR.tsx";
 import { storeAuthContext } from "../../utils/oauth/persistOAuthSettings.ts";
+import { loadArrivalSession, saveArrivalSession } from "../../viewmodels/auth/arrivalSession.ts";
 
 // Stub out ThemeWatcher as the necessary bits for themes are done in element-web's index.html and thus are lacking here,
 // plus JSDOM's implementation of CSSStyleDeclaration has a bunch of differences to real browsers which cause issues.
@@ -452,6 +453,36 @@ describe("<MatrixChat />", () => {
         );
     });
 
+    describe("the arrival, in the desktop shell", () => {
+        beforeEach(() => {
+            const getValue = SettingsStore.getValue.bind(SettingsStore);
+            vi.spyOn(SettingsStore, "getValue").mockImplementation((setting, ...args) =>
+                setting === "feature_desktop_shell" ? true : getValue(setting, ...args),
+            );
+        });
+
+        it("welcomes signed-out people instead of the sign-in card", async () => {
+            getComponent();
+
+            await expect(
+                screen.findByRole("heading", { level: 1, name: "Talk in another orbit" }),
+            ).resolves.toBeInTheDocument();
+            expect(screen.queryByText("Welcome to Test")).not.toBeInTheDocument();
+            expect(document.body).toHaveClass("mx_MatrixChat_arrival");
+        });
+
+        it("opens the full form for another server", async () => {
+            getComponent();
+            fireEvent.click(await screen.findByRole("button", { name: "Use another server" }));
+
+            await waitFor(() =>
+                expect(defaultDispatcher.dispatch).toHaveBeenCalledWith({ action: "start_login" }, true),
+            );
+            await expect(screen.findByRole("heading", { name: "Sign in" })).resolves.toBeInTheDocument();
+            await waitFor(() => expect(document.body).not.toHaveClass("mx_MatrixChat_arrival"));
+        });
+    });
+
     describe("qr login", () => {
         beforeAll(async () => {
             // Preload to avoid the first lazy-load hitting a test timeout
@@ -695,6 +726,57 @@ describe("<MatrixChat />", () => {
             getComponent({ urlParams, onTokenLoginCompleted });
 
             await waitFor(() => expect(onTokenLoginCompleted).toHaveBeenCalled());
+        });
+
+        describe("back in the desktop shell from the arrival", () => {
+            beforeEach(() => {
+                const getValue = SettingsStore.getValue.bind(SettingsStore);
+                vi.spyOn(SettingsStore, "getValue").mockImplementation((setting, ...args) =>
+                    setting === "feature_desktop_shell" ? true : getValue(setting, ...args),
+                );
+                saveArrivalSession({ clockOrigin: 1000, intent: "create" });
+            });
+
+            it("carries the arrival on and shows how far signing in has got", async () => {
+                getComponent({ urlParams });
+                // From the very first frame: no spinner, no flash of the sign-in card.
+                expect(screen.getByRole("heading", { name: "Bringing you in" })).toBeInTheDocument();
+
+                defaultDispatcher.dispatch({ action: Action.WillStartClient });
+                await waitFor(
+                    () => expect(defaultDispatcher.dispatch).toHaveBeenCalledWith({ action: Action.ClientStarted }),
+                    { timeout: 5000 },
+                );
+                // The keys are set up under the arrival, which says so.
+                await expect(screen.findByText("Securing your messages…")).resolves.toBeInTheDocument();
+                expect(screen.queryByRole("heading", { level: 1, name: "Talk in another orbit" })).toBeNull();
+            }, 15000);
+
+            it("asks someone signing in on a new device to unlock their messages, in its own sky", async () => {
+                vi.spyOn(loginClient.getCrypto()!, "userHasCrossSigningKeys").mockResolvedValue(true);
+                getComponent({ urlParams });
+
+                defaultDispatcher.dispatch({ action: Action.WillStartClient });
+                await expect(
+                    screen.findByRole("heading", { name: "Unlock your messages" }, { timeout: 5000 }),
+                ).resolves.toBeInTheDocument();
+                // Element's own screen for this stays out of sight.
+                expect(screen.queryByText("Confirm your digital identity")).toBeNull();
+            }, 15000);
+
+            it("goes back to its welcome with what went wrong when signing in fails", async () => {
+                vi.mocked(OAuth2.prototype.completeAuthorizationCodeGrant).mockRejectedValue(
+                    new Error(OAuth2Error.CodeExchangeFailed),
+                );
+                getComponent({ urlParams });
+
+                await expectOAuthError();
+                await expect(
+                    screen.findByRole("heading", { level: 1, name: "Talk in another orbit" }, { timeout: 2000 }),
+                ).resolves.toBeInTheDocument();
+                expect(screen.getByText("Signing in didn't finish. Please try again.")).toBeInTheDocument();
+                expect(loadArrivalSession()).toBeNull();
+            });
         });
 
         describe("when login fails", () => {

@@ -167,4 +167,17 @@ describe("<SpaceCreateMenu />", () => {
         expect(createRoomSpy.mock.calls[0][1]?.createOpts).not.toHaveProperty("name");
         expect(createRoomSpy.mock.calls[0][1]?.createOpts).not.toHaveProperty("topic");
     });
+
+    it.each([
+        ["the stable spec version", true, false],
+        ["the unstable feature", false, true],
+    ])("lists a public space when the server filters Spaces through %s", async (_, stable, unstable) => {
+        const createRoomSpy = vi.spyOn(createRoomModule, "default").mockResolvedValue("!room:id");
+        client.isVersionSupported.mockResolvedValue(stable);
+        client.doesServerSupportUnstableFeature.mockResolvedValue(unstable);
+
+        await createSpace(client, "My Name", true);
+
+        expect(createRoomSpy.mock.calls[0][1]?.createOpts?.visibility).toBe(Visibility.Public);
+    });
 });

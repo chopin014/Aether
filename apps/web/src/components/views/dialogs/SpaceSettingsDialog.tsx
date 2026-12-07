@@ -7,10 +7,11 @@ Please see LICENSE files in the repository root for full details.
 */
 
 import React, { useEffect, useMemo } from "react";
-import { type Room, type MatrixClient } from "matrix-js-sdk/src/matrix";
+import { type Room, type MatrixClient, JoinRule } from "matrix-js-sdk/src/matrix";
 import {
     AdminIcon,
     AdvancedSettingsIcon,
+    ExploreIcon,
     SettingsSolidIcon,
     ShieldIcon,
     VisibilityOnIcon,
@@ -23,6 +24,7 @@ import { useDispatcher } from "../../../hooks/useDispatcher";
 import TabbedView, { Tab } from "../../structures/TabbedView";
 import SpaceSettingsGeneralTab from "../spaces/SpaceSettingsGeneralTab";
 import SpaceSettingsVisibilityTab from "../spaces/SpaceSettingsVisibilityTab";
+import { SpaceSettingsDiscoveryTab } from "../spaces/SpaceSettingsDiscoveryTab";
 import SettingsStore from "../../../settings/SettingsStore";
 import { UIFeature } from "../../../settings/UIFeature";
 import AdvancedRoomSettingsTab from "../settings/tabs/room/AdvancedRoomSettingsTab";
@@ -31,10 +33,13 @@ import { ServerRolesTab } from "../spaces/ServerRolesTab";
 import { Action } from "../../../dispatcher/actions";
 import { type NonEmptyArray } from "../../../@types/common";
 import { SlidingSyncManager } from "../../../SlidingSyncManager";
+import { useRoomState } from "../../../hooks/useRoomState";
+import { canManageServerDiscovery } from "../../../viewmodels/desktop/ServerDiscoverySettingsViewModel";
 
 export enum SpaceSettingsTab {
     General = "SPACE_GENERAL_TAB",
     Visibility = "SPACE_VISIBILITY_TAB",
+    Discovery = "SPACE_DISCOVERY_TAB",
     ServerRoles = "SPACE_SERVER_ROLES_TAB",
     Roles = "SPACE_ROLES_TAB",
     Advanced = "SPACE_ADVANCED_TAB",
@@ -57,6 +62,14 @@ const SpaceSettingsDialog: React.FC<IProps> = ({ matrixClient: cli, space, onFin
             onFinished();
         }
     });
+
+    const [activeTabId, setActiveTabId] = React.useState(SpaceSettingsTab.General);
+
+    // Discovery only applies to public servers, and only people who may list the server can change it.
+    const showDiscovery = useRoomState(
+        space,
+        (state) => state.getJoinRule() === JoinRule.Public && canManageServerDiscovery(space, cli),
+    );
 
     const tabs = useMemo(() => {
         return [
@@ -83,6 +96,19 @@ const SpaceSettingsDialog: React.FC<IProps> = ({ matrixClient: cli, space, onFin
                     closeSettingsFn={onFinished}
                 />,
             ),
+            showDiscovery
+                ? new Tab(
+                      SpaceSettingsTab.Discovery,
+                      _td("space_settings|discovery"),
+                      <ExploreIcon key={SpaceSettingsTab.Discovery} />,
+                      <SpaceSettingsDiscoveryTab
+                          key={SpaceSettingsTab.Discovery}
+                          matrixClient={cli}
+                          space={space}
+                          onEditProfile={() => setActiveTabId(SpaceSettingsTab.General)}
+                      />,
+                  )
+                : null,
             new Tab(
                 SpaceSettingsTab.Roles,
                 // Matrix's own levels, kept for what roles don't cover and for servers without roles.
@@ -103,9 +129,10 @@ const SpaceSettingsDialog: React.FC<IProps> = ({ matrixClient: cli, space, onFin
                   )
                 : null,
         ].filter(Boolean) as NonEmptyArray<Tab<SpaceSettingsTab>>;
-    }, [cli, space, onFinished]);
+    }, [cli, space, onFinished, showDiscovery]);
 
-    const [activeTabId, setActiveTabId] = React.useState(SpaceSettingsTab.General);
+    // A tab can disappear while open, for example Discovery when the server stops being public.
+    const shownTabId = tabs.some((tab) => tab.id === activeTabId) ? activeTabId : SpaceSettingsTab.General;
 
     return (
         <BaseDialog
@@ -116,7 +143,7 @@ const SpaceSettingsDialog: React.FC<IProps> = ({ matrixClient: cli, space, onFin
             fixedWidth={false}
         >
             <div className="mx_SpaceSettingsDialog_content" id="mx_SpaceSettingsDialog">
-                <TabbedView tabs={tabs} activeTabId={activeTabId} onChange={setActiveTabId} />
+                <TabbedView tabs={tabs} activeTabId={shownTabId} onChange={setActiveTabId} />
             </div>
         </BaseDialog>
     );

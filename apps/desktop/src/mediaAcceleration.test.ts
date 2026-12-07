@@ -57,7 +57,7 @@ describe("media acceleration", () => {
     it("selects the bundled NVENC bridge on NVIDIA without changing the parent environment", () => {
         vi.mocked(existsSync).mockReturnValue(true);
         vi.mocked(readdirSync).mockReturnValue(["card0", "renderD129"] as never);
-        vi.mocked(readFileSync).mockReturnValue("0x10de\n");
+        vi.mocked(readFileSync).mockReturnValue("DRIVER=nvidia\nPCI_ID=10DE:2489\n");
         const commandLine = { getSwitchValue: vi.fn(() => ""), appendSwitch: vi.fn(), hasSwitch: vi.fn(() => false) };
         const env: NodeJS.ProcessEnv = {};
         expect(configureMediaAcceleration(commandLine as unknown as CommandLine, "linux", "/app/resources", env)).toBe(
@@ -78,10 +78,22 @@ describe("media acceleration", () => {
         );
     });
 
+    it("skips a vanished node when a second render node uses the NVIDIA driver", () => {
+        vi.mocked(existsSync).mockReturnValue(true);
+        vi.mocked(readdirSync).mockReturnValue(["renderD128", "renderD129"] as never);
+        vi.mocked(readFileSync).mockImplementation((file) => {
+            if (String(file) === "/sys/class/drm/renderD129/device/uevent") return "DRIVER=nvidia\n";
+            throw new Error("ENOENT");
+        });
+        const commandLine = { getSwitchValue: vi.fn(() => ""), appendSwitch: vi.fn(), hasSwitch: vi.fn(() => false) };
+        expect(configureMediaAcceleration(commandLine as unknown as CommandLine, "linux", "/resources", {})).toBe(true);
+        expect(commandLine.appendSwitch).toHaveBeenCalledWith("render-node-override", "/dev/dri/renderD129");
+    });
+
     it("replaces NVIDIA's decode-only VA-API driver override with the bundled bridge", () => {
         vi.mocked(existsSync).mockReturnValue(true);
         vi.mocked(readdirSync).mockReturnValue(["renderD128"] as never);
-        vi.mocked(readFileSync).mockReturnValue("0x10de");
+        vi.mocked(readFileSync).mockReturnValue("DRIVER=nvidia");
         const commandLine = { getSwitchValue: vi.fn(() => ""), appendSwitch: vi.fn(), hasSwitch: vi.fn(() => false) };
         const env: NodeJS.ProcessEnv = { LIBVA_DRIVER_NAME: "nvidia" };
         expect(configureMediaAcceleration(commandLine as unknown as CommandLine, "linux", "/resources", env)).toBe(
@@ -93,7 +105,7 @@ describe("media acceleration", () => {
     it("applies the NVENC switches without relaunching once the environment is prepared", () => {
         vi.mocked(existsSync).mockReturnValue(true);
         vi.mocked(readdirSync).mockReturnValue(["renderD129"] as never);
-        vi.mocked(readFileSync).mockReturnValue("0x10de");
+        vi.mocked(readFileSync).mockReturnValue("DRIVER=nvidia");
         const commandLine = { getSwitchValue: vi.fn(() => ""), appendSwitch: vi.fn(), hasSwitch: vi.fn(() => true) };
         const env: NodeJS.ProcessEnv = {
             LIBVA_DRIVER_NAME: "aether_nvenc",
@@ -113,7 +125,7 @@ describe("media acceleration", () => {
     it("does not relaunch again when a relaunched instance lost the driver environment", () => {
         vi.mocked(existsSync).mockReturnValue(true);
         vi.mocked(readdirSync).mockReturnValue(["renderD129"] as never);
-        vi.mocked(readFileSync).mockReturnValue("0x10de");
+        vi.mocked(readFileSync).mockReturnValue("DRIVER=nvidia");
         const commandLine = { getSwitchValue: vi.fn(() => ""), appendSwitch: vi.fn(), hasSwitch: vi.fn(() => true) };
         const env: NodeJS.ProcessEnv = {};
         expect(configureMediaAcceleration(commandLine as unknown as CommandLine, "linux", "/resources", env)).toBe(
@@ -127,7 +139,7 @@ describe("media acceleration", () => {
     it("loads an AppImage's drivers from a copy outside its mount", () => {
         vi.mocked(existsSync).mockImplementation((file) => String(file).startsWith("/tmp/.mount_A/"));
         vi.mocked(readdirSync).mockReturnValue(["renderD129"] as never);
-        vi.mocked(readFileSync).mockReturnValue("0x10de");
+        vi.mocked(readFileSync).mockReturnValue("DRIVER=nvidia");
         const install = vi.fn();
         const commandLine = { getSwitchValue: vi.fn(() => ""), appendSwitch: vi.fn(), hasSwitch: vi.fn(() => false) };
         const env: NodeJS.ProcessEnv = {};
@@ -151,7 +163,7 @@ describe("media acceleration", () => {
         // The new instance runs from a different mount, but loads the drivers from the same copy.
         vi.mocked(existsSync).mockReturnValue(true);
         vi.mocked(readdirSync).mockReturnValue(["renderD129"] as never);
-        vi.mocked(readFileSync).mockReturnValue("0x10de");
+        vi.mocked(readFileSync).mockReturnValue("DRIVER=nvidia");
         const install = vi.fn();
         const commandLine = { getSwitchValue: vi.fn(() => ""), appendSwitch: vi.fn(), hasSwitch: vi.fn(() => true) };
         const env: NodeJS.ProcessEnv = {
@@ -171,7 +183,7 @@ describe("media acceleration", () => {
     it("starts without the bridge, and without relaunching, when its drivers cannot be copied", () => {
         vi.mocked(existsSync).mockImplementation((file) => String(file).startsWith("/tmp/.mount_A/"));
         vi.mocked(readdirSync).mockReturnValue(["renderD129"] as never);
-        vi.mocked(readFileSync).mockReturnValue("0x10de");
+        vi.mocked(readFileSync).mockReturnValue("DRIVER=nvidia");
         const commandLine = { getSwitchValue: vi.fn(() => ""), appendSwitch: vi.fn(), hasSwitch: vi.fn(() => false) };
         const env: NodeJS.ProcessEnv = {};
         expect(
@@ -242,10 +254,10 @@ describe("media acceleration", () => {
         });
     });
 
-    it.each(["0x1002", "0x8086"])("retains the system VA-API driver for vendor %s", (vendor) => {
+    it.each(["amdgpu", "i915", "xe", "nouveau"])("retains the system VA-API driver for %s", (driver) => {
         vi.mocked(existsSync).mockReturnValue(true);
         vi.mocked(readdirSync).mockReturnValue(["renderD128"] as never);
-        vi.mocked(readFileSync).mockReturnValue(vendor);
+        vi.mocked(readFileSync).mockReturnValue(`DRIVER=${driver}\n`);
         const commandLine = { getSwitchValue: vi.fn(() => ""), appendSwitch: vi.fn() };
         const env: NodeJS.ProcessEnv = {};
         expect(configureMediaAcceleration(commandLine as unknown as CommandLine, "linux", "/resources", env)).toBe(

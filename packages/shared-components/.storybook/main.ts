@@ -15,6 +15,8 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const srcRoot = normalizePath(path.join(__dirname, "..", "src"));
 const sharedComponentsLayer = "shared-components";
+/** The cascade order from compound.css, repeated so it holds even when a component's styles load first. */
+const cssLayerOrder = "@layer compound-tokens, compound-web, shared-components, app-web;";
 
 // Get a list of available languages so the language selector can display them at runtime
 const languageFiles = fs.readdirSync(path.join(__dirname, "..", "src", "i18n", "strings")).map((f) => f.slice(0, -5));
@@ -49,7 +51,9 @@ function layerSharedComponentCssModules(): Plugin {
             }
 
             return {
-                code: `@layer ${sharedComponentsLayer} {\n${code}\n}\n`,
+                // A production build can load a component's styles before compound.css. Without the order here,
+                // shared-components would become the first layer and Compound's styles would override all of ours.
+                code: `${cssLayerOrder}\n@layer ${sharedComponentsLayer} {\n${code}\n}\n`,
                 map: null,
             };
         },

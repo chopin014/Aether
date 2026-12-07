@@ -12,7 +12,16 @@ import { getConfig } from "./config.js";
 import { consumeDisplayMediaCallback } from "./displayMediaCallback.js";
 import { clearData } from "./store.js";
 
-const { ipcHandlers, mockStore, send, randomArray, getUpdaterState, getUpdaterFeedUrl } = vi.hoisted(() => ({
+const {
+    ipcHandlers,
+    mockStore,
+    send,
+    randomArray,
+    getUpdaterState,
+    getUpdaterFeedUrl,
+    netFetch,
+    fetchDiscordTemplate,
+} = vi.hoisted(() => ({
     ipcHandlers: {} as Record<string, (...args: unknown[]) => unknown>,
     mockStore: {
         isSecretUndecryptable: vi.fn<(key: string) => Promise<boolean>>(),
@@ -26,6 +35,8 @@ const { ipcHandlers, mockStore, send, randomArray, getUpdaterState, getUpdaterFe
     randomArray: vi.fn<(len: number) => Promise<string>>(),
     getUpdaterState: vi.fn(),
     getUpdaterFeedUrl: vi.fn(),
+    netFetch: vi.fn(),
+    fetchDiscordTemplate: vi.fn(),
 }));
 
 vi.mock("electron", () => ({
@@ -49,6 +60,7 @@ vi.mock("electron", () => ({
         static TouchBarButton = vi.fn(function () {});
     },
     nativeImage: { createFromBuffer: vi.fn() },
+    net: { fetch: netFetch },
 }));
 
 vi.mock("./store.js", () => ({
@@ -68,6 +80,8 @@ vi.mock("./updater.js", () => ({
 }));
 const isDoNotDisturbActive = vi.fn<() => Promise<boolean | undefined>>();
 vi.mock("./system-do-not-disturb.js", () => ({ systemDoNotDisturb: { isActive: isDoNotDisturbActive } }));
+
+vi.mock("./discord-template.js", () => ({ fetchDiscordTemplate }));
 
 await import("./ipc.js");
 
@@ -417,5 +431,46 @@ describe("system idle time IPC", () => {
         await callIpc("getSystemIdleTime");
         expect(powerMonitor.getSystemIdleTime).toHaveBeenCalled();
         expect(send).toHaveBeenCalledWith("ipcReply", { id: 1, reply: 42 });
+    });
+});
+
+describe("ipcCall: fetchDiscordTemplate", () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        (global as unknown as { mainWindow: unknown }).mainWindow = { webContents: { mainFrame: {}, send } };
+    });
+
+    it("fetches the template with Electron's network stack for the app's own page", async () => {
+        fetchDiscordTemplate.mockResolvedValue({ status: 200, body: { code: "abc" } });
+
+        await callIpc("fetchDiscordTemplate", 61, ["abc"]);
+
+        expect(fetchDiscordTemplate).toHaveBeenCalledWith("abc", expect.any(Function));
+        const init = { method: "GET" };
+        fetchDiscordTemplate.mock.calls[0][1]("https://discord.com/x", init);
+        expect(netFetch).toHaveBeenCalledWith("https://discord.com/x", init);
+        expect(send).toHaveBeenCalledWith("ipcReply", { id: 61, reply: { status: 200, body: { code: "abc" } } });
+    });
+
+    it("answers a failure with an error", async () => {
+        fetchDiscordTemplate.mockRejectedValue(new Error("Not a Discord template code"));
+
+        await callIpc("fetchDiscordTemplate", 62, ["../x"]);
+
+        expect(send).toHaveBeenCalledWith("ipcReply", {
+            id: 62,
+            error: { name: "DiscordTemplateError", message: "Not a Discord template code" },
+        });
+    });
+
+    it("ignores frames inside the app", async () => {
+        const sender = (global as unknown as { mainWindow: { webContents: unknown } }).mainWindow.webContents;
+        await ipcHandlers["ipcCall"](
+            { sender, senderFrame: {} },
+            { id: 63, name: "fetchDiscordTemplate", args: ["abc"] },
+        );
+
+        expect(fetchDiscordTemplate).not.toHaveBeenCalled();
+        expect(send).not.toHaveBeenCalled();
     });
 });

@@ -68,6 +68,19 @@ describe("<SecurityUserSettingsTab />", () => {
         expect(container).toMatchSnapshot();
     });
 
+    it("offers to help share downloaded files only in the desktop app", () => {
+        render(getComponent());
+        expect(screen.queryByText("Help share files you download directly")).not.toBeInTheDocument();
+
+        Object.assign(window, { electron: { directShare: {} } });
+        try {
+            render(getComponent());
+            expect(screen.getByRole("switch", { name: "Help share files you download directly" })).toBeChecked();
+        } finally {
+            Object.assign(window, { electron: undefined });
+        }
+    });
+
     describe("pending invites", () => {
         const leave = vi.fn().mockResolvedValue({});
         const joinRoom = vi.fn();
