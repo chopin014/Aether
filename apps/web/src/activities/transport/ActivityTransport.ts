@@ -49,6 +49,11 @@ const SEND_CHUNK = 100;
 /** How far the sender's clock may be ahead of ours; a message older than its lifetime plus this is stale. */
 const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
 
+/** Where received activity is kept across a reload, per signed-in account. Logging out clears local storage. */
+const CACHE_KEY_PREFIX = "aether_activity_cache:";
+/** Several updates often arrive in one sync, so they are saved together. */
+const SAVE_DELAY_MS = 1000;
+
 /** What the transport needs from the rest of the activity system. */
 export interface ActivityTransportOptions {
     client: MatrixClient;
@@ -62,6 +67,8 @@ export interface ActivityTransportOptions {
     /** Encrypt only for devices their owner has signed (the "exclude insecure devices" choice). */
     onlySignedDevices?: () => boolean;
     now?: () => number;
+    /** Keeps received activity across a reload; local storage unless given. */
+    storage?: Pick<Storage, "getItem" | "setItem">;
 }
 
 interface RemoteState {
@@ -84,6 +91,7 @@ export class ActivityTransport {
     private readonly undelivered = new Set<string>();
     private readonly sendTimes: number[] = [];
     private debounce?: ReturnType<typeof setTimeout>;
+    private saveTimer?: ReturnType<typeof setTimeout>;
     private heartbeat?: ReturnType<typeof setInterval>;
     private sending?: Promise<void>;
     private resend = false;
@@ -104,6 +112,7 @@ export class ActivityTransport {
         if (this.started) return;
         this.started = true;
         this.opts.client.on(ClientEvent.ReceivedToDeviceMessage, this.onToDevice);
+        this.restore();
         // Who receives activity follows DMs and Space membership, so changes there are sent soon, not at the next
         // heartbeat: someone who left a Space or a DM gets their last (empty) update at once.
         this.opts.client.on(RoomMemberEvent.Membership, this.onMembership);
@@ -127,6 +136,8 @@ export class ActivityTransport {
         this.undelivered.clear();
         clearInterval(this.heartbeat);
         clearTimeout(this.debounce);
+        // A reload stops the transport too, and should not lose what friends sent.
+        if (this.saveTimer !== undefined) this.save();
         await this.sending;
         await this.deliver(
             new Map([...this.sent.keys()].map((userId) => [userId, this.content([], undefined)])),
@@ -169,6 +180,70 @@ export class ActivityTransport {
     public injectForTesting(userId: string, activities: UserActivity[], recent?: RecentActivityEntry[]): void {
         this.remote.set(userId, { activities, recent, expiresAt: Math.max(0, ...activities.map((a) => a.expiresAt)) });
         this.opts.onRemoteChange(userId);
+    }
+
+    private get storage(): Pick<Storage, "getItem" | "setItem"> | undefined {
+        return this.opts.storage ?? globalThis.localStorage;
+    }
+
+    private get cacheKey(): string | undefined {
+        const userId = this.opts.client.getUserId();
+        return userId ? CACHE_KEY_PREFIX + userId : undefined;
+    }
+
+    /**
+     * Bring back activity received before a reload. Friends send again only on a change or at their next heartbeat,
+     * minutes away, and the messages that carried it were already handled, so without this their games disappear.
+     */
+    private restore(): void {
+        const key = this.cacheKey;
+        const storage = this.storage;
+        if (!key || !storage) return;
+        let saved: unknown;
+        try {
+            saved = JSON.parse(storage.getItem(key) ?? "{}");
+        } catch (e) {
+            logger.warn("Could not read saved activity", e);
+            return;
+        }
+        if (!saved || typeof saved !== "object") return;
+        const now = this.now;
+        const client = this.opts.client;
+        for (const [userId, value] of Object.entries(saved)) {
+            const state = value as Partial<RemoteState> | null;
+            if (!state || this.remote.has(userId) || client.getIgnoredUsers().includes(userId)) continue;
+            if (typeof state.expiresAt !== "number" || state.expiresAt <= now || !Array.isArray(state.activities)) {
+                continue;
+            }
+            // Never longer than one lifetime from now, whatever was saved.
+            if (state.expiresAt > now + ACTIVITY_TTL_MS + MAX_CLOCK_SKEW_MS) continue;
+            this.remote.set(userId, {
+                activities: state.activities,
+                recent: Array.isArray(state.recent) ? state.recent : undefined,
+                expiresAt: state.expiresAt,
+            });
+            this.opts.onRemoteChange(userId);
+        }
+    }
+
+    private scheduleSave(): void {
+        if (this.saveTimer !== undefined) return;
+        this.saveTimer = setTimeout(() => this.save(), SAVE_DELAY_MS);
+    }
+
+    private save(): void {
+        clearTimeout(this.saveTimer);
+        this.saveTimer = undefined;
+        const key = this.cacheKey;
+        const storage = this.storage;
+        if (!key || !storage) return;
+        const now = this.now;
+        const live = Object.fromEntries([...this.remote].filter(([, state]) => state.expiresAt > now));
+        try {
+            storage.setItem(key, JSON.stringify(live));
+        } catch (e) {
+            logger.warn("Could not save activity", e);
+        }
     }
 
     private content(
@@ -361,6 +436,7 @@ export class ActivityTransport {
             expiresAt,
         });
         this.opts.onRemoteChange(sender);
+        this.scheduleSave();
     };
 }
 

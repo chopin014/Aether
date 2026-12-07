@@ -103,7 +103,13 @@ describe("ActivityTransport", () => {
         crypto = makeFakeCrypto(),
         roomSpecs = rooms,
         onlySignedDevices = false,
-    }: { crypto?: ReturnType<typeof makeFakeCrypto>; roomSpecs?: FakeRoomSpec[]; onlySignedDevices?: boolean } = {}) {
+        storage = memoryStorage(),
+    }: {
+        crypto?: ReturnType<typeof makeFakeCrypto>;
+        roomSpecs?: FakeRoomSpec[];
+        onlySignedDevices?: boolean;
+        storage?: Pick<Storage, "getItem" | "setItem">;
+    } = {}) {
         const client = makeFakeClient({ direct: { [FRIEND]: ["!dm"] }, rooms: roomSpecs, crypto });
         const onRemoteChange = vi.fn();
         const transport = new ActivityTransport({
@@ -114,8 +120,9 @@ describe("ActivityTransport", () => {
             onRemoteChange,
             onlySignedDevices: () => onlySignedDevices,
             now: () => now,
+            storage,
         });
-        return { client, crypto, transport, onRemoteChange };
+        return { client, crypto, transport, onRemoteChange, storage };
     }
 
     async function flush(): Promise<void> {
@@ -288,6 +295,42 @@ describe("ActivityTransport", () => {
         void transport.stop();
     });
 
+    it("brings back received activity after a reload, until it expires", async () => {
+        const first = setup();
+        first.transport.start();
+        first.client.emit(
+            ClientEvent.ReceivedToDeviceMessage,
+            received(FRIEND, {
+                v: 1,
+                ts: now,
+                ttl_ms: ACTIVITY_TTL_MS,
+                activities: [{ ...factorio, id: "x:1" }],
+            }) as never,
+        );
+        expect(first.transport.getActivities(FRIEND)).toHaveLength(1);
+        // A reload stops the transport before the delayed save; what it had is saved then.
+        await first.transport.stop();
+
+        now += 60_000;
+        const second = setup({ storage: first.storage });
+        second.transport.start();
+        expect(second.transport.getActivities(FRIEND).map((a) => a.name)).toEqual(["Factorio"]);
+        expect(second.onRemoteChange).toHaveBeenCalledWith(FRIEND);
+        await second.transport.stop();
+
+        now += ACTIVITY_TTL_MS;
+        const third = setup({ storage: first.storage });
+        third.transport.start();
+        expect(third.transport.getActivities(FRIEND)).toEqual([]);
+        await third.transport.stop();
+
+        first.storage.setItem("aether_activity_cache:@me:example.org", "not json");
+        const fourth = setup({ storage: first.storage });
+        fourth.transport.start();
+        expect(fourth.transport.getActivities(FRIEND)).toEqual([]);
+        await fourth.transport.stop();
+    });
+
     it("accepts activity from people in a shared Space, and drops updates held up past their lifetime", () => {
         const { client, transport, onRemoteChange } = setup();
         transport.start();
@@ -416,3 +459,9 @@ describe("parseActivityContent", () => {
         expect(parseActivityContent({ v: 1, ts: 1e300, ttl_ms: 1000, activities: [] })).toBeUndefined();
     });
 });
+
+/** Local storage in memory. */
+function memoryStorage(): Pick<Storage, "getItem" | "setItem"> {
+    const items = new Map<string, string>();
+    return { getItem: (key) => items.get(key) ?? null, setItem: (key, value) => void items.set(key, value) };
+}
