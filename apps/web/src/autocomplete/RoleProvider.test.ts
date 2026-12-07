@@ -1,0 +1,90 @@
+/*
+Copyright 2026 Gabriel
+
+SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
+Please see LICENSE in the repository root for full details.
+*/
+
+// @vitest-environment happy-dom
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type Room } from "matrix-js-sdk/src/matrix";
+
+import { stubClient, mkStubRoom } from "test-utils";
+import RoleProvider from "./RoleProvider";
+import SettingsStore from "../settings/SettingsStore";
+import { mentionableRoles } from "../roles/roleMentions";
+import { type Role } from "../roles/roleEvents";
+
+vi.mock("../roles/roleMentions", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../roles/roleMentions")>()),
+    mentionableRoles: vi.fn(),
+}));
+
+const role = (id: string, name: string, colour?: string): Role => ({
+    id,
+    name,
+    position: 1,
+    colours: colour ? { primary: colour } : undefined,
+    hoist: false,
+    mentionable: true,
+    permissions: new Set(),
+    unknownPermissions: [],
+});
+
+describe("RoleProvider", () => {
+    let room: Room;
+    let desktopShell: boolean;
+    let richTextEditor: boolean;
+
+    const complete = (text: string): ReturnType<RoleProvider["getCompletions"]> =>
+        new RoleProvider(room).getCompletions(text, { beginning: true, start: text.length, end: text.length });
+
+    beforeEach(() => {
+        const client = stubClient();
+        room = mkStubRoom("!text:test", "text", client);
+        desktopShell = true;
+        richTextEditor = false;
+        vi.spyOn(SettingsStore, "getValue").mockImplementation(
+            (name) =>
+                (name === "feature_desktop_shell" && desktopShell) ||
+                (name === "feature_wysiwyg_composer" && richTextEditor),
+        );
+        vi.mocked(mentionableRoles).mockReturnValue([
+            { role: role("mods", "Mods", "#ff0000"), notifies: 1 },
+            { role: role("raid", "Raid Team"), notifies: 3 },
+        ]);
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    it("lists the roles the user may notify for a lone @, and narrows them by name", async () => {
+        const all = await complete("@");
+        expect(all.map((c) => [c.completion, c.completionId, c.type])).toEqual([
+            ["@Mods", "mods", "role"],
+            ["@Raid Team", "raid", "role"],
+        ]);
+        expect(all[0].component.props).toMatchObject({
+            title: "@Mods",
+            description: "Notifies 1 member here",
+            style: { "--mx-role-colour": "#ff0000" },
+        });
+
+        const narrowed = await complete("@tea");
+        expect(narrowed.map((c) => c.completionId)).toEqual(["raid"]);
+        expect(narrowed[0].component.props).toMatchObject({ description: "Notifies 3 members here" });
+        expect(await complete("hello")).toEqual([]);
+    });
+
+    it("suggests nothing outside the desktop shell, whose servers have roles", async () => {
+        desktopShell = false;
+        expect(await complete("@")).toEqual([]);
+    });
+
+    it("suggests nothing to the rich text editor, which can't send a role mention", async () => {
+        richTextEditor = true;
+        expect(await complete("@")).toEqual([]);
+    });
+});

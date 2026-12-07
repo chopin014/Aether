@@ -619,6 +619,12 @@
             "emoji_a11y": "Emoji Autocomplete",
             "notification_a11y": "Notification Autocomplete",
             "notification_description": "Room Notification",
+            "role_a11y": "Role Autocomplete",
+            "role_description": "Roles",
+            "role_notifies": {
+                "one": "Notifies %(count)s member here",
+                "other": "Notifies %(count)s members here"
+            },
             "room_a11y": "Room Autocomplete",
             "space_a11y": "Server Autocomplete",
             "user_a11y": "User Autocomplete",

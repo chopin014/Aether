@@ -1223,6 +1223,20 @@ body.mx_DesktopShell [class*="_arrow_"]:has(~ [class*="_caption_"] > [data-serve
         cursor: default;
     }
 
+    /* A role in the "@" suggestions: its name in its colour, after a dot of it. */
+    .mx_Autocomplete_rolePill .mx_Autocomplete_Completion_title {
+        color: var(--mx-role-colour, var(--cpd-color-text-primary));
+    }
+
+    .mx_Autocomplete_roleIcon {
+        flex: 0 0 auto;
+        width: 12px;
+        height: 12px;
+        margin: 6px;
+        border-radius: 50%;
+        background-color: var(--mx-role-colour, var(--cpd-color-icon-secondary));
+    }
+
     /* In the composer the avatar slot carries the mention's sigil instead. */
     .mx_BasicMessageComposer .mx_BasicMessageComposer_input span.mx_UserPill::before {
         all: unset;
