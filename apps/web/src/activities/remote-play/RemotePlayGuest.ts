@@ -141,7 +141,7 @@ interface Playing {
     lastSent: PadState;
     lastSentAt: number;
     repeats: number;
-    /** Packets being sealed or sent. Only one at a time, except a resting state that must go at once. */
+    /** Packets being sealed. Only one at a time, except a resting state that must go at once. */
     inFlight: number;
     /**
      * Whether the controller has been seen at rest, connected and with the app focused, since the game started or
@@ -182,6 +182,8 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
      * change belongs to the old connection: a press is not sent, and an answer does not count.
      */
     private mediaGeneration = 0;
+    /** Where the host's stream is shown with the least delay, so it is undone there even if the host has gone. */
+    private lowLatency: { transport: RemotePlayTransport; identity: string } | null = null;
     private readonly now: () => number;
 
     public constructor(private readonly deps: GuestDeps) {
@@ -515,8 +517,14 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
 
     /** While playing, the host's stream is shown as soon as each frame arrives. */
     private setLowLatency(enabled: boolean): void {
+        const previous = this.lowLatency;
+        this.lowLatency = null;
+        previous?.transport.setLowLatency?.(previous.identity, false);
+        if (!enabled) return;
         const identity = this.playing && this.deps.routes.identityOf(this.playing.host);
-        if (identity) this.transport?.setLowLatency?.(identity, enabled);
+        if (!identity || !this.transport) return;
+        this.lowLatency = { transport: this.transport, identity };
+        this.transport.setLowLatency?.(identity, true);
     }
 
     private publishPlaying(): void {
@@ -592,8 +600,12 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         playing.inFlight++;
         playing.lastSent = state;
         playing.lastSentAt = this.now();
+        let sealing = true;
         try {
             const packet = await playing.channel.sealPad({ sentAt: Math.floor(this.now()) >>> 0, state });
+            // Sealed: the next state may be sealed now, whatever the network does with this one.
+            sealing = false;
+            playing.inFlight--;
             const stale = epoch !== playing.epoch || generation !== this.mediaGeneration;
             if (stale && !samePadState(state, NEUTRAL_PAD)) {
                 // After a media change, whatever is held now goes on the next polls instead.
@@ -604,7 +616,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         } catch (error) {
             logger.warn("Remote play: could not send controller input", error);
         } finally {
-            playing.inFlight--;
+            if (sealing) playing.inFlight--;
         }
     }
 

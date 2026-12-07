@@ -155,6 +155,29 @@ describe("RemotePlayGuest", () => {
         expect(transport.lowLatency.size).toBe(0);
     });
 
+    it("stops showing the host's stream with the least delay when the host leaves the call", async () => {
+        const transport = call.transportOf(FakeCall.identityOf(bob))!;
+        await play();
+        call.leave(alice);
+        await advance(50);
+        expect(guest.phase).toMatchObject({ kind: "ended" });
+        expect(transport.lowLatency.size).toBe(0);
+    });
+
+    it("keeps sending while an earlier packet waits on the network", async () => {
+        await play();
+        const transport = call.transportOf(FakeCall.identityOf(bob))!;
+        const original = transport.sendInput.bind(transport);
+        // The media connection holds one packet for a long time, as LiveKit does while its data channel reopens.
+        vi.spyOn(transport, "sendInput")
+            .mockImplementationOnce(() => new Promise(() => {}))
+            .mockImplementation(original);
+        await advance(HEARTBEAT_MS + 10);
+        pads[0]!.press(A);
+        await advance(50);
+        expect(sink.log.at(-1)).toBe(`apply 2 ${PadButton.A}`);
+    });
+
     it("holds the controller at rest while the app has no focus, until it is let go", async () => {
         await play();
         pads[0]!.press(A);
