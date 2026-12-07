@@ -32,7 +32,7 @@ import {
 } from "./DesktopChannelSections";
 import { reportLayoutError, showCreateCategory } from "./serverCategories";
 import { SpaceLayoutStore, SpaceLayoutStoreEvent } from "../../stores/space-layout/SpaceLayoutStore";
-import { ViewAsRoleStore, ViewAsRoleStoreEvent } from "../../roles/ViewAsRoleStore";
+import { viewedAsPermissions, ViewAsRoleStore, ViewAsRoleStoreEvent } from "../../roles/ViewAsRoleStore";
 import { RoleStore, RoleStoreEvent } from "../../roles/RoleStore";
 import { TimedMutes } from "../../stores/notifications/TimedMutes";
 import { ServerNotificationDefaults } from "../../stores/notifications/ServerNotifications";
@@ -1349,7 +1349,10 @@ export class RoomListViewModel
 
         // Update section header view models with current rooms for unread state tracking
         const space = this.channelListSpace;
-        const canEdit = !!space && SpaceLayoutStore.instance.canEditLayout(space);
+        // Viewing the server as some roles, only what those roles may do is offered, as on Discord.
+        const viewedAs = space && viewedAsPermissions(this.props.client, space);
+        const canEdit =
+            !!space && SpaceLayoutStore.instance.canEditLayout(space) && (viewedAs?.has("manage_channels") ?? true);
         const categories = getDesktopCategories(this.roomsResult);
         const members = getDesktopCategoryMembers(this.roomsResult);
         for (const section of this.channelSections(this.roomsResult)) {
@@ -1422,7 +1425,7 @@ export class RoomListViewModel
                           hideMutedChannels: SpaceLayoutStore.instance.isHidingMutedChannels(space),
                           canCreateChannel: hasCreateRoomRights(this.props.client, space),
                           canCreateCategory: canEdit,
-                          canInvite: shouldShowSpaceInvite(space),
+                          canInvite: shouldShowSpaceInvite(space) && (viewedAs?.has("create_invite") ?? true),
                       }
                     : undefined,
             ),

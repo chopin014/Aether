@@ -16,6 +16,7 @@ import defaultDispatcher from "../../dispatcher/dispatcher";
 import { Action } from "../../dispatcher/actions";
 import { showCreateNewRoom } from "../../utils/space";
 import { hasCreateRoomRights, createRoom, hasAccessToNotificationMenu } from "./utils";
+import { viewedAsPermissions } from "../../roles/ViewAsRoleStore";
 
 vi.mock("../../customisations/helpers/UIComponents", () => ({
     shouldShowComponent: vi.fn(),
@@ -23,6 +24,10 @@ vi.mock("../../customisations/helpers/UIComponents", () => ({
 
 vi.mock("../../utils/space", () => ({
     showCreateNewRoom: vi.fn(),
+}));
+
+vi.mock("../../roles/ViewAsRoleStore", () => ({
+    viewedAsPermissions: vi.fn(),
 }));
 
 describe("utils", () => {
@@ -66,6 +71,20 @@ describe("utils", () => {
             } as unknown as RoomState);
 
             expect(hasCreateRoomRights(matrixClient)).toBe(true);
+        });
+
+        it("leaves it to the roles the user views the server as, as Discord does", () => {
+            vi.mocked(shouldShowComponent).mockReturnValue(true);
+            vi.spyOn(space.getLiveTimeline(), "getState").mockReturnValue({
+                maySendStateEvent: vi.fn().mockReturnValue(true),
+            } as unknown as RoomState);
+
+            vi.mocked(viewedAsPermissions).mockReturnValue(new Set(["view_channel"]));
+            expect(hasCreateRoomRights(matrixClient, space)).toBe(false);
+            vi.mocked(viewedAsPermissions).mockReturnValue(new Set(["manage_channels"]));
+            expect(hasCreateRoomRights(matrixClient, space)).toBe(true);
+            vi.mocked(viewedAsPermissions).mockReturnValue(undefined);
+            expect(hasCreateRoomRights(matrixClient, space)).toBe(true);
         });
     });
 
