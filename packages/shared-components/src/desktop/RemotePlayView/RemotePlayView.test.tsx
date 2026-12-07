@@ -98,6 +98,15 @@ describe("RemotePlayTileOverlay on the host's own share", () => {
         expect(button).toHaveAccessibleDescription("Needs the virtual controller driver on Windows");
     });
 
+    it("lets the host try again after a problem they can fix", async () => {
+        const vm = makeVm({ host: { kind: "off", unavailable: "helper_failed", starting: false } });
+        render(<RemotePlayTileOverlay vm={vm} userId="@alice:example.org" displayName="Alice" local />);
+        const button = screen.getByRole("button", { name: "Let others play" });
+        expect(button).toHaveAccessibleDescription(expect.any(String));
+        await userEvent.click(button);
+        expect(vm.startHosting).toHaveBeenCalled();
+    });
+
     it("lists seats and lets the host remove, pause, close and stop", async () => {
         const vm = makeVm({ host: hostOn() });
         render(<RemotePlayTileOverlay vm={vm} userId="@alice:example.org" displayName="Alice" local />);

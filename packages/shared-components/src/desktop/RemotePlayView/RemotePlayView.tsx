@@ -25,6 +25,9 @@ export type RemotePlayUnavailableReason =
     | "no_permission"
     | "helper_failed";
 
+/** Problems the person may fix while the call goes on, such as access to virtual controllers: they can try again. */
+const RETRYABLE: ReadonlySet<RemotePlayUnavailableReason> = new Set(["no_permission", "helper_failed"]);
+
 /** Someone shown in the remote play interface. */
 export interface RemotePlayPerson {
     readonly userId: string;
@@ -259,7 +262,7 @@ function HostControls({ vm }: RemotePlayTileOverlayProps): JSX.Element | null {
                 <button
                     type="button"
                     className={styles.pill}
-                    disabled={!!host.unavailable || host.starting}
+                    disabled={host.starting || (!!host.unavailable && !RETRYABLE.has(host.unavailable))}
                     title={reason}
                     aria-describedby={reason ? "remote-play-unavailable" : undefined}
                     onClick={() => vm.startHosting()}
