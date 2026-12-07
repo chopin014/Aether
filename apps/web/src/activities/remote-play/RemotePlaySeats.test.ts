@@ -141,6 +141,18 @@ describe("RemotePlaySeats", () => {
         expect(seats.list[0].phase).toBe("active");
     });
 
+    it("applies a held state again after the desktop app put the controller at rest by itself", async () => {
+        const { guest } = await seated();
+        await send(guest, HOLD_A);
+        expect(sink.log.at(-1)).toBe(`apply 2 ${PadButton.A}`);
+        // This page stalled past the app's deadline; the guest's next state is still the same press.
+        seats.controllerRested(2);
+        now += 50;
+        await send(guest, HOLD_A);
+        expect(sink.log.at(-1)).toBe(`apply 2 ${PadButton.A}`);
+        expect(sink.log.filter((line) => line === `apply 2 ${PadButton.A}`)).toHaveLength(2);
+    });
+
     it("renews the desktop deadline only while a controller exists", async () => {
         const grant = (await seats.grant(bob))!;
         seats.tick();

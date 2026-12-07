@@ -356,6 +356,11 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
         this.seats.controllersLost();
     }
 
+    /** The desktop app put a seat's controller at rest by itself: the guest's next state is applied again. */
+    public controllerRested(seat: number): void {
+        this.seats.controllerRested(seat);
+    }
+
     /** A seat's virtual controller could not be made: the seat cannot work. */
     public controllerFailed(seat: number): void {
         const entry = this.seats.list.find((s) => s.seat === seat);

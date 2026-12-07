@@ -246,6 +246,23 @@ describe("RemotePlayPads", () => {
         expect(helpers[0].frames.map((frame) => frame.slice(0, 2)).at(-1)).toEqual([2, 2]);
     });
 
+    it("says when the helper put an open seat's controller at rest by itself", async () => {
+        const { pads, helpers, events } = fixture();
+        const status = pads.status();
+        helpers[0].reply(0, 0, 0);
+        await status;
+        pads.openSeat(2, 7);
+        helpers[0].reply(1, 2);
+        helpers[0].reply(4, 2);
+        // Not for a seat that is not open.
+        helpers[0].reply(4, 3);
+        await settle();
+        expect(events).toEqual([
+            { type: "opened", seat: 2, id: 7 },
+            { type: "rested", seat: 2, id: 7 },
+        ]);
+    });
+
     it("fails a seat waiting on a helper that never became ready", async () => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         try {

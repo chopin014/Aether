@@ -33,6 +33,8 @@ const enum Reply {
     Opened = 1,
     Failed = 2,
     Closed = 3,
+    /** The helper put a seat's controller at rest by itself, as nothing renewed it. */
+    Rested = 4,
 }
 
 const EACCES = 13;
@@ -162,6 +164,9 @@ export class RemotePlayPads {
                         if (!reservation || this.open.get(seat) !== reservation) continue;
                         if (kind === Reply.Failed) this.open.delete(seat);
                         this.emit({ type: kind === Reply.Opened ? "opened" : "failed", seat, id: reservation.id });
+                    } else if (kind === Reply.Rested) {
+                        const reservation = this.open.get(seat);
+                        if (reservation) this.emit({ type: "rested", seat, id: reservation.id });
                     }
                 }
             });

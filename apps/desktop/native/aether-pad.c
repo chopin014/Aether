@@ -16,7 +16,8 @@ Please see LICENSE in the repository root for full details.
  * every game and game library recognises.
  *
  * It keeps controllers safe on its own: when nothing arrives from Aether for DEADLINE_MS it puts every controller at
- * rest, and when Aether goes away (its end of the pipe closes) it exits, which removes the controllers.
+ * rest, and says so for each one it moved, so Aether applies the next state even if it is the one it sent before.
+ * When Aether goes away (its end of the pipe closes) it exits, which removes the controllers.
  */
 
 #include <errno.h>
@@ -38,7 +39,7 @@ Please see LICENSE in the repository root for full details.
 #define DEADLINE_MS 500
 
 enum { OP_OPEN = 1, OP_STATE = 2, OP_CLOSE = 3, OP_RENEW = 4 };
-enum { REPLY_READY = 0, REPLY_OPENED = 1, REPLY_FAILED = 2, REPLY_CLOSED = 3 };
+enum { REPLY_READY = 0, REPLY_OPENED = 1, REPLY_FAILED = 2, REPLY_CLOSED = 3, REPLY_RESTED = 4 };
 
 /* XInput button bits, as Aether sends them. */
 enum {
@@ -250,6 +251,7 @@ static void rest_all(void) {
         if (memcmp(&entry->state, &rest, sizeof(rest)) == 0) continue;
         entry->state = rest;
         write_state(entry->fd, &rest);
+        reply(REPLY_RESTED, (uint8_t)seat, 0);
     }
 }
 

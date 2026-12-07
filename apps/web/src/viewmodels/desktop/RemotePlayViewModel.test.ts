@@ -176,6 +176,24 @@ describe("RemotePlayViewModel", () => {
         expect(failed).toHaveBeenCalledExactlyOnceWith(2);
     });
 
+    it("re-applies a seat's input once the desktop app put its current controller at rest", async () => {
+        create();
+        call.share(true);
+        await vm.startHosting();
+        const host = (vm as unknown as { host: { controllerRested: (seat: number) => void; deps: { sink: PadSink } } })
+            .host;
+        const rested = vi.spyOn(host, "controllerRested");
+        const sink = host.deps.sink;
+        sink.open(2);
+        sink.close(2);
+        sink.open(2);
+        const [first, second] = vi.mocked(pads.open).mock.calls.map(([, id]) => id);
+        pads.emit({ type: "rested", seat: 2, id: first });
+        expect(rested).not.toHaveBeenCalled();
+        pads.emit({ type: "rested", seat: 2, id: second });
+        expect(rested).toHaveBeenCalledExactlyOnceWith(2);
+    });
+
     it("explains why this device cannot host", async () => {
         pads = fakePads(false);
         window.electron = { remotePlay: pads } as unknown as typeof window.electron;

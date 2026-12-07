@@ -366,6 +366,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         if (event.type === "lost") host.controllersLost();
         // Only a failure of the seat's current controller ends it, not one of a controller closed since.
         else if (event.type === "failed" && sink.isCurrent(event.seat, event.id)) host.controllerFailed(event.seat);
+        else if (event.type === "rested" && sink.isCurrent(event.seat, event.id)) host.controllerRested(event.seat);
     }
 
     public startHosting = async (): Promise<void> => {

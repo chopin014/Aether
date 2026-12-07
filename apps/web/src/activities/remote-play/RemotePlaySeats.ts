@@ -250,6 +250,17 @@ export class RemotePlaySeats extends TypedEventEmitter<SeatsEvent, Events> {
         this.emit(SeatsEvent.Changed);
     }
 
+    /**
+     * The desktop app put a seat's controller at rest by itself, as renewals stopped arriving for a while. What was
+     * applied before is no longer what the controller holds, so the guest's next state is applied even if it is the
+     * same as that.
+     */
+    public controllerRested(seat: number): void {
+        for (const entry of this.seats.values()) {
+            if (entry.seat === seat && entry.opened) entry.applied = NEUTRAL_PAD;
+        }
+    }
+
     private takeToken(entry: Seat, now: number): boolean {
         entry.tokens = Math.min(PACKET_BURST, entry.tokens + ((now - entry.tokensAt) * PACKET_RATE) / 1000);
         entry.tokensAt = now;

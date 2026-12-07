@@ -25,6 +25,11 @@ export type RemotePlayPadStatus = { available: true } | { available: false; prob
 export type RemotePlayPadEvent =
     | { type: "opened"; seat: number; id: number }
     | { type: "failed"; seat: number; id: number }
+    /**
+     * The app put the seat's controller at rest by itself, as input stopped being renewed. The next state must be
+     * applied even if it is the one applied before.
+     */
+    | { type: "rested"; seat: number; id: number }
     /** Every controller is gone: the helper stopped. Seats must end. */
     | { type: "lost" };
 
