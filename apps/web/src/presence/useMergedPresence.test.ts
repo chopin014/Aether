@@ -41,7 +41,12 @@ describe("useMergedPresence", () => {
         vi.spyOn(SettingsStore, "getValue").mockImplementation(((name: string) =>
             name === "feature_desktop_shell" ? flag : undefined) as never);
         fake = makeFakeClient({ rooms: [{ id: "!r", members: [BOB, "@me:example.org"] }] });
-        store = new AetherPresenceStore(fake);
+        // Its own storage, so what one test received is not brought back in the next.
+        const items = new Map<string, string>();
+        store = new AetherPresenceStore(fake, Date.now, {
+            getItem: (key) => items.get(key) ?? null,
+            setItem: (key, value) => void items.set(key, value),
+        });
         store.start();
         tracker = new ActivityTracker(fake);
         tracker.start();
