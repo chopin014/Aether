@@ -317,8 +317,8 @@ export class DesktopCallStageViewModel
     private remotePlay?: RemotePlayViewModel;
     /** The share's frame rate before others started playing on it, to go back to when they stop. */
     private frameRateBeforeRemotePlay: number | null = null;
-    /** The frame rate hosting left as the sharer's preference; any other one there was chosen since. */
-    private remotePlayFrameRate: number | null = null;
+    /** The quality preference's revision after this stage last saved it; a later one was saved elsewhere. */
+    private savedQualityRevision = -1;
     /** Whether this device was hosting remote play when last checked. */
     private remotePlayHosting = false;
     private participantsOpenBeforeFullscreen = true;
@@ -490,15 +490,12 @@ export class DesktopCallStageViewModel
                 this.frameRateBeforeRemotePlay = frameRate;
                 if (frameRate < REMOTE_PLAY_FRAME_RATE)
                     await this.applyScreenShareQuality({ frameRate: REMOTE_PLAY_FRAME_RATE });
-                this.remotePlayFrameRate = DesktopVoicePipeline.instance.getScreenShareQuality().frameRate;
             } else if (!this.remotePlayHosting && this.frameRateBeforeRemotePlay !== null) {
                 const previous = this.frameRateBeforeRemotePlay;
-                const raised = this.remotePlayFrameRate;
                 this.frameRateBeforeRemotePlay = null;
-                this.remotePlayFrameRate = null;
-                // A rate chosen meanwhile outside this stage, such as in the source picker of a restarted share,
-                // is the sharer's: it stays.
-                if (DesktopVoicePipeline.instance.getScreenShareQuality().frameRate !== raised) return;
+                // A quality chosen meanwhile outside this stage, such as in the source picker of a restarted share,
+                // is the sharer's, even at the raised rate: it stays.
+                if (DesktopVoicePipeline.instance.screenShareQualityRevision !== this.savedQualityRevision) return;
                 // Also after the share stopped: the raised rate is otherwise kept as the next share's preference.
                 if (previous !== frameRate) await this.applyScreenShareQuality({ frameRate: previous });
             }
@@ -826,7 +823,7 @@ export class DesktopCallStageViewModel
             void Promise.resolve(this.bridge.actions.stopScreenShare()).catch(this.reportActionError);
         } else {
             const quality = this.snapshot.current.screenShareQuality;
-            DesktopVoicePipeline.instance.setScreenShareQuality(quality);
+            this.saveScreenShareQuality(quality);
             void Promise.resolve(this.bridge.actions.startScreenShare(quality)).catch(this.reportActionError);
         }
     };
@@ -840,7 +837,7 @@ export class DesktopCallStageViewModel
             ...resolved,
             includeSystemAudio: this.snapshot.current.canShareSystemAudio && resolved.includeSystemAudio,
         };
-        DesktopVoicePipeline.instance.setScreenShareQuality(merged);
+        this.saveScreenShareQuality(merged);
         void Promise.resolve(this.bridge.actions.startScreenShare(merged)).catch(this.reportActionError);
     };
 
@@ -850,12 +847,17 @@ export class DesktopCallStageViewModel
             // A frame rate chosen while others play is the sharer's own choice: it stays after hosting stops.
             if (quality.frameRate !== undefined && this.frameRateBeforeRemotePlay !== null) {
                 this.frameRateBeforeRemotePlay = quality.frameRate;
-                this.remotePlayFrameRate = null;
             }
             return this.applyScreenShareQuality(quality);
         });
         return this.qualityUpdate;
     };
+
+    /** Saves the screen share quality preference, noting that this stage saved it last. */
+    private saveScreenShareQuality(quality: Partial<DesktopCallStageQualityState>): void {
+        DesktopVoicePipeline.instance.setScreenShareQuality(quality);
+        this.savedQualityRevision = DesktopVoicePipeline.instance.screenShareQualityRevision;
+    }
 
     /** Applies a quality change now. Only from the quality queue, {@link qualityUpdate}. */
     private async applyScreenShareQuality(quality: Partial<DesktopCallStageQualityState>): Promise<void> {
@@ -872,7 +874,7 @@ export class DesktopCallStageViewModel
             const confirmed = await this.bridge.actions.updateScreenShareQuality(merged);
             if (this.isDisposed) return;
             const applied = confirmed ?? merged;
-            DesktopVoicePipeline.instance.setScreenShareQuality(applied);
+            this.saveScreenShareQuality(applied);
             this.snapshot.merge({ screenShareQuality: applied });
         } catch (error) {
             if (!(error instanceof Error && error.name === "ScreenShareCancelledError")) this.reportActionError(error);
