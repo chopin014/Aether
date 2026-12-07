@@ -24,6 +24,8 @@ export interface RemotePlayTransport {
     subscribe(listener: (kind: TransportEventKind, payload: Uint8Array | null, identity: string) => void): () => void;
     /** Everyone else in the media room right now. */
     remoteIdentities(): string[];
+    /** Shows a participant's stream with the least delay, at some cost in smoothness: for playing on it. */
+    setLowLatency?(identity: string, enabled: boolean): void;
 }
 
 /** A call membership, as far as routing needs it. */

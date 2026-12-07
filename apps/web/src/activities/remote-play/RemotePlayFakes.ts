@@ -110,6 +110,8 @@ export class FakeControl
 export class FakeTransport implements RemotePlayTransport {
     private readonly listeners = new Set<Listener>();
     public readonly offersSent: Uint8Array[] = [];
+    /** Participants whose stream is shown with the least delay. */
+    public readonly lowLatency = new Set<string>();
 
     public constructor(
         private readonly call: FakeCall,
@@ -129,6 +131,11 @@ export class FakeTransport implements RemotePlayTransport {
             this.call.transportOf(identity)?.deliver("offer", payload, this.localIdentity);
         }
         return true;
+    }
+
+    public setLowLatency(identity: string, enabled: boolean): void {
+        if (enabled) this.lowLatency.add(identity);
+        else this.lowLatency.delete(identity);
     }
 
     public subscribe(listener: Listener): () => void {

@@ -85,7 +85,27 @@ const watchTogether = vi.hoisted(() => {
 vi.mock("./WatchTogetherViewModel", () => ({
     WatchTogetherViewModel: { acquire: vi.fn(() => ({ vm: watchTogether.vm, release: vi.fn() })) },
 }));
-const remotePlay = vi.hoisted(() => ({ vm: { getSnapshot: () => ({ host: null, requests: [], guests: {} }) } }));
+const remotePlay = vi.hoisted(() => {
+    let snapshot: { host: { kind: string } | null; requests: never[]; guests: object } = {
+        host: null,
+        requests: [],
+        guests: {},
+    };
+    const listeners = new Set<() => void>();
+    return {
+        vm: {
+            getSnapshot: () => snapshot,
+            subscribe: (listener: () => void) => {
+                listeners.add(listener);
+                return () => listeners.delete(listener);
+            },
+        },
+        setHost(host: { kind: string } | null): void {
+            snapshot = { ...snapshot, host };
+            listeners.forEach((listener) => listener());
+        },
+    };
+});
 const releaseRemotePlay = vi.hoisted(() => vi.fn());
 vi.mock("./RemotePlayViewModel", () => ({
     RemotePlayViewModel: { acquire: vi.fn(() => ({ vm: remotePlay.vm, release: releaseRemotePlay })) },
@@ -265,6 +285,30 @@ describe("DesktopCallStageViewModel", () => {
         releaseRemotePlay.mockClear();
         vm.dispose();
         expect(releaseRemotePlay).toHaveBeenCalledOnce();
+    });
+
+    it("shares at 60 frames a second while others can play, then goes back to the sharer's choice", async () => {
+        const bridge = createBridge({
+            sharingScreen: true,
+            screenShareQuality: { resolutionHeight: 1080, frameRate: 30, maxBitrate: null, includeSystemAudio: false },
+        });
+        const vm = new DesktopCallStageViewModel({ client: mockClient, call: mockCall, bridge });
+        remotePlay.setHost({ kind: "on" });
+        await vi.waitFor(() =>
+            expect(bridge.actions.updateScreenShareQuality).toHaveBeenLastCalledWith(
+                expect.objectContaining({ frameRate: 60, resolutionHeight: 1080 }),
+            ),
+        );
+        await vm.updateScreenShareQuality({});
+        expect(vm.getSnapshot().screenShareQuality.frameRate).toBe(60);
+        remotePlay.setHost({ kind: "off" });
+        await vi.waitFor(() =>
+            expect(bridge.actions.updateScreenShareQuality).toHaveBeenLastCalledWith(
+                expect.objectContaining({ frameRate: 30 }),
+            ),
+        );
+        remotePlay.setHost(null);
+        vm.dispose();
     });
 
     it("does not load ignored profiles and unsubscribes when a participant leaves", () => {

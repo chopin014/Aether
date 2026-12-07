@@ -161,7 +161,9 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         if (transport === this.transport) return;
         this.unsubscribe?.();
         this.unsubscribe = undefined;
+        this.setLowLatency(false);
         this.transport = transport;
+        this.setLowLatency(true);
         if (transport) this.unsubscribe = transport.subscribe(this.onTransport);
         else {
             this.offersByIdentity.clear();
@@ -333,8 +335,15 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             repeats: 0,
             sending: false,
         };
+        this.setLowLatency(true);
         this.publishPlaying();
         this.pollTimer = setInterval(this.poll, POLL_MS);
+    }
+
+    /** While playing, the host's stream is shown as soon as each frame arrives. */
+    private setLowLatency(enabled: boolean): void {
+        const identity = this.playing && this.deps.routes.identityOf(this.playing.host);
+        if (identity) this.transport?.setLowLatency?.(identity, enabled);
     }
 
     private publishPlaying(): void {
@@ -398,6 +407,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
     }
 
     private stopPlaying(): void {
+        this.setLowLatency(false);
         clearInterval(this.pollTimer);
         this.pollTimer = undefined;
         this.playing = null;

@@ -64,6 +64,9 @@ export interface DesktopCallStageViewModelProps {
     readonly bridge: AetherCallPresentationBridge;
 }
 
+/** The frame rate of a share others play a game on. */
+const REMOTE_PLAY_FRAME_RATE = 60;
+
 const clampVolumePercent = (percent: number): number =>
     Number.isFinite(percent) ? Math.max(0, Math.min(MAX_USER_VOLUME * 100, Math.round(percent))) : 100;
 
@@ -310,6 +313,9 @@ export class DesktopCallStageViewModel
 
     private qualityUpdate: Promise<void> = Promise.resolve();
     private watchTogether?: WatchTogetherViewModel;
+    private remotePlay?: RemotePlayViewModel;
+    /** The share's frame rate before others started playing on it, to go back to when they stop. */
+    private frameRateBeforeRemotePlay: number | null = null;
     private participantsOpenBeforeFullscreen = true;
 
     public constructor(props: DesktopCallStageViewModelProps) {
@@ -384,7 +390,9 @@ export class DesktopCallStageViewModel
         this.disposables.track(watchTogether.vm.subscribe(this.onWatchTogetherChanged));
         const remotePlay = RemotePlayViewModel.acquire({ client: props.client, call: props.call });
         this.disposables.track(remotePlay.release);
+        this.remotePlay = remotePlay.vm;
         this.snapshot.merge({ remotePlay: remotePlay.vm });
+        this.disposables.track(remotePlay.vm.subscribe(this.onRemotePlayChanged));
         if (watchTogether.vm.getSnapshot().active) {
             this.snapshot.merge({ layoutMode: "spotlight", spotlightTileId: WATCH_TOGETHER_TILE_ID });
         }
@@ -459,6 +467,26 @@ export class DesktopCallStageViewModel
 
         void this.refreshDevices();
     }
+
+    /**
+     * A game others play on needs every frame: the share goes to 60 frames a second, as far as the deployment allows,
+     * while others can play, and back to the sharer's own choice after.
+     */
+    private readonly onRemotePlayChanged = (): void => {
+        const hosting = this.remotePlay?.getSnapshot().host?.kind === "on";
+        const { frameRate } = this.snapshot.current.screenShareQuality;
+        if (hosting && this.frameRateBeforeRemotePlay === null) {
+            this.frameRateBeforeRemotePlay = frameRate;
+            if (frameRate < REMOTE_PLAY_FRAME_RATE)
+                void this.updateScreenShareQuality({ frameRate: REMOTE_PLAY_FRAME_RATE });
+        } else if (!hosting && this.frameRateBeforeRemotePlay !== null) {
+            const previous = this.frameRateBeforeRemotePlay;
+            this.frameRateBeforeRemotePlay = null;
+            if (this.snapshot.current.sharingScreen && previous !== frameRate) {
+                void this.updateScreenShareQuality({ frameRate: previous });
+            }
+        }
+    };
 
     /**
      * The shared player takes the spotlight when something starts playing, the way a new screen share does, and

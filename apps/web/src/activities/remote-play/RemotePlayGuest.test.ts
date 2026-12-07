@@ -100,6 +100,15 @@ describe("RemotePlayGuest", () => {
         expect(sent.mock.calls.length).toBeLessThanOrEqual(11);
     });
 
+    it("shows the host's stream with the least delay only while playing", async () => {
+        const transport = call.transportOf(FakeCall.identityOf(bob))!;
+        expect(transport.lowLatency.size).toBe(0);
+        await play();
+        expect([...transport.lowLatency]).toEqual([FakeCall.identityOf(alice)]);
+        guest.leave();
+        expect(transport.lowLatency.size).toBe(0);
+    });
+
     it("holds the controller at rest while the app has no focus", async () => {
         await play();
         pads[0]!.press(A);
