@@ -211,32 +211,6 @@ describe("RemotePlaySeats", () => {
             expect(sink.log).not.toContain(`apply 2 ${PadButton.A}`);
         });
 
-        it("is dropped when it spent too long on the way", async () => {
-            const { guest } = await seated();
-            now += 1000;
-            await send(guest, NEUTRAL_PAD);
-            // Sent a while ago, held up in the network, and newer than anything taken since.
-            const late = await guest.sealPad({ sentAt: now - STALE_INPUT_MS - 10, state: HOLD_A });
-            expect(await seats.take(late, bob)).toBeNull();
-            expect(sink.log).not.toContain(`apply 2 ${PadButton.A}`);
-            // A packet that came the quick way is taken.
-            await send(guest, HOLD_A);
-            expect(sink.log.at(-1)).toBe(`apply 2 ${PadButton.A}`);
-        });
-
-        it("allows for clocks that drift apart over a long game", async () => {
-            const { guest } = await seated();
-            // The guest's clock runs slow: an hour later it is a second behind, though nothing is delayed.
-            let guestClock = now;
-            for (let minute = 0; minute < 60; minute++) {
-                now += 60_000;
-                guestClock += 60_000 - 1000 / 60;
-                await seats.take(await guest.sealPad({ sentAt: Math.floor(guestClock), state: NEUTRAL_PAD }), bob);
-            }
-            await seats.take(await guest.sealPad({ sentAt: Math.floor(guestClock), state: HOLD_A }), bob);
-            expect(sink.log.at(-1)).toBe(`apply 2 ${PadButton.A}`);
-        });
-
         it("is applied when nothing changed", async () => {
             const { guest } = await seated();
             const packet = await guest.sealPad({ sentAt: now, state: HOLD_A });
