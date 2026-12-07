@@ -19,14 +19,14 @@ import { type MatrixClient, type Room } from "matrix-js-sdk/src/matrix";
 import defaultDispatcher from "../../dispatcher/dispatcher";
 import { Action } from "../../dispatcher/actions";
 import { type ViewRoomPayload } from "../../dispatcher/payloads/ViewRoomPayload";
-import { type OpenSpotlightPayload } from "../../dispatcher/payloads/OpenSpotlightPayload";
-import { Filter } from "../../components/views/dialogs/spotlight/Filter";
+import { type ViewDiscoverPayload } from "../../dispatcher/payloads/ViewDiscoverPayload";
 import { _t } from "../../languageHandler";
 import { OwnProfileStore } from "../../stores/OwnProfileStore";
 import type SpaceStore from "../../stores/spaces/SpaceStore";
 import { SDKContextClass } from "../../contexts/SDKContextClass";
 import { createServer as defaultCreateServer } from "../../utils/servers/createServer";
 import { parseServerInvite } from "../../utils/servers/parseServerInvite";
+import { showServerNotListedToast } from "../../toasts/ServerNotListedToast";
 import { parseDiscordTemplateCode } from "../../utils/servers/discord/discordTemplateLink";
 import {
     type LoadDiscordTemplateFailure,
@@ -278,6 +278,7 @@ export class CreateServerViewModel
                 });
             });
             (this.props.spaceStore ?? SDKContextClass.instance.spaceStore).setActiveSpace(server.spaceId, false);
+            if (server.listing === "refused") showServerNotListedToast(client, server.spaceId, name.trim());
             defaultDispatcher.dispatch<ViewRoomPayload>({
                 action: Action.ViewRoom,
                 room_id: server.textChannelId,
@@ -466,10 +467,7 @@ export class CreateServerViewModel
     };
 
     public explore = (): void => {
-        defaultDispatcher.dispatch<OpenSpotlightPayload>({
-            action: Action.OpenSpotlight,
-            initialFilter: Filter.PublicSpaces,
-        });
+        defaultDispatcher.dispatch<ViewDiscoverPayload>({ action: Action.ViewDiscover, section: "spaces" });
         this.props.onFinished();
     };
 }

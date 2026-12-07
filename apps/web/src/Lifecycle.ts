@@ -29,7 +29,10 @@ import UserActivity from "./UserActivity";
 import Presence from "./Presence";
 import { RichProfileStore } from "./profile/RichProfileStore";
 import { AetherPresenceService } from "./presence/AetherPresenceService";
+import { DirectShareManager } from "./direct-share/DirectShareManager";
+import { watchDirectShareCalls } from "./toasts/DirectShareCallToast";
 import { ServerNicknameKeeper } from "./models/ServerNicknameKeeper";
+import { RecoveryKitPrompter } from "./models/RecoveryKitPrompter";
 import dis from "./dispatcher/dispatcher";
 import DMRoomMap from "./utils/DMRoomMap";
 import { NewChannelJoiner } from "./stores/spaces/NewChannelJoiner";
@@ -119,6 +122,9 @@ dis.register((payload) => {
  * It is used in various of the async functions to prevent races where we initialise a client after the lock is stolen.
  */
 let sessionLockStolen = false;
+
+/** Stops the toasts about files shared in calls; set while a client runs. */
+let stopDirectShareCallToasts: (() => void) | undefined;
 
 /**
  * this is exposed solely for unit tests.
@@ -1171,11 +1177,19 @@ async function startMatrixClient(
     // Per-server nicknames are written into the user's memberships by their own app.
     if (SettingsStore.getValue("feature_desktop_shell")) ServerNicknameKeeper.instance.start(client);
 
+    // Aether's recovery kit offers a recovery key after the person's first conversation.
+    if (SettingsStore.getValue("feature_desktop_shell")) RecoveryKitPrompter.instance.start(client);
+
     // Similarly, don't start sending presence updates until we've started the client
     if (!SettingsStore.getValue("lowBandwidth")) {
         void Presence.start(createPresenceHints(CallStore.instance));
         AetherPresenceService.instance.start(client);
     }
+
+    // Shares and downloads of files sent straight between computers pick up where they stopped.
+    DirectShareManager.instance.start(client);
+    stopDirectShareCallToasts?.();
+    stopDirectShareCallToasts = watchDirectShareCalls(client, DirectShareManager.instance);
 
     // Now that we have a MatrixClientPeg, update the Jitsi info
     Jitsi.getInstance().start();
@@ -1331,7 +1345,11 @@ export function stopMatrixClient(unsetClient = true): void {
     UserActivity.sharedInstance().stop();
     SDKContextClass.instance.typingStore.reset();
     AetherPresenceService.instance.stop();
+    DirectShareManager.instance.stop();
+    stopDirectShareCallToasts?.();
+    stopDirectShareCallToasts = undefined;
     ServerNicknameKeeper.instance.stop();
+    RecoveryKitPrompter.instance.stop();
     Presence.stop();
     ActiveWidgetStore.instance.stop();
     IntegrationManagers.sharedInstance().stopWatching();

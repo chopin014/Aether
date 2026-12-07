@@ -162,6 +162,8 @@
         "account_clash": "Your new account (%(newAccountId)s) is registered, but you're already logged into a different account (%(loggedInUserId)s).",
         "account_clash_previous_account": "Continue with previous account",
         "account_deactivated": "This account has been deactivated.",
+        "arrival_browser_failed": "Aether couldn't open the %(server)s page. Check your connection and try again.",
+        "arrival_sign_in_failed": "Signing in didn't finish. Please try again.",
         "autodiscovery_generic_failure": "Failed to get autodiscovery configuration from server",
         "autodiscovery_hs_incompatible": "Your homeserver is too old and does not support the minimum API version required. Please contact your account provider, or upgrade your server.",
         "autodiscovery_invalid": "Invalid homeserver discovery response",
@@ -659,6 +661,7 @@
         "send_button_voice_message": "Send voice message",
         "send_voice_message": "Send voice message",
         "stop_voice_message": "Stop recording",
+        "upload_folder": "Share a folder",
         "voice_message_button": "Voice Message"
     },
     "console_scam_warning": "If someone told you to copy/paste something here, there is a high likelihood you're being scammed!",
@@ -881,6 +884,9 @@
             },
             "error": "Your server could not be created. Check your connection and try again.",
             "invalid_invite": "That invite doesn't look right. Paste a server link or an address like #aether:matrix.org.",
+            "not_listed_description": "%(homeserver)s doesn't let its users list communities in its public directory, so people can't find this server by searching. Anyone can still join with an invite link.",
+            "not_listed_invite": "Invite people",
+            "not_listed_title": "%(serverName)s isn't in Discover",
             "text_channel_name": "general",
             "voice_channel_name": "General"
         },
@@ -1231,6 +1237,10 @@
         "widget_screenshots": "Enable widget screenshots on supported widgets"
     },
     "dialog_close_label": "Close dialog",
+    "direct_share": {
+        "call_toast_folder": "Folder · %(size)s",
+        "call_toast_title": "%(name)s shared files in the call"
+    },
     "document_viewer": {
         "title": "Document"
     },
@@ -1290,6 +1300,7 @@
         "pinned_identity_changed": "%(displayName)s's (<b>%(userId)s</b>) digital identity was reset. <a>Learn more</a>",
         "pinned_identity_changed_no_displayname": "<b>%(userId)s</b>'s digital identity was reset. <a>Learn more</a>",
         "recovery_key_description": "Your chats are automatically backed up with end-to-end encryption. To restore this backup and retain your digital identity when you lose access to all your devices, you will need your recovery key.",
+        "recovery_kit_file": "This is your Aether recovery key for %(userId)s, made on %(date)s.\n\n%(key)s\n\nIt unlocks your messages if you lose this device or sign in somewhere new. Keep it somewhere only you can reach: anyone with this key can read your messages.",
         "recovery_method_removed": {
             "description_1": "This device has detected that your Security Phrase and key for Secure Messages have been removed.",
             "description_2": "If you did this accidentally, you can setup Secure Messages on this device which will re-encrypt this device's message history with a new recovery method.",
@@ -2411,6 +2422,10 @@
         "upgrade_warning_bar_unstable": "This room is running room version <roomVersion />, which this account provider has marked as <i>unstable</i>.",
         "upgrade_warning_bar_upgraded": "This room has already been upgraded.",
         "upload": {
+            "direct_share_changed": "%(fileName)s changed while Aether was getting it ready. Try sharing it again.",
+            "direct_share_failed": "Couldn't share %(fileName)s. Try again.",
+            "direct_share_unreadable": "Aether couldn't read %(fileName)s.",
+            "preparing_direct_share": "Getting %(filename)s ready to share",
             "uploading_multiple_file": {
                 "one": "Uploading %(filename)s and %(count)s other",
                 "other": "Uploading %(filename)s and %(count)s others"
@@ -2796,6 +2811,11 @@
         },
         "code_block_expand_default": "Expand code blocks by default",
         "code_block_line_numbers": "Show line numbers in code blocks",
+        "direct_share": {
+            "heading": "Files shared directly",
+            "help_share": "Help share files you download directly",
+            "help_share_description": "Files you get straight from someone's computer stay available to others in the room from yours while Aether is open, so they download faster and the sender can go offline. Never in public rooms."
+        },
         "disable_historical_profile": "Show current profile picture and name for users in message history",
         "discovery": {
             "title": "How to find you"
@@ -3553,6 +3573,7 @@
         "user_lacks_permission": "You don't have permission"
     },
     "space_settings": {
+        "discovery": "Discovery",
         "title": "Settings - %(spaceName)s"
     },
     "spotlight": {

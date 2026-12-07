@@ -17,7 +17,7 @@ import {
     useCreateAutoDisposedViewModel,
 } from "@element-hq/web-shared-components";
 import { logger as rootLogger } from "matrix-js-sdk/src/logger";
-import { AttachmentIcon } from "@vector-im/compound-design-tokens/assets/web/icons";
+import { AttachmentIcon, FolderIcon } from "@vector-im/compound-design-tokens/assets/web/icons";
 import React, {
     type ChangeEventHandler,
     createContext,
@@ -54,9 +54,13 @@ import { type AttachmentOpen } from "@matrix-org/analytics-events/types/typescri
 import { PosthogAnalytics } from "../../PosthogAnalytics";
 import Modal from "../../Modal";
 import ImageView from "../../components/views/elements/ImageView";
+import { DirectShareManager } from "../../direct-share/DirectShareManager";
 import type { AttachmentCancel } from "@matrix-org/analytics-events/types/typescript/AttachmentCancel";
 
 const logger = rootLogger.getChild("RoomUploadViewModel");
+
+/** The upload menu's option for sharing a folder straight from this computer. */
+const DIRECT_FOLDER_OPTION = "direct-folder";
 
 interface RoomUploadViewSnapshot extends UploadButtonViewSnapshot, AttachmentTrayViewSnapshot {
     mayDragAndDropFile: boolean;
@@ -123,6 +127,7 @@ export class RoomUploadViewModel
             this.uploadSelectFns.set(option.type, option.onSelected);
         }
         this.uploadSelectFns.set("local", this.openUploadDialog);
+        this.uploadSelectFns.set(DIRECT_FOLDER_OPTION, this.shareFolder);
         this.disposables.trackListener(room, RoomEvent.CurrentStateUpdated, this.onRoomCurrentStateUpdated);
         this.disposables.trackListener(
             moduleComposerApi,
@@ -147,6 +152,10 @@ export class RoomUploadViewModel
                           label: _t("common|attachment"),
                           icon: AttachmentIcon,
                       },
+                      // A folder can only be shared straight from this computer, which needs the desktop app.
+                      ...(DirectShareManager.isSupported
+                          ? [{ type: DIRECT_FOLDER_OPTION, label: _t("composer|upload_folder"), icon: FolderIcon }]
+                          : []),
                       ...this.moduleComposerApi.fileUploadOptions.map((option) => ({
                           type: option.type,
                           label: option.label,
@@ -160,6 +169,22 @@ export class RoomUploadViewModel
     private readonly onUploaderOptionsChanged = (option: ComposerApiFileUploadOption): void => {
         this.uploadSelectFns.set(option.type, option.onSelected);
         this.updateOptions();
+    };
+
+    /** Lets the person pick a folder, then shares it straight from this computer. */
+    private readonly shareFolder = (): void => {
+        void (async (): Promise<void> => {
+            const bundle = await DirectShareManager.instance.pickFolder();
+            if (!bundle || this.isDisposed) return;
+            await ContentMessages.sharedInstance().shareDirectly(
+                bundle,
+                this.room.roomId,
+                this.threadRelation,
+                this.replyToEvent,
+                this.client,
+                this.timelineRenderingType,
+            );
+        })().catch((error) => logger.warn("Could not share a folder", error));
     };
 
     public setReplyToEvent = (replyToEvent?: MatrixEvent): void => {
@@ -205,6 +230,39 @@ export class RoomUploadViewModel
         });
         this.snapshot.merge({ attachments: [...this.snapshot.current.attachments, ...added] });
         this.dispatcher.dispatch({ action: Action.FocusSendMessageComposer, context: this.timelineRenderingType });
+        void this.markDirectShares(added.map((attachment) => attachment.id));
+    }
+
+    /**
+     * Marks the folders, and files too big for the homeserver, that will be shared straight from this computer, so
+     * the tray says so before they are sent.
+     */
+    private async markDirectShares(ids: string[]): Promise<void> {
+        if (!DirectShareManager.isSupported) return;
+        const files = ids.map((id) => this.pendingFiles.get(id)!);
+        let kinds: Array<"file" | "folder" | null>;
+        let limit: number | null;
+        try {
+            [kinds, limit] = await Promise.all([
+                DirectShareManager.instance.classify(files),
+                ContentMessages.sharedInstance().fetchUploadLimit(this.client),
+            ]);
+        } catch (error) {
+            logger.warn("Could not check the files for sharing directly", error);
+            return;
+        }
+        if (this.isDisposed) return;
+        const marks = new Map<string, Partial<PendingAttachment>>();
+        ids.forEach((id, i) => {
+            if (kinds[i] === "folder") marks.set(id, { kind: "folder", direct: true });
+            else if (kinds[i] === "file" && limit !== null && files[i].size > limit) marks.set(id, { direct: true });
+        });
+        if (!marks.size) return;
+        this.snapshot.merge({
+            attachments: this.snapshot.current.attachments.map((attachment) =>
+                marks.has(attachment.id) ? { ...attachment, ...marks.get(attachment.id) } : attachment,
+            ),
+        });
     }
 
     private revokePreviews(attachments: PendingAttachment[]): void {

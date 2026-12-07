@@ -19,6 +19,7 @@ import { createSpace } from "../../components/views/spaces/SpaceCreateMenu";
 import { _t } from "../../languageHandler";
 import { privateShouldBeEncrypted } from "../rooms";
 import { waitForRoom } from "../room/waitForRoom";
+import { giveServerAddress, publishServer, type ServerListing } from "./listServer";
 
 /** Who a new server is for: friends join by invite, a community is open to anyone with the link. */
 export type ServerAudience = "friends" | "community";
@@ -35,6 +36,8 @@ export interface CreatedServer {
     spaceId: string;
     textChannelId: string;
     voiceChannelId: string;
+    /** Whether a community server made it into its homeserver's directory. Absent for friends servers. */
+    listing?: ServerListing;
 }
 
 /** The step a server creation has reached, for progress messages. */
@@ -53,7 +56,7 @@ export async function createServer(
     const isPublic = audience === "community";
 
     onStep?.("server");
-    // No address is reserved: a taken one would fail creation, and the server's link works without it.
+    // The address is added after creation, so a taken one cannot fail it.
     const spaceId = await createSpace(client, name, isPublic, undefined, undefined, avatar, {}, { andView: false });
     if (!spaceId) throw new Error("The server was not created");
     // Channels name their space as parent, so it has to be known locally first.
@@ -88,5 +91,10 @@ export async function createServer(
     if (!textChannelId || !voiceChannelId) throw new Error("The server's channels were not created");
 
     await waitForRoom(client, textChannelId, (room) => room.getMyMembership() === KnownMembership.Join);
-    return { spaceId, textChannelId, voiceChannelId };
+    if (!isPublic) return { spaceId, textChannelId, voiceChannelId };
+
+    // A community is only findable with an address and a directory entry. Neither is needed to use the server.
+    await giveServerAddress(client, spaceId, name);
+    const listing = await publishServer(client, spaceId);
+    return { spaceId, textChannelId, voiceChannelId, listing };
 }

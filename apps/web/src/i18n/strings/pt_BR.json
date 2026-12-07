@@ -154,6 +154,8 @@
         "account_clash": "Sua nova conta (%(newAccountId)s) foi registrada, mas você já está conectado a uma conta diferente (%(loggedInUserId)s).",
         "account_clash_previous_account": "Continuar com a conta anterior",
         "account_deactivated": "Esta conta foi desativada.",
+        "arrival_browser_failed": "O Aether não conseguiu abrir a página do %(server)s. Confira sua conexão e tente de novo.",
+        "arrival_sign_in_failed": "A entrada não foi concluída. Tente de novo.",
         "autodiscovery_generic_failure": "Houve uma falha para obter do servidor a configuração de encontrar contatos",
         "autodiscovery_hs_incompatible": "Seu homeserver é muito antigo e não suporta a versão mínima de API necessária. Entre em contato com o proprietário do servidor ou atualize o servidor.",
         "autodiscovery_invalid": "Resposta de descoberta de homeserver inválida",
@@ -651,6 +653,7 @@
         "send_button_voice_message": "Enviar uma mensagem de voz",
         "send_voice_message": "Enviar uma mensagem de voz",
         "stop_voice_message": "Parar a gravação",
+        "upload_folder": "Compartilhar uma pasta",
         "voice_message_button": "Mensagem de voz"
     },
     "console_scam_warning": "Se alguém lhe disse para copiar/colar algo aqui, há uma grande probabilidade de você estar sendo enganado!",
@@ -935,6 +938,10 @@
         "user_identity_unknown": "Desconhecido"
     },
     "dialog_close_label": "Fechar caixa de diálogo",
+    "direct_share": {
+        "call_toast_folder": "Pasta · %(size)s",
+        "call_toast_title": "%(name)s compartilhou arquivos na chamada"
+    },
     "download_completed": "Download Concluído",
     "empty_room": "Sala vazia",
     "empty_room_was_name": "Sala vazia (era %(oldName)s)",
@@ -1106,7 +1113,8 @@
         "continue_with_reset": "Continuar com a redefinição",
         "create_recovery_key": "Criar chave de recuperação",
         "identity_needs_reset_description": "Você precisa redefinir sua identidade digital para garantir o acesso ao seu histórico de conversas",
-        "recovery_key_description": "Suas conversas são salvas automaticamente em um backup com criptografia de ponta a ponta. Para restaurar esse backup e manter sua identidade digital se perder o acesso a todos os seus dispositivos, você precisará da sua chave de recuperação."
+        "recovery_key_description": "Suas conversas são salvas automaticamente em um backup com criptografia de ponta a ponta. Para restaurar esse backup e manter sua identidade digital se perder o acesso a todos os seus dispositivos, você precisará da sua chave de recuperação.",
+        "recovery_kit_file": "Esta é sua chave de recuperação do Aether para %(userId)s, criada em %(date)s.\n\n%(key)s\n\nEla destranca suas mensagens se você perder este dispositivo ou entrar em outro lugar. Guarde-a onde só você alcança: quem tiver esta chave pode ler suas mensagens."
     },
     "error": {
         "admin_contact": "Por favor, <a>entre em contato com o seu administrador de serviços</a> para continuar usando este serviço.",
@@ -2097,6 +2105,10 @@
         "upgrade_warning_bar_unstable": "Esta sala está executando a versão <roomVersion />, que este servidor marcou como <i>instável</i>.",
         "upgrade_warning_bar_upgraded": "Esta sala já foi atualizada.",
         "upload": {
+            "direct_share_changed": "%(fileName)s mudou enquanto o Aether o preparava. Tente compartilhar de novo.",
+            "direct_share_failed": "Não foi possível compartilhar %(fileName)s. Tente de novo.",
+            "direct_share_unreadable": "O Aether não conseguiu ler %(fileName)s.",
+            "preparing_direct_share": "Preparando %(filename)s para compartilhar",
             "uploading_multiple_file": {
                 "one": "Enviando o arquivo %(filename)s e %(count)s outros arquivos",
                 "other": "Enviando o arquivo %(filename)s e %(count)s outros arquivos"
@@ -2478,6 +2490,11 @@
         "big_emoji": "Ativar emojis grandes no bate-papo",
         "code_block_expand_default": "Expandir blocos de código por padrão",
         "code_block_line_numbers": "Mostrar o número da linha em blocos de código",
+        "direct_share": {
+            "heading": "Arquivos compartilhados diretamente",
+            "help_share": "Ajudar a compartilhar arquivos que você baixa diretamente",
+            "help_share_description": "Os arquivos que você recebe direto do computador de alguém continuam disponíveis do seu para os outros da sala enquanto o Aether estiver aberto, para que baixem mais rápido e quem enviou possa ficar offline. Nunca em salas públicas."
+        },
         "disable_historical_profile": "Mostrar a foto e o nome do perfil atual dos usuários no histórico de mensagens",
         "discovery": {
             "title": "Como encontrar você"
