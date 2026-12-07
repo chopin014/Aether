@@ -108,6 +108,9 @@ export default {
                 // System tools the Linux NVENC driver build uses to patch and compile native code.
                 "patch",
                 "cc",
+                // The Windows remote play helper is built with clang, and its tests can run it under Wine elsewhere.
+                "clang",
+                "wine",
             ],
         },
         "modules": {
