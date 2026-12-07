@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 /**
  * One controller's complete state, in the layout of an Xbox controller (XInput), which every platform's virtual
  * controller and every game understands. A state is absolute: applying the newest one is always correct, so a lost

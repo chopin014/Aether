@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 /** Why this computer cannot give guests virtual controllers. */
 export type RemotePlayPadProblem =
     /** No virtual controller support exists for this operating system yet. */

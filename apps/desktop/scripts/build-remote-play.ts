@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 // Builds the helper that makes remote play's virtual controllers, into native-pad/, which the Aether package ships
 // as resources/native/remote-play. Linux (uinput) and Windows (ViGEmBus); other systems report that controllers are
 // unavailable.

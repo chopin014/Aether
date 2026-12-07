@@ -1,11 +1,4 @@
 /*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
-/*
  * aether-pad: the virtual controllers of remote play on Linux, one per seat, made with uinput.
  *
  * Aether starts this program and talks to it over its standard input and output; it has no other way in. Every
