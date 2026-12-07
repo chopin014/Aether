@@ -1,3 +1,4 @@
+import { DESK_STATE_BYTES, readDeskState, writeDeskState, type DeskState } from "./RemotePlayDesk";
 import { PAD_STATE_BYTES, readPadState, writePadState, type PadState } from "./RemotePlayPad";
 
 /**
@@ -9,8 +10,9 @@ import { PAD_STATE_BYTES, readPadState, writePadState, type PadState } from "./R
  * the host accepts. The packet header is authenticated too, and each direction has its own key and its own counter,
  * which is also the nonce, so a nonce is never used twice with one key.
  *
- * States are absolute, so an older packet than the newest one taken is worthless: receivers drop it, which also
- * makes replaying a captured packet useless.
+ * States are absolute, so an older packet of a kind than the newest one taken is worthless: receivers drop it, which
+ * also makes replaying a captured packet useless. Each kind counts on its own, so a keyboard state overtaking a
+ * controller state on the way does not void it.
  */
 
 export const CHANNEL_VERSION = 1;
@@ -21,6 +23,8 @@ export enum PacketKind {
     PadState = 1,
     /** Host to guest: the newest state taken, for the guest's latency readout. */
     Ack = 2,
+    /** Guest to host: a keyboard and mouse state, only from a guest given control. */
+    DeskState = 3,
 }
 
 /** The bytes of a grant id. */
@@ -36,6 +40,7 @@ const TAG_BYTES = 16;
 export const MAX_PACKET_BYTES = 128;
 
 const PAD_PLAINTEXT_BYTES = 4 + PAD_STATE_BYTES;
+const DESK_PLAINTEXT_BYTES = 4 + DESK_STATE_BYTES;
 const ACK_PLAINTEXT_BYTES = 12;
 
 export type Role = "host" | "guest";
@@ -44,6 +49,12 @@ export type Role = "host" | "guest";
 export interface PadPacket {
     readonly sentAt: number;
     readonly state: PadState;
+}
+
+/** A keyboard and mouse state as sent; `sentAt` as for {@link PadPacket}. */
+export interface DeskPacket {
+    readonly sentAt: number;
+    readonly state: DeskState;
 }
 
 /** What the host last took from a guest. */
@@ -69,9 +80,13 @@ const STATUSES: readonly SeatStatus[] = ["waiting", "applying", "paused"];
 
 export type OpenedPacket =
     | { kind: PacketKind.PadState; seq: number; pad: PadPacket }
+    | { kind: PacketKind.DeskState; seq: number; desk: DeskPacket }
     | { kind: PacketKind.Ack; seq: number; ack: AckPacket };
 
-const SENDS: Record<Role, PacketKind> = { guest: PacketKind.PadState, host: PacketKind.Ack };
+const SENDS: Record<Role, readonly PacketKind[]> = {
+    guest: [PacketKind.PadState, PacketKind.DeskState],
+    host: [PacketKind.Ack],
+};
 
 async function directionKey(secret: Uint8Array, grantId: Uint8Array, direction: Role): Promise<CryptoKey> {
     const base = await crypto.subtle.importKey("raw", secret as BufferSource, "HKDF", false, ["deriveKey"]);
@@ -116,7 +131,8 @@ function toHex(bytes: Uint8Array): string {
 /** One side of one grant's packet channel. */
 export class RemotePlayChannel {
     private sendSeq = 0;
-    private receivedSeq = 0;
+    /** The newest sequence number opened, per kind. */
+    private readonly receivedSeq = new Map<PacketKind, number>();
 
     private constructor(
         public readonly role: Role,
@@ -142,9 +158,9 @@ export class RemotePlayChannel {
         return grantTag(this.grantId);
     }
 
-    /** The newest sequence number opened so far. */
+    /** The newest sequence number opened so far, of any kind. */
     public get newestReceived(): number {
-        return this.receivedSeq;
+        return Math.max(0, ...this.receivedSeq.values());
     }
 
     /** Seals a controller state. Guests only. */
@@ -154,6 +170,15 @@ export class RemotePlayChannel {
         view.setUint32(0, pad.sentAt >>> 0, false);
         writePadState(view, 4, pad.state);
         return this.seal(PacketKind.PadState, plaintext);
+    }
+
+    /** Seals a keyboard and mouse state. Guests only. */
+    public sealDesk(desk: DeskPacket): Promise<Uint8Array> {
+        const plaintext = new Uint8Array(DESK_PLAINTEXT_BYTES);
+        const view = new DataView(plaintext.buffer);
+        view.setUint32(0, desk.sentAt >>> 0, false);
+        writeDeskState(view, 4, desk.state);
+        return this.seal(PacketKind.DeskState, plaintext);
     }
 
     /** Seals an acknowledgement. Hosts only. */
@@ -168,7 +193,7 @@ export class RemotePlayChannel {
     }
 
     private async seal(kind: PacketKind, plaintext: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
-        if (SENDS[this.role] !== kind) throw new Error(`A ${this.role} cannot send this packet`);
+        if (!SENDS[this.role].includes(kind)) throw new Error(`A ${this.role} cannot send this packet`);
         // A counter that wrapped would reuse a nonce. At hundreds of packets a second that takes months: stop instead.
         if (this.sendSeq >= 0xffffffff) throw new Error("Remote play channel exhausted");
         const seq = ++this.sendSeq;
@@ -196,11 +221,11 @@ export class RemotePlayChannel {
      */
     public async open(packet: Uint8Array): Promise<OpenedPacket | null> {
         if (grantTagOf(packet) !== this.tag) return null;
-        const kind = packet[1];
-        if (kind !== SENDS[this.role === "host" ? "guest" : "host"]) return null;
+        const kind = packet[1] as PacketKind;
+        if (!SENDS[this.role === "host" ? "guest" : "host"].includes(kind)) return null;
         const header = packet.slice(0, HEADER_BYTES);
         const seq = new DataView(header.buffer).getUint32(10, false);
-        if (seq <= this.receivedSeq) return null;
+        if (seq <= (this.receivedSeq.get(kind) ?? 0)) return null;
         let plaintext: Uint8Array;
         try {
             plaintext = new Uint8Array(
@@ -214,19 +239,26 @@ export class RemotePlayChannel {
             return null;
         }
         // Decryption is asynchronous: a newer packet may have been opened meanwhile.
-        if (seq <= this.receivedSeq) return null;
+        if (seq <= (this.receivedSeq.get(kind) ?? 0)) return null;
         const view = new DataView(plaintext.buffer, plaintext.byteOffset, plaintext.byteLength);
         if (kind === PacketKind.PadState) {
             if (plaintext.byteLength !== PAD_PLAINTEXT_BYTES) return null;
             const state = readPadState(view, 4);
             if (!state) return null;
-            this.receivedSeq = seq;
+            this.receivedSeq.set(kind, seq);
             return { kind, seq, pad: { sentAt: view.getUint32(0, false), state } };
+        }
+        if (kind === PacketKind.DeskState) {
+            if (plaintext.byteLength !== DESK_PLAINTEXT_BYTES) return null;
+            const state = readDeskState(view, 4);
+            if (!state) return null;
+            this.receivedSeq.set(kind, seq);
+            return { kind, seq, desk: { sentAt: view.getUint32(0, false), state } };
         }
         if (plaintext.byteLength !== ACK_PLAINTEXT_BYTES) return null;
         const status = STATUSES[view.getUint8(10)];
         if (!status) return null;
-        this.receivedSeq = seq;
+        this.receivedSeq.set(kind, seq);
         return {
             kind: PacketKind.Ack,
             seq,

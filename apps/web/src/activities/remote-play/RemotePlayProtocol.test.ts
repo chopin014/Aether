@@ -18,11 +18,21 @@ describe("RemotePlayProtocol", () => {
         const session = randomId();
         const grantId = randomBase64(16);
         const bodies = [
-            { op: "request", session, request_id: randomId() },
+            { op: "request", session, request_id: randomId(), control: false },
+            { op: "request", session, request_id: randomId(), control: true },
             { op: "cancel", session, request_id: randomId() },
-            { op: "grant", session, request_id: randomId(), grant_id: grantId, secret: randomBase64(32), seat: 2 },
+            {
+                op: "grant",
+                session,
+                request_id: randomId(),
+                grant_id: grantId,
+                secret: randomBase64(32),
+                seat: 2,
+                control: true,
+            },
             { op: "deny", session, request_id: randomId(), reason: "full" },
             { op: "revoke", session, grant_id: grantId, reason: "removed" },
+            { op: "revoke", session, grant_id: grantId, reason: "reclaimed" },
             { op: "leave", session, grant_id: grantId },
         ] as const;
         for (const body of bodies) {
@@ -34,6 +44,28 @@ describe("RemotePlayProtocol", () => {
                 room_id: ROOM,
             });
         }
+    });
+
+    it("reads requests and grants from apps without control as asking and giving none", () => {
+        const session = randomId();
+        const request = controlContent(ROOM, { op: "request", session, request_id: randomId() }, NOW);
+        delete request.control;
+        expect(parseControl(request, NOW)).toMatchObject({ op: "request", control: false });
+        // Only a real true counts.
+        expect(parseControl({ ...request, control: "yes" }, NOW)).toMatchObject({ control: false });
+        const grant = controlContent(
+            ROOM,
+            {
+                op: "grant",
+                session,
+                request_id: randomId(),
+                grant_id: randomBase64(16),
+                secret: randomBase64(32),
+                seat: 3,
+            },
+            NOW,
+        );
+        expect(parseControl(grant, NOW)).toMatchObject({ op: "grant", control: false });
     });
 
     it("rejects old, future, malformed and foreign messages", () => {
@@ -79,8 +111,11 @@ describe("RemotePlayProtocol", () => {
             open: true,
             seats: 4,
             players: [{ seat: 2, user_id: "@bob:example.org", device_id: "BOBDEVICE" }],
+            control: true,
         };
         expect(parseOffer(encodeOffer(offer))).toEqual({ ...offer, type: REMOTE_PLAY_OFFER, v: 1 });
+        const { control: _, ...older } = offer;
+        expect(parseOffer(encodeOffer(older))).toMatchObject({ control: false });
 
         const bad = (patch: Record<string, unknown>): Uint8Array =>
             new TextEncoder().encode(JSON.stringify({ ...offer, type: REMOTE_PLAY_OFFER, v: 1, ...patch }));

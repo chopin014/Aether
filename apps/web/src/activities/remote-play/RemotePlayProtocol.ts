@@ -38,9 +38,9 @@ const ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
 export type DenyReason = "declined" | "full" | "closed" | "unsupported";
 const DENY_REASONS: readonly DenyReason[] = ["declined", "full", "closed", "unsupported"];
 
-/** Why a grant ended. */
-export type EndReason = "removed" | "stopped" | "left" | "lost";
-const END_REASONS: readonly EndReason[] = ["removed", "stopped", "left", "lost"];
+/** Why a grant ended. Reclaimed: the host took back control of their computer, say with the stop key. */
+export type EndReason = "removed" | "stopped" | "left" | "lost" | "reclaimed";
+const END_REASONS: readonly EndReason[] = ["removed", "stopped", "left", "lost", "reclaimed"];
 
 interface Base {
     /** Unique per message, to ignore the second copy of a message sent two ways. */
@@ -53,10 +53,12 @@ interface Base {
     readonly session: string;
 }
 
-/** Guest to host: "let me play". */
+/** Guest to host: "let me play", or with `control`, "let me use your keyboard and mouse" too. */
 export interface RequestMessage extends Base {
     readonly op: "request";
     readonly request_id: string;
+    /** Whether the guest asks for control of the host's keyboard and mouse. Hosts that predate it ignore it. */
+    readonly control: boolean;
 }
 
 /** Guest to host: never mind the request. */
@@ -74,6 +76,8 @@ export interface GrantMessage extends Base {
     /** Unpadded base64 of {@link GRANT_SECRET_BYTES} random bytes. Only ever sent Olm encrypted, to one device. */
     readonly secret: string;
     readonly seat: number;
+    /** Whether the guest may use the host's keyboard and mouse too, not just a controller. */
+    readonly control: boolean;
 }
 
 /** Host to guest: the request was refused. */
@@ -115,6 +119,8 @@ export interface OfferMessage {
     /** How many seats there are, counting the host's. */
     readonly seats: number;
     readonly players: readonly OfferPlayer[];
+    /** Whether the host can give someone control of their keyboard and mouse now: nobody has it, and they could. */
+    readonly control: boolean;
 }
 
 /** A random id for sessions, requests and messages. */
@@ -159,8 +165,11 @@ export function parseControl(content: unknown, now = Date.now()): ControlMessage
     const base = { id: raw.id, ts: raw.ts, room_id: raw.room_id, session: raw.session };
     switch (raw.op) {
         case "request":
+            return isId(raw.request_id)
+                ? { ...base, op: "request", request_id: raw.request_id, control: raw.control === true }
+                : null;
         case "cancel":
-            return isId(raw.request_id) ? { ...base, op: raw.op, request_id: raw.request_id } : null;
+            return isId(raw.request_id) ? { ...base, op: "cancel", request_id: raw.request_id } : null;
         case "grant":
             if (!isId(raw.request_id) || !isSeat(raw.seat)) return null;
             if (!decodeExact(raw.grant_id, GRANT_ID_BYTES) || !decodeExact(raw.secret, GRANT_SECRET_BYTES)) return null;
@@ -171,6 +180,7 @@ export function parseControl(content: unknown, now = Date.now()): ControlMessage
                 grant_id: raw.grant_id as string,
                 secret: raw.secret as string,
                 seat: raw.seat,
+                control: raw.control === true,
             };
         case "deny":
             if (!isId(raw.request_id) || !DENY_REASONS.includes(raw.reason as DenyReason)) return null;
@@ -191,8 +201,11 @@ export function parseControl(content: unknown, now = Date.now()): ControlMessage
 /** Distributes `Omit` over a union, so each message keeps its own fields. */
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
+/** Makes a message's `control` flag optional to send: leaving it out means false, as for senders that predate it. */
+type ControlOptional<T> = T extends { control: boolean } ? Omit<T, "control"> & { readonly control?: boolean } : T;
+
 /** What a sender fills in; {@link controlContent} adds the rest. */
-export type ControlBody = DistributiveOmit<ControlMessage, "id" | "ts" | "room_id">;
+export type ControlBody = ControlOptional<DistributiveOmit<ControlMessage, "id" | "ts" | "room_id">>;
 
 /** The to-device content of a message: the body plus version, id, time and room. */
 export function controlContent(roomId: string, body: ControlBody, now = Date.now()): Record<string, unknown> {
@@ -202,7 +215,7 @@ export function controlContent(roomId: string, body: ControlBody, now = Date.now
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-export function encodeOffer(offer: Omit<OfferMessage, "type" | "v">): Uint8Array {
+export function encodeOffer(offer: ControlOptional<Omit<OfferMessage, "type" | "v">>): Uint8Array {
     return encoder.encode(JSON.stringify({ ...offer, type: REMOTE_PLAY_OFFER, v: PROTOCOL_VERSION }));
 }
 
@@ -237,5 +250,6 @@ export function parseOffer(payload: Uint8Array): OfferMessage | null {
         open: raw.open,
         seats: raw.seats,
         players,
+        control: raw.control === true,
     };
 }
