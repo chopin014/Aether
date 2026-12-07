@@ -176,6 +176,8 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
     private granting: Granting | null = null;
     /** Requests this device took back: a grant for one that arrives anyway is given straight back. */
     private readonly cancelledRequests = new Set<string>();
+    /** Seats the asked host took back before their grant arrived, by grant id: the two can overtake each other. */
+    private readonly earlyRevokes = new Map<string, GuestEndReason>();
     private pollTimer?: ReturnType<typeof setInterval>;
     private joinTimer?: ReturnType<typeof setInterval>;
     /** What was pressed on each controller at the join watch's last look. */
@@ -486,6 +488,12 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
                 this.end(from, message.reason);
                 return;
             }
+            const revoked = this.earlyRevokes.get(message.grant_id);
+            if (revoked) {
+                this.earlyRevokes.delete(message.grant_id);
+                this.end(from, revoked);
+                return;
+            }
             // The request still times out while the keys are made: a game never starts after the guest gave up.
             this.granting = { grantId: message.grant_id, host: from, session: message.session };
             const requestId = phase.requestId;
@@ -503,6 +511,13 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
                 this.end(from, message.reason);
             } else if (this.granting?.grantId === message.grant_id && sameDevice(this.granting.host, from)) {
                 this.granting.revoked = message.reason;
+            } else if (
+                phase.kind === "requesting" &&
+                sameDevice(phase.host, from) &&
+                message.session === this.requestSession
+            ) {
+                this.earlyRevokes.set(message.grant_id, message.reason);
+                if (this.earlyRevokes.size > 16) this.earlyRevokes.delete(this.earlyRevokes.keys().next().value!);
             }
         }
     };

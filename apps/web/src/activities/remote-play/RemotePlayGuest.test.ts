@@ -742,6 +742,19 @@ describe("RemotePlayGuest", () => {
             expect(guest.phase).toEqual({ kind: "idle" });
         });
 
+        it("does not start a game whose seat was taken back before its grant arrived", async () => {
+            const deliverGrants = holdGrants();
+            await guest.request(alice);
+            await settle();
+            await host.allow(host.requests[0].requestId);
+            host.remove(host.seats.list[0].grantId);
+            await settle();
+            expect(guest.phase).toMatchObject({ kind: "requesting" });
+            deliverGrants();
+            await advance(50);
+            expect(guest.phase).toMatchObject({ kind: "ended", reason: "removed" });
+        });
+
         it("does not start a game whose keys are still being made when the guest stops waiting", async () => {
             const create = RemotePlayChannel.create.bind(RemotePlayChannel);
             let keysMade!: () => void;
