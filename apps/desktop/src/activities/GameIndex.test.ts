@@ -40,7 +40,7 @@ export const SAMPLE_INDEX: GameIndexData = {
         xbox_pfn: { "microsoft.minecraftuwp_8wekyb3d8bbwe": 1 },
     },
     nonGames: [{ id: "aether:browser-firefox", name: "Firefox", executables: [{ os: "win32", name: "firefox.exe" }] }],
-    exclusions: { executables: ["unitycrashhandler64.exe"], patterns: ["vc_?redist.*\\.exe$"] },
+    exclusions: { executables: ["unitycrashhandler64.exe"], patterns: ["vc_?redist.*\\.exe$", "^unins\\d+\\.exe$"] },
 };
 
 describe("GameIndex", () => {
@@ -89,6 +89,8 @@ describe("GameIndex", () => {
         expect(index.isExcluded("C:/G/UnityCrashHandler64.exe")).toBe(true);
         expect(index.isExcluded("C:/G/_CommonRedist/vcredist_x64.exe")).toBe(true);
         expect(index.isExcluded("C:/G/game.exe")).toBe(false);
+        // Patterns written for the file name match it anywhere.
+        expect(index.isExcluded("C:/Games/Hades/unins000.exe")).toBe(true);
         expect(index.nonGame("win32", "C:/Program Files/Mozilla Firefox/firefox.exe")?.name).toBe("Firefox");
     });
 

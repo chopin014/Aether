@@ -142,7 +142,8 @@ export class GameIndex {
     public isExcluded(exePath: string): boolean {
         const path = normalisePath(exePath);
         const base = path.slice(path.lastIndexOf("/") + 1);
-        return this.exclusionNames.has(base) || this.exclusionPatterns.some((p) => p.test(path));
+        // Patterns are written for the file name or for folders inside the game (`(^|/)redist/`), so both are tried.
+        return this.exclusionNames.has(base) || this.exclusionPatterns.some((p) => p.test(path) || p.test(base));
     }
 
     /** A known non-game (browsers and similar), which must never show as Playing. */
