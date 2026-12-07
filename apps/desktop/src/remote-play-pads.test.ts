@@ -156,6 +156,21 @@ describe("RemotePlayPads", () => {
         ]);
     });
 
+    it("passes on the latest state given while the helper started, right after its open", async () => {
+        const { pads, helpers } = fixture();
+        pads.openSeat(2, 1);
+        pads.apply(2, new Uint8Array(STATE.byteLength));
+        pads.apply(2, STATE);
+        expect(helpers[0].frames).toEqual([]);
+        helpers[0].reply(0, 0, 0);
+        await settle();
+        expect(helpers[0].frames.map((frame) => frame.slice(0, 2))).toEqual([
+            [1, 2],
+            [2, 2],
+        ]);
+        expect(helpers[0].frames[1].slice(2)).toEqual([...STATE]);
+    });
+
     it("fails a seat when controllers are unavailable", async () => {
         const { pads, helpers, events } = fixture();
         pads.openSeat(2, 1);

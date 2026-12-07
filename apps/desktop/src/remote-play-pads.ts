@@ -53,6 +53,10 @@ const isOpenId = (id: unknown): id is number => typeof id === "number" && Number
 /** One open of a seat, with the renderer's name for it. Each is its own object, even if a reloaded page reuses ids. */
 interface Reservation {
     readonly id: number;
+    /** Whether its Open frame went to the helper. Until then, states wait here: the helper would drop them. */
+    sent: boolean;
+    /** The latest state given before the Open frame went. */
+    pending?: Uint8Array;
 }
 
 /**
@@ -190,14 +194,19 @@ export class RemotePlayPads {
 
     private sendOpen(seat: number, reservation: Reservation): void {
         if (!this.send(Op.Open, seat)) return;
+        reservation.sent = true;
         const queue = this.awaiting.get(seat) ?? [];
         queue.push(reservation);
         this.awaiting.set(seat, queue);
+        // The renderer sends a state once: one given while the helper started must still reach the controller.
+        const pending = reservation.pending;
+        reservation.pending = undefined;
+        if (pending) this.send(Op.State, seat, pending);
     }
 
     public openSeat(seat: unknown, id: unknown): void {
         if (!isSeat(seat) || !isOpenId(id) || this.open.has(seat)) return;
-        const reservation: Reservation = { id };
+        const reservation: Reservation = { id, sent: false };
         this.open.set(seat, reservation);
         // Usually the host checked the status before seating anyone: open at once, so the first state follows it.
         if (this.available) {
@@ -218,8 +227,10 @@ export class RemotePlayPads {
 
     public apply(seat: unknown, state: unknown): void {
         if (!isSeat(seat) || !(state instanceof Uint8Array) || state.byteLength !== STATE_BYTES) return;
-        if (!this.open.has(seat)) return;
-        this.send(Op.State, seat, state);
+        const reservation = this.open.get(seat);
+        if (!reservation) return;
+        if (reservation.sent) this.send(Op.State, seat, state);
+        else reservation.pending = state;
     }
 
     public closeSeat(seat: unknown): void {
