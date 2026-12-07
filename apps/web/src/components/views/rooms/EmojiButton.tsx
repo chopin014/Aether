@@ -9,6 +9,8 @@ Please see LICENSE files in the repository root for full details.
 import classNames from "classnames";
 import React, { type JSX, type ReactNode, useContext } from "react";
 import { ReactionIcon } from "@vector-im/compound-design-tokens/assets/web/icons";
+import { type Room } from "matrix-js-sdk/src/matrix";
+import { type CustomEmoji } from "@element-hq/web-shared-components";
 
 import { _t } from "../../../languageHandler";
 import ContextMenu, { aboveLeftOf, type MenuProps, useContextMenu } from "../../structures/ContextMenu";
@@ -16,14 +18,26 @@ import { CollapsibleButton, OverflowMenuContext } from "./CollapsibleButton";
 import { EmojiPickerWithRecents } from "../../../emojipicker/EmojiPickerWithRecents";
 
 interface IEmojiButtonProps {
-    addEmoji: (unicode: string) => boolean;
+    /** Called with the chosen emoji: Unicode text, or a custom emoji's `mxc://` URL and the emoji. */
+    addEmoji: (unicode: string, customEmoji?: CustomEmoji) => boolean;
+    /** The room whose custom emoji to offer, along with the user's own and enabled ones. */
+    room?: Room;
+    /** Whether {@link addEmoji} can take custom emoji. Without it the picker offers only Unicode emoji. */
+    showCustomEmoji?: boolean;
     menuPosition?: MenuProps;
     className?: string;
     /** Replaces Compound's reaction icon, e.g. with one that comes alive on hover. */
     icon?: ReactNode;
 }
 
-export function EmojiButton({ addEmoji, menuPosition, className, icon }: IEmojiButtonProps): JSX.Element {
+export function EmojiButton({
+    addEmoji,
+    room,
+    showCustomEmoji = false,
+    menuPosition,
+    className,
+    icon,
+}: IEmojiButtonProps): JSX.Element {
     const overflowMenuCloser = useContext(OverflowMenuContext);
     const [menuDisplayed, button, openMenu, closeMenu] = useContextMenu();
 
@@ -37,7 +51,12 @@ export function EmojiButton({ addEmoji, menuPosition, className, icon }: IEmojiB
 
         contextMenu = (
             <ContextMenu {...position} onFinished={onFinished} managed={false} focusLock>
-                <EmojiPickerWithRecents onChoose={addEmoji} onFinished={onFinished} />
+                <EmojiPickerWithRecents
+                    onChoose={addEmoji}
+                    onFinished={onFinished}
+                    room={room}
+                    showCustomEmoji={showCustomEmoji}
+                />
             </ContextMenu>
         );
     }

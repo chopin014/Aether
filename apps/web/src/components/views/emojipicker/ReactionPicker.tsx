@@ -16,6 +16,8 @@ import { Action } from "../../../dispatcher/actions";
 import RoomContext from "../../../contexts/RoomContext";
 import { type FocusComposerPayload } from "../../../dispatcher/payloads/FocusComposerPayload";
 import { EmojiPickerWithRecents } from "../../../emojipicker/EmojiPickerWithRecents";
+import { type CustomEmoji } from "@element-hq/web-shared-components";
+import { REACTION_SHORTCODE_KEY } from "../../../viewmodels/room/timeline/event-tile/reactions/reactionShortcode";
 
 interface IProps {
     mxEvent: MatrixEvent;
@@ -85,7 +87,7 @@ class ReactionPicker extends React.Component<IProps, IState> {
         });
     };
 
-    private onChoose = (reaction: string): boolean => {
+    private onChoose = (reaction: string, customEmoji?: CustomEmoji): boolean => {
         this.componentWillUnmount();
         this.props.onFinished();
         const myReactions = this.getReactions();
@@ -106,6 +108,11 @@ class ReactionPicker extends React.Component<IProps, IState> {
                     event_id: this.props.mxEvent.getId()!,
                     key: reaction,
                 },
+                // A custom emoji's reaction key is its image's address, so its name goes alongside for apps that
+                // can't show the image, under both the name other apps read and its older one.
+                ...(customEmoji
+                    ? Object.fromEntries(REACTION_SHORTCODE_KEY.names.map((name) => [name, customEmoji.shortcode]))
+                    : {}),
             });
             dis.dispatch({ action: "message_sent" });
             dis.dispatch<FocusComposerPayload>({
@@ -126,6 +133,7 @@ class ReactionPicker extends React.Component<IProps, IState> {
     public render(): React.ReactNode {
         return (
             <EmojiPickerWithRecents
+                room={MatrixClientPeg.safeGet().getRoom(this.props.mxEvent.getRoomId()) ?? undefined}
                 onChoose={this.onChoose}
                 isEmojiDisabled={this.isEmojiDisabled}
                 onFinished={this.props.onFinished}
