@@ -151,6 +151,8 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
     private playing: Playing | null = null;
     /** A grant whose keys are being made, and why it ended if the host took it back meanwhile. */
     private granting: Granting | null = null;
+    /** Requests this device took back: a grant for one that arrives anyway is given straight back. */
+    private readonly cancelledRequests = new Set<string>();
     private pollTimer?: ReturnType<typeof setInterval>;
     private joinTimer?: ReturnType<typeof setInterval>;
     /** What was pressed on each controller at the join watch's last look. */
@@ -189,16 +191,23 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
 
     public setTransport(transport: RemotePlayTransport | null): void {
         if (transport === this.transport) return;
+        if (!transport) {
+            // The call's media is gone. A game ends while its last resting states can still go out; a request, and a
+            // grant whose keys are being made, are taken back.
+            const playing = this.playing;
+            if (playing) {
+                this.end(playing.host, "host_left");
+                this.handBack(playing.host, playing.session, playing.grantId);
+            }
+            this.cancel();
+        }
         this.unsubscribe?.();
         this.unsubscribe = undefined;
         this.setLowLatency(false);
         this.transport = transport;
         this.setLowLatency(true);
         if (transport) this.unsubscribe = transport.subscribe(this.onTransport);
-        else {
-            this.offersByIdentity.clear();
-            if (this.playing) this.end(this.playing.host, "host_left");
-        }
+        else this.offersByIdentity.clear();
         this.emit(GuestEvent.Changed);
     }
 
@@ -289,6 +298,9 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             .send(phase.host, { op: "cancel", session: this.requestSession, request_id: phase.requestId })
             .catch((error) => logger.warn("Remote play: could not cancel a request", error));
         // A grant may already be here, its keys still being made: give its seat back now, while messages still go.
+        this.cancelledRequests.add(phase.requestId);
+        if (this.cancelledRequests.size > 16)
+            this.cancelledRequests.delete(this.cancelledRequests.values().next().value!);
         const granting = this.granting;
         if (granting && !granting.revoked && !granting.handedBack) {
             granting.handedBack = true;
@@ -335,6 +347,10 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
     private readonly onControl = (message: ControlMessage, from: Device): void => {
         if (this.disposed) return;
         const phase = this._phase;
+        if (message.op === "grant" && this.cancelledRequests.delete(message.request_id)) {
+            this.handBack(from, message.session, message.grant_id);
+            return;
+        }
         if (message.op === "grant" || message.op === "deny") {
             if (
                 phase.kind !== "requesting" ||

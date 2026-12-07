@@ -8,7 +8,7 @@ Please see LICENSE in the repository root for full details.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { RemotePlayChannel } from "./RemotePlayChannel";
-import { FakeCall, FakeGamepad, RecordingSink, settle, type FakeControl } from "./RemotePlayFakes";
+import { advance, FakeCall, FakeGamepad, RecordingSink, settle, type FakeControl } from "./RemotePlayFakes";
 import { ACK_TIMEOUT_MS, HEARTBEAT_MS, REQUEST_TIMEOUT_MS, RemotePlayGuest } from "./RemotePlayGuest";
 import { RemotePlayHost } from "./RemotePlayHost";
 import { PadButton } from "./RemotePlayPad";
@@ -26,11 +26,6 @@ describe("RemotePlayGuest", () => {
     let hostControl: FakeControl;
     let guest: RemotePlayGuest;
     let pads: (FakeGamepad | null)[];
-
-    async function advance(ms: number): Promise<void> {
-        await vi.advanceTimersByTimeAsync(ms);
-        await settle();
-    }
 
     beforeEach(async () => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
@@ -394,5 +389,85 @@ describe("RemotePlayGuest", () => {
         release();
         await settle();
         expect(pressedWith(PadButton.B)).toEqual([]);
+    });
+
+    describe("when a cancel and its grant cross", () => {
+        /** Holds back grants on their way to the guest until the returned function is called. */
+        function holdGrants(): () => void {
+            const deliver = call.deliverControl.bind(call);
+            const held: (() => void)[] = [];
+            vi.spyOn(call, "deliverControl").mockImplementation((from, to, body) => {
+                if (body.op === "grant") held.push(() => deliver(from, to, body));
+                else deliver(from, to, body);
+            });
+            return () => held.splice(0).forEach((send) => send());
+        }
+
+        it("the host frees the seat when the cancel arrives", async () => {
+            const deliverGrants = holdGrants();
+            await guest.request(alice);
+            await settle();
+            await host.allow(host.requests[0].requestId);
+            guest.cancel();
+            await settle();
+            expect(host.seats.list).toEqual([]);
+            deliverGrants();
+            await advance(50);
+            expect(guest.phase).toEqual({ kind: "idle" });
+        });
+
+        it("the guest gives the seat back when only the grant arrives", async () => {
+            const deliverGrants = holdGrants();
+            const deliver = vi.mocked(call.deliverControl).getMockImplementation()!;
+            // The cancel is lost on the way.
+            vi.mocked(call.deliverControl).mockImplementation((from, to, body) => {
+                if (body.op !== "cancel") deliver(from, to, body);
+            });
+            await guest.request(alice);
+            await settle();
+            await host.allow(host.requests[0].requestId);
+            guest.cancel();
+            await settle();
+            expect(host.seats.list).toHaveLength(1);
+            deliverGrants();
+            await settle();
+            expect(host.seats.list).toEqual([]);
+            expect(guest.phase).toEqual({ kind: "idle" });
+        });
+    });
+
+    describe("when the call's media goes away", () => {
+        it("ends the game, releasing the controller and giving the seat back", async () => {
+            await play();
+            pads[0]!.press(A);
+            await advance(50);
+            expect(sink.log.at(-1)).toBe(`apply 2 ${PadButton.A}`);
+            guest.setTransport(null);
+            await settle();
+            expect(sink.log.slice(-2)).toEqual(["apply 2 0", "close 2"]);
+            expect(host.seats.list).toEqual([]);
+            expect(guest.phase).toMatchObject({ kind: "ended", reason: "host_left" });
+        });
+
+        it("takes back a request whose grant's keys are being made", async () => {
+            const create = RemotePlayChannel.create.bind(RemotePlayChannel);
+            let release!: () => void;
+            const gate = new Promise<void>((resolve) => (release = resolve));
+            vi.spyOn(RemotePlayChannel, "create").mockImplementation(async (role, grantId, secret) => {
+                const channel = await create(role, grantId, secret);
+                if (role === "guest") await gate;
+                return channel;
+            });
+            await guest.request(alice);
+            await settle();
+            await host.allow(host.requests[0].requestId);
+            await settle();
+            guest.setTransport(null);
+            await settle();
+            expect(host.seats.list).toEqual([]);
+            release();
+            await advance(50);
+            expect(guest.phase).toEqual({ kind: "idle" });
+        });
     });
 });

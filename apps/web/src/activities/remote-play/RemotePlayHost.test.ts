@@ -8,7 +8,7 @@ Please see LICENSE in the repository root for full details.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { RemotePlayChannel } from "./RemotePlayChannel";
-import { FakeCall, FakeGamepad, RecordingSink, settle } from "./RemotePlayFakes";
+import { advance, FakeCall, FakeGamepad, RecordingSink, settle } from "./RemotePlayFakes";
 import { ACK_TIMEOUT_MS, RemotePlayGuest } from "./RemotePlayGuest";
 import { HostEvent, REQUEST_TIMEOUT_MS, RemotePlayHost, type DeviceTrust } from "./RemotePlayHost";
 import { PadButton } from "./RemotePlayPad";
@@ -35,11 +35,6 @@ describe("RemotePlayHost", () => {
         const guest = new RemotePlayGuest({ control, routes, self, gamepads: () => [pad], now: () => Date.now() });
         guest.setTransport(transport);
         return { guest, pad };
-    }
-
-    async function advance(ms: number): Promise<void> {
-        await vi.advanceTimersByTimeAsync(ms);
-        await settle();
     }
 
     beforeEach(async () => {

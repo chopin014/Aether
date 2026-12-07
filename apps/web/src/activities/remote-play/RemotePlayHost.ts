@@ -70,6 +70,8 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
     private readonly pending = new Map<string, PendingRequest>();
     /** Requests whose device is being checked before the host sees them. A request cancelled meanwhile leaves. */
     private readonly checking = new Map<string, Device>();
+    /** Recently granted requests and their grants: a cancel can cross its grant on the way. */
+    private readonly granted = new Map<string, { readonly grantId: string; readonly to: Device }>();
     /** Recently cancelled requests: a cancel can overtake its request on the way. */
     private readonly cancelled = new Set<string>();
     private transport: RemotePlayTransport | null = null;
@@ -186,6 +188,12 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
                 if (this.cancelled.size > MAX_CANCELLED) {
                     this.cancelled.delete(this.cancelled.values().next().value!);
                 }
+                // The guest gave up before the grant reached it: it will not play, so its seat is free again.
+                const granted = this.granted.get(message.request_id);
+                if (granted && sameDevice(granted.to, from)) {
+                    this.granted.delete(message.request_id);
+                    if (this.seats.end(granted.grantId)) void this.announce();
+                }
                 const checking = this.checking.get(message.request_id);
                 if (checking && sameDevice(checking, from)) this.checking.delete(message.request_id);
                 const request = this.pending.get(message.request_id);
@@ -279,6 +287,13 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
             });
         } catch (error) {
             logger.warn("Remote play: could not send a grant", error);
+            this.seats.end(grant.grantId);
+            return null;
+        }
+        this.granted.set(requestId, { grantId: grant.grantId, to: request.from });
+        if (this.granted.size > MAX_CANCELLED) this.granted.delete(this.granted.keys().next().value!);
+        // The cancel may have arrived while the grant was being sent.
+        if (this.cancelled.has(requestId)) {
             this.seats.end(grant.grantId);
             return null;
         }
