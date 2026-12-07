@@ -1277,9 +1277,18 @@ body.mx_DesktopShell [class*="_arrow_"]:has(~ [class*="_caption_"] > [data-serve
         }
     }
 
-    /* A role in the "@" suggestions: "@Name" in its colours, then what mentioning it does. */
-    .mx_Autocomplete_rolePill .mx_Autocomplete_Completion_title {
+    /* A role in the "@" suggestions: "@Name" in its colours, kept whole, then what mentioning it does, at the end like
+       a user's ID. The autocomplete replaces the rows' own classes, so they are styled through their list. */
+    .mx_Autocomplete_roles .mx_Autocomplete_Completion_title {
+        flex: none;
+        max-width: 60%;
         color: var(--cpd-color-text-primary);
+    }
+
+    .mx_Autocomplete_roles .mx_Autocomplete_Completion_description {
+        flex: 1 1 auto;
+        min-width: 0;
+        text-align: end;
     }
 
     /* In the composer the avatar slot carries the mention's sigil instead. */

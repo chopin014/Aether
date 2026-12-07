@@ -64,7 +64,6 @@ export default class RoleProvider extends AutocompleteProvider {
                 range,
                 component: (
                     <PillCompletion
-                        className="mx_Autocomplete_rolePill"
                         title={<RoleName colours={role.colours}>{text}</RoleName>}
                         description={_t("composer|autocomplete|role_notifies")}
                     />
@@ -80,7 +79,7 @@ export default class RoleProvider extends AutocompleteProvider {
     public renderCompletions(completions: React.ReactNode[]): React.ReactNode {
         return (
             <div
-                className="mx_Autocomplete_Completion_container_pill mx_Autocomplete_Completion_container_truncate"
+                className="mx_Autocomplete_Completion_container_pill mx_Autocomplete_Completion_container_truncate mx_Autocomplete_roles"
                 role="listbox"
                 aria-label={_t("composer|autocomplete|role_a11y")}
             >
