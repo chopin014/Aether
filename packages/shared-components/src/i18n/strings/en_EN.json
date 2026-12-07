@@ -60,6 +60,12 @@
             "remove": "Remove %(name)s",
             "view": "View %(name)s"
         },
+        "sticker_picker": {
+            "label": "Stickers",
+            "no_results": "No stickers match your search",
+            "packs": "Sticker packs",
+            "search": "Search stickers"
+        },
         "url_preview": {
             "clear_all": "Clear all",
             "collapse": "Collapse URL previews",
