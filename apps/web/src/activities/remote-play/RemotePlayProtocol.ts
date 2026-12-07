@@ -1,0 +1,255 @@
+/*
+Copyright 2026 Gabriel
+
+SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
+Please see LICENSE in the repository root for full details.
+*/
+
+import { decodeBase64, encodeUnpaddedBase64 } from "matrix-js-sdk/src/base64";
+
+import { GRANT_ID_BYTES, GRANT_SECRET_BYTES } from "./RemotePlayChannel";
+
+/**
+ * Remote play's messages, apart from the controller packets themselves (see `RemotePlayChannel`).
+ *
+ * - The host announces open seats to everyone in the call on the call's encrypted data channel. An announcement only
+ *   decides what guests are offered; it gives nobody any authority.
+ * - Requests, grants and everything else that changes who controls what are Olm-encrypted to-device messages
+ *   between two devices. Olm proves which device sent each one, so a grant can name exactly one device of one person
+ *   and carry that device a secret nobody else learns. They travel through the call's media room when the device is
+ *   there and through the homeserver as well; each carries an id so the second copy is ignored.
+ */
+
+/** The to-device event type of every control message. */
+export const REMOTE_PLAY_EVENT = "io.aether.remote_play";
+/** The type of a host's announcement on the call's data channel. */
+export const REMOTE_PLAY_OFFER = "io.aether.remote_play.offer";
+export const PROTOCOL_VERSION = 1;
+
+/** Seats are numbered as players: the host plays as player 1, guests take the next free seat. */
+export const HOST_SEAT = 1;
+export const MAX_SEAT = 4;
+/** A control message older than this, by the sender's clock, is ignored: it may describe a session long gone. */
+export const CONTROL_MAX_AGE_MS = 60_000;
+/** Hosts repeat their announcement this often, so late joiners and lost packets catch up. */
+export const OFFER_INTERVAL_MS = 4_000;
+/** A guest stops offering a host's seats when no announcement came for this long. */
+export const OFFER_EXPIRY_MS = 3 * OFFER_INTERVAL_MS + 1_000;
+/** The call data transport drops larger announcements. */
+export const MAX_OFFER_BYTES = 4096;
+
+const MAX_ID = 64;
+const ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
+
+/** Why a host refused a request. */
+export type DenyReason = "declined" | "full" | "closed" | "unsupported";
+const DENY_REASONS: readonly DenyReason[] = ["declined", "full", "closed", "unsupported"];
+
+/** Why a grant ended. */
+export type EndReason = "removed" | "stopped" | "left" | "lost";
+const END_REASONS: readonly EndReason[] = ["removed", "stopped", "left", "lost"];
+
+interface Base {
+    /** Unique per message, to ignore the second copy of a message sent two ways. */
+    readonly id: string;
+    /** The sender's clock when sent. */
+    readonly ts: number;
+    /** The room of the call. */
+    readonly room_id: string;
+    /** The host's play session, from its announcement. A new share starts a new session. */
+    readonly session: string;
+}
+
+/** Guest to host: "let me play". */
+export interface RequestMessage extends Base {
+    readonly op: "request";
+    readonly request_id: string;
+}
+
+/** Guest to host: never mind the request. */
+export interface CancelMessage extends Base {
+    readonly op: "cancel";
+    readonly request_id: string;
+}
+
+/** Host to guest: a seat, and the secret that seals this guest's controller packets. */
+export interface GrantMessage extends Base {
+    readonly op: "grant";
+    readonly request_id: string;
+    /** Unpadded base64 of {@link GRANT_ID_BYTES} random bytes. */
+    readonly grant_id: string;
+    /** Unpadded base64 of {@link GRANT_SECRET_BYTES} random bytes. Only ever sent Olm encrypted, to one device. */
+    readonly secret: string;
+    readonly seat: number;
+}
+
+/** Host to guest: the request was refused. */
+export interface DenyMessage extends Base {
+    readonly op: "deny";
+    readonly request_id: string;
+    readonly reason: DenyReason;
+}
+
+/** Host to guest: the grant is over. */
+export interface RevokeMessage extends Base {
+    readonly op: "revoke";
+    readonly grant_id: string;
+    readonly reason: EndReason;
+}
+
+/** Guest to host: the guest stopped playing. */
+export interface LeaveMessage extends Base {
+    readonly op: "leave";
+    readonly grant_id: string;
+}
+
+export type ControlMessage =
+    | RequestMessage
+    | CancelMessage
+    | GrantMessage
+    | DenyMessage
+    | RevokeMessage
+    | LeaveMessage;
+
+/** Messages a host takes; the others are only taken by guests. */
+export type ToHostMessage = RequestMessage | CancelMessage | LeaveMessage;
+export type ToGuestMessage = GrantMessage | DenyMessage | RevokeMessage;
+
+export function isToHost(message: ControlMessage): message is ToHostMessage {
+    return message.op === "request" || message.op === "cancel" || message.op === "leave";
+}
+
+/** A player in a host's announcement. */
+export interface OfferPlayer {
+    readonly seat: number;
+    readonly user_id: string;
+    readonly device_id: string;
+}
+
+/** A host's announcement, repeated every {@link OFFER_INTERVAL_MS} while it shares a game. */
+export interface OfferMessage {
+    readonly type: typeof REMOTE_PLAY_OFFER;
+    readonly v: number;
+    readonly session: string;
+    /** Whether the host takes requests right now. */
+    readonly open: boolean;
+    /** How many seats there are, counting the host's. */
+    readonly seats: number;
+    readonly players: readonly OfferPlayer[];
+}
+
+/** A random id for sessions, requests and messages. */
+export function randomId(): string {
+    const bytes = crypto.getRandomValues(new Uint8Array(12));
+    return encodeUnpaddedBase64(bytes).replaceAll("+", "-").replaceAll("/", "_");
+}
+
+/** Random bytes as unpadded base64, for grant ids and secrets. */
+export function randomBase64(length: number): string {
+    return encodeUnpaddedBase64(crypto.getRandomValues(new Uint8Array(length)));
+}
+
+/** Decodes base64 of an exact length, or returns null. */
+export function decodeExact(value: unknown, length: number): Uint8Array | null {
+    if (typeof value !== "string" || value.length > 4 * Math.ceil(length / 3) + 2) return null;
+    try {
+        const bytes = decodeBase64(value);
+        return bytes.byteLength === length ? bytes : null;
+    } catch {
+        return null;
+    }
+}
+
+const isId = (value: unknown): value is string => typeof value === "string" && ID_PATTERN.test(value);
+const isSeat = (value: unknown): value is number =>
+    typeof value === "number" && Number.isInteger(value) && value > HOST_SEAT && value <= MAX_SEAT;
+
+/**
+ * Validates a control message's content, as decrypted. Returns null for anything malformed, of another version, or
+ * too old by {@link CONTROL_MAX_AGE_MS}. `now` is this device's clock: a clock far ahead of the sender's only makes
+ * messages look older, so a large skew errs on the side of ignoring them.
+ */
+export function parseControl(content: unknown, now = Date.now()): ControlMessage | null {
+    if (!content || typeof content !== "object") return null;
+    const raw = content as Record<string, unknown>;
+    if (raw.v !== PROTOCOL_VERSION || !isId(raw.id) || !isId(raw.session)) return null;
+    if (typeof raw.room_id !== "string" || raw.room_id.length === 0 || raw.room_id.length > 255) return null;
+    if (typeof raw.ts !== "number" || !Number.isFinite(raw.ts) || Math.abs(now - raw.ts) > CONTROL_MAX_AGE_MS) {
+        return null;
+    }
+    const base = { id: raw.id, ts: raw.ts, room_id: raw.room_id, session: raw.session };
+    switch (raw.op) {
+        case "request":
+        case "cancel":
+            return isId(raw.request_id) ? { ...base, op: raw.op, request_id: raw.request_id } : null;
+        case "grant":
+            if (!isId(raw.request_id) || !isSeat(raw.seat)) return null;
+            if (!decodeExact(raw.grant_id, GRANT_ID_BYTES) || !decodeExact(raw.secret, GRANT_SECRET_BYTES)) return null;
+            return {
+                ...base,
+                op: "grant",
+                request_id: raw.request_id,
+                grant_id: raw.grant_id as string,
+                secret: raw.secret as string,
+                seat: raw.seat,
+            };
+        case "deny":
+            if (!isId(raw.request_id) || !DENY_REASONS.includes(raw.reason as DenyReason)) return null;
+            return { ...base, op: "deny", request_id: raw.request_id, reason: raw.reason as DenyReason };
+        case "revoke":
+            if (!decodeExact(raw.grant_id, GRANT_ID_BYTES) || !END_REASONS.includes(raw.reason as EndReason)) {
+                return null;
+            }
+            return { ...base, op: "revoke", grant_id: raw.grant_id as string, reason: raw.reason as EndReason };
+        case "leave":
+            if (!decodeExact(raw.grant_id, GRANT_ID_BYTES)) return null;
+            return { ...base, op: "leave", grant_id: raw.grant_id as string };
+        default:
+            return null;
+    }
+}
+
+/** Distributes `Omit` over a union, so each message keeps its own fields. */
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+
+/** What a sender fills in; {@link controlContent} adds the rest. */
+export type ControlBody = DistributiveOmit<ControlMessage, "id" | "ts" | "room_id">;
+
+/** The to-device content of a message: the body plus version, id, time and room. */
+export function controlContent(roomId: string, body: ControlBody, now = Date.now()): Record<string, unknown> {
+    return { ...body, v: PROTOCOL_VERSION, id: randomId(), ts: now, room_id: roomId };
+}
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+export function encodeOffer(offer: Omit<OfferMessage, "type" | "v">): Uint8Array {
+    return encoder.encode(JSON.stringify({ ...offer, type: REMOTE_PLAY_OFFER, v: PROTOCOL_VERSION }));
+}
+
+/** Parses an announcement, or returns null for anything else on the data channel. */
+export function parseOffer(payload: Uint8Array): OfferMessage | null {
+    if (payload.byteLength > MAX_OFFER_BYTES) return null;
+    let raw: Record<string, unknown>;
+    try {
+        raw = JSON.parse(decoder.decode(payload));
+    } catch {
+        return null;
+    }
+    if (!raw || typeof raw !== "object" || raw.type !== REMOTE_PLAY_OFFER || raw.v !== PROTOCOL_VERSION) return null;
+    if (!isId(raw.session) || typeof raw.open !== "boolean") return null;
+    if (typeof raw.seats !== "number" || !Number.isInteger(raw.seats) || raw.seats < 2 || raw.seats > MAX_SEAT) {
+        return null;
+    }
+    if (!Array.isArray(raw.players) || raw.players.length > MAX_SEAT) return null;
+    const players: OfferPlayer[] = [];
+    for (const player of raw.players as unknown[]) {
+        const entry = player as Record<string, unknown> | null;
+        if (!entry || !isSeat(entry.seat) || entry.seat > raw.seats) return null;
+        if (typeof entry.user_id !== "string" || entry.user_id.length > 255) return null;
+        if (typeof entry.device_id !== "string" || entry.device_id.length > MAX_ID * 4) return null;
+        if (players.some((p) => p.seat === entry.seat)) return null;
+        players.push({ seat: entry.seat, user_id: entry.user_id, device_id: entry.device_id });
+    }
+    return { type: REMOTE_PLAY_OFFER, v: PROTOCOL_VERSION, session: raw.session, open: raw.open, seats: raw.seats, players };
+}
