@@ -104,6 +104,22 @@ describe("RemotePlayGuest", () => {
         expect(onPress).toHaveBeenCalledTimes(1);
     });
 
+    it("does not ask to play on a press while the app has no focus, nor on that button held after", async () => {
+        const onPress = vi.fn();
+        guest.watchForJoin(true, onPress);
+        guest.setFocused(false);
+        pads[0]!.press(A);
+        await advance(200);
+        guest.setFocused(true);
+        await advance(200);
+        expect(onPress).not.toHaveBeenCalled();
+        pads[0]!.press(A, false);
+        await advance(60);
+        pads[0]!.press(A);
+        await advance(60);
+        expect(onPress).toHaveBeenCalledExactlyOnceWith(0);
+    });
+
     it("asks to play when another button is pressed on a controller already in use", async () => {
         pads[0]!.press(A);
         const onPress = vi.fn();

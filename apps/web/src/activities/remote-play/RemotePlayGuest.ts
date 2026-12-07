@@ -646,7 +646,8 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
     /**
      * While enabled, calls `onPress` with a controller's index when a button is pressed on it: the gesture that asks
      * to play. Only a new press counts, not a button already held when watching starts, though another button pressed
-     * while that one is held does.
+     * while that one is held does. Nothing counts while the app has no focus, say while the person plays something
+     * else with the controller, nor a button still held when focus comes back.
      */
     public watchForJoin(enabled: boolean, onPress?: (padIndex: number) => void): void {
         clearInterval(this.joinTimer);
@@ -656,6 +657,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         this.joinTimer = setInterval(() => {
             const previous = this.joinPressed;
             this.joinPressed = this.pressedByPad();
+            if (!this.focused) return;
             for (const [index, pressed] of this.joinPressed) {
                 // A controller that appeared since watching started has nothing held from before.
                 if (pressed & ~(previous.get(index) ?? 0)) {
