@@ -1,0 +1,269 @@
+/*
+Copyright 2026 Gabriel
+
+SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
+Please see LICENSE in the repository root for full details.
+*/
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { FakeCall, FakeGamepad, RecordingSink, settle } from "./RemotePlayFakes";
+import { RemotePlayGuest } from "./RemotePlayGuest";
+import { HostEvent, REQUEST_TIMEOUT_MS, RemotePlayHost, type DeviceTrust } from "./RemotePlayHost";
+import { PadButton } from "./RemotePlayPad";
+import { LOST_SEAT_MS } from "./RemotePlaySeats";
+
+const alice = { userId: "@alice:example.org", deviceId: "ALICE" };
+const bob = { userId: "@bob:example.org", deviceId: "BOB" };
+const carol = { userId: "@carol:example.org", deviceId: "CAROL" };
+
+const A = 0;
+
+describe("RemotePlayHost", () => {
+    let call: FakeCall;
+    let sink: RecordingSink;
+    let host: RemotePlayHost;
+    let trust: Map<string, DeviceTrust>;
+
+    function startGuest(device = bob): { guest: RemotePlayGuest; pad: FakeGamepad } {
+        const { control, transport, routes } = call.join(device);
+        const pad = new FakeGamepad();
+        const guest = new RemotePlayGuest({ control, routes, gamepads: () => [pad], now: () => Date.now() });
+        guest.setTransport(transport);
+        return { guest, pad };
+    }
+
+    async function advance(ms: number): Promise<void> {
+        await vi.advanceTimersByTimeAsync(ms);
+        await settle();
+    }
+
+    beforeEach(async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+        call = new FakeCall();
+        sink = new RecordingSink();
+        trust = new Map();
+        const { control, transport, routes } = call.join(alice);
+        host = new RemotePlayHost({
+            control,
+            routes,
+            sink,
+            trustOf: async (device) => trust.get(device.deviceId) ?? "signed",
+            now: () => Date.now(),
+        });
+        host.setTransport(transport);
+        await settle();
+    });
+
+    afterEach(() => {
+        host.stop();
+        vi.useRealTimers();
+    });
+
+    it("plays only after the host allows it, and only from rest", async () => {
+        const { guest, pad } = startGuest();
+        await settle();
+        expect(guest.offers).toEqual([expect.objectContaining({ host: alice, open: true, seats: 4, players: [] })]);
+
+        const requested = vi.fn();
+        host.on(HostEvent.Requested, requested);
+        await guest.request(alice);
+        await settle();
+        expect(guest.phase).toMatchObject({ kind: "requesting", host: alice });
+        expect(requested).toHaveBeenCalledWith(expect.objectContaining({ from: bob, trust: "signed" }));
+        // Nothing is granted, and no controller exists, until the host answers.
+        await advance(1000);
+        expect(call.lastTo(bob, "grant")).toBeUndefined();
+        expect(sink.log).toEqual([]);
+
+        // The button that asked to play is still held when the grant arrives.
+        pad.press(A);
+        await host.allow(host.requests[0].requestId);
+        await advance(100);
+        expect(guest.phase).toMatchObject({ kind: "playing", seat: 2, status: "waiting" });
+        expect(sink.log).toEqual([]);
+
+        pad.press(A, false);
+        await advance(100);
+        expect(sink.log).toEqual(["open 2", "apply 2 0"]);
+        pad.press(A);
+        await advance(50);
+        expect(sink.log.at(-1)).toBe(`apply 2 ${PadButton.A}`);
+        await advance(400);
+        expect(guest.phase).toMatchObject({ kind: "playing", status: "applying", stalled: false });
+        if (guest.phase.kind === "playing") expect(guest.phase.roundTripMs).not.toBeNull();
+        expect(host.seats.list).toEqual([expect.objectContaining({ seat: 2, holder: bob, phase: "active" })]);
+        guest.dispose();
+    });
+
+    it("tells the guest no when the host declines, or never answers", async () => {
+        const { guest } = startGuest();
+        await settle();
+        await guest.request(alice);
+        await settle();
+        await host.decline(host.requests[0].requestId);
+        await settle();
+        expect(guest.phase).toMatchObject({ kind: "ended", reason: "declined" });
+
+        guest.dismiss();
+        await guest.request(alice);
+        await settle();
+        expect(host.requests).toHaveLength(1);
+        await advance(REQUEST_TIMEOUT_MS);
+        expect(host.requests).toEqual([]);
+        expect(guest.phase).toMatchObject({ kind: "ended", reason: "declined" });
+        guest.dispose();
+    });
+
+    it("forgets a request the guest takes back", async () => {
+        const { guest } = startGuest();
+        await settle();
+        await guest.request(alice);
+        await settle();
+        guest.cancel();
+        await settle();
+        expect(host.requests).toEqual([]);
+        expect(guest.phase).toEqual({ kind: "idle" });
+        guest.dispose();
+    });
+
+    it("refuses requests while closed, and declines waiting ones when it closes", async () => {
+        const { guest } = startGuest();
+        await settle();
+        await guest.request(alice);
+        await settle();
+        host.setOpen(false);
+        await settle();
+        expect(guest.phase).toMatchObject({ kind: "ended", reason: "closed" });
+        expect(guest.offers[0].open).toBe(false);
+        guest.dismiss();
+        // A closed host is not asked at all.
+        await guest.request(alice);
+        expect(guest.phase).toEqual({ kind: "idle" });
+        guest.dispose();
+    });
+
+    it("shows the host how far it can trust the device asking", async () => {
+        trust.set("BOB", "unverified");
+        const { guest } = startGuest();
+        await settle();
+        await guest.request(alice);
+        await settle();
+        expect(host.requests[0]).toMatchObject({ from: bob, trust: "unverified" });
+        guest.dispose();
+    });
+
+    async function playing(device = bob): Promise<{ guest: RemotePlayGuest; pad: FakeGamepad }> {
+        const started = startGuest(device);
+        await settle();
+        await started.guest.request(alice);
+        await settle();
+        await host.allow(host.requests.find((request) => request.from === device)!.requestId);
+        // The keys are made, then the controller at rest starts the seat.
+        await advance(50);
+        await advance(50);
+        started.pad.press(A);
+        await advance(50);
+        return started;
+    }
+
+    it("releases the controller at once when the host removes a player", async () => {
+        const { guest } = await playing();
+        expect(sink.log.at(-1)).toBe(`apply 2 ${PadButton.A}`);
+        host.remove(host.seats.list[0].grantId);
+        expect(sink.log.slice(-2)).toEqual(["apply 2 0", "close 2"]);
+        await settle();
+        expect(guest.phase).toMatchObject({ kind: "ended", reason: "removed" });
+        guest.dispose();
+    });
+
+    it("pauses every player and tells them", async () => {
+        const { guest } = await playing();
+        host.setPaused(true);
+        expect(sink.log.at(-1)).toBe("apply 2 0");
+        await advance(400);
+        expect(guest.phase).toMatchObject({ kind: "playing", status: "paused" });
+        expect(sink.log.at(-1)).toBe("apply 2 0");
+        host.setPaused(false);
+        await advance(400);
+        expect(sink.log.at(-1)).toBe(`apply 2 ${PadButton.A}`);
+        guest.dispose();
+    });
+
+    it("frees the seat when the guest leaves, releasing the controller first", async () => {
+        const { guest } = await playing();
+        guest.leave();
+        await settle();
+        expect(host.seats.list).toEqual([]);
+        expect(sink.log.slice(-2)).toEqual(["apply 2 0", "close 2"]);
+        expect(guest.phase).toEqual({ kind: "idle" });
+        guest.dispose();
+    });
+
+    it("ends a seat when its guest leaves the call", async () => {
+        const { guest } = await playing();
+        call.leave(bob);
+        await advance(100);
+        expect(host.seats.list).toEqual([]);
+        expect(sink.log.at(-1)).toBe("close 2");
+        guest.dispose();
+    });
+
+    it("gives up a seat whose packets stopped arriving, and tells the guest", async () => {
+        const { guest } = await playing();
+        call.dropInput = (from) => from === FakeCall.identityOf(bob);
+        await advance(300);
+        // Stale input is released quickly, and the guest sees the host stopped answering.
+        expect(sink.log.at(-1)).toBe("apply 2 0");
+        await advance(1500);
+        expect(guest.phase).toMatchObject({ kind: "playing", stalled: true });
+        await advance(LOST_SEAT_MS);
+        expect(host.seats.list).toEqual([]);
+        expect(guest.phase).toMatchObject({ kind: "ended", reason: "lost" });
+        guest.dispose();
+    });
+
+    it("seats several players and refuses one too many", async () => {
+        host.setCapacity(3);
+        const first = await playing(bob);
+        const second = await playing(carol);
+        expect(host.seats.list.map((seat) => [seat.seat, seat.holder.deviceId])).toEqual([
+            [2, "BOB"],
+            [3, "CAROL"],
+        ]);
+        const dave = { userId: "@dave:example.org", deviceId: "DAVE" };
+        const third = startGuest(dave);
+        await settle();
+        expect(third.guest.offers[0].players).toHaveLength(2);
+        await third.guest.request(alice);
+        await settle();
+        expect(third.guest.phase).toMatchObject({ kind: "ended", reason: "full" });
+        for (const { guest } of [first, second, third]) guest.dispose();
+    });
+
+    it("releases everything and tells everyone when hosting stops", async () => {
+        const { guest } = await playing();
+        const waiting = startGuest(carol);
+        await settle();
+        await waiting.guest.request(alice);
+        await settle();
+
+        host.stop();
+        expect(sink.log.slice(-2)).toEqual(["apply 2 0", "close 2"]);
+        await settle();
+        expect(guest.phase).toMatchObject({ kind: "ended", reason: "stopped" });
+        expect(waiting.guest.phase).toMatchObject({ kind: "ended", reason: "closed" });
+        // Input still arriving afterwards drives nothing.
+        await advance(200);
+        expect(sink.log.at(-1)).toBe("close 2");
+        guest.dispose();
+        waiting.guest.dispose();
+    });
+
+    it("ignores control messages from another share", async () => {
+        const { control } = call.join(bob);
+        await control.send(alice, { op: "request", session: "someOtherSession", request_id: "request0001" });
+        await settle();
+        expect(host.requests).toEqual([]);
+    });
+});
