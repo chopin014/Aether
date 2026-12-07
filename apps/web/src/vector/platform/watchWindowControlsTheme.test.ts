@@ -43,6 +43,22 @@ describe("watchWindowControlsTheme", () => {
             document.body.className = "";
         }
     });
+    it("puts the buttons on the arrival's sky while it is on screen", async () => {
+        vi.spyOn(window, "getComputedStyle").mockReturnValue(dark as CSSStyleDeclaration);
+        const update = vi.fn();
+        const stop = watchWindowControlsTheme(update);
+        try {
+            expect(update).toHaveBeenLastCalledWith(dark.backgroundColor, dark.color);
+            document.body.classList.add("mx_MatrixChat_arrival");
+            await vi.waitFor(() => expect(update).toHaveBeenLastCalledWith("#05060c", "#9a9cc0"));
+            document.body.classList.remove("mx_MatrixChat_arrival");
+            await vi.waitFor(() => expect(update).toHaveBeenLastCalledWith(dark.backgroundColor, dark.color));
+        } finally {
+            stop();
+            document.body.className = "";
+        }
+    });
+
     it("stops watching when the renderer page is unloaded", async () => {
         vi.spyOn(window, "getComputedStyle").mockReturnValue(light as CSSStyleDeclaration);
         const update = vi.fn();

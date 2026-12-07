@@ -30,7 +30,15 @@ import Presence from "./Presence";
 import { RichProfileStore } from "./profile/RichProfileStore";
 import { AetherPresenceService } from "./presence/AetherPresenceService";
 import { stopActivitySource } from "./activities/presence/currentActivitySource";
+import { DirectShareManager } from "./direct-share/DirectShareManager";
+import { watchDirectShareCalls } from "./toasts/DirectShareCallToast";
 import { ServerNicknameKeeper } from "./models/ServerNicknameKeeper";
+import { RecoveryKitPrompter } from "./models/RecoveryKitPrompter";
+import { RoleStore } from "./roles/RoleStore";
+import { RoleRepair } from "./roles/RoleRepair";
+import { TimeoutKeeper } from "./roles/TimeoutKeeper";
+import { ChannelAccessKeeper } from "./roles/ChannelAccessKeeper";
+import { setImagePackSpaceStore } from "./stores/image-packs/ImagePackStore";
 import dis from "./dispatcher/dispatcher";
 import DMRoomMap from "./utils/DMRoomMap";
 import { NewChannelJoiner } from "./stores/spaces/NewChannelJoiner";
@@ -120,6 +128,9 @@ dis.register((payload) => {
  * It is used in various of the async functions to prevent races where we initialise a client after the lock is stolen.
  */
 let sessionLockStolen = false;
+
+/** Stops the toasts about files shared in calls; set while a client runs. */
+let stopDirectShareCallToasts: (() => void) | undefined;
 
 /**
  * this is exposed solely for unit tests.
@@ -1171,12 +1182,30 @@ async function startMatrixClient(
 
     // Per-server nicknames are written into the user's memberships by their own app.
     if (SettingsStore.getValue("feature_desktop_shell")) ServerNicknameKeeper.instance.start(client);
+    // Servers' roles colour names everywhere, so they are followed from the start.
+    RoleStore.instance.watch(client);
+    // A save cut short when the app closed is finished once it opens again.
+    RoleRepair.instance.start(client);
+    // Matrix can't end a timeout by itself, so moderators' apps lift them when they end.
+    TimeoutKeeper.instance.start(client);
+    // Private channels let in people who join the server later, and their own apps accept.
+    ChannelAccessKeeper.instance.start(client);
+
+    // Aether's recovery kit offers a recovery key after the person's first conversation.
+    if (SettingsStore.getValue("feature_desktop_shell")) RecoveryKitPrompter.instance.start(client);
+    // Emoji and sticker packs can come from the servers a room is in.
+    setImagePackSpaceStore(() => SDKContextClass.instance.spaceStore);
 
     // Similarly, don't start sending presence updates until we've started the client
     if (!SettingsStore.getValue("lowBandwidth")) {
         void Presence.start(createPresenceHints(CallStore.instance));
         AetherPresenceService.instance.start(client);
     }
+
+    // Shares and downloads of files sent straight between computers pick up where they stopped.
+    DirectShareManager.instance.start(client);
+    stopDirectShareCallToasts?.();
+    stopDirectShareCallToasts = watchDirectShareCalls(client, DirectShareManager.instance);
 
     // Now that we have a MatrixClientPeg, update the Jitsi info
     Jitsi.getInstance().start();
@@ -1334,7 +1363,16 @@ export function stopMatrixClient(unsetClient = true): void {
     AetherPresenceService.instance.stop();
     // Before the client stops, so friends still get the update that clears this session's activity.
     void stopActivitySource();
+    DirectShareManager.instance.stop();
+    stopDirectShareCallToasts?.();
+    stopDirectShareCallToasts = undefined;
     ServerNicknameKeeper.instance.stop();
+    RecoveryKitPrompter.instance.stop();
+    RoleRepair.instance.stop();
+    TimeoutKeeper.instance.stop();
+    ChannelAccessKeeper.instance.stop();
+    RoleStore.instance.stop();
+    setImagePackSpaceStore(undefined);
     Presence.stop();
     ActiveWidgetStore.instance.stop();
     IntegrationManagers.sharedInstance().stopWatching();

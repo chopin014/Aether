@@ -31,6 +31,8 @@ import { MatrixClientPeg } from "../MatrixClientPeg";
 import { resetKeyBackupAndWait } from "../utils/crypto/resetKeyBackup";
 import { PosthogAnalytics } from "../PosthogAnalytics";
 import { encryptionSettingsStateForKeyStorageOutOfSyncForgotRecovery } from "../components/views/settings/tabs/user/EncryptionUserSettingsTab.tsx";
+import SettingsStore from "../settings/SettingsStore";
+import { kitHoldsRecoveryNotice } from "../viewmodels/encryption/recoveryKitRecord";
 
 const TOAST_KEY = "setupencryption";
 
@@ -146,6 +148,20 @@ const getDescription = (state: DeviceStateForToast): string | React.ReactNode =>
  */
 export const showToast = (state: DeviceStateForToast): void => {
     const myLogger = logger.getChild(`SetupEncryptionToast[${state}]:`);
+
+    // In the desktop shell, Aether's recovery kit offers recovery after the person's first conversation, so this
+    // notice stays away until the kit has done its work.
+    const client = MatrixClientPeg.get();
+    if (
+        state === "set_up_recovery" &&
+        client &&
+        SettingsStore.getValue("feature_desktop_shell") &&
+        kitHoldsRecoveryNotice(client)
+    ) {
+        myLogger.debug("Leaving recovery to the recovery kit");
+        hideToast();
+        return;
+    }
 
     const onPrimaryClick = async (): Promise<void> => {
         switch (state) {

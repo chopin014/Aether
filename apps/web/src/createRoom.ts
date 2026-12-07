@@ -85,7 +85,15 @@ export interface IOpts {
     parentSpace?: Room;
     // contextually only makes sense if parentSpace is specified, if true then will be added to parentSpace as suggested
     suggested?: boolean;
+    /**
+     * Whether to add the room to `parentSpace` as a child once it exists. Defaults to true. A caller that adds it
+     * itself, such as one that has to wait out the homeserver's rate limits, leaves it off; the room still names
+     * the Space as its parent.
+     */
+    linkToParentSpace?: boolean;
     joinRule?: JoinRule;
+    /** The power level needed to send messages, when only some members may post, such as moderators (50). */
+    eventsDefault?: number;
 }
 
 /**
@@ -227,6 +235,13 @@ export default async function createRoom(client: MatrixClient, opts: IOpts): Pro
                 // It should always (including non video rooms) be possible to join a group call.
                 [ElementCallMemberEventType.name]: 0,
             },
+        };
+    }
+
+    if (opts.eventsDefault !== undefined) {
+        createOpts.power_level_content_override = {
+            ...createOpts.power_level_content_override,
+            events_default: opts.eventsDefault,
         };
     }
 
@@ -411,7 +426,7 @@ export default async function createRoom(client: MatrixClient, opts: IOpts): Pro
             if (modal) modal.close();
         })
         .then(() => {
-            if (opts.parentSpace) {
+            if (opts.parentSpace && opts.linkToParentSpace !== false) {
                 return addToParentSpace(
                     client,
                     opts.parentSpace,

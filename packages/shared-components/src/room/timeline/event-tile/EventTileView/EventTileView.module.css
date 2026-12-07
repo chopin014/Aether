@@ -1836,6 +1836,43 @@
     }
 }
 
+/*
+ * A notice bubble, such as "Encryption enabled", drawn as a channel message. The channel wrapper holds the whole
+ * row, so it spans the bubble grid's receipt column too, and the bubble needn't keep room for the time, which has
+ * the gutter. Otherwise a narrow timeline squeezes the bubble to a sliver.
+ */
+.root.layoutGroup.desktopMessageRoot.stateBubbleContainer {
+    --event-tile-bubble-max-width: min(100%, 600px);
+
+    > .desktopMessage {
+        grid-column: 1 / -1;
+
+        /*
+         * The bubble has no author, so the time leaves the name row and sits in the gutter beside it, as on a
+         * follow-up message, and the bubble lines up with the text of the messages around it. This holds in both
+         * densities.
+         */
+        > .desktopMetadata {
+            position: absolute;
+            inset-block: 0;
+            inset-inline-start: 0;
+            float: none;
+            width: var(--cpd-space-14x);
+            height: auto;
+            margin: 0;
+            justify-content: center;
+        }
+
+        > .desktopMetadata .slotTimestamp > * {
+            font-size: var(--cpd-font-size-body-xs);
+        }
+
+        > .line {
+            margin-inline-start: var(--event-tile-group-gutter);
+        }
+    }
+}
+
 /* Channel presentation keeps the existing event slots and actions while changing their geometry. */
 .root.layoutGroup.desktopMessageRoot {
     /* Message text sits a step below Compound's large body size so more of the conversation fits. */

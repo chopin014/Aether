@@ -191,6 +191,41 @@ describe("ReactionsRowButtonViewModel", () => {
         expect(dis.dispatch).toHaveBeenCalledWith({ action: "message_sent" });
     });
 
+    it("names the image when joining in on a custom emoji reaction", () => {
+        const unnamed = createReactionEvent("@alice:example.org", "mxc://example.org/party");
+        const named = createReactionEvent("@bob:example.org", "mxc://example.org/party");
+        named.getContent()["com.beeper.reaction.shortcode"] = ":party:";
+        const vm = new ReactionsRowButtonViewModel(
+            createProps({ content: "mxc://example.org/party", reactionEvents: [unnamed, named] }),
+        );
+
+        vm.onClick();
+
+        expect(client.sendEvent).toHaveBeenCalledWith(room.roomId, EventType.Reaction, {
+            "m.relates_to": {
+                rel_type: RelationType.Annotation,
+                event_id: mxEvent.getId(),
+                key: "mxc://example.org/party",
+            },
+            "shortcode": ":party:",
+            "com.beeper.reaction.shortcode": ":party:",
+        });
+    });
+
+    it("keeps the first shortcode for the label when a later reaction has none", () => {
+        const named = createReactionEvent("@alice:example.org", "mxc://example.org/party");
+        named.getContent()["shortcode"] = "party";
+        const unnamed = createReactionEvent("@bob:example.org", "mxc://example.org/party");
+        const vm = new ReactionsRowButtonViewModel(
+            createProps({
+                content: "mxc://example.org/party",
+                reactionEvents: [named, unnamed],
+                customReactionImagesEnabled: true,
+            }),
+        );
+        expect(vm.getSnapshot()).toMatchObject({ imageAlt: "party" });
+    });
+
     it("does nothing on click when disabled", () => {
         const vm = new ReactionsRowButtonViewModel(createProps({ disabled: true }));
 

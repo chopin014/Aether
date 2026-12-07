@@ -16,6 +16,7 @@ import {
     SettingsIcon,
     UserAddIcon,
     CodeIcon,
+    DownloadIcon,
     EditIcon,
 } from "@vector-im/compound-design-tokens/assets/web/icons";
 
@@ -47,6 +48,8 @@ export interface ServerMenuViewSnapshot {
     canCreateChannel: boolean;
     /** Whether the person may create categories in the server. */
     canCreateCategory: boolean;
+    /** Whether the server's import from Discord stopped part way and the person may finish it. */
+    canFinishImport: boolean;
     /** Whether to offer the server's raw timeline, for people who turned developer mode on. */
     showDevtools: boolean;
 }
@@ -66,6 +69,8 @@ export interface ServerMenuViewActions {
     /** Create a channel, choosing whether it is a text or a voice channel. */
     createChannel: () => void;
     createCategory: () => void;
+    /** Finish the server's import from Discord. */
+    finishImport: () => void;
     /** Leave the server, after the usual confirmation. */
     leave: () => void;
     openDevtools: () => void;
@@ -84,7 +89,7 @@ function levelLabel(level: ServerNotificationLevel): string {
  */
 export function ServerMenuView({ vm }: { vm: ServerMenuViewModel }): JSX.Element {
     const s = useViewModel(vm);
-    const canCreate = s.canCreateChannel || s.canCreateCategory;
+    const canCreate = s.canCreateChannel || s.canCreateCategory || s.canFinishImport;
 
     return (
         <>
@@ -177,6 +182,14 @@ export function ServerMenuView({ vm }: { vm: ServerMenuViewModel }): JSX.Element
                     Icon={FolderIcon}
                     label={_t("desktop|channel_list_menu|create_category")}
                     onSelect={vm.createCategory}
+                    hideChevron
+                />
+            )}
+            {s.canFinishImport && (
+                <MenuItem
+                    Icon={DownloadIcon}
+                    label={_t("desktop|server_menu|finish_import")}
+                    onSelect={vm.finishImport}
                     hideChevron
                 />
             )}

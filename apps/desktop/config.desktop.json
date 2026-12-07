@@ -12,7 +12,8 @@
         "feature_video_rooms": true,
         "feature_element_call_video_rooms": true,
         "feature_element_call_react": true,
-        "feature_new_timeline": true
+        "feature_new_timeline": true,
+        "feature_render_reaction_images": true
     },
     "element_call": {
         "brand": "Aether Call",

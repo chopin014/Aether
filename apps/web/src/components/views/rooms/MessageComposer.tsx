@@ -19,7 +19,12 @@ import {
 import { Tooltip } from "@vector-im/compound-web";
 import { logger } from "matrix-js-sdk/src/logger";
 import { LockOffIcon, SendSolidIcon } from "@vector-im/compound-design-tokens/assets/web/icons";
-import { AttachmentTrayView, LiveIcons, useCreateAutoDisposedViewModel } from "@element-hq/web-shared-components";
+import {
+    AttachmentTrayView,
+    type CustomEmoji,
+    LiveIcons,
+    useCreateAutoDisposedViewModel,
+} from "@element-hq/web-shared-components";
 
 import { _t } from "../../../languageHandler";
 import { MatrixClientPeg } from "../../../MatrixClientPeg";
@@ -61,7 +66,8 @@ import {
     useMatrixClientContext,
 } from "../../../contexts/MatrixClientContext";
 import { UIFeature } from "../../../settings/UIFeature";
-import { formatTimeLeft } from "../../../DateUtils";
+import { formatDate, formatTimeLeft } from "../../../DateUtils";
+import { myTimeoutEnd } from "../../../roles/RoleStore";
 import RoomReplacedSvg from "../../../../res/img/room_replaced.svg";
 import { MessageComposerUrlPreviewWrapper } from "./MessageComposerUrlPreview";
 import { MessageComposerUrlPreviewViewModel } from "../../../viewmodels/composer/MessageComposerUrlPreviewViewModel";
@@ -418,10 +424,11 @@ export class MessageComposer extends React.Component<IProps, IState> {
         }
     };
 
-    private addEmoji = (emoji: string): boolean => {
+    private addEmoji = (emoji: string, customEmoji?: CustomEmoji): boolean => {
         dis.dispatch<ComposerInsertPayload>({
             action: Action.ComposerInsert,
-            text: emoji,
+            text: customEmoji ? `:${customEmoji.shortcode}:` : emoji,
+            customEmoji: customEmoji ? { shortcode: customEmoji.shortcode, url: customEmoji.key } : undefined,
             timelineRenderingType: this.context.timelineRenderingType,
         });
         return true;
@@ -691,9 +698,12 @@ export class MessageComposer extends React.Component<IProps, IState> {
                 </div>,
             );
         } else {
+            const timeoutEnd = myTimeoutEnd(MatrixClientPeg.safeGet(), this.props.room);
             controls.push(
                 <div key="controls_error" className="mx_MessageComposer_noperm_error">
-                    {_t("composer|no_perms_notice")}
+                    {timeoutEnd === undefined
+                        ? _t("composer|no_perms_notice")
+                        : _t("composer|timed_out_notice", { time: formatDate(new Date(timeoutEnd)) })}
                 </div>,
             );
         }

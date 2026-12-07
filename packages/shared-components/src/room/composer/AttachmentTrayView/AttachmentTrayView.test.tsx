@@ -61,4 +61,13 @@ describe("AttachmentTrayView", () => {
         // Other files have nothing to open.
         expect(screen.queryByRole("button", { name: "View notes.txt" })).not.toBeInTheDocument();
     });
+
+    it("says when a folder or a big file will be sent from this computer", () => {
+        const modpack: PendingAttachment = { id: "c", name: "Modpack", size: 4096, kind: "folder", direct: true };
+        render(<AttachmentTrayView vm={new TestAttachmentTrayViewModel({ attachments: [modpack, notes] })} />);
+
+        const [first, second] = screen.getAllByRole("listitem");
+        expect(first).toHaveTextContent("ModpackSent from your computer");
+        expect(second).not.toHaveTextContent("Sent from your computer");
+    });
 });

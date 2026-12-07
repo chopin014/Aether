@@ -6,3 +6,4 @@
  */
 
 export { EmojiPicker, type EmojiPickerProps } from "./EmojiPicker";
+export { type CustomEmoji, type CustomEmojiCategory } from "./CustomEmoji";

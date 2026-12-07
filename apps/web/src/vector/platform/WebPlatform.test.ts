@@ -39,6 +39,25 @@ describe("WebPlatform", () => {
         expect(platform.getHumanReadableName()).toEqual("Web Platform");
     });
 
+    describe("fetchDiscordTemplate", () => {
+        afterAll(() => {
+            fetchMock.removeRoutes();
+        });
+
+        it("asks Discord's public API and passes on its answer", async () => {
+            fetchMock.get("https://discord.com/api/v10/guilds/templates/abc", { status: 200, body: { code: "abc" } });
+            await expect(new WebPlatform().fetchDiscordTemplate("abc")).resolves.toEqual({
+                status: 200,
+                body: { code: "abc" },
+            });
+        });
+
+        it("gives a null body for an answer that is not JSON", async () => {
+            fetchMock.get("https://discord.com/api/v10/guilds/templates/html", { status: 502, body: "<html>" });
+            await expect(new WebPlatform().fetchDiscordTemplate("html")).resolves.toEqual({ status: 502, body: null });
+        });
+    });
+
     describe("service worker", () => {
         it("registers successfully", () => {
             new WebPlatform();

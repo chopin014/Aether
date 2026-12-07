@@ -19,6 +19,8 @@ export class RoomUpload {
         public readonly fileName: string,
         public readonly relation?: IEventRelation,
         public fileSize = 0,
+        /** Whether the files are being made ready to share directly, rather than uploaded. */
+        public readonly direct = false,
     ) {}
 
     public onProgress(progress: UploadProgress): void {

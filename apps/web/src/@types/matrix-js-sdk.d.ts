@@ -52,6 +52,9 @@ declare module "matrix-js-sdk/src/types" {
         "io.aether.space.category": { v?: number; name?: string; order?: string } | EmptyObject;
         "io.aether.space.channel": { v?: number; category?: string | null; order?: string } | EmptyObject;
         "io.aether.space.category.deleted": { v?: number } | EmptyObject;
+        // A server's Discord import and the template's roles. The full shape lives in
+        // utils/servers/discord/discordImportRecord, which checks every field when reading.
+        "io.aether.import.discord": { v?: number; status?: "running" | "done" } | EmptyObject;
         "io.aether.call.voice_state": PublishedVoiceStateContent | EmptyObject;
         // A moderator moving someone to another voice channel, followed by models/VoiceMoveFollower.ts
         "io.aether.voice.move": VoiceMoveContent;
@@ -112,6 +115,10 @@ declare module "matrix-js-sdk/src/types" {
         "io.aether.server_nicknames": ServerNicknamesContent;
         // The user's activity sharing choices, see activities/MatrixActivitySource.ts
         "io.aether.activity_settings": ActivitySettingsContent;
+        // Emoji and sticker packs, read defensively by stores/image-packs/imagePackEvents.ts
+        "m.image_pack.rooms": { rooms?: Record<string, Record<string, object>> };
+        "im.ponies.emote_rooms": { rooms?: Record<string, Record<string, object>> };
+        "im.ponies.user_emotes": { pack?: object; images?: Record<string, object> };
         // Analytics account data event
         "im.vector.analytics": {
             id: string;

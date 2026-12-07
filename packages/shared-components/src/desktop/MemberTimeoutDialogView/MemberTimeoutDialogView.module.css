@@ -1,0 +1,99 @@
+/*
+Copyright 2026 Gabriel
+
+SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
+Please see LICENSE in the repository root for full details.
+*/
+
+.dialog {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-4x);
+    min-width: 320px;
+    max-width: 460px;
+    padding: var(--cpd-space-2x) 0;
+}
+
+.title {
+    margin: 0;
+    color: var(--cpd-color-text-primary);
+}
+
+.description,
+.note {
+    margin: 0;
+    color: var(--cpd-color-text-secondary);
+}
+
+.label {
+    color: var(--cpd-color-text-primary);
+}
+
+.durations {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-2x);
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+/* Discord's row of pills: one is always chosen. */
+.durationList {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--cpd-space-2x);
+}
+
+.duration {
+    position: relative;
+    padding: var(--cpd-space-1-5x) var(--cpd-space-3x);
+    border: 1px solid var(--cpd-color-border-interactive-secondary);
+    border-radius: 999px;
+    color: var(--cpd-color-text-secondary);
+    font: var(--cpd-font-body-sm-semibold);
+    cursor: pointer;
+
+    &:hover {
+        border-color: var(--cpd-color-border-interactive-hovered);
+        color: var(--cpd-color-text-primary);
+    }
+
+    &:has(.radio:focus-visible) {
+        outline: 2px solid var(--cpd-color-border-focused);
+        outline-offset: 2px;
+    }
+}
+
+.durationSelected {
+    border-color: var(--cpd-color-bg-action-primary-rest);
+    background-color: var(--cpd-color-bg-action-primary-rest);
+    color: var(--cpd-color-text-on-solid-primary);
+
+    &:hover {
+        color: var(--cpd-color-text-on-solid-primary);
+    }
+}
+
+.radio {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-2x);
+}
+
+.error {
+    margin: 0;
+    color: var(--cpd-color-text-critical-primary);
+}
+
+.actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--cpd-space-2x);
+}

@@ -10,12 +10,7 @@ Please see LICENSE files in the repository root for full details.
 
 // Squirrel on windows starts the app with various flags as hooks to tell us when we've been installed/uninstalled etc.
 import "./squirrelhooks.js";
-import {
-    setupDesktopAudio,
-    selectRequestedDesktopAudio,
-    selectPortalDesktopAudio,
-    answerPlaybackReferenceRequest,
-} from "./desktop-audio.js";
+import { setupDesktopAudio, selectRequestedDesktopAudio, selectPortalDesktopAudio } from "./desktop-audio.js";
 import { setupActivities } from "./activities/setupActivities.js";
 import {
     configureMediaAcceleration,
@@ -51,6 +46,7 @@ import { setupMacosTitleBar } from "./macos-titlebar.js";
 import { setupMediaAuth } from "./media-auth.js";
 import { setupHomeserverFetch } from "./homeserver-fetch.js";
 import { setupSiteView } from "./site-view.js";
+import { setupDirectShare } from "./direct-share.js";
 import { handleWindowClose, revealMainWindow } from "./window-close.js";
 import { type RendererRecovery, setupRendererRecovery } from "./renderer-recovery.js";
 import { getBuildConfig } from "./build-config.js";
@@ -307,7 +303,9 @@ app.on("ready", async () => {
     const preloadScript = path.normalize(`${__dirname}/preload.cjs`);
     global.mainWindow = new BrowserWindow({
         // https://www.electronjs.org/docs/faq#the-font-looks-blurry-what-is-this-and-what-can-i-do
-        backgroundColor: "#fff",
+        // Aether's night sky: the first frame of its arrival, and close to its dark theme, so opening the app
+        // never flashes white.
+        backgroundColor: "#05060c",
 
         titleBarStyle: process.platform === "darwin" ? "hidden" : "default",
         trafficLightPosition: { x: 12, y: 8 },
@@ -473,8 +471,6 @@ app.on("ready", async () => {
 
     session.defaultSession.setDisplayMediaRequestHandler(
         (request, callback) => {
-            // The microphone's playback reference is answered directly: it shows no picker and no portal.
-            if (answerPlaybackReferenceRequest(request, callback)) return;
             // "Stream <game>": the game's window was chosen before the share started, so no picker is shown.
             if (activities.answerGoLive(request, callback, selectRequestedDesktopAudio)) return;
             if (process.env.XDG_SESSION_TYPE === "wayland") {
@@ -504,6 +500,7 @@ app.on("ready", async () => {
     setupMediaAuth(global.mainWindow);
     setupHomeserverFetch();
     setupSiteView(global.mainWindow);
+    setupDirectShare(() => global.mainWindow);
 
     // The page starts loading only once everything above is in place: a page that loads quickly must not paint
     // before the window listens for it (it would stay hidden), crash before recovery is set up, or call the main

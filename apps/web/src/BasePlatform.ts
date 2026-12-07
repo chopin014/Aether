@@ -34,7 +34,7 @@ import SdkConfig from "./SdkConfig";
 import { buildAndEncodePickleKey, encryptPickleKey } from "./utils/tokens/pickling";
 import Favicon from "./favicon.ts";
 import { getVectorConfig } from "./vector/getconfig.ts";
-import { type DesktopUpdateState } from "shared-types";
+import { type DesktopUpdateState, type DiscordTemplateFetchResult } from "shared-types";
 
 export const SSO_HOMESERVER_URL_KEY = "mx_sso_hs_url";
 export const SSO_ID_SERVER_URL_KEY = "mx_sso_is_url";
@@ -344,6 +344,27 @@ export default abstract class BasePlatform {
      */
     public async isSystemDoNotDisturb(): Promise<boolean> {
         return false;
+    }
+
+    /**
+     * Fetch a Discord server template from Discord's public API, which needs no sign-in. The browser asks Discord
+     * directly; the desktop app asks from its main process, so it does not depend on Discord's CORS answer.
+     * @param code - A template code, already checked against the format Discord uses.
+     * @throws when the request fails or times out.
+     */
+    public async fetchDiscordTemplate(code: string): Promise<DiscordTemplateFetchResult> {
+        const response = await fetch(`https://discord.com/api/v10/guilds/templates/${encodeURIComponent(code)}`, {
+            headers: { Accept: "application/json" },
+            credentials: "omit",
+            signal: AbortSignal.timeout(15_000),
+        });
+        let body: unknown = null;
+        try {
+            body = await response.json();
+        } catch {
+            // Not JSON: the status alone says what happened.
+        }
+        return { status: response.status, body };
     }
 
     public setLanguage(preferredLangs: string[]): void | Promise<void> {}

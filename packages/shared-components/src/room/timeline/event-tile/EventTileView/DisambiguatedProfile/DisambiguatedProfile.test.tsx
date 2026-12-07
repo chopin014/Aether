@@ -227,4 +227,33 @@ describe("DisambiguatedProfileView", () => {
         render(<DisambiguatedProfileView vm={vm} tag={{ label: "ENG", emoji: "🍀", spaceName: "English" }} />);
         expect(screen.getByText("ENG")).toHaveClass(styles.tag);
     });
+
+    it("colours the name with the role's colour instead of the one from the ID, and shows the role icon", () => {
+        const vm = new DisambiguatedProfileViewModel({ displayName: "Mod", colorClass: "mx_Username_color3" });
+
+        render(
+            <DisambiguatedProfileView
+                vm={vm}
+                roleColours={{ primary: "#e74c3c" }}
+                roleIcon={{ icon: { emoji: "🛡️" }, roleName: "Moderators" }}
+            />,
+        );
+        const name = screen.getByText("Mod");
+        expect(name).toHaveStyle({ color: "#e74c3c" });
+        expect(name.closest(".mx_Username_color3")).toBeNull();
+        expect(screen.getByRole("img", { name: "Moderators" })).toHaveTextContent("🛡️");
+    });
+
+    it("keeps a colour the person chose for their own name over their role's", () => {
+        const vm = new DisambiguatedProfileViewModel({ displayName: "Styled" });
+
+        render(
+            <DisambiguatedProfileView
+                vm={vm}
+                nameStyle={{ font: "default", effect: "none", colour: "#00ff00" }}
+                roleColours={{ primary: "#e74c3c" }}
+            />,
+        );
+        expect(screen.getByText("Styled")).not.toHaveStyle({ color: "#e74c3c" });
+    });
 });

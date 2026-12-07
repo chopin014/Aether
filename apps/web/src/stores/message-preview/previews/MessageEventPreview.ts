@@ -14,6 +14,7 @@ import { _t, sanitizeForTranslation } from "../../../languageHandler";
 import { getSenderName, isSelf, shouldPrefixMessagesIn } from "./utils";
 import { sanitizeHtmlText } from "../../../HtmlUtils";
 import { stripHTMLReply, stripPlainReply } from "../../../utils/Reply";
+import { DIRECT_SHARE_MSGTYPE, parseDirectShare } from "../../../direct-share/content";
 
 export class MessageEventPreview implements Preview {
     public getTextFor(event: MatrixEvent, tagId?: TagID, isThread?: boolean): string | null {
@@ -54,6 +55,9 @@ export class MessageEventPreview implements Preview {
         }
 
         body = sanitizeForTranslation(body);
+        // A direct share's body is a long note for apps that cannot show it; its name is enough here.
+        const share = msgtype === DIRECT_SHARE_MSGTYPE ? parseDirectShare(eventContent) : null;
+        if (share) body = `📦 ${sanitizeForTranslation(share.name)}`;
 
         if (msgtype === MsgType.Emote) {
             return _t("event_preview|m.emote", { senderName: getSenderName(event), emote: body });

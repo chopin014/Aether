@@ -19,6 +19,7 @@ import defaultDispatcher from "../dispatcher/dispatcher";
 import { Action } from "../dispatcher/actions";
 import SettingsStore from "../settings/SettingsStore";
 import { getFirstGrapheme, graphemeSegmenter } from "../utils/strings";
+import { emoteImageUrl } from "../stores/image-packs/emoteMedia";
 
 const REGIONAL_EMOJI_SEPARATOR = String.fromCodePoint(0x200b);
 
@@ -28,7 +29,7 @@ interface ISerializedPart {
 }
 
 interface ISerializedPillPart {
-    type: Type.AtRoomPill | Type.RoomPill | Type.UserPill;
+    type: Type.AtRoomPill | Type.RoomPill | Type.UserPill | Type.CustomEmoji;
     text: string;
     resourceId?: string;
 }
@@ -44,6 +45,8 @@ export enum Type {
     RoomPill = "room-pill",
     AtRoomPill = "at-room-pill",
     PillCandidate = "pill-candidate",
+    /** A custom emoji from a pack: its text is `:shortcode:` and its resource the image's `mxc://` URL. */
+    CustomEmoji = "custom-emoji",
 }
 
 interface IBasePart {
@@ -72,7 +75,7 @@ interface IPillCandidatePart extends Omit<IBasePart, "type" | "createAutoComplet
 }
 
 interface IPillPart extends Omit<IBasePart, "type" | "resourceId"> {
-    type: Type.AtRoomPill | Type.RoomPill | Type.UserPill;
+    type: Type.AtRoomPill | Type.RoomPill | Type.UserPill | Type.CustomEmoji;
     resourceId: string;
 }
 
@@ -417,6 +420,39 @@ export class EmojiPart extends BasePart implements IBasePart {
     }
 }
 
+/**
+ * A custom emoji from a pack. It holds `:shortcode:` as its text, so caret moves and plain-text sending work as for
+ * any pill, and draws the image over that text. Like every pill it can't be edited: deleting into it removes it whole.
+ */
+export class CustomEmojiPart extends PillPart {
+    public constructor(
+        url: string,
+        shortcode: string,
+        private readonly imageUrl: string | null,
+    ) {
+        super(url, `:${shortcode}:`);
+    }
+
+    /** The shortcode, without colons. */
+    public get shortcode(): string {
+        return this.text.slice(1, -1);
+    }
+
+    protected setAvatar(node: HTMLElement): void {
+        node.setAttribute("title", this.text);
+        node.setAttribute("aria-label", this.text);
+        if (this.imageUrl) this.setAvatarVars(node, this.imageUrl, "");
+    }
+
+    public get type(): IPillPart["type"] {
+        return Type.CustomEmoji;
+    }
+
+    protected get className(): string {
+        return "mx_CustomEmojiPill";
+    }
+}
+
 class RoomPillPart extends PillPart {
     public constructor(
         resourceId: string,
@@ -606,6 +642,10 @@ export class PartCreator {
                 return part.resourceId ? this.roomPill(part.resourceId) : undefined;
             case Type.UserPill:
                 return part.resourceId ? this.userPill(part.text, part.resourceId) : undefined;
+            case Type.CustomEmoji:
+                return part.resourceId && part.text.length > 2
+                    ? this.customEmoji(part.text.slice(1, -1), part.resourceId)
+                    : this.plain(part.text);
         }
     }
 
@@ -635,6 +675,15 @@ export class PartCreator {
             });
         }
         return new RoomPillPart(alias, room ? room.name : alias, room);
+    }
+
+    /**
+     * A custom emoji from a pack.
+     * @param shortcode - Its shortcode, without colons.
+     * @param url - Its image's `mxc://` URL.
+     */
+    public customEmoji(shortcode: string, url: string): CustomEmojiPart {
+        return new CustomEmojiPart(url, shortcode, emoteImageUrl(url));
     }
 
     public atRoomPill(text: string): AtRoomPillPart {

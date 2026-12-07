@@ -296,6 +296,13 @@
     }
 }
 
+/* The pack a custom emoji comes from, where a Unicode emoji shows its shortcode. */
+.previewCategory {
+    color: var(--cpd-color-text-secondary);
+    overflow-wrap: anywhere;
+    font: var(--cpd-font-body-sm-regular);
+}
+
 .quick {
     flex-direction: column;
     align-items: flex-start;
@@ -323,4 +330,22 @@
     .name {
         margin-right: var(--cpd-space-1x);
     }
+}
+
+/* A custom emoji keeps its shape inside the square a Unicode one takes. */
+.customImage {
+    display: block;
+    width: 1em;
+    height: 1em;
+    object-fit: contain;
+    pointer-events: none;
+}
+
+/* A pack's icon on its tab and before its name, round like a server's. */
+.packIcon {
+    display: block;
+    width: 1.25em;
+    height: 1.25em;
+    border-radius: 50%;
+    object-fit: cover;
 }

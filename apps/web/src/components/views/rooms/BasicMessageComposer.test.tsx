@@ -261,6 +261,23 @@ describe("BasicMessageComposer", () => {
         // but the important thing is that the event wasn't ignored
         // The test passes if no errors are thrown and the event is handled
     });
+
+    it("inserts a custom emoji as one pill at the caret", () => {
+        const model = new EditorModel([], pc, renderer);
+        const ref = React.createRef<BasicMessageComposer>();
+        render(<BasicMessageComposer ref={ref} model={model} room={room} />, {
+            wrapper: ({ children }) => (
+                <SDKContext.Provider value={SDKContextClass.instance}>{children}</SDKContext.Provider>
+            ),
+        });
+
+        ref.current!.insertCustomEmoji("party_parrot", "mxc://hs/parrot");
+
+        expect(model.parts).toHaveLength(1);
+        expect(model.parts[0].type).toBe("custom-emoji");
+        expect(model.parts[0].text).toBe(":party_parrot:");
+        expect(model.parts[0].serialize()).toMatchObject({ resourceId: "mxc://hs/parrot" });
+    });
 });
 
 function generateMockDataTransferForString(string: string): DataTransfer {
