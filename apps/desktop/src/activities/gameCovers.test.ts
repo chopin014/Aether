@@ -93,4 +93,27 @@ describe("gameCovers", () => {
         const huge = vi.fn(async () => image(Buffer.alloc(5 * 1024 * 1024)));
         expect(await findSteamCover("2", { caches: [], fetch: huge })).toBeUndefined();
     });
+
+    it("stops reading a cover that turns out larger than it said, and drops redirects away from Steam", async () => {
+        let pulled = 0;
+        // 20 MiB in 1 MiB pieces, while the headers claim 10 bytes.
+        const endless = new ReadableStream<Uint8Array>({
+            pull(controller) {
+                if (++pulled > 20) return controller.close();
+                controller.enqueue(new Uint8Array(1024 * 1024));
+            },
+        });
+        const lying = vi.fn(
+            async () => new Response(endless, { headers: { "content-type": "image/jpeg", "content-length": "10" } }),
+        );
+        expect(await findSteamCover("3", { caches: [], fetch: lying })).toBeUndefined();
+        expect(pulled).toBeLessThan(10);
+
+        const redirected = vi.fn(async () => {
+            const response = image();
+            Object.defineProperty(response, "url", { value: "https://tracker.example/cover.jpg" });
+            return response;
+        });
+        expect(await findSteamCover("4", { caches: [], fetch: redirected })).toBeUndefined();
+    });
 });
