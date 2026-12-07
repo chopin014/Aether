@@ -91,7 +91,7 @@ export function getActivitySource(): ActivitySource {
             client,
             callStore: CallStore.instance,
             desktop: window.electron?.activities,
-            streamableGameFor: (userId) => source.streamableGameFor(userId),
+            streamableGameFor: (userId, gameKey) => source.streamableGameFor(userId, gameKey),
             show: showStreamRequestToast,
             hide: hideStreamRequestToast,
             onlySignedDevices,

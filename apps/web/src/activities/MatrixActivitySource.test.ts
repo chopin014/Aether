@@ -136,7 +136,7 @@ describe("MatrixActivitySource", () => {
         const { source, push } = setup();
         source.start();
         push(running);
-        expect(source.streamableGameFor(FRIEND)).toEqual({ name: "Factorio", pid: 11 });
+        expect(source.streamableGameFor(FRIEND)).toEqual({ key: "Q16972008", name: "Factorio", pid: 11 });
         // Someone who does not receive the activity cannot learn of the game by asking.
         expect(source.streamableGameFor("@stranger:example.org")).toBeUndefined();
 
@@ -145,7 +145,11 @@ describe("MatrixActivitySource", () => {
         source.setPrivacy({ hiddenFrom: [], kinds: { ...source.getPrivacy().kinds, playing: false } });
         expect(source.streamableGameFor(FRIEND)).toBeUndefined();
         source.setPrivacy({ kinds: { ...source.getPrivacy().kinds, playing: true } });
-        expect(source.streamableGameFor(FRIEND)).toEqual({ name: "Factorio", pid: 11 });
+        expect(source.streamableGameFor(FRIEND)).toEqual({ key: "Q16972008", name: "Factorio", pid: 11 });
+
+        // Asked about one game, only that game counts.
+        expect(source.streamableGameFor(FRIEND, "Q16972008")?.pid).toBe(11);
+        expect(source.streamableGameFor(FRIEND, "Q1")).toBeUndefined();
 
         source.updateGame("Q16972008", { sharing: false });
         expect(source.streamableGameFor(FRIEND)).toBeUndefined();

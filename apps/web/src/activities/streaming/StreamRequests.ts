@@ -22,8 +22,22 @@ export const STREAM_REQUEST_EVENT_TYPE = "io.aether.stream_request";
 export const STREAM_REQUEST_COOLDOWN_MS = 60_000;
 /** A request older (or newer) than this by the sender's clock is ignored: the moment has passed. */
 const MAX_AGE_MS = 2 * 60_000;
+/**
+ * A request can be answered for this long after it arrived, even if another toast kept it from showing at once:
+ * after that it closes as unanswered.
+ */
+export const STREAM_REQUEST_ANSWER_MS = 60_000;
 /** Devices a request is encrypted for: only the person's devices in the call, at most this many. */
 const MAX_DEVICES = 10;
+
+/** A request shown to the player and not answered yet. */
+interface OpenRequest {
+    key: string;
+    /** The game the request named; Stream shares only this game. */
+    gameKey: string;
+    /** After this the request can no longer be accepted. */
+    deadline: number;
+}
 
 /** Content of a {@link STREAM_REQUEST_EVENT_TYPE} event. */
 interface StreamRequestContent {
@@ -57,8 +71,11 @@ export interface StreamRequestsOptions {
     };
     /** The desktop host, which can share a game's window. Absent on the web, where nobody is asked. */
     desktop?: Pick<DesktopActivitiesApi, "prepareStream" | "cancelStream">;
-    /** The game this person may see the account play now, or undefined when there is none they may see. */
-    streamableGameFor: (userId: string) => StreamableGame | undefined;
+    /**
+     * The game this person may see the account play now, or undefined when there is none they may see. With
+     * `gameKey`, only that game.
+     */
+    streamableGameFor: (userId: string, gameKey?: string) => StreamableGame | undefined;
     show: (request: IncomingStreamRequest) => void;
     hide: (key: string) => void;
     /** Encrypt only for devices their owner has signed (the "exclude insecure devices" choice). */
@@ -77,7 +94,7 @@ function parseContent(content: unknown): StreamRequestContent | undefined {
 /**
  * "Ask to stream" between two people in the same call. The asker sends an encrypted to-device request to the
  * player's devices in the call; the player sees it only while both are still in that call, the player runs a game
- * the asker may see, and nothing is being shared yet. Accepting shares the game's window. Each side allows one
+ * the asker may see, and the player is not sharing yet. Accepting shares the game's window. Each side allows one
  * request per person a minute.
  */
 export class StreamRequests {
@@ -86,8 +103,8 @@ export class StreamRequests {
     private readonly asked = new Map<string, number>();
     /** When each person's request was last shown. */
     private readonly shown = new Map<string, number>();
-    /** Requests on screen now, by the person asking. */
-    private readonly open = new Map<string, string>();
+    /** Requests waiting for an answer, by the person asking. */
+    private readonly open = new Map<string, OpenRequest>();
     private readonly timers = new Set<ReturnType<typeof setTimeout>>();
     private call?: ElementCall;
     private started = false;
@@ -128,8 +145,7 @@ export class StreamRequests {
 
     /**
      * Whether the account can ask this person to stream: both are in the same call and they are not sharing yet.
-     * Undefined when not. Whether the
-     * person is playing anything is up to the caller, which knows what it shows.
+     * Undefined when not. Whether the person is playing anything is up to the caller, which knows what it shows.
      */
     public askState(userId: string): StreamAskState | undefined {
         const call = this.call;
@@ -144,20 +160,20 @@ export class StreamRequests {
     public async ask(userId: string): Promise<boolean> {
         const call = this.call;
         if (!call || this.askState(userId) !== "ask") return false;
-        this.asked.set(userId, this.now);
-        this.later(STREAM_REQUEST_COOLDOWN_MS, () => this.emit());
+        const askedAt = this.now;
+        this.asked.set(userId, askedAt);
+        this.later(STREAM_REQUEST_COOLDOWN_MS, () => {
+            if (this.asked.get(userId) === askedAt) this.asked.delete(userId);
+            this.emit();
+        });
         this.emit();
         try {
-            await this.send(userId, this.devicesInCall(call, userId)!, {
-                v: 1,
-                room_id: call.roomId,
-                ts: this.now,
-            });
+            await this.send(call, userId, { v: 1, room_id: call.roomId, ts: askedAt });
             return true;
         } catch (e) {
             logger.warn("Could not ask to stream", e);
-            // Nothing was sent, so the person may be asked again at once.
-            this.asked.delete(userId);
+            // Nothing was sent, so the person may be asked again at once (unless a newer ask has taken its place).
+            if (this.asked.get(userId) === askedAt) this.asked.delete(userId);
             this.emit();
             return false;
         }
@@ -221,23 +237,23 @@ export class StreamRequests {
     };
 
     private close(userId: string): void {
-        const key = this.open.get(userId);
-        if (key === undefined) return;
+        const request = this.open.get(userId);
+        if (request === undefined) return;
         this.open.delete(userId);
-        this.opts.hide(key);
+        this.opts.hide(request.key);
     }
 
     private closeAll(): void {
         for (const userId of this.open.keys()) this.close(userId);
     }
 
-    private async send(userId: string, deviceIds: Set<string>, content: StreamRequestContent): Promise<void> {
+    private async send(call: ElementCall, userId: string, content: StreamRequestContent): Promise<void> {
         const crypto = this.opts.client.getCrypto();
         if (!crypto) throw new Error("Encryption is not available");
         const known = (await crypto.getUserDeviceInfo([userId], true)).get(userId);
         const onlySigned = this.opts.onlySignedDevices?.() ?? false;
         const devices: { userId: string; deviceId: string }[] = [];
-        for (const deviceId of deviceIds) {
+        for (const deviceId of this.devicesInCall(call, userId) ?? []) {
             if (devices.length >= MAX_DEVICES) break;
             // Only devices the person's keys list: a call membership alone could name any device.
             const device = known?.get(deviceId);
@@ -247,7 +263,14 @@ export class StreamRequests {
         }
         if (devices.length === 0) throw new Error("None of their devices in the call can be reached");
         const batch = await crypto.encryptToDeviceMessages(STREAM_REQUEST_EVENT_TYPE, devices, { ...content });
-        const forUser = new Map(batch.batch.map(({ deviceId, payload }) => [deviceId, payload]));
+        // Looking up and encrypting takes a while: only devices still in the same call get the request.
+        const current = this.started && this.call === call ? this.devicesInCall(call, userId) : undefined;
+        const forUser = new Map(
+            batch.batch
+                .filter(({ deviceId }) => current?.has(deviceId))
+                .map(({ deviceId, payload }) => [deviceId, payload]),
+        );
+        if (forUser.size === 0) throw new Error("They left the call");
         await this.opts.client.sendToDevice(batch.eventType, new Map([[userId, forUser]]));
     }
 
@@ -260,11 +283,29 @@ export class StreamRequests {
         if (client.getIgnoredUsers().includes(sender)) return;
         const content = parseContent(message.content);
         if (!content) return;
-        const now = this.now;
-        if (Math.abs(now - content.ts) > MAX_AGE_MS) return;
-        // Both people are in this very call, and there is a share to offer.
+        if (Math.abs(this.now - content.ts) > MAX_AGE_MS) return;
+        // The device that sent it is in this very call: another device of the same account cannot ask on its behalf.
         const call = this.call;
-        if (!call || call.roomId !== content.room_id || !this.devicesInCall(call, sender)) return;
+        const senderDevice = encryptionInfo.senderDevice;
+        if (!call || call.roomId !== content.room_id || !senderDevice) return;
+        if (!this.devicesInCall(call, sender)?.has(senderDevice)) return;
+        if (!this.opts.onlySignedDevices?.()) {
+            this.receive(call, sender);
+            return;
+        }
+        // With "exclude insecure devices" on, requests come only from devices their owner has signed.
+        void this.opts.client
+            .getCrypto()
+            ?.getDeviceVerificationStatus(sender, senderDevice)
+            .then((status) => {
+                if (status?.signedByOwner && this.call === call && this.started) this.receive(call, sender);
+            })
+            .catch((e) => logger.warn("Could not check the device that asked to stream", e));
+    };
+
+    /** A valid request from someone in the call: show it if there is a game they may see and nothing shared yet. */
+    private receive(call: ElementCall, sender: string): void {
+        const now = this.now;
         if (!this.opts.desktop || !call.screenShare.available || call.screenShare.sharing) return;
         const last = this.shown.get(sender);
         if (last !== undefined && now - last < STREAM_REQUEST_COOLDOWN_MS) return;
@@ -276,25 +317,40 @@ export class StreamRequests {
             if (this.shown.get(sender) === now) this.shown.delete(sender);
         });
         const key = `stream_request_${sender}`;
-        this.open.set(sender, key);
+        const request: OpenRequest = { key, gameKey: game.key, deadline: now + STREAM_REQUEST_ANSWER_MS };
+        this.open.set(sender, request);
+        // A request kept from showing by other toasts still closes on time, rather than asking long after.
+        this.later(STREAM_REQUEST_ANSWER_MS, () => {
+            if (this.open.get(sender) === request) this.close(sender);
+        });
         this.opts.show({
             key,
             userId: sender,
             displayName: this.displayName(call, sender),
             game: game.name,
-            accept: () => this.accept(sender),
-            decline: () => this.close(sender),
+            accept: () => this.accept(sender, request),
+            decline: () => {
+                if (this.open.get(sender) === request) this.close(sender);
+            },
         });
-    };
+    }
 
-    private accept(sender: string): void {
+    private accept(sender: string, request: OpenRequest): void {
+        if (this.open.get(sender) !== request) return;
         this.close(sender);
         const call = this.call;
         const desktop = this.opts.desktop;
-        if (!call || !desktop || call.screenShare.sharing || !this.devicesInCall(call, sender)) return;
-        // The game may have closed, or been hidden from them, while the request was open.
-        const game = this.opts.streamableGameFor(sender);
+        if (!call || !desktop || this.now > request.deadline) return;
+        // Everything that made the request valid must still hold, also after the game's window has been prepared:
+        // the game may close or be hidden from them, they may leave, or the call may end in the meantime.
+        const stillWanted = (): StreamableGame | undefined =>
+            this.started && this.call === call && !call.screenShare.sharing && this.devicesInCall(call, sender)
+                ? this.opts.streamableGameFor(sender, request.gameKey)
+                : undefined;
+        const game = stillWanted();
         if (!game) return;
-        void streamGame(desktop, call, game.pid).catch((e) => logger.warn("Could not stream the game", e));
+        void streamGame(desktop, call, game.pid, () => stillWanted()?.pid === game.pid).catch((e) =>
+            logger.warn("Could not stream the game", e),
+        );
     }
 }

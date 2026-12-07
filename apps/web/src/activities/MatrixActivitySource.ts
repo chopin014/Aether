@@ -177,9 +177,9 @@ export class MatrixActivitySource implements ActivitySource {
 
     /**
      * The game someone could ask to see streamed: the oldest running game whose "Playing" activity they may see under
-     * the privacy choices, with its process. Undefined when they may see none.
+     * the privacy choices, with its process. Undefined when they may see none. With `gameKey`, only that game.
      */
-    public streamableGameFor(userId: string): StreamableGame | undefined {
+    public streamableGameFor(userId: string, gameKey?: string): StreamableGame | undefined {
         const privacy = this.getPrivacy();
         const recipient = selectActivityRecipients(this.opts.client, privacy).find((r) => r.userId === userId);
         if (!recipient) return undefined;
@@ -188,8 +188,9 @@ export class MatrixActivitySource implements ActivitySource {
         );
         const games = [...(this.desktopState?.games ?? [])].sort((a, b) => a.startedAt - b.startedAt);
         for (const game of games) {
+            if (gameKey !== undefined && game.key !== gameKey) continue;
             const activity = visible.find((a) => isFromGame(a, game.key));
-            if (activity) return { name: activity.name, pid: game.pid };
+            if (activity) return { key: game.key, name: activity.name, pid: game.pid };
         }
         return undefined;
     }

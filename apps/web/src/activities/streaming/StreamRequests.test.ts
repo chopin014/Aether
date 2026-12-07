@@ -16,6 +16,7 @@ import { CallEvent, ElementCall } from "../../models/Call";
 import { CallStoreEvent } from "../../stores/CallStore";
 import {
     type IncomingStreamRequest,
+    STREAM_REQUEST_ANSWER_MS,
     STREAM_REQUEST_COOLDOWN_MS,
     STREAM_REQUEST_EVENT_TYPE,
     StreamRequests,
@@ -76,13 +77,31 @@ function fakeCallStore(calls: ElementCall[] = []) {
     return store;
 }
 
-function request(sender: string, content: unknown, { encrypted = true, from = sender } = {}) {
+/** Each person's device in the test calls. */
+const DEVICE: Record<string, string> = { [PLAYER]: "P1", [OTHER]: "O1" };
+
+function request(
+    sender: string,
+    content: unknown,
+    {
+        encrypted = true,
+        from = sender,
+        device = DEVICE[sender],
+    }: { encrypted?: boolean; from?: string; device?: string } = {},
+) {
     return {
         message: { type: STREAM_REQUEST_EVENT_TYPE, sender, content },
         encryptionInfo: encrypted
-            ? { sender: from, senderDevice: "DEV", senderCurve25519KeyBase64: "key", senderVerified: false }
+            ? { sender: from, senderDevice: device, senderCurve25519KeyBase64: "key", senderVerified: false }
             : null,
     };
+}
+
+/** A promise to resolve by hand. */
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((r) => (resolve = r));
+    return { promise, resolve };
 }
 
 describe("StreamRequests", () => {
@@ -98,7 +117,7 @@ describe("StreamRequests", () => {
         now = 1_000_000;
         shown = [];
         hidden = [];
-        game = { name: "Factorio", pid: 4242 };
+        game = { key: "factorio", name: "Factorio", pid: 4242 };
         prepareStream.mockClear();
         cancelStream.mockClear();
     });
@@ -108,8 +127,10 @@ describe("StreamRequests", () => {
         people = { [ME]: ["MINE"], [PLAYER]: ["P1"] } as Record<string, string[]>,
         devices = { [PLAYER]: ["P1", "P2"] } as Record<string, string[]>,
         desktop = true,
+        unsigned = [] as string[],
+        onlySigned = false,
     } = {}) {
-        const crypto = makeFakeCrypto(devices);
+        const crypto = makeFakeCrypto(devices, unsigned);
         const client = makeFakeClient({ userId: ME, crypto });
         const fake = fakeCall(people);
         const callStore = fakeCallStore([fake.call]);
@@ -117,7 +138,9 @@ describe("StreamRequests", () => {
             client,
             callStore,
             desktop: desktop ? { prepareStream, cancelStream } : undefined,
-            streamableGameFor: () => game,
+            streamableGameFor: (_userId, gameKey) =>
+                gameKey === undefined || game?.key === gameKey ? game : undefined,
+            onlySignedDevices: () => onlySigned,
             show: (r) => shown.push(r),
             hide: (key) => hidden.push(key),
             now: () => now,
@@ -176,6 +199,57 @@ describe("StreamRequests", () => {
             expect(requests.askState(PLAYER)).toBe("ask");
         });
 
+        it("sends only to devices still in the call once the request is encrypted", async () => {
+            const { requests, crypto, client, fake } = setup({
+                people: { [ME]: ["MINE"], [PLAYER]: ["P1", "P2"] },
+            });
+            const encrypted = deferred<void>();
+            const encrypt = crypto.encryptToDeviceMessages.getMockImplementation()!;
+            crypto.encryptToDeviceMessages.mockImplementationOnce(async (...args) => {
+                await encrypted.promise;
+                return encrypt(...args);
+            });
+            const asking = requests.ask(PLAYER);
+            await vi.waitFor(() => expect(crypto.encryptToDeviceMessages).toHaveBeenCalled());
+            fake.setPeople({ [ME]: ["MINE"], [PLAYER]: ["P1"] });
+            encrypted.resolve();
+            await expect(asking).resolves.toBe(true);
+            const [, contentMap] = vi.mocked(client.sendToDevice).mock.calls[0];
+            expect([...contentMap.get(PLAYER)!.keys()]).toEqual(["P1"]);
+        });
+
+        it("sends nothing when the person left the call while the request was encrypted", async () => {
+            const { requests, crypto, client, fake } = setup();
+            const encrypted = deferred<void>();
+            const encrypt = crypto.encryptToDeviceMessages.getMockImplementation()!;
+            crypto.encryptToDeviceMessages.mockImplementationOnce(async (...args) => {
+                await encrypted.promise;
+                return encrypt(...args);
+            });
+            const asking = requests.ask(PLAYER);
+            await vi.waitFor(() => expect(crypto.encryptToDeviceMessages).toHaveBeenCalled());
+            fake.setPeople({ [ME]: ["MINE"] });
+            encrypted.resolve();
+            await expect(asking).resolves.toBe(false);
+            expect(client.sendToDevice).not.toHaveBeenCalled();
+        });
+
+        it("keeps a newer ask's wait when an older failed ask's timer runs out", async () => {
+            const { requests, crypto } = setup();
+            crypto.getUserDeviceInfo.mockResolvedValueOnce(new Map());
+            await expect(requests.ask(PLAYER)).resolves.toBe(false);
+            now += STREAM_REQUEST_COOLDOWN_MS / 2;
+            vi.advanceTimersByTime(STREAM_REQUEST_COOLDOWN_MS / 2);
+            await expect(requests.ask(PLAYER)).resolves.toBe(true);
+            // The failed ask's timer ends here; the newer one still has half its wait left.
+            now += STREAM_REQUEST_COOLDOWN_MS / 2;
+            vi.advanceTimersByTime(STREAM_REQUEST_COOLDOWN_MS / 2);
+            expect(requests.askState(PLAYER)).toBe("asked");
+            now += STREAM_REQUEST_COOLDOWN_MS / 2;
+            vi.advanceTimersByTime(STREAM_REQUEST_COOLDOWN_MS / 2);
+            expect(requests.askState(PLAYER)).toBe("ask");
+        });
+
         it("does not send to a device the call names but the person's keys do not list", async () => {
             const { requests, client } = setup({
                 people: { [ME]: ["MINE"], [PLAYER]: ["FAKE"] },
@@ -218,6 +292,8 @@ describe("StreamRequests", () => {
             ["unencrypted", () => request(PLAYER, valid(), { encrypted: false })],
             ["from another sender than it claims", () => request(PLAYER, valid(), { from: OTHER })],
             ["from someone not in the call", () => request(OTHER, valid())],
+            ["from a device of theirs that is not in the call", () => request(PLAYER, valid(), { device: "P9" })],
+            ["from an unknown device", () => request(PLAYER, valid(), { device: "" })],
             ["for another call", () => request(PLAYER, { v: 1, room_id: "!other:example.org", ts: now })],
             ["too old", () => request(PLAYER, { v: 1, room_id: ROOM, ts: now - 3 * 60_000 })],
             ["malformed", () => request(PLAYER, { v: 1, room_id: 5, ts: now })],
@@ -225,6 +301,17 @@ describe("StreamRequests", () => {
             const { receive } = setup({ people: { [ME]: ["MINE"], [PLAYER]: ["P1"] } });
             receive(make());
             expect(shown).toHaveLength(0);
+        });
+
+        it("with insecure devices excluded, shows only requests from devices their owner signed", async () => {
+            const unsigned = setup({ unsigned: ["P1"], onlySigned: true });
+            unsigned.receive(request(PLAYER, valid()));
+            await vi.runAllTimersAsync();
+            expect(shown).toHaveLength(0);
+
+            const signed = setup({ onlySigned: true });
+            signed.receive(request(PLAYER, valid()));
+            await vi.waitFor(() => expect(shown).toHaveLength(1));
         });
 
         it("ignores requests from ignored people", () => {
@@ -240,7 +327,7 @@ describe("StreamRequests", () => {
             first.receive(request(PLAYER, valid()));
             expect(shown).toHaveLength(0);
 
-            game = { name: "Factorio", pid: 1 };
+            game = { key: "factorio", name: "Factorio", pid: 1 };
             first.fake.screenShare.sharing = true;
             first.receive(request(PLAYER, valid()));
             expect(shown).toHaveLength(0);
@@ -280,6 +367,42 @@ describe("StreamRequests", () => {
             receive(request(OTHER, valid()));
             callStore.set([]);
             expect(hidden).toHaveLength(3);
+        });
+
+        it("does not share when the game is hidden from them while its window is being prepared", async () => {
+            const { receive, fake } = setup();
+            const prepared = deferred<null>();
+            prepareStream.mockImplementationOnce(() => prepared.promise as never);
+            receive(request(PLAYER, valid()));
+            shown[0].accept();
+            game = undefined;
+            prepared.resolve(null);
+            await vi.runAllTimersAsync();
+            expect(fake.call.toggleScreenShare).not.toHaveBeenCalled();
+            // The prepared window does not wait for the next share.
+            expect(cancelStream).toHaveBeenCalled();
+        });
+
+        it("shares only the game the request named", async () => {
+            const { receive, fake } = setup();
+            receive(request(PLAYER, valid()));
+            expect(shown[0].game).toBe("Factorio");
+            // Factorio closed; another game is still running.
+            game = { key: "hades", name: "Hades", pid: 7 };
+            shown[0].accept();
+            await vi.runAllTimersAsync();
+            expect(fake.call.toggleScreenShare).not.toHaveBeenCalled();
+        });
+
+        it("closes a request nobody answered in time, even one that never got on screen", async () => {
+            const { receive, fake } = setup();
+            receive(request(PLAYER, valid()));
+            now += STREAM_REQUEST_ANSWER_MS;
+            vi.advanceTimersByTime(STREAM_REQUEST_ANSWER_MS);
+            expect(hidden).toEqual([shown[0].key]);
+            shown[0].accept();
+            await vi.runAllTimersAsync();
+            expect(fake.call.toggleScreenShare).not.toHaveBeenCalled();
         });
 
         it("does not stream when the game closed while the request was open", async () => {
