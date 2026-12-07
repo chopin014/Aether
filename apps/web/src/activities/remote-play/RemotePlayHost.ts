@@ -144,8 +144,9 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
             void this.announce([identity]);
             return;
         }
-        if (kind === "left") {
-            // Packets from the departed participant still being decrypted are not applied.
+        if (kind === "left" || kind === "reset") {
+            // Packets from the departed participant, or from a media room since replaced, still being decrypted are
+            // not applied.
             this.transportGeneration++;
             return;
         }

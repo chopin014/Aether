@@ -454,7 +454,10 @@ describe("RemotePlayHost", () => {
         guest.dispose();
     });
 
-    it("does not apply a packet still being decrypted when its sender leaves the media room", async () => {
+    it.each([
+        ["its sender leaves the media room", "left" as const],
+        ["the host's media room is replaced", "reset" as const],
+    ])("does not apply a packet still being decrypted when %s", async (_case, kind) => {
         const { guest, pad } = await playing();
         const open = RemotePlayChannel.prototype.open;
         let release!: () => void;
@@ -470,8 +473,8 @@ describe("RemotePlayHost", () => {
         pad.press(B);
         await vi.advanceTimersByTimeAsync(8);
         await settle();
-        // Bob's media connection drops; his membership is still there.
-        call.transportOf(FakeCall.identityOf(alice))!.deliver("left", null, FakeCall.identityOf(bob));
+        // Bob's media connection drops while his membership stays, or the host moves to a new media room.
+        call.transportOf(FakeCall.identityOf(alice))!.deliver(kind, null, FakeCall.identityOf(bob));
         await settle();
         release();
         await settle();

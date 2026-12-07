@@ -8,10 +8,11 @@ Please see LICENSE in the repository root for full details.
 import type { Device } from "./RemotePlaySeats";
 
 /**
- * What arrives on the transport: a controller packet, an announcement, a participant coming or going, or this
- * device's media dropping and coming back ("offline", "online") while the transport stays bound.
+ * What arrives on the transport: a controller packet, an announcement, a participant coming or going, this device's
+ * media dropping and coming back ("offline", "online") while the transport stays bound, or its media room being
+ * replaced ("reset"), which voids anything still on its way from the old one.
  */
-export type TransportEventKind = "input" | "offer" | "joined" | "left" | "online" | "offline";
+export type TransportEventKind = "input" | "offer" | "joined" | "left" | "online" | "offline" | "reset";
 
 /**
  * Remote play's data in the call's media room, provided by the call engine while connected. Participants are named
