@@ -449,6 +449,19 @@ describe("DesktopCallStageViewModel", () => {
         confirm({ resolutionHeight: 1080, frameRate: 60, maxBitrate: null, includeSystemAudio: false });
         await pending;
         expect(vm.getSnapshot().screenShareQuality.frameRate).toBe(15);
+        // The engine still reports the older rate while it applies the new one.
+        vm.setBridge({
+            ...bridge,
+            state: {
+                ...bridge.state,
+                screenShareQuality: {
+                    resolutionHeight: 1080,
+                    frameRate: 60,
+                    maxBitrate: null,
+                    includeSystemAudio: false,
+                },
+            },
+        });
         await vm.updateScreenShareQuality({ resolutionHeight: 720 });
         expect(vi.mocked(bridge.actions.updateScreenShareQuality)).toHaveBeenLastCalledWith(
             expect.objectContaining({ frameRate: 15, resolutionHeight: 720 }),

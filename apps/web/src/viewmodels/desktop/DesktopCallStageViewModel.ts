@@ -874,8 +874,15 @@ export class DesktopCallStageViewModel
     /** Applies a quality change now. Only from the quality queue, {@link qualityUpdate}. */
     private async applyScreenShareQuality(quality: Partial<DesktopCallStageQualityState>): Promise<void> {
         if (this.isDisposed) return;
+        // A preference saved elsewhere since this stage last saved, such as in the source picker, is the newest
+        // choice: the change builds on it, even while the engine still reports an older quality.
+        const pipeline = DesktopVoicePipeline.instance;
+        const base =
+            pipeline.screenShareQualityRevision === this.savedQualityRevision
+                ? this.snapshot.current.screenShareQuality
+                : pipeline.getScreenShareQuality();
         const resolved = resolveScreenShareQuality(
-            { ...this.snapshot.current.screenShareQuality, ...quality },
+            { ...base, ...quality },
             this.snapshot.current.screenSharePolicyLimits,
         );
         const merged = {
