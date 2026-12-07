@@ -500,12 +500,16 @@ export class DesktopCallStageViewModel
                     await this.applyScreenShareQuality({ frameRate: REMOTE_PLAY_FRAME_RATE });
             } else if (!this.remotePlayHosting && this.frameRateBeforeRemotePlay !== null) {
                 const previous = this.frameRateBeforeRemotePlay;
-                this.frameRateBeforeRemotePlay = null;
                 // A quality chosen meanwhile outside this stage, such as in the source picker of a restarted share,
                 // is the sharer's, even at the raised rate: it stays.
-                if (DesktopVoicePipeline.instance.screenShareQualityRevision !== this.savedQualityRevision) return;
+                if (DesktopVoicePipeline.instance.screenShareQualityRevision !== this.savedQualityRevision) {
+                    this.frameRateBeforeRemotePlay = null;
+                    return;
+                }
                 // Also after the share stopped: the raised rate is otherwise kept as the next share's preference.
+                // The rate to go back to is kept until then, so a stage closed meanwhile still saves it.
                 if (previous !== frameRate) await this.applyScreenShareQuality({ frameRate: previous });
+                this.frameRateBeforeRemotePlay = null;
             }
         });
     };

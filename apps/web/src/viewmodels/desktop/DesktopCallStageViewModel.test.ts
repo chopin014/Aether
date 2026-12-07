@@ -410,6 +410,28 @@ describe("DesktopCallStageViewModel", () => {
         remotePlay.setHost(null);
     });
 
+    it("still saves the sharer's own rate when the stage goes while putting it back", async () => {
+        const bridge = createBridge({
+            sharingScreen: true,
+            screenShareQuality: { resolutionHeight: 1080, frameRate: 30, maxBitrate: null, includeSystemAudio: false },
+        });
+        const vm = new DesktopCallStageViewModel({ client: mockClient, call: mockCall, bridge });
+        remotePlay.setHost({ kind: "on" });
+        await vi.waitFor(() => expect(vm.getSnapshot().screenShareQuality.frameRate).toBe(60));
+        await vm.updateScreenShareQuality({});
+        let confirm!: (quality: DesktopCallStageQualityState) => void;
+        vi.mocked(bridge.actions.updateScreenShareQuality).mockImplementationOnce(
+            () => new Promise((resolve) => (confirm = resolve)),
+        );
+        remotePlay.setHost({ kind: "off" });
+        await vi.waitFor(() => expect(confirm).toBeDefined());
+        const save = vi.spyOn(DesktopVoicePipeline.instance, "setScreenShareQuality");
+        vm.dispose();
+        confirm({ resolutionHeight: 1080, frameRate: 30, maxBitrate: null, includeSystemAudio: false });
+        expect(save).toHaveBeenLastCalledWith({ frameRate: 30 });
+        remotePlay.setHost(null);
+    });
+
     it("keeps the hosting rate when the source picker of a restarted share chose that same rate", async () => {
         const bridge = createBridge({
             sharingScreen: true,
