@@ -11,13 +11,7 @@ import "matrix-js-sdk/src/@types/global"; // load matrix-js-sdk's type extension
 
 import type { ModuleLoader, X509Api } from "@element-hq/element-web-module-api";
 import type { logger } from "matrix-js-sdk/src/logger";
-import type {
-    DesktopAudioApi,
-    DirectShareApi,
-    HomeserverFetchApi,
-    RemotePlayPadApi,
-    SiteViewApi,
-} from "shared-types";
+import type { DesktopAudioApi, DirectShareApi, HomeserverFetchApi, RemotePlayPadApi, SiteViewApi } from "shared-types";
 import type ContentMessages from "../ContentMessages";
 import { type IMatrixClientPeg } from "../MatrixClientPeg";
 import type ToastStore from "../stores/ToastStore";
