@@ -678,6 +678,54 @@ describe("favourite games", () => {
         vm.dispose();
     });
 
+    it("finds covers for games saved without one, and saves them only when asked", async () => {
+        const profile = {
+            displayname: "Me",
+            [RICH_PROFILE_FIELD]: {
+                games: [
+                    { id: "Q2", name: "Hades" },
+                    { id: "Q3", name: "Celeste", cover: "mxc://example.org/celeste" },
+                    { name: "My indie game" },
+                ],
+            },
+        };
+        const searchGames = vi.fn(async () => [
+            { id: "Q9", name: "Hades II", steamAppId: "1145350" },
+            { id: "Q2", name: "Hades", steamAppId: "1145360" },
+        ]);
+        const gameCover = vi.fn(async () => "data:image/jpeg;base64,/9j/4AAQ");
+        const client = makeClient(profile);
+        const vm = new DesktopProfileEditorViewModel({ client, searchGames, gameCover });
+        await vi.waitFor(() => expect(vm.getSnapshot().draft.games[0]?.coverUrl).toContain("data:image/jpeg"));
+        // Only the saved game without a cover, matched by its id, not by a similar name.
+        expect(searchGames).toHaveBeenCalledTimes(1);
+        expect(searchGames).toHaveBeenCalledWith("Hades");
+        expect(gameCover).toHaveBeenCalledExactlyOnceWith({ steamAppId: "1145360" });
+        expect(vm.getSnapshot().dirty).toBe(true);
+        expect(client.setExtendedProfileProperty).not.toHaveBeenCalled();
+
+        // Throwing the changes away also drops the cover that was found.
+        vm.reset();
+        expect(vm.getSnapshot().dirty).toBe(false);
+        expect(vm.getSnapshot().draft.games[0].coverUrl).toBeUndefined();
+        vm.dispose();
+
+        const again = new DesktopProfileEditorViewModel({ client, searchGames, gameCover });
+        await vi.waitFor(() => expect(again.getSnapshot().dirty).toBe(true));
+        await again.save();
+        expect(client.setExtendedProfileProperty).toHaveBeenCalledWith(
+            RICH_PROFILE_FIELD,
+            expect.objectContaining({
+                games: [
+                    { id: "Q2", name: "Hades", cover: "mxc://example.org/uploaded" },
+                    { id: "Q3", name: "Celeste", cover: "mxc://example.org/celeste" },
+                    { name: "My indie game" },
+                ],
+            }),
+        );
+        again.dispose();
+    });
+
     it("fetches a picked game's cover, shows it at once and uploads it with the save", async () => {
         const client = makeClient({ displayname: "Me" });
         const gameCover = vi.fn(async () => "data:image/jpeg;base64,/9j/4AAQ");

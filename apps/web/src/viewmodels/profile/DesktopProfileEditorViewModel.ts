@@ -268,6 +268,7 @@ export class DesktopProfileEditorViewModel
                 this.adoptBaseline();
             }
             this.snapshot.merge({ state: "ready", tagOptions: spaceTagOptions(client) });
+            void this.backfillCovers();
             return true;
         } catch (error) {
             if (error instanceof MatrixError && error.errcode === "M_NOT_FOUND") {
@@ -556,6 +557,27 @@ export class DesktopProfileEditorViewModel
         if (!game.coverUrl && picked.steamAppId) void this.fetchCover(base, picked.steamAppId);
     };
 
+    /**
+     * Games saved before covers existed get one now: found on this computer like a newly picked game's, shown in the
+     * draft and uploaded with the next save.
+     */
+    private async backfillCovers(): Promise<void> {
+        const { searchGames, gameCover } = this.props;
+        if (!searchGames || !gameCover) return;
+        const { favouriteGame, rotation, games, wantToPlay } = this.baseline;
+        const missing = new Map<string, RichGame>();
+        for (const game of [favouriteGame, ...(rotation ?? []), ...(games ?? []), ...(wantToPlay ?? [])]) {
+            if (game?.id && !game.cover) missing.set(gameKey(game), game);
+        }
+        // One at a time: each lookup reads the game list and the Steam library on this computer.
+        for (const game of missing.values()) {
+            if (this.isDisposed) return;
+            const results = await searchGames(game.name).catch(() => []);
+            const steamAppId = results.find((result) => result.id === game.id)?.steamAppId;
+            if (steamAppId) await this.fetchCover(game, steamAppId);
+        }
+    }
+
     /** Fetch a newly picked game's cover on this computer; it is uploaded with the next save. */
     private async fetchCover(game: { id?: string; name: string }, steamAppId: string): Promise<void> {
         const key = gameKey(game);
@@ -614,6 +636,9 @@ export class DesktopProfileEditorViewModel
     private isDirty(draft: DesktopProfileEditorDraft): boolean {
         if (this.pendingAvatar || this.pendingBanner || this.pendingNameplate) return true;
         if (this.board.some((item) => item.pending)) return true;
+        // A cover found for a game (such as one saved before covers existed) is saved with the next save.
+        const drafted = [draft.favouriteGame, ...draft.rotation, ...draft.games, ...draft.wantToPlay];
+        if (drafted.some((game) => game && "dataUrl" in (this.covers.get(gameKey(game)) ?? {}))) return true;
         if (draft.displayName.trim() !== this.baselineName.trim()) return true;
         if (this.avatarMxc !== this.baselineAvatarMxc) return true;
         if (draft.links.some((link) => link.invalid)) return true;
@@ -861,6 +886,8 @@ export class DesktopProfileEditorViewModel
     };
 
     public reset = (): void => {
+        // Covers not uploaded yet go too, so the draft is the saved profile again.
+        for (const [key, cover] of this.covers) if ("dataUrl" in cover) this.covers.delete(key);
         this.adoptBaseline();
     };
 
