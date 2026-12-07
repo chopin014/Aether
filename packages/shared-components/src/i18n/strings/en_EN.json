@@ -51,6 +51,7 @@
     },
     "composer": {
         "attachments": {
+            "direct": "Sent from your computer",
             "label": {
                 "one": "%(count)s file to send",
                 "other": "%(count)s files to send"
@@ -1684,6 +1685,93 @@
             "sender_identity_previously_verified": "Sender's verified digital identity was reset",
             "sender_unsigned_device": "Sent from an insecure device.",
             "unable_to_decrypt": "Unable to decrypt message"
+        },
+        "direct_share": {
+            "cancel": "Cancel download",
+            "changed_mine": "This changed on your computer after you shared it. Share it again to send the new version.",
+            "changed_other": "%(name)s changed these files after sharing them, so they can't be downloaded.",
+            "checking": "Checking every file…",
+            "connecting": "Connecting to %(name)s's computer…",
+            "connecting_many": {
+                "one": "Connecting to %(name)s and %(count)s other…",
+                "other": "Connecting to %(name)s and %(count)s others…"
+            },
+            "dialog": {
+                "confirm_download": "Download",
+                "confirm_send": "Send directly",
+                "got_it": "Got it",
+                "ip_body": "To connect, your computers see each other's IP address, which can show roughly where you are and who your internet provider is. Only people in this chat can connect.",
+                "ip_title": "They can see your IP address",
+                "lead_download": "It comes straight from their computer to yours. No server keeps a copy, so there's no size limit.",
+                "lead_send": "It goes straight from your computer to theirs. No server keeps a copy, so there's no size limit.",
+                "lead_too_big": "Your server only accepts files up to %(limit)s, so Aether will send this straight from your computer to theirs. No server keeps a copy.",
+                "online_body": "It downloads while someone who has it is online, and picks up where it stopped if either of you goes offline.",
+                "online_body_send": "Keep Aether running until people have it; closing the window is fine. Everyone who downloads it helps share it too.",
+                "online_title": "Works while they're online",
+                "online_title_send": "Available while you're online",
+                "private_body": "Encrypted all the way, and every piece is checked, so nobody can read or change it on the way.",
+                "private_title": "Private and checked",
+                "title_download": "Download straight from %(name)s",
+                "title_explain": "How direct sharing works",
+                "title_send": "Send it straight to them"
+            },
+            "downloaded": "Downloaded",
+            "error": "Something went wrong with this download.",
+            "folder_meta": {
+                "one": "Folder · %(count)s file · %(size)s",
+                "other": "Folder · %(count)s files · %(size)s"
+            },
+            "from_computer": "Shared from %(name)s's computer",
+            "from_people": {
+                "one": "From %(name)s and %(count)s other",
+                "other": "From %(name)s and %(count)s others"
+            },
+            "from_person": "From %(name)s",
+            "helping": "You're helping share it while Aether is open",
+            "helping_now": {
+                "one": "Sharing it with %(count)s person now",
+                "other": "Sharing it with %(count)s people now"
+            },
+            "hours_left": {
+                "one": "about %(count)s hour left",
+                "other": "about %(count)s hours left"
+            },
+            "keep_open": "Keep Aether running so people can download it",
+            "local_network": "On your network",
+            "minutes_left": {
+                "one": "about %(count)s minute left",
+                "other": "about %(count)s minutes left"
+            },
+            "no_space": "Not enough space: it needs %(needed)s and %(free)s is free.",
+            "no_space_unknown": "Not enough space: it needs %(needed)s.",
+            "open": "Open",
+            "pause": "Pause",
+            "paused": "Paused · %(done)s of %(total)s",
+            "people_have_it": {
+                "one": "%(count)s person has it",
+                "other": "%(count)s people have it"
+            },
+            "progress": "%(done)s of %(total)s",
+            "resume": "Resume",
+            "seconds_left": {
+                "one": "%(count)s second left",
+                "other": "%(count)s seconds left"
+            },
+            "sending_to": {
+                "one": "Sending to %(count)s person · %(rate)s",
+                "other": "Sending to %(count)s people · %(rate)s"
+            },
+            "sharing_from_here": "Sharing from this computer",
+            "show_in_folder": "Show in folder",
+            "stop_sharing": "Stop sharing",
+            "stopped_mine": "You stopped sharing this.",
+            "stopped_other": "%(name)s stopped sharing this.",
+            "unreachable": "Can't reach %(name)s's computer from this network yet. Still trying…",
+            "unsupported": "Shared from %(name)s's computer. Open Aether for desktop to download it.",
+            "waiting": "Waiting for %(name)s to come online",
+            "waiting_any": "Waiting for someone who has it to come online",
+            "waiting_detail": "It will start by itself. You can close this chat.",
+            "why": "Why?"
         },
         "download_action_decrypting": "Decrypting",
         "download_action_downloading": "Downloading",

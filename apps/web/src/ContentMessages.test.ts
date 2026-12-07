@@ -32,6 +32,7 @@ import UploadConfirmDialog from "./components/views/dialogs/UploadConfirmDialog"
 import UploadFailureDialog from "./components/views/dialogs/UploadFailureDialog";
 import { _t } from "./languageHandler";
 import { PosthogAnalytics } from "./PosthogAnalytics";
+import { askDirectShareConsent, confirmDirectShareSend } from "./components/views/direct-share/DirectShareDialog";
 
 vi.mock("matrix-encrypt-attachment", () => ({ default: { encryptAttachment: vi.fn().mockResolvedValue({}) } }));
 
@@ -45,6 +46,26 @@ vi.mock("./BlurhashEncoder", () => ({
 
 vi.mock("./utils/local-room", () => ({
     doMaybeLocalRoomAction: vi.fn(),
+}));
+
+const directShare = vi.hoisted(() => ({
+    supported: false,
+    classify: vi.fn(),
+    addFiles: vi.fn(),
+    share: vi.fn(),
+    discard: vi.fn(),
+}));
+vi.mock("./direct-share/DirectShareManager", () => ({
+    DirectShareManager: {
+        get isSupported() {
+            return directShare.supported;
+        },
+        instance: directShare,
+    },
+}));
+vi.mock("./components/views/direct-share/DirectShareDialog", () => ({
+    askDirectShareConsent: vi.fn(),
+    confirmDirectShareSend: vi.fn(),
 }));
 
 const createElement = document.createElement.bind(document);
@@ -690,5 +711,229 @@ describe("sendContentListToRoom upload limit", () => {
         const [sentFile, , , sentWith] = vi.mocked(contentMessages.sendContentToRoom).mock.calls[0];
         expect(sentFile).toBe(file);
         expect(sentWith).toBe(other);
+    });
+});
+
+describe("sending files directly", () => {
+    const roomId = "!roomId:server";
+    const GB = 1024 * 1024 * 1024;
+    let client: MatrixClient;
+    let contentMessages: ContentMessages;
+    let createDialog: ReturnType<typeof vi.spyOn>;
+
+    const bundle = (name: string, kind: "file" | "folder", size: number) => ({
+        id: `id-${name}`,
+        role: "share" as const,
+        name,
+        kind,
+        size,
+        files: [],
+        location: `/home/me/${name}`,
+        complete: true,
+        state: null,
+    });
+
+    function mkFile(name: string, size: number, type = ""): File {
+        const file = new File(["x"], name, { type });
+        Object.defineProperty(file, "size", { value: size });
+        return file;
+    }
+
+    beforeEach(() => {
+        directShare.supported = true;
+        client = createTestClient();
+        vi.mocked(client.getMediaConfig).mockResolvedValue({ "m.upload.size": 10_000_000 });
+        vi.mocked(client.sendMessage).mockResolvedValue({ event_id: "$caption" });
+        vi.mocked(doMaybeLocalRoomAction).mockImplementation(
+            <T>(roomId: string, fn: (actualRoomId: string) => Promise<T>) => fn(roomId),
+        );
+        contentMessages = new ContentMessages();
+        vi.spyOn(contentMessages, "sendContentToRoom").mockResolvedValue(undefined);
+        vi.spyOn(PosthogAnalytics.instance, "trackEvent").mockImplementation(() => {});
+        createDialog = vi.spyOn(Modal, "createDialog").mockImplementation((component: unknown) => {
+            if (component === UploadConfirmDialog) return { finished: Promise.resolve([true, true]) } as any;
+            return { finished: new Promise(() => {}), close: vi.fn() } as any;
+        });
+        directShare.share.mockImplementation(async (_bundle, _room, _thread, decorate, onProgress) => {
+            const content = { msgtype: "io.aether.direct_share", body: "" };
+            decorate(content);
+            onProgress(1, 1);
+            return "$share";
+        });
+        vi.mocked(askDirectShareConsent).mockResolvedValue(true);
+        vi.mocked(confirmDirectShareSend).mockResolvedValue(true);
+    });
+
+    afterEach(() => {
+        directShare.supported = false;
+        vi.resetAllMocks();
+        vi.restoreAllMocks();
+    });
+
+    it("sends folders and files over the server's limit directly, and uploads the rest", async () => {
+        const modpack = mkFile("Modpack", 4096);
+        const world = mkFile("world.zip", 2 * GB, "application/zip");
+        const photo = mkFile("photo.png", 1000, "image/png");
+        directShare.classify.mockResolvedValue(["folder", "file", "file"]);
+        directShare.addFiles.mockResolvedValue([bundle("Modpack", "folder", GB), bundle("world.zip", "file", 2 * GB)]);
+
+        await contentMessages.sendContentListToRoom([modpack, world, photo], roomId, undefined, undefined, client);
+        await flushPromises();
+
+        expect(directShare.addFiles).toHaveBeenCalledWith([modpack, world]);
+        expect(confirmDirectShareSend).toHaveBeenCalledWith(
+            [
+                { name: "Modpack", kind: "folder", size: GB },
+                { name: "world.zip", kind: "file", size: 2 * GB },
+            ],
+            10_000_000,
+        );
+        expect(contentMessages.sendContentToRoom).toHaveBeenCalledTimes(1);
+        expect(vi.mocked(contentMessages.sendContentToRoom).mock.calls[0][0]).toBe(photo);
+        expect(directShare.share).toHaveBeenCalledTimes(2);
+        expect(directShare.share.mock.calls[1][6]).toEqual(expect.objectContaining({ mimetype: "application/zip" }));
+        expect(createDialog).not.toHaveBeenCalledWith(UploadFailureDialog, expect.anything());
+    });
+
+    it("only explains direct sharing the first time when the files were already reviewed in the tray", async () => {
+        directShare.classify.mockResolvedValue(["folder"]);
+        directShare.addFiles.mockResolvedValue([bundle("Modpack", "folder", GB)]);
+
+        await contentMessages.sendContentListToRoom(
+            [mkFile("Modpack", 4096)],
+            roomId,
+            undefined,
+            undefined,
+            client,
+            undefined,
+            {
+                skipConfirmation: true,
+            },
+        );
+
+        // A folder is never over the limit: it simply cannot be uploaded.
+        expect(askDirectShareConsent).toHaveBeenCalledWith(
+            { mode: "send", items: [{ name: "Modpack", kind: "folder", size: GB }] },
+            null,
+        );
+        expect(confirmDirectShareSend).not.toHaveBeenCalled();
+    });
+
+    it("sends the caption on its own first, in the thread, when only direct shares go", async () => {
+        directShare.classify.mockResolvedValue(["folder"]);
+        directShare.addFiles.mockResolvedValue([bundle("Modpack", "folder", GB)]);
+        const relation = { rel_type: RelationType.Thread, event_id: "$root" };
+        // The files are checked meanwhile, but their message waits for the caption's.
+        const sent: string[] = [];
+        vi.mocked(client.sendMessage).mockImplementation(async () => {
+            sent.push("caption");
+            return { event_id: "$caption" };
+        });
+        directShare.share.mockImplementation(async (...args: unknown[]) => {
+            await (args[6] as { before: Promise<unknown> }).before;
+            sent.push("share");
+            return "$share";
+        });
+
+        await contentMessages.sendContentListToRoom(
+            [mkFile("Modpack", 4096)],
+            roomId,
+            relation,
+            undefined,
+            client,
+            undefined,
+            {
+                skipConfirmation: true,
+                caption: { body: "for tonight" },
+            },
+        );
+        await flushPromises();
+
+        expect(client.sendMessage).toHaveBeenCalledWith(
+            roomId,
+            "$root",
+            expect.objectContaining({ msgtype: "m.text", body: "for tonight" }),
+        );
+        const [, , threadId, decorate] = [null, ...directShare.share.mock.calls[0].slice(1)];
+        expect(threadId).toBe("$root");
+        const content: Record<string, unknown> = {};
+        (decorate as (content: Record<string, unknown>) => void)(content);
+        expect(content["m.relates_to"]).toEqual(expect.objectContaining({ rel_type: RelationType.Thread }));
+        expect(sent).toEqual(["caption", "share"]);
+    });
+
+    it("forgets the files when the person changes their mind", async () => {
+        directShare.classify.mockResolvedValue(["folder"]);
+        const modpack = bundle("Modpack", "folder", GB);
+        directShare.addFiles.mockResolvedValue([modpack]);
+        vi.mocked(confirmDirectShareSend).mockResolvedValue(false);
+
+        await contentMessages.sendContentListToRoom([mkFile("Modpack", 4096)], roomId, undefined, undefined, client);
+
+        expect(directShare.discard).toHaveBeenCalledWith(modpack);
+        expect(directShare.share).not.toHaveBeenCalled();
+    });
+
+    it("says when files changed while being checked", async () => {
+        directShare.classify.mockResolvedValue(["file"]);
+        directShare.addFiles.mockResolvedValue([bundle("world.zip", "file", 2 * GB)]);
+        directShare.share.mockRejectedValue(new Error("direct-share:changed"));
+
+        await contentMessages.sendContentListToRoom(
+            [mkFile("world.zip", 2 * GB)],
+            roomId,
+            undefined,
+            undefined,
+            client,
+        );
+        await flushPromises();
+
+        expect(createDialog).toHaveBeenCalledWith(
+            ErrorDialog,
+            expect.objectContaining({
+                description: _t("room|upload|direct_share_changed", { fileName: "world.zip" }),
+            }),
+        );
+        expect(contentMessages.getCurrentUploads()).toHaveLength(0);
+    });
+
+    it("says which dropped files could not be read", async () => {
+        directShare.classify.mockResolvedValue(["folder"]);
+        directShare.addFiles.mockResolvedValue([null]);
+
+        await contentMessages.sendContentListToRoom([mkFile("Gone", 4096)], roomId, undefined, undefined, client);
+
+        expect(createDialog).toHaveBeenCalledWith(
+            ErrorDialog,
+            expect.objectContaining({ description: _t("room|upload|direct_share_unreadable", { fileName: "Gone" }) }),
+        );
+        expect(directShare.share).not.toHaveBeenCalled();
+    });
+
+    it("uploads as usual when the files cannot be checked", async () => {
+        directShare.classify.mockRejectedValue(new Error("no"));
+        const photo = mkFile("photo.png", 1000, "image/png");
+
+        await contentMessages.sendContentListToRoom([photo], roomId, undefined, undefined, client);
+
+        expect(contentMessages.sendContentToRoom).toHaveBeenCalledTimes(1);
+        expect(directShare.share).not.toHaveBeenCalled();
+    });
+
+    it("shares a picked folder after asking", async () => {
+        const modpack = bundle("Modpack", "folder", GB);
+
+        await contentMessages.shareDirectly(modpack, roomId, undefined, undefined, client);
+
+        expect(confirmDirectShareSend).toHaveBeenCalledWith([{ name: "Modpack", kind: "folder", size: GB }], null);
+        expect(directShare.share).toHaveBeenCalledWith(
+            modpack,
+            roomId,
+            null,
+            expect.any(Function),
+            expect.any(Function),
+            expect.any(Function),
+            expect.objectContaining({ mimetype: undefined }),
+        );
     });
 });

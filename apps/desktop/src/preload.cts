@@ -8,10 +8,11 @@ Please see LICENSE files in the repository root for full details.
 
 // This file is compiled to CommonJS rather than ESM otherwise the browser chokes on the import statement.
 
-import { ipcRenderer, contextBridge, type IpcRendererEvent } from "electron";
+import { ipcRenderer, contextBridge, webUtils, type IpcRendererEvent } from "electron";
 import type { ConfigOptions } from "./config.js" with { "resolution-mode": "import" };
 import type {
     DesktopAudioApi,
+    DirectShareApi,
     DesktopAudioPacket,
     HomeserverFetchRequest,
     HomeserverFetchResponse,
@@ -130,6 +131,43 @@ contextBridge.exposeInMainWorld("electron", {
             return () => ipcRenderer.removeListener("aether:global-shortcut", handler);
         },
     },
+
+    // Files shared directly with other people. Paths are only ever taken from File objects the user gave the page,
+    // here rather than in the page, so the page cannot ask for any other file.
+    directShare: {
+        addFiles: (files: File[]) =>
+            ipcRenderer.invoke(
+                "aether:direct-share-add",
+                files.map((file) => webUtils.getPathForFile(file) || null),
+            ),
+        classify: (files: File[]) =>
+            ipcRenderer.invoke(
+                "aether:direct-share-classify",
+                files.map((file) => webUtils.getPathForFile(file) || null),
+            ),
+        pickFolder: () => ipcRenderer.invoke("aether:direct-share-pick-folder"),
+        hash: (id: string, pieceSize: number) => ipcRenderer.invoke("aether:direct-share-hash", id, pieceSize),
+        onHashProgress: (listener: (id: string, done: number) => void) => {
+            const handler = (_event: IpcRendererEvent, id: string, done: number): void => listener(id, done);
+            ipcRenderer.on("aether:direct-share-hash-progress", handler);
+            return () => ipcRenderer.removeListener("aether:direct-share-hash-progress", handler);
+        },
+        read: (id: string, offset: number, length: number) =>
+            ipcRenderer.invoke("aether:direct-share-read", id, offset, length),
+        createDownload: (name, kind, files) =>
+            ipcRenderer.invoke("aether:direct-share-create-download", name, kind, files),
+        write: (id: string, offset: number, data: Uint8Array) =>
+            ipcRenderer.invoke("aether:direct-share-write", id, offset, data),
+        verify: (id: string, pieceSize: number, hashes: Uint8Array) =>
+            ipcRenderer.invoke("aether:direct-share-verify", id, pieceSize, hashes),
+        finish: (id: string) => ipcRenderer.invoke("aether:direct-share-finish", id),
+        setState: (id: string, state: string) => ipcRenderer.invoke("aether:direct-share-set-state", id, state),
+        list: () => ipcRenderer.invoke("aether:direct-share-list"),
+        remove: (id: string) => ipcRenderer.invoke("aether:direct-share-remove", id),
+        showInFolder: (id: string) => ipcRenderer.invoke("aether:direct-share-show", id),
+        open: (id: string) => ipcRenderer.invoke("aether:direct-share-open", id),
+        freeSpace: () => ipcRenderer.invoke("aether:direct-share-free-space"),
+    } satisfies DirectShareApi,
 
     // Homeserver requests without a CORS preflight before each one; see homeserver-fetch.ts.
     homeserverFetch: {

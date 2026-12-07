@@ -661,6 +661,7 @@
         "send_button_voice_message": "Send voice message",
         "send_voice_message": "Send voice message",
         "stop_voice_message": "Stop recording",
+        "upload_folder": "Share a folder",
         "voice_message_button": "Voice Message"
     },
     "console_scam_warning": "If someone told you to copy/paste something here, there is a high likelihood you're being scammed!",
@@ -1172,6 +1173,10 @@
         "widget_screenshots": "Enable widget screenshots on supported widgets"
     },
     "dialog_close_label": "Close dialog",
+    "direct_share": {
+        "call_toast_folder": "Folder · %(size)s",
+        "call_toast_title": "%(name)s shared files in the call"
+    },
     "document_viewer": {
         "title": "Document"
     },
@@ -2353,6 +2358,10 @@
         "upgrade_warning_bar_unstable": "This room is running room version <roomVersion />, which this account provider has marked as <i>unstable</i>.",
         "upgrade_warning_bar_upgraded": "This room has already been upgraded.",
         "upload": {
+            "direct_share_changed": "%(fileName)s changed while Aether was getting it ready. Try sharing it again.",
+            "direct_share_failed": "Couldn't share %(fileName)s. Try again.",
+            "direct_share_unreadable": "Aether couldn't read %(fileName)s.",
+            "preparing_direct_share": "Getting %(filename)s ready to share",
             "uploading_multiple_file": {
                 "one": "Uploading %(filename)s and %(count)s other",
                 "other": "Uploading %(filename)s and %(count)s others"
@@ -2738,6 +2747,11 @@
         },
         "code_block_expand_default": "Expand code blocks by default",
         "code_block_line_numbers": "Show line numbers in code blocks",
+        "direct_share": {
+            "heading": "Files shared directly",
+            "help_share": "Help share files you download directly",
+            "help_share_description": "Files you get straight from someone's computer stay available to others in the room from yours while Aether is open, so they download faster and the sender can go offline. Never in public rooms."
+        },
         "disable_historical_profile": "Show current profile picture and name for users in message history",
         "discovery": {
             "title": "How to find you"

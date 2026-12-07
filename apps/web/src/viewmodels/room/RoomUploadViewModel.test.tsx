@@ -42,6 +42,7 @@ import { PosthogAnalytics } from "../../PosthogAnalytics";
 import SettingsStore from "../../settings/SettingsStore";
 import Modal from "../../Modal";
 import ImageView from "../../components/views/elements/ImageView";
+import { DirectShareManager } from "../../direct-share/DirectShareManager";
 
 const sendContentListToRoomSpy = vi.spyOn(ContentMessages.sharedInstance(), "sendContentListToRoom");
 
@@ -444,5 +445,78 @@ describe("RoomUploadViewModel attachment tray", () => {
         );
         expect(vm.hasPendingAttachments).toBe(false);
         expect(vm.getSnapshot().attachments).toEqual([]);
+    });
+});
+
+describe("RoomUploadViewModel sharing directly", () => {
+    let client: MockedObject<MatrixClient>;
+    let room: MockedObject<Room>;
+    let vm: RoomUploadViewModel;
+
+    beforeEach(() => {
+        vi.spyOn(DirectShareManager, "isSupported", "get").mockReturnValue(true);
+        vi.spyOn(SettingsStore, "getValue").mockImplementation(
+            ((name: string) => name === "feature_desktop_shell") as unknown as typeof SettingsStore.getValue,
+        );
+        vi.spyOn(ContentMessages.sharedInstance(), "fetchUploadLimit").mockResolvedValue(10_000_000);
+        client = stubClient() as MockedObject<MatrixClient>;
+        room = mkStubRoom("!direct", undefined, undefined) as MockedObject<Room>;
+        room.maySendMessage.mockReturnValue(true);
+        const dis = { dispatch: vi.fn() } as Partial<MatrixDispatcher> as MockedObject<MatrixDispatcher>;
+        vm = new RoomUploadViewModel(room, client, TimelineRenderingType.Room, dis, undefined, undefined, () => {});
+    });
+
+    afterEach(() => {
+        vm.dispose();
+        vi.restoreAllMocks();
+    });
+
+    it("marks folders, and files over the server's limit, as sent from this computer in the tray", async () => {
+        vi.spyOn(DirectShareManager.instance, "classify").mockResolvedValue(["folder", "file", "file"]);
+        const big = new File(["x"], "world.zip");
+        Object.defineProperty(big, "size", { value: 20_000_000 });
+        const files = [new File([""], "Modpack"), big, new File(["notes"], "notes.txt")];
+
+        await vm.initiateViaInputFiles(files);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        expect(vm.getSnapshot().attachments).toEqual([
+            expect.objectContaining({ name: "Modpack", kind: "folder", direct: true }),
+            expect.objectContaining({ name: "world.zip", kind: "file", direct: true }),
+            expect.not.objectContaining({ direct: true }),
+        ]);
+    });
+
+    it("offers to share a folder, and shares the one picked", async () => {
+        const folder = {
+            id: "b",
+            role: "share" as const,
+            name: "Modpack",
+            kind: "folder" as const,
+            size: 1,
+            files: [],
+            location: "/m",
+            complete: true,
+            state: null,
+        };
+        vi.spyOn(DirectShareManager.instance, "pickFolder").mockResolvedValue(folder);
+        const shareDirectly = vi.spyOn(ContentMessages.sharedInstance(), "shareDirectly").mockResolvedValue(undefined);
+        vi.spyOn(PosthogAnalytics.instance, "trackEvent").mockImplementation(() => {});
+
+        expect(vm.getSnapshot().options).toEqual([
+            expect.objectContaining({ type: "local" }),
+            expect.objectContaining({ type: "direct-folder", label: "Share a folder" }),
+        ]);
+        vm.onUploadOptionSelected("direct-folder");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        expect(shareDirectly).toHaveBeenCalledWith(
+            folder,
+            "!direct",
+            undefined,
+            undefined,
+            client,
+            TimelineRenderingType.Room,
+        );
     });
 });

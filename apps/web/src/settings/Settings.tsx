@@ -327,6 +327,8 @@ export interface Settings {
      */
     "lowBandwidth": IBaseSetting<boolean>;
     "fallbackICEServerAllowed": IBaseSetting<boolean | null>;
+    "directShare.consented": IBaseSetting<boolean>;
+    "directShare.helpShare": IBaseSetting<boolean>;
     "RoomList.preferredSorting": IBaseSetting<SortingAlgorithm>;
     "RoomList.panelSize": IBaseSetting<number | null>;
     "RoomList.isPanelCollapsed": IBaseSetting<boolean>;
@@ -1295,6 +1297,18 @@ export const SETTINGS: Settings & { test_setting: IBaseSetting<string> } = {
         // This is a tri-state value, where `null` means "prompt the user".
         default: null,
         controller: new FallbackIceServerController(),
+    },
+    /** Whether the user has read what sharing files directly means for their privacy. */
+    "directShare.consented": {
+        supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS,
+        default: false,
+    },
+    /** Whether files downloaded directly are shared on with others in the same private room or DM. */
+    "directShare.helpShare": {
+        supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS,
+        displayName: _td("settings|direct_share|help_share"),
+        description: _td("settings|direct_share|help_share_description"),
+        default: true,
     },
     "RoomList.preferredSorting": {
         supportedLevels: [SettingLevel.DEVICE],
