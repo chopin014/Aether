@@ -82,9 +82,9 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
     private readonly control: RemotePlayControl;
     private readonly routes: Routes;
     private readonly guest: RemotePlayGuest;
-    private readonly pads: RemotePlayPadApi | undefined;
     private host: RemotePlayHost | null = null;
-    private unavailable: RemotePlayUnavailableReason | null;
+    /** Why the last attempt to host failed, until the next attempt. */
+    private unavailable: RemotePlayUnavailableReason | null = null;
     private starting = false;
     private stopPadEvents?: () => void;
     private joinTarget: string | null = null;
@@ -108,9 +108,6 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         this.disposables.track(() => this.guest.dispose());
         this.disposables.trackListener(this.guest, GuestEvent.Changed, this.onGuestChanged);
 
-        this.pads = window.electron?.remotePlay;
-        this.unavailable = this.pads ? null : "not_desktop";
-
         this.disposables.trackListener(call, CallEvent.RemotePlayTransport, this.bindTransport);
         this.disposables.trackListener(call, CallEvent.ScreenShare, this.onScreenShare);
         const windowEvents: [string, () => void][] = [
@@ -128,6 +125,11 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         this.guest.setFocused(typeof document === "undefined" || document.hasFocus());
         this.bindTransport();
         this.onScreenShare();
+    }
+
+    /** The desktop app's virtual controllers; absent outside the desktop app. */
+    private get pads(): RemotePlayPadApi | undefined {
+        return window.electron?.remotePlay;
     }
 
     private readonly bindTransport = (): void => {
@@ -168,7 +170,10 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
     private hostState(): RemotePlayHostState | null {
         if (!this.props.call.screenShare.sharing) return null;
         const host = this.host;
-        if (!host) return { kind: "off", unavailable: this.unavailable, starting: this.starting };
+        if (!host) {
+            const unavailable = this.pads ? this.unavailable : "not_desktop";
+            return { kind: "off", unavailable, starting: this.starting };
+        }
         return {
             kind: "on",
             open: host.isOpen,
@@ -302,11 +307,12 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
     };
 
     public startHosting = async (): Promise<void> => {
-        if (this.host || this.starting || !this.pads || !this.props.call.screenShare.sharing) return;
+        const pads = this.pads;
+        if (this.host || this.starting || !pads || !this.props.call.screenShare.sharing) return;
         this.starting = true;
         this.refresh();
         try {
-            const status = await this.pads.status();
+            const status = await pads.status();
             this.unavailable = status.available ? null : status.problem;
         } catch (error) {
             logger.warn("Remote play: could not check the virtual controllers", error);
@@ -319,7 +325,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
             this.refresh();
             return;
         }
-        this.beginHosting(this.pads);
+        this.beginHosting(pads);
     };
 
     private beginHosting(pads: RemotePlayPadApi): void {
