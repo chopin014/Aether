@@ -15,6 +15,7 @@ import {
     type AetherPresenceState,
 } from "./aetherPresence";
 import { selectPresenceRecipients } from "./AetherPresenceRecipients";
+import { encryptToReachableDevices } from "../utils/crypto/encryptToReachableDevices";
 
 const MIN_BACKOFF_MS = 30 * 1000;
 
@@ -145,12 +146,14 @@ export class AetherPresenceBroadcaster {
             }
         }
         if (devices.length) {
-            const batch = await crypto.encryptToDeviceMessages(
+            // One device that cannot be reached, such as an old session out of one-time keys, must not stop the rest.
+            const batch = await encryptToReachableDevices(
+                crypto,
                 AETHER_PRESENCE_EVENT_TYPE,
                 devices,
                 buildAetherPresence(state, Date.now()),
             );
-            // Nothing could be encrypted yet, e.g. the recipients' keys are still being fetched.
+            // Nothing could be encrypted, e.g. the recipients' keys are still being fetched.
             if (!batch.batch.length) return false;
             // The SDK queue splits large batches and retries with its own back-off, including after 429.
             await this.client.queueToDevice(batch);

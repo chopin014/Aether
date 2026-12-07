@@ -79,6 +79,25 @@ describe("AetherPresenceBroadcaster", () => {
         expect(vi.mocked(client.queueToDevice).mock.calls[0][0].eventType).toBe("m.room.encrypted");
     });
 
+    it("still reaches everyone else when one device cannot be encrypted for", async () => {
+        const crypto = makeFakeCrypto({ "@bob:example.org": ["A", "B"] });
+        const encrypt = crypto.encryptToDeviceMessages.getMockImplementation()!;
+        // Like the SDK: one device without an Olm session, such as an old one out of one-time keys, fails the call.
+        crypto.encryptToDeviceMessages.mockImplementation(async (type, devices, payload) => {
+            if (devices.some((d) => d.deviceId === "B")) throw new Error("no valid Olm session");
+            return encrypt(type, devices, payload);
+        });
+        const { client, broadcaster } = setup(crypto);
+        broadcaster.start(SetPresence.Online);
+        await flush();
+        const [batch] = vi.mocked(client.queueToDevice).mock.calls[0];
+        expect(batch.batch.map(({ userId, deviceId }) => `${userId}:${deviceId}`)).toEqual([
+            "@bob:example.org:A",
+            "@carol:example.org:DEV",
+        ]);
+        broadcaster.stop();
+    });
+
     it("never sends in plaintext when crypto is unavailable", async () => {
         const { client, broadcaster } = setup(null);
         broadcaster.start(SetPresence.Online);

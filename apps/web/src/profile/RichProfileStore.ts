@@ -9,6 +9,7 @@ import { ClientEvent, MatrixError, type MatrixClient, type ReceivedToDeviceMessa
 import { logger } from "matrix-js-sdk/src/logger";
 
 import { LruCache } from "../utils/LruCache";
+import { encryptToReachableDevices } from "../utils/crypto/encryptToReachableDevices";
 import { selectPresenceRecipients, sharesJoinedRoom } from "../presence/AetherPresenceRecipients";
 import { EMPTY_RICH_PROFILE, parseRichProfile, type RichProfile } from "./richProfile";
 
@@ -181,7 +182,8 @@ export class RichProfileStore {
             }
         }
         if (!devices.length) return;
-        const batch = await crypto.encryptToDeviceMessages(PROFILE_UPDATED_EVENT_TYPE, devices, { v: 1 });
+        // One device that cannot be reached must not stop the rest.
+        const batch = await encryptToReachableDevices(crypto, PROFILE_UPDATED_EVENT_TYPE, devices, { v: 1 });
         if (batch.batch.length) await this.client.queueToDevice(batch);
     }
 
