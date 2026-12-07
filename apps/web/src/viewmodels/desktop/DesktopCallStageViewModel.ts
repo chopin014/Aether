@@ -838,7 +838,13 @@ export class DesktopCallStageViewModel
 
     public updateScreenShareQuality = (quality: Partial<DesktopCallStageQualityState>): Promise<void> => {
         // Each partial choice builds on the previous engine-confirmed quality, including rapid successive clicks.
-        this.qualityUpdate = this.qualityUpdate.then(() => this.applyScreenShareQuality(quality));
+        this.qualityUpdate = this.qualityUpdate.then(() => {
+            // A frame rate chosen while others play is the sharer's own choice: it stays after hosting stops.
+            if (quality.frameRate !== undefined && this.frameRateBeforeRemotePlay !== null) {
+                this.frameRateBeforeRemotePlay = quality.frameRate;
+            }
+            return this.applyScreenShareQuality(quality);
+        });
         return this.qualityUpdate;
     };
 
