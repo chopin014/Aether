@@ -742,6 +742,42 @@ describe("RemotePlayGuest", () => {
             expect(guest.phase).toEqual({ kind: "idle" });
         });
 
+        it("does not start a game whose keys are still being made when the guest stops waiting", async () => {
+            const create = RemotePlayChannel.create.bind(RemotePlayChannel);
+            let keysMade!: () => void;
+            const gate = new Promise<void>((resolve) => (keysMade = resolve));
+            vi.spyOn(RemotePlayChannel, "create").mockImplementation(async (role, ...rest) => {
+                if (role === "guest") await gate;
+                return create(role, ...rest);
+            });
+            await guest.request(alice);
+            await settle();
+            await advance(REQUEST_TIMEOUT_MS - 6000);
+            await host.allow(host.requests[0].requestId);
+            await settle();
+            expect(host.seats.list).toHaveLength(1);
+            await advance(6000);
+            expect(guest.phase).toMatchObject({ kind: "ended", reason: "timeout" });
+            keysMade();
+            await settle();
+            expect(guest.phase).toMatchObject({ kind: "ended", reason: "timeout" });
+            expect(host.seats.list).toEqual([]);
+        });
+
+        it("gives the seat back when its keys cannot be made", async () => {
+            const create = RemotePlayChannel.create.bind(RemotePlayChannel);
+            vi.spyOn(RemotePlayChannel, "create").mockImplementation(async (role, ...rest) => {
+                if (role === "guest") throw new Error("no keys");
+                return create(role, ...rest);
+            });
+            await guest.request(alice);
+            await settle();
+            await host.allow(host.requests[0].requestId);
+            await settle();
+            expect(guest.phase).toMatchObject({ kind: "ended", reason: "unreachable" });
+            expect(host.seats.list).toEqual([]);
+        });
+
         it("the guest gives back a grant that arrives after it stopped waiting", async () => {
             const deliverGrants = holdGrants();
             const deliver = vi.mocked(call.deliverControl).getMockImplementation()!;

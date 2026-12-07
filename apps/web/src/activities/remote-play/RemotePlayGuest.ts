@@ -482,13 +482,19 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             ) {
                 return;
             }
-            clearTimeout(this.requestTimer);
             if (message.op === "deny") {
                 this.end(from, message.reason);
                 return;
             }
+            // The request still times out while the keys are made: a game never starts after the guest gave up.
             this.granting = { grantId: message.grant_id, host: from, session: message.session };
-            void this.startPlaying(from, message.seat, message.grant_id, message.secret, phase.requestId);
+            const requestId = phase.requestId;
+            this.startPlaying(from, message.seat, message.grant_id, message.secret, requestId).catch((error) => {
+                logger.warn("Remote play: could not set up a granted seat", error);
+                if (!this.isRequesting(requestId)) return;
+                this.takeBack();
+                this.end(from, "unreachable");
+            });
             return;
         }
         if (message.op === "revoke") {
@@ -524,6 +530,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             this.end(host, granting.revoked);
             return;
         }
+        clearTimeout(this.requestTimer);
         this.playing = {
             host,
             session: granting?.session ?? this.requestSession,
