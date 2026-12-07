@@ -120,6 +120,20 @@ Please see LICENSE in the repository root for full details.
 .paused > span {
     flex: 1;
 }
+.saveFailed {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--cpd-space-3x);
+    padding: var(--cpd-space-3x);
+    border-radius: var(--cpd-space-2x);
+    background: var(--cpd-color-bg-critical-subtle);
+    color: var(--cpd-color-text-critical-primary);
+}
+.saveFailed svg {
+    flex: none;
+    width: 20px;
+    height: 20px;
+}
 .confirm {
     display: flex;
     flex-direction: column;

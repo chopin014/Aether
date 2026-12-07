@@ -1866,6 +1866,7 @@
             "tag_open_to_teach": "Posso ensinar",
             "tag_rage_quitting": "Larguei de raiva",
             "want_to_play": "Quero jogar"
-        }
+        },
+        "save_failed": "Não foi possível salvar suas configurações de atividade na sua conta. Elas já valem neste dispositivo, e o Aether continua tentando."
     }
 }

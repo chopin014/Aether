@@ -49,6 +49,9 @@ interface SeenGame {
     lastPlayedAt: number;
 }
 
+/** Waits before saving activity settings again after a failure; the last one repeats. */
+const SAVE_RETRY_MS = [5_000, 15_000, 60_000];
+
 interface Options {
     client: MatrixClient;
     /** The desktop host's detection; absent on the web, where only other people's activity is shown. */
@@ -81,6 +84,12 @@ export class MatrixActivitySource implements ActivitySource {
     private local: UserActivity[] = [];
     private localFingerprint = "";
     private settings: ActivitySettingsContent = {};
+    /** The newest choices still to be written to account data. */
+    private unsaved?: ActivitySettingsContent;
+    private saving?: Promise<void>;
+    private saveFailed = false;
+    private saveRetry?: ReturnType<typeof setTimeout>;
+    private saveAttempt = 0;
     private seen: Record<string, SeenGame>;
     private icons: Record<string, string>;
     private readonly iconRequests = new Set<string>();
@@ -123,6 +132,8 @@ export class MatrixActivitySource implements ActivitySource {
         // Extends the current session in history and drops expired activities from the active list.
         this.minuteTimer = setInterval(() => this.recompose(), 60_000);
         this.transport.start();
+        // Choices that could not be saved before a restart of the feature are tried again.
+        this.writeSettings();
     }
 
     public async stop(): Promise<void> {
@@ -131,6 +142,7 @@ export class MatrixActivitySource implements ActivitySource {
         this.opts.client.off(ClientEvent.AccountData, this.onAccountData);
         this.unsubscribeDesktop?.();
         clearInterval(this.minuteTimer);
+        clearTimeout(this.saveRetry);
         // The transport stops sending at once; its last (empty) update goes out while detection is turned off.
         const transportStopped = this.transport.stop();
         await this.opts.desktop?.configure({ ...this.desktopConfig(), enabled: false });
@@ -375,11 +387,11 @@ export class MatrixActivitySource implements ActivitySource {
 
     private readonly onAccountData = (event: MatrixEvent): void => {
         if (event.getType() !== ACTIVITY_SETTINGS_TYPE) return;
+        // While this device's choices are still being written, the server's copy is older: an echo of an earlier
+        // write must not undo a newer choice (such as turning sharing back on after it was just turned off).
+        if (this.unsaved || this.saving) return;
         this.readSettings();
-        void this.configureDesktop();
-        this.recompose();
-        this.transport.update();
-        this.emit([OWN_SETTINGS_CHANGED]);
+        this.applySettings();
     };
 
     private readSettings(): void {
@@ -387,12 +399,53 @@ export class MatrixActivitySource implements ActivitySource {
         this.settings = content && typeof content === "object" ? content : {};
     }
 
+    /**
+     * Apply new choices at once and write them to account data. Writes go one at a time, newest last, so a slow
+     * earlier write can never land after a newer one; changes made while one is in flight are merged into the next.
+     * A failed write is retried with a growing delay until it succeeds or newer choices replace it.
+     */
     private saveSettings(settings: ActivitySettingsContent): void {
-        // Apply at once; the account data echo from the server confirms it later.
         this.settings = settings;
-        void Promise.resolve()
-            .then(() => this.opts.client.setAccountData(ACTIVITY_SETTINGS_TYPE, settings))
-            .catch((e) => logger.warn("Could not save activity settings", e));
+        this.unsaved = settings;
+        clearTimeout(this.saveRetry);
+        this.saveAttempt = 0;
+        this.writeSettings();
+        this.applySettings();
+    }
+
+    private writeSettings(): void {
+        if (this.saving || !this.unsaved) return;
+        this.saving = (async () => {
+            while (this.unsaved) {
+                const content = this.unsaved;
+                try {
+                    await this.opts.client.setAccountData(ACTIVITY_SETTINGS_TYPE, content);
+                } catch (e) {
+                    logger.warn("Could not save activity settings", e);
+                    this.setSaveFailed(true);
+                    const delay = SAVE_RETRY_MS[Math.min(this.saveAttempt++, SAVE_RETRY_MS.length - 1)];
+                    this.saveRetry = setTimeout(() => this.writeSettings(), delay);
+                    return;
+                }
+                if (this.unsaved === content) this.unsaved = undefined;
+            }
+            this.saveAttempt = 0;
+            this.setSaveFailed(false);
+        })().finally(() => (this.saving = undefined));
+    }
+
+    private setSaveFailed(failed: boolean): void {
+        if (this.saveFailed === failed) return;
+        this.saveFailed = failed;
+        this.emit([OWN_SETTINGS_CHANGED]);
+    }
+
+    public settingsSaveFailed(): boolean {
+        return this.saveFailed;
+    }
+
+    /** Make the current choices take effect: detection, own activity, what friends receive and the screens. */
+    private applySettings(): void {
         void this.configureDesktop();
         this.recompose();
         this.transport.update();

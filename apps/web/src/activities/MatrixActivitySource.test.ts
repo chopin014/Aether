@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { makeFakeClient, makeFakeCrypto } from "../test/test-utils/aetherPresence";
 import { ACTIVITY_SETTINGS_TYPE, MatrixActivitySource } from "./MatrixActivitySource";
+import { OWN_SETTINGS_CHANGED } from "./presence/ActivitySource";
 import { ActivityKind } from "./presence/UserActivity";
 
 const ME = "@me:example.org";
@@ -171,6 +172,60 @@ describe("MatrixActivitySource", () => {
         accountData.set(ACTIVITY_SETTINGS_TYPE, { games: { Q16972008: { sharing: false } } });
         client.emit(ClientEvent.AccountData, { getType: () => ACTIVITY_SETTINGS_TYPE });
         expect(source.getActivities(ME)).toEqual([]);
+        await source.stop();
+    });
+
+    it("writes settings one at a time, newest last, and ignores echoes of older writes", async () => {
+        const { source, accountData, client } = setup();
+        const writes: { content: { privacy?: { sharing?: boolean } }; done: () => void }[] = [];
+        client.setAccountData = vi.fn(
+            (_type: string, content: unknown) =>
+                new Promise<void>((resolve) =>
+                    writes.push({
+                        content: content as { privacy?: { sharing?: boolean } },
+                        done: () => {
+                            accountData.set(ACTIVITY_SETTINGS_TYPE, content);
+                            resolve();
+                        },
+                    }),
+                ),
+        ) as unknown as typeof client.setAccountData;
+        source.start();
+        source.setPrivacy({ sharing: false });
+        source.setPrivacy({ sharing: true });
+        source.setPrivacy({ sharing: false });
+        await vi.advanceTimersByTimeAsync(0);
+        // Only the first write is in flight; the other two are merged into the next one.
+        expect(writes.map((w) => w.content.privacy?.sharing)).toEqual([false]);
+        writes[0].done();
+        // The echo of the first write arrives while the newest is still unsaved: the newest choice stays.
+        client.emit(ClientEvent.AccountData, { getType: () => ACTIVITY_SETTINGS_TYPE });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(writes.map((w) => w.content.privacy?.sharing)).toEqual([false, false]);
+        expect(source.getPrivacy().sharing).toBe(false);
+        writes[1].done();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(writes).toHaveLength(2);
+        await source.stop();
+    });
+
+    it("says when settings could not be saved and keeps trying", async () => {
+        const { source, client } = setup();
+        const save = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
+        client.setAccountData = save as unknown as typeof client.setAccountData;
+        const changes = vi.fn();
+        source.subscribe(changes);
+        source.start();
+        source.setPrivacy({ sharing: false });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(source.settingsSaveFailed()).toBe(true);
+        // The choice already applies here.
+        expect(source.getPrivacy().sharing).toBe(false);
+        changes.mockClear();
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(save).toHaveBeenCalledTimes(2);
+        expect(source.settingsSaveFailed()).toBe(false);
+        expect(changes).toHaveBeenCalledWith([OWN_SETTINGS_CHANGED]);
         await source.stop();
     });
 

@@ -251,6 +251,7 @@
         "recent_intro": "Only people you share recent activity with can see this. Kept for 30 days.",
         "remove_from_history": "Remove from recent activity",
         "report_detection": "Report wrong game",
+        "save_failed": "Your activity settings couldn't be saved to your account. They already apply on this device, and Aether keeps trying.",
         "sentence": {
             "competing": "Competing in %(name)s",
             "listening": "Listening to %(name)s",

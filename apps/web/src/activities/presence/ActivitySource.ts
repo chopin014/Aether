@@ -42,6 +42,11 @@ export interface ActivitySource {
     reportDetection(gameId: string): void;
     environment(): ActivityEnvironment;
     /**
+     * The person's choices could not be saved to their account yet. They apply on this device already, and saving is
+     * retried; other devices see them once it succeeds.
+     */
+    settingsSaveFailed(): boolean;
+    /**
      * Be told when something changes. The listener receives the user IDs whose activity changed, or
      * {@link OWN_SETTINGS_CHANGED} when the person's own choices or games changed.
      */

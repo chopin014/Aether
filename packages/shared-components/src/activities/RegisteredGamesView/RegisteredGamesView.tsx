@@ -9,6 +9,7 @@ import React, { type FormEvent, type JSX, useId, useState } from "react";
 import { Button, Form, H3, IconButton, Menu, MenuItem, Search, Text, ToggleInput } from "@vector-im/compound-web";
 import OverflowHorizontalIcon from "@vector-im/compound-design-tokens/assets/web/icons/overflow-horizontal";
 import InfoSolidIcon from "@vector-im/compound-design-tokens/assets/web/icons/info-solid";
+import ErrorSolidIcon from "@vector-im/compound-design-tokens/assets/web/icons/error-solid";
 
 import { type ViewModel, useViewModel } from "../../core/viewmodel";
 import { useI18n } from "../../core/i18n/i18nContext";
@@ -50,6 +51,8 @@ export interface RegisteredGamesViewSnapshot {
     /** Every known game, most recently played first. */
     games: RegisteredGameRow[];
     candidates: GameCandidateRow[];
+    /** Changes could not be saved to the account yet; they apply on this device and saving is retried. */
+    saveFailed?: boolean;
 }
 
 /** Actions on the registered games page. */
@@ -290,7 +293,7 @@ export function RegisteredGamesView({
     now?: number;
 }): JSX.Element {
     const { translate: _t } = useI18n();
-    const { detection, wayland, current, games, candidates } = useViewModel(vm);
+    const { detection, wayland, current, games, candidates, saveFailed } = useViewModel(vm);
     const [query, setQuery] = useState("");
     const [filter, setFilter] = useState<Filter>("all");
     const now = useActivityNow(false, frozen);
@@ -308,6 +311,14 @@ export function RegisteredGamesView({
 
     return (
         <div className={styles.root} data-testid="registeredGamesPanel">
+            {saveFailed && (
+                <div className={`${styles.notice} ${styles.saveFailed}`} role="alert">
+                    <ErrorSolidIcon aria-hidden="true" />
+                    <Text as="p" size="sm">
+                        {_t("activities|save_failed")}
+                    </Text>
+                </div>
+            )}
             {!detection && (
                 <div className={styles.notice} role="note">
                     <InfoSolidIcon aria-hidden="true" />

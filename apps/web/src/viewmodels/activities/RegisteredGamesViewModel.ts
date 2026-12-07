@@ -67,6 +67,7 @@ export class RegisteredGamesViewModel
         return {
             detection: environment.detection,
             wayland: environment.wayland,
+            saveFailed: source.settingsSaveFailed(),
             current: games.find((game) => game.playing),
             games,
             candidates: source.getCandidates().map((candidate) => ({

@@ -140,6 +140,10 @@ export class InMemoryActivitySource implements ActivitySource {
         return this.env;
     }
 
+    public settingsSaveFailed(): boolean {
+        return false;
+    }
+
     public subscribe(listener: (changed: string[]) => void): () => void {
         this.listeners.add(listener);
         return () => this.listeners.delete(listener);
