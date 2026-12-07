@@ -54,6 +54,7 @@ function setup() {
         gameIcon: vi.fn(async () => "data:image/png;base64,iVBORw0KGgo="),
         gameCover: vi.fn(async () => null),
         prepareStream: vi.fn(async () => null),
+        cancelStream: vi.fn(async () => {}),
     } satisfies DesktopActivitiesApi;
     const accountData = new Map<string, unknown>();
     const crypto = makeFakeCrypto();

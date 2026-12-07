@@ -157,6 +157,15 @@ export function selectDesktopAudio(sourceId: string, audio: boolean): void {
     capture?.select(sourceId, audio);
 }
 
+/**
+ * A source chosen before the request (Go Live): capture its audio only if the share asked for audio, using the
+ * preference the renderer gave before getDisplayMedia.
+ */
+export function selectRequestedDesktopAudio(sourceId: string): void {
+    capture?.select(sourceId, portalAudioRequested);
+    portalAudioRequested = false;
+}
+
 /** Portal selection has no renderer picker; use the preference from before getDisplayMedia. */
 export function selectPortalDesktopAudio(sourceId: string): void {
     capture?.selectPortal(sourceId !== "" && portalAudioRequested);

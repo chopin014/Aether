@@ -12,8 +12,11 @@ import path from "node:path";
 import type { DesktopActivitiesConfig } from "shared-types";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { webContents } from "electron";
+
 import {
     ActivitiesHost,
+    answerGoLiveRequest,
     findGameWindow,
     PendingStream,
     pickSteamIcon,
@@ -28,6 +31,7 @@ vi.mock("electron", () => ({
     ipcMain: { handle: vi.fn() },
     nativeImage: { createFromPath: vi.fn() },
     utilityProcess: { fork: vi.fn() },
+    webContents: { fromFrame: vi.fn() },
 }));
 
 const ON: DesktopActivitiesConfig = {
@@ -110,22 +114,20 @@ describe("findGameWindow", () => {
         { id: "window:22:0", name: "Factorio 2.0.12" },
     ] as Electron.DesktopCapturerSource[];
 
-    it("matches the window owned by the game's process, then by title", async () => {
+    it("only takes the window owned by the game's process, never one that just has its name", async () => {
         const lookup = {
             wayland: false,
             getWindowSources: async () => sources,
             pidOfWindow: (id: string) => (id === "window:11:0" ? 5 : 0),
         };
-        expect((await findGameWindow(5, "Factorio", lookup))?.id).toBe("window:11:0");
-        expect((await findGameWindow(9, "Factorio", lookup))?.id).toBe("window:22:0");
-        expect(await findGameWindow(9, "Hades", lookup)).toBeUndefined();
+        expect((await findGameWindow(5, lookup))?.id).toBe("window:11:0");
+        // "Factorio 2.0.12" belongs to another process: the picker opens instead of broadcasting it.
+        expect(await findGameWindow(9, lookup)).toBeUndefined();
     });
 
     it("does not enumerate windows on Wayland", async () => {
         const getWindowSources = vi.fn(async () => sources);
-        expect(
-            await findGameWindow(5, "Factorio", { wayland: true, getWindowSources, pidOfWindow: () => 5 }),
-        ).toBeUndefined();
+        expect(await findGameWindow(5, { wayland: true, getWindowSources, pidOfWindow: () => 5 })).toBeUndefined();
         expect(getWindowSources).not.toHaveBeenCalled();
     });
 });
@@ -139,6 +141,41 @@ describe("PendingStream", () => {
         expect(pending.take(2000)).toBeUndefined();
         pending.set(source, 1000);
         expect(pending.take(20_000)).toBeUndefined();
+    });
+});
+
+describe("answerGoLiveRequest", () => {
+    const source = { id: "window:1:0", name: "Game" } as Electron.DesktopCapturerSource;
+    const owner = {} as Electron.WebContents;
+    const request = { frame: {} as Electron.WebFrameMain };
+
+    it("answers a request from Aether's window with the prepared game window", () => {
+        vi.mocked(webContents.fromFrame).mockReturnValue(owner);
+        const pending = new PendingStream();
+        pending.set(source);
+        const callback = vi.fn();
+        const selectAudio = vi.fn();
+        expect(answerGoLiveRequest(pending, request, owner, callback, selectAudio)).toBe(true);
+        expect(callback).toHaveBeenCalledWith({ video: source });
+        expect(selectAudio).toHaveBeenCalledWith("window:1:0");
+    });
+
+    it("does not give the prepared window to another window's request, and drops it", () => {
+        vi.mocked(webContents.fromFrame).mockReturnValue({} as Electron.WebContents);
+        const pending = new PendingStream();
+        pending.set(source);
+        const callback = vi.fn();
+        expect(answerGoLiveRequest(pending, request, owner, callback, vi.fn())).toBe(false);
+        expect(callback).not.toHaveBeenCalled();
+        expect(pending.take()).toBeUndefined();
+    });
+
+    it("forgets a prepared window when the share did not start", () => {
+        vi.mocked(webContents.fromFrame).mockReturnValue(owner);
+        const pending = new PendingStream();
+        pending.set(source);
+        pending.clear();
+        expect(answerGoLiveRequest(pending, request, owner, vi.fn(), vi.fn())).toBe(false);
     });
 });
 

@@ -18,6 +18,7 @@ import {
     nativeImage,
     net,
     utilityProcess,
+    webContents,
     type DesktopCapturerSource,
     type IpcMainInvokeEvent,
     type WebContents,
@@ -145,23 +146,14 @@ export interface WindowLookup {
 }
 
 /**
- * Find the game's window among the screen share sources: by owning process first, then by title (games often draw
- * from a child process). Wayland cannot enumerate windows; the system picker opens there instead.
+ * Find the game's window among the screen share sources: only a window owned by the game's own process counts. A
+ * title match could be any window (a browser tab about the game), and it would be broadcast without a picker, so
+ * without a verified owner the normal picker opens instead. Wayland cannot enumerate windows either.
  */
-export async function findGameWindow(
-    pid: number,
-    name: string,
-    lookup: WindowLookup,
-): Promise<DesktopCapturerSource | undefined> {
+export async function findGameWindow(pid: number, lookup: WindowLookup): Promise<DesktopCapturerSource | undefined> {
     if (lookup.wayland) return undefined;
     const sources = (await lookup.getWindowSources()).filter((s) => s.id.startsWith("window:"));
-    const byPid = sources.find((s) => lookup.pidOfWindow(s.id) === pid);
-    if (byPid) return byPid;
-    const wanted = name.toLowerCase();
-    return (
-        sources.find((s) => s.name.toLowerCase() === wanted) ??
-        sources.find((s) => s.name.toLowerCase().includes(wanted))
-    );
+    return sources.find((s) => lookup.pidOfWindow(s.id) === pid);
 }
 
 /** One prepared Go Live source, consumed by the next screen share request. */
@@ -172,12 +164,37 @@ export class PendingStream {
         this.pending = { source, until: now + PENDING_STREAM_MS };
     }
 
+    /** Forget the prepared source, when starting the share failed. */
+    public clear(): void {
+        this.pending = undefined;
+    }
+
     /** The prepared source, if it has not expired; using it clears it. */
     public take(now = Date.now()): DesktopCapturerSource | undefined {
         const pending = this.pending;
         this.pending = undefined;
         return pending && pending.until >= now ? pending.source : undefined;
     }
+}
+
+/**
+ * Answer a screen share request with the prepared Go Live window, if there is one and the request comes from Aether's
+ * own window (or the call frame inside it). The prepared window is used up either way.
+ */
+export function answerGoLiveRequest(
+    pending: PendingStream,
+    request: Pick<Electron.DisplayMediaRequestHandlerHandlerRequest, "frame">,
+    owner: WebContents | undefined,
+    callback: (streams: { video: DesktopCapturerSource }) => void,
+    selectAudio: (sourceId: string) => void,
+): boolean {
+    const source = pending.take();
+    const from = request.frame ? webContents.fromFrame(request.frame) : undefined;
+    if (!source || !owner || from !== owner) return false;
+    // The game's own sound goes with its picture when the call asked for audio, as with the normal picker.
+    selectAudio(source.id);
+    callback({ video: source });
+    return true;
 }
 
 /** Steam library cache folders on this machine (local copies of each game's icon and art). */
@@ -266,6 +283,7 @@ export async function gameCover(game: { steamAppId?: string }): Promise<string |
  */
 export function setupActivities(owner: () => WebContents | undefined): {
     answerGoLive: (
+        request: Pick<Electron.DisplayMediaRequestHandlerHandlerRequest, "frame">,
         callback: (streams: { video: DesktopCapturerSource }) => void,
         selectAudio: (sourceId: string) => void,
     ) => boolean;
@@ -328,20 +346,17 @@ export function setupActivities(owner: () => WebContents | undefined): {
         if (!fromOwner(event) || typeof pid !== "number") return null;
         const game = host.current?.games.find((g) => g.pid === pid);
         if (!game) return null;
-        const source = await findGameWindow(pid, game.name, lookup).catch(() => undefined);
+        const source = await findGameWindow(pid, lookup).catch(() => undefined);
         if (!source) return null;
         pendingStream.set(source);
         return { sourceId: source.id, name: source.name };
     });
+    ipcMain.handle("aether:activities-cancel-stream", (event) => {
+        if (fromOwner(event)) pendingStream.clear();
+    });
 
     return {
-        answerGoLive(callback, selectAudio) {
-            const source = pendingStream.take();
-            if (!source) return false;
-            // Stream the game's own sound with its picture, as Discord does when going live with a game.
-            selectAudio(source.id);
-            callback({ video: source });
-            return true;
-        },
+        answerGoLive: (request, callback, selectAudio) =>
+            answerGoLiveRequest(pendingStream, request, owner(), callback, selectAudio),
     };
 }

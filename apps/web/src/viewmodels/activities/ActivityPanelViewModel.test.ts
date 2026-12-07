@@ -55,11 +55,13 @@ describe("ActivityPanelViewModel", () => {
     let listener: ((s: DesktopActivitiesState) => void) | undefined;
     let now: number;
     const prepareStream = vi.fn(async () => ({ sourceId: "window:1:0", name: "Factorio" }));
+    const cancelStream = vi.fn(async () => {});
 
     beforeEach(() => {
         vi.useFakeTimers();
         now = 10_000;
         prepareStream.mockClear();
+        cancelStream.mockClear();
     });
     afterEach(() => vi.useRealTimers());
 
@@ -74,6 +76,7 @@ describe("ActivityPanelViewModel", () => {
                     return () => (listener = undefined);
                 },
                 prepareStream,
+                cancelStream,
             },
             source,
             callStore: store as never,
@@ -107,6 +110,26 @@ describe("ActivityPanelViewModel", () => {
 
         vm.stopStream();
         await vi.waitFor(() => expect(vm.getSnapshot().stream).toBe("available"));
+        vm.dispose();
+    });
+
+    it("forgets the prepared window when the share does not start", async () => {
+        const call = fakeCall();
+        call.toggleScreenShare.mockRejectedValueOnce(new Error("cancelled"));
+        const { vm } = setup([call]);
+        listener!(state());
+        vm.stream();
+        await vi.waitFor(() => expect(cancelStream).toHaveBeenCalled());
+        expect(vm.getSnapshot().busy).toBe(false);
+        vm.dispose();
+    });
+
+    it("keeps the prepared window for the share it started", async () => {
+        const { vm } = setup([fakeCall()]);
+        listener!(state());
+        vm.stream();
+        await vi.waitFor(() => expect(vm.getSnapshot()).toMatchObject({ stream: "streaming", busy: false }));
+        expect(cancelStream).not.toHaveBeenCalled();
         vm.dispose();
     });
 

@@ -136,6 +136,7 @@ contextBridge.exposeInMainWorld("electron", {
         gameIcon: (game) => ipcRenderer.invoke("aether:activities-icon", game),
         gameCover: (game) => ipcRenderer.invoke("aether:activities-cover", game),
         prepareStream: (pid) => ipcRenderer.invoke("aether:activities-prepare-stream", pid),
+        cancelStream: () => ipcRenderer.invoke("aether:activities-cancel-stream"),
     } satisfies DesktopActivitiesApi,
 
     globalShortcuts: {

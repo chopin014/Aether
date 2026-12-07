@@ -25,7 +25,7 @@ import { openActivityPrivacySettings } from "./activityContext";
 export const RECENT_GAME_MS = 5 * 60 * 1000;
 
 interface Props {
-    desktop: Pick<DesktopActivitiesApi, "getState" | "onState" | "prepareStream">;
+    desktop: Pick<DesktopActivitiesApi, "getState" | "onState" | "prepareStream" | "cancelStream">;
     source: ActivitySource;
     callStore: Pick<CallStore, "connectedCalls"> & {
         on: (event: CallStoreEvent.ConnectedCalls, listener: () => void) => unknown;
@@ -155,6 +155,8 @@ export class ActivityPanelViewModel
             } catch (e) {
                 logger.warn("Could not stream the game", e);
             } finally {
+                // A share that did not start must not leave the game's window waiting for the next request.
+                if (!call.screenShare.sharing) await this.props.desktop.cancelStream().catch(() => {});
                 if (!this.isDisposed) this.snapshot.merge({ busy: false });
                 this.refresh();
             }

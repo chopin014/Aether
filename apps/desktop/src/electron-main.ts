@@ -12,7 +12,7 @@ Please see LICENSE files in the repository root for full details.
 import "./squirrelhooks.js";
 import {
     setupDesktopAudio,
-    selectDesktopAudio,
+    selectRequestedDesktopAudio,
     selectPortalDesktopAudio,
     answerPlaybackReferenceRequest,
 } from "./desktop-audio.js";
@@ -476,7 +476,7 @@ app.on("ready", async () => {
             // The microphone's playback reference is answered directly: it shows no picker and no portal.
             if (answerPlaybackReferenceRequest(request, callback)) return;
             // "Stream <game>": the game's window was chosen before the share started, so no picker is shown.
-            if (activities.answerGoLive(callback, (sourceId) => selectDesktopAudio(sourceId, true))) return;
+            if (activities.answerGoLive(request, callback, selectRequestedDesktopAudio)) return;
             if (process.env.XDG_SESSION_TYPE === "wayland") {
                 // On Wayland, calling getSources() opens the xdg-desktop-portal picker.
                 // The user can only select a single source there, so Electron will return an array with exactly one entry.

@@ -144,4 +144,6 @@ export interface DesktopActivitiesApi {
      * directly (Discord's one-click Go Live). Returns null where windows cannot be preselected (Wayland, no window).
      */
     prepareStream(pid: number): Promise<{ sourceId: string; name: string } | null>;
+    /** Forget a window prepared by {@link prepareStream}, when the share did not start. */
+    cancelStream(): Promise<void>;
 }
