@@ -16,6 +16,7 @@ import { type ActivityPrivacy, DEFAULT_ACTIVITY_PRIVACY } from "./presence/Activ
 import { type ActivityEnvironment, type GameCandidate, type RegisteredGame } from "./presence/RegisteredGame";
 import { type GamePlatform, type RecentActivityEntry, type UserActivity } from "./presence/UserActivity";
 import { ActivityTransport } from "./transport/ActivityTransport";
+import SettingsStore from "../settings/SettingsStore";
 
 const logger = rootLogger.getChild("MatrixActivitySource");
 
@@ -94,6 +95,7 @@ export class MatrixActivitySource implements ActivitySource {
             getLocal: () => this.local,
             getRecent: () => this.ownRecent(),
             onRemoteChange: (userId) => this.emit([userId]),
+            onlySignedDevices: () => SettingsStore.getValue("feature_exclude_insecure_devices"),
             now: this.now,
         });
         this.readSettings();

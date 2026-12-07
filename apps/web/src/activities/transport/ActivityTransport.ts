@@ -5,10 +5,20 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import { ClientEvent, type MatrixClient, type MatrixEvent } from "matrix-js-sdk/src/matrix";
+import {
+    ClientEvent,
+    EventType,
+    type MatrixClient,
+    type MatrixEvent,
+    type ReceivedToDeviceMessage,
+    type RoomMember,
+    RoomMemberEvent,
+    type SendToDeviceContentMap,
+} from "matrix-js-sdk/src/matrix";
 import { logger as rootLogger } from "matrix-js-sdk/src/logger";
+import { KnownMembership } from "matrix-js-sdk/src/types";
 
-import { sharesJoinedRoom } from "../../presence/AetherPresenceRecipients";
+import { directPartners } from "../../presence/AetherPresenceRecipients";
 import { activitiesForViewer, canSeeRecentActivity, type ActivityPrivacy } from "../presence/ActivityPrivacy";
 import { type RecentActivityEntry, type UserActivity } from "../presence/UserActivity";
 import { selectActivityRecipients, type ActivityRecipient } from "./activityRecipients";
@@ -30,6 +40,12 @@ const logger = rootLogger.getChild("ActivityTransport");
 const DEBOUNCE_MS = 1500;
 /** Devices per person an update is encrypted for. */
 const MAX_DEVICES_PER_USER = 10;
+/** Devices one update is encrypted for in all, so a large audience cannot flood the homeserver. */
+const MAX_DEVICES_PER_UPDATE = 1000;
+/** Messages per sendToDevice request. */
+const SEND_CHUNK = 100;
+/** How far the sender's clock may be ahead of ours; a message older than its lifetime plus this is stale. */
+const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
 
 /** What the transport needs from the rest of the activity system. */
 export interface ActivityTransportOptions {
@@ -41,6 +57,8 @@ export interface ActivityTransportOptions {
     getRecent(): RecentActivityEntry[];
     /** Someone's received activity changed. */
     onRemoteChange(userId: string): void;
+    /** Encrypt only for devices their owner has signed (the "exclude insecure devices" choice). */
+    onlySignedDevices?: () => boolean;
     now?: () => number;
 }
 
@@ -64,6 +82,11 @@ export class ActivityTransport {
     private sending?: Promise<void>;
     private resend = false;
     private started = false;
+    /**
+     * Bumped on every change that can alter what someone may receive. A send prepared under an older generation does
+     * not deliver anything but clears: a slow device query must not let an update out after sharing was turned off.
+     */
+    private generation = 0;
 
     public constructor(private readonly opts: ActivityTransportOptions) {}
 
@@ -74,7 +97,11 @@ export class ActivityTransport {
     public start(): void {
         if (this.started) return;
         this.started = true;
-        this.opts.client.on(ClientEvent.ToDeviceEvent, this.onToDevice);
+        this.opts.client.on(ClientEvent.ReceivedToDeviceMessage, this.onToDevice);
+        // Who receives activity follows DMs and Space membership, so changes there are sent soon, not at the next
+        // heartbeat: someone who left a Space or a DM gets their last (empty) update at once.
+        this.opts.client.on(RoomMemberEvent.Membership, this.onMembership);
+        this.opts.client.on(ClientEvent.AccountData, this.onAccountData);
         this.heartbeat = setInterval(() => void this.send(true), ACTIVITY_HEARTBEAT_MS);
         this.update();
     }
@@ -83,16 +110,23 @@ export class ActivityTransport {
     public async stop(): Promise<void> {
         if (!this.started) return;
         this.started = false;
-        this.opts.client.off(ClientEvent.ToDeviceEvent, this.onToDevice);
+        this.generation++;
+        this.opts.client.off(ClientEvent.ReceivedToDeviceMessage, this.onToDevice);
+        this.opts.client.off(RoomMemberEvent.Membership, this.onMembership);
+        this.opts.client.off(ClientEvent.AccountData, this.onAccountData);
         clearInterval(this.heartbeat);
         clearTimeout(this.debounce);
         await this.sending;
-        await this.deliver(new Map([...this.sent.keys()].map((userId) => [userId, this.content([], undefined)])));
+        await this.deliver(
+            new Map([...this.sent.keys()].map((userId) => [userId, this.content([], undefined)])),
+            this.generation,
+        ).catch((e) => logger.warn("Could not clear activity", e));
         this.sent.clear();
     }
 
     /** Local activity, privacy or the set of recipients changed; send soon. */
     public update(): void {
+        this.generation++;
         if (!this.started) return;
         clearTimeout(this.debounce);
         this.debounce = setTimeout(() => void this.send(false), DEBOUNCE_MS);
@@ -143,6 +177,7 @@ export class ActivityTransport {
             return;
         }
         this.sending = (async () => {
+            const generation = this.generation;
             const now = this.now;
             const privacy = this.opts.getPrivacy();
             const local = this.opts.getLocal();
@@ -168,11 +203,14 @@ export class ActivityTransport {
             }
             if (outgoing.size === 0) return;
             await this.waitForSendSlot();
-            await this.deliver(outgoing);
-            for (const [userId, content] of outgoing) {
-                if (content.activities.length === 0 && !content.recent?.length) this.sent.delete(userId);
+            const delivered = await this.deliver(outgoing, generation);
+            for (const userId of delivered) {
+                const content = outgoing.get(userId)!;
+                if (isEmpty(content)) this.sent.delete(userId);
                 else this.sent.set(userId, JSON.stringify([content.activities, content.recent]));
             }
+            // Something changed while this was prepared; what was held back goes out with the next send.
+            if (delivered.size < outgoing.size && generation !== this.generation) this.resend = true;
         })()
             .catch((e) => logger.warn("Could not send activity", e))
             .finally(() => {
@@ -194,10 +232,17 @@ export class ActivityTransport {
         this.sendTimes.push(this.now);
     }
 
-    /** Encrypt each distinct content once for all devices of the people receiving it. */
-    private async deliver(outgoing: Map<string, ActivityWireContent>): Promise<void> {
+    /**
+     * Encrypt each distinct content once for all devices of the people receiving it and send it straight away. Not
+     * through the client's to-device queue: that queue is kept across restarts and retried later, and an activity
+     * update must never arrive after a newer choice. One that fails is simply sent again with the next update.
+     * Updates with content go out only while nothing has changed since they were prepared ({@link generation});
+     * empty updates, which take activity away, always go out. Returns who was sent their update.
+     */
+    private async deliver(outgoing: Map<string, ActivityWireContent>, generation: number): Promise<Set<string>> {
+        const delivered = new Set<string>();
         const crypto = this.opts.client.getCrypto();
-        if (!crypto || outgoing.size === 0) return;
+        if (!crypto || outgoing.size === 0) return delivered;
         const groups = new Map<string, { content: ActivityWireContent; userIds: string[] }>();
         for (const [userId, content] of outgoing) {
             const key = JSON.stringify([content.activities, content.recent]);
@@ -205,31 +250,75 @@ export class ActivityTransport {
             group.userIds.push(userId);
             groups.set(key, group);
         }
-        for (const { content, userIds } of groups.values()) {
+        // Clears first: they matter most and are never held back.
+        const ordered = [...groups.values()].sort((a, b) => Number(!isEmpty(a.content)) - Number(!isEmpty(b.content)));
+        const onlySigned = this.opts.onlySignedDevices?.() ?? false;
+        let budget = MAX_DEVICES_PER_UPDATE;
+        for (const { content, userIds } of ordered) {
+            const current = (): boolean => isEmpty(content) || generation === this.generation;
+            if (!current() || budget <= 0) continue;
             const deviceMap = await crypto.getUserDeviceInfo(userIds, true);
             const devices: { userId: string; deviceId: string }[] = [];
             for (const [userId, userDevices] of deviceMap) {
-                for (const deviceId of [...userDevices.keys()].slice(0, MAX_DEVICES_PER_USER))
-                    devices.push({ userId, deviceId });
+                let taken = 0;
+                for (const device of userDevices.values()) {
+                    if (taken >= MAX_DEVICES_PER_USER || budget <= 0) break;
+                    // Dehydrated devices only hold messages for later; live activity means nothing there.
+                    if (device.dehydrated) continue;
+                    if (
+                        onlySigned &&
+                        !(await crypto.getDeviceVerificationStatus(userId, device.deviceId))?.signedByOwner
+                    )
+                        continue;
+                    devices.push({ userId, deviceId: device.deviceId });
+                    taken++;
+                    budget--;
+                }
             }
-            if (devices.length === 0) continue;
+            if (devices.length === 0 || !current()) continue;
             const batch = await crypto.encryptToDeviceMessages(ACTIVITY_EVENT_TYPE, devices, { ...content });
-            await this.opts.client.queueToDevice(batch);
+            if (!current()) continue;
+            for (let i = 0; i < batch.batch.length; i += SEND_CHUNK) {
+                const contentMap: SendToDeviceContentMap = new Map();
+                for (const { userId, deviceId, payload } of batch.batch.slice(i, i + SEND_CHUNK)) {
+                    const forUser = contentMap.get(userId) ?? new Map();
+                    forUser.set(deviceId, payload);
+                    contentMap.set(userId, forUser);
+                }
+                await this.opts.client.sendToDevice(batch.eventType, contentMap);
+            }
+            for (const { userId } of devices) delivered.add(userId);
         }
+        return delivered;
     }
 
-    private readonly onToDevice = (event: MatrixEvent): void => {
-        if (event.getType() !== ACTIVITY_EVENT_TYPE) return;
-        const sender = event.getSender();
+    /** A DM or Space membership changed: recipients may have changed. */
+    private readonly onMembership = (event: MatrixEvent | undefined, member: RoomMember): void => {
+        const room = this.opts.client.getRoom(member.roomId);
+        if (!room) return;
+        const own = member.userId === this.opts.client.getUserId();
+        if (own || room.isSpaceRoom() || isDirectRoom(this.opts.client, member.roomId)) this.update();
+    };
+
+    private readonly onAccountData = (event: MatrixEvent): void => {
+        if (event.getType() === EventType.Direct) this.update();
+    };
+
+    private readonly onToDevice = ({ message, encryptionInfo }: ReceivedToDeviceMessage): void => {
+        if (message.type !== ACTIVITY_EVENT_TYPE) return;
+        const sender = message.sender;
         const client = this.opts.client;
-        // Encrypted only, so neither a homeserver nor anyone on the path can forge or read it; strangers are ignored.
-        if (!event.isEncrypted() || !sender || sender === client.getUserId()) return;
-        if (client.getIgnoredUsers().includes(sender) || !sharesJoinedRoom(client, sender)) return;
-        const content = parseActivityContent(event.getContent());
+        // Encrypted only, from the device of the user it claims to come from, so neither a homeserver nor anyone on
+        // the path can forge or read it.
+        if (!encryptionInfo || !sender || encryptionInfo.sender !== sender || sender === client.getUserId()) return;
+        if (client.getIgnoredUsers().includes(sender) || !knowsSender(client, sender)) return;
+        const content = parseActivityContent(message.content);
         if (!content) return;
         const now = this.now;
-        // Trust the receive time, not the sender's clock, so a skewed clock cannot extend an activity.
-        const expiresAt = now + content.ttl_ms;
+        // Trust the receive time, so a sender's fast clock cannot extend an activity, but drop updates that were held
+        // up for longer than they last (a device that was offline), with some slack for clocks that differ.
+        const expiresAt = Math.min(now + content.ttl_ms, content.ts + content.ttl_ms + MAX_CLOCK_SKEW_MS);
+        if (expiresAt <= now) return;
         // Each message is complete: without recent activity, this person may no longer see it.
         this.remote.set(sender, {
             activities: content.activities.map((a) => ({ ...a, updatedAt: now, expiresAt })),
@@ -238,4 +327,30 @@ export class ActivityTransport {
         });
         this.opts.onRemoteChange(sender);
     };
+}
+
+function isEmpty(content: ActivityWireContent): boolean {
+    return content.activities.length === 0 && !content.recent?.length;
+}
+
+/**
+ * Whether someone may send us their activity: the people we would share ours with, a DM partner (both joined) or
+ * someone in a Space we are both in. A stranger from a public room is ignored.
+ */
+function knowsSender(client: MatrixClient, userId: string): boolean {
+    if (directPartners(client).has(userId)) return true;
+    return client
+        .getRooms()
+        .some(
+            (room) =>
+                room.isSpaceRoom() &&
+                room.getMyMembership() === KnownMembership.Join &&
+                room.getMember(userId)?.membership === KnownMembership.Join,
+        );
+}
+
+/** Whether a room is listed as a DM in the `m.direct` account data. */
+function isDirectRoom(client: MatrixClient, roomId: string): boolean {
+    const direct = client.getAccountData(EventType.Direct)?.getContent<Record<string, unknown>>() ?? {};
+    return Object.values(direct).some((roomIds) => Array.isArray(roomIds) && roomIds.includes(roomId));
 }

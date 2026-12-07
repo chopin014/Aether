@@ -5,10 +5,10 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import { ClientEvent } from "matrix-js-sdk/src/matrix";
+import { ClientEvent, RoomMemberEvent } from "matrix-js-sdk/src/matrix";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { makeFakeClient, makeFakeCrypto } from "../../test/test-utils/aetherPresence";
+import { type FakeRoomSpec, makeFakeClient, makeFakeCrypto } from "../../test/test-utils/aetherPresence";
 import { DEFAULT_ACTIVITY_PRIVACY, type ActivityPrivacy } from "../presence/ActivityPrivacy";
 import { ActivityKind, type RecentActivityEntry, type UserActivity } from "../presence/UserActivity";
 import { selectActivityRecipients } from "./activityRecipients";
@@ -38,12 +38,13 @@ const factorio: UserActivity = {
     expiresAt: 999_999,
 };
 
-function encryptedEvent(sender: string, content: unknown, encrypted = true) {
+/** A received to-device message as the SDK reports it; `from` is the sender the encryption vouches for. */
+function received(sender: string, content: unknown, { encrypted = true, from = sender } = {}) {
     return {
-        getType: () => ACTIVITY_EVENT_TYPE,
-        getSender: () => sender,
-        isEncrypted: () => encrypted,
-        getContent: () => content,
+        message: { type: ACTIVITY_EVENT_TYPE, sender, content },
+        encryptionInfo: encrypted
+            ? { sender: from, senderDevice: "DEV", senderCurve25519KeyBase64: "key", senderVerified: false }
+            : null,
     };
 }
 
@@ -70,6 +71,14 @@ describe("selectActivityRecipients", () => {
         });
         expect(withHuge).toHaveLength(302);
     });
+
+    it("does not count someone who left the DM as a friend", () => {
+        const client = makeFakeClient({
+            direct: { [FRIEND]: ["!dm"] },
+            rooms: [{ id: "!dm", members: [ME], left: [FRIEND] }],
+        });
+        expect(selectActivityRecipients(client, DEFAULT_ACTIVITY_PRIVACY)).toEqual([]);
+    });
 });
 
 describe("ActivityTransport", () => {
@@ -89,9 +98,12 @@ describe("ActivityTransport", () => {
         vi.useRealTimers();
     });
 
-    function setup() {
-        const crypto = makeFakeCrypto();
-        const client = makeFakeClient({ direct: { [FRIEND]: ["!dm"] }, rooms, crypto });
+    function setup({
+        crypto = makeFakeCrypto(),
+        roomSpecs = rooms,
+        onlySignedDevices = false,
+    }: { crypto?: ReturnType<typeof makeFakeCrypto>; roomSpecs?: FakeRoomSpec[]; onlySignedDevices?: boolean } = {}) {
+        const client = makeFakeClient({ direct: { [FRIEND]: ["!dm"] }, rooms: roomSpecs, crypto });
         const onRemoteChange = vi.fn();
         const transport = new ActivityTransport({
             client,
@@ -99,6 +111,7 @@ describe("ActivityTransport", () => {
             getLocal: () => local,
             getRecent: () => recent,
             onRemoteChange,
+            onlySignedDevices: () => onlySignedDevices,
             now: () => now,
         });
         return { client, crypto, transport, onRemoteChange };
@@ -118,7 +131,9 @@ describe("ActivityTransport", () => {
         expect(type).toBe(ACTIVITY_EVENT_TYPE);
         expect(devices.map((d) => d.userId).sort()).toEqual([FRIEND, MEMBER]);
         expect(payload).toMatchObject({ activities: [{ name: "Factorio", join: { kind: "ask" } }] });
-        expect(client.queueToDevice).toHaveBeenCalledTimes(1);
+        // Sent at once, not through the client's lasting to-device queue.
+        expect(client.sendToDevice).toHaveBeenCalledTimes(1);
+        expect(client.queueToDevice).not.toHaveBeenCalled();
 
         // Friends may now join directly: they get the link, Space members still ask; two batches.
         privacy = { ...privacy, friendsJoinWithoutAsking: true };
@@ -174,19 +189,23 @@ describe("ActivityTransport", () => {
     });
 
     it("keeps encrypted activity from known people until it expires, and ignores everything else", () => {
-        const { client, transport, onRemoteChange } = setup();
+        const { client, transport, onRemoteChange } = setup({
+            roomSpecs: [...rooms, { id: "!public", members: [ME, STRANGER] }],
+        });
         transport.start();
         const content = {
             v: 1,
-            ts: 1,
+            ts: now,
             ttl_ms: 60 * 60 * 1000,
             activities: [{ id: "a", kind: 0, name: "Hades", origin: "detected" }],
         };
-        client.emit(ClientEvent.ToDeviceEvent, encryptedEvent(STRANGER, content));
-        client.emit(ClientEvent.ToDeviceEvent, encryptedEvent(FRIEND, content, false));
+        // Someone who only shares an ordinary room, a message in clear, and one whose encryption names another user.
+        client.emit(ClientEvent.ReceivedToDeviceMessage, received(STRANGER, content));
+        client.emit(ClientEvent.ReceivedToDeviceMessage, received(FRIEND, content, { encrypted: false }));
+        client.emit(ClientEvent.ReceivedToDeviceMessage, received(FRIEND, content, { from: STRANGER }));
         expect(onRemoteChange).not.toHaveBeenCalled();
 
-        client.emit(ClientEvent.ToDeviceEvent, encryptedEvent(FRIEND, content));
+        client.emit(ClientEvent.ReceivedToDeviceMessage, received(FRIEND, content));
         expect(onRemoteChange).toHaveBeenCalledWith(FRIEND);
         expect(transport.getActivities(FRIEND)).toEqual([
             { id: "a", kind: 0, name: "Hades", origin: "detected", updatedAt: now, expiresAt: now + ACTIVITY_TTL_MS },
@@ -196,6 +215,74 @@ describe("ActivityTransport", () => {
         expect(transport.getActivities(FRIEND)).toEqual([]);
         expect(transport.getActiveUserIds()).toEqual([]);
         void transport.stop();
+    });
+
+    it("accepts activity from people in a shared Space, and drops updates held up past their lifetime", () => {
+        const { client, transport, onRemoteChange } = setup();
+        transport.start();
+        const content = (ts: number) => ({
+            v: 1,
+            ts,
+            ttl_ms: ACTIVITY_TTL_MS,
+            activities: [{ id: "a", kind: 0, name: "Hades", origin: "detected" }],
+        });
+        // Sent an hour ago by a device that was offline: what it says is long over.
+        client.emit(ClientEvent.ReceivedToDeviceMessage, received(MEMBER, content(now - 60 * 60 * 1000)));
+        expect(onRemoteChange).not.toHaveBeenCalled();
+        client.emit(ClientEvent.ReceivedToDeviceMessage, received(MEMBER, content(now)));
+        expect(transport.getActivities(MEMBER)).toHaveLength(1);
+        void transport.stop();
+    });
+
+    it("holds back an update prepared before sharing was turned off", async () => {
+        const crypto = makeFakeCrypto();
+        let release!: () => void;
+        const slow = new Promise<void>((resolve) => (release = resolve));
+        const devices = crypto.getUserDeviceInfo.getMockImplementation()!;
+        crypto.getUserDeviceInfo.mockImplementation(async (userIds) => {
+            await slow;
+            return devices(userIds);
+        });
+        const { client, transport } = setup({ crypto });
+        transport.start();
+        await flush();
+        // The device query is still pending when sharing is switched off.
+        privacy = { ...privacy, sharing: false };
+        transport.update();
+        release();
+        await flush();
+        expect(crypto.encryptToDeviceMessages).not.toHaveBeenCalled();
+        expect(client.sendToDevice).not.toHaveBeenCalled();
+        await transport.stop();
+        expect(client.sendToDevice).not.toHaveBeenCalled();
+    });
+
+    it("encrypts only for devices their owner signed when insecure devices are excluded", async () => {
+        const crypto = makeFakeCrypto({ [FRIEND]: ["PHONE", "ROGUE"] }, ["ROGUE"]);
+        const { transport } = setup({ crypto, onlySignedDevices: true });
+        transport.start();
+        await flush();
+        const [, devices] = crypto.encryptToDeviceMessages.mock.calls[0];
+        expect(devices.filter((d) => d.userId === FRIEND).map((d) => d.deviceId)).toEqual(["PHONE"]);
+        await transport.stop();
+    });
+
+    it("clears someone at once when they leave the Space", async () => {
+        const specs: FakeRoomSpec[] = [
+            { id: "!dm", members: [ME, FRIEND] },
+            { id: "!space", members: [ME, FRIEND, MEMBER], space: true },
+        ];
+        const { client, crypto, transport } = setup({ roomSpecs: specs });
+        transport.start();
+        await flush();
+        specs[1].members.splice(specs[1].members.indexOf(MEMBER), 1);
+        specs[1].left = [MEMBER];
+        client.emit(RoomMemberEvent.Membership, undefined, { roomId: "!space", userId: MEMBER });
+        await flush();
+        const last = crypto.encryptToDeviceMessages.mock.calls.at(-1)!;
+        expect(last[1].map((d) => d.userId)).toEqual([MEMBER]);
+        expect(last[2]).toMatchObject({ activities: [] });
+        await transport.stop();
     });
 });
 
