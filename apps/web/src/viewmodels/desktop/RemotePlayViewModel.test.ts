@@ -377,35 +377,58 @@ describe("RemotePlayViewModel", () => {
         expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ pressToJoin: false });
     });
 
-    it("keeps playing while a popped-out stage has focus, and stops when no call window has it", async () => {
-        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-        try {
+    describe("with the stage popped out", () => {
+        let popout: Window;
+        let setFocused: ReturnType<typeof vi.fn>;
+
+        beforeEach(() => {
+            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
             create();
-            const guest = vi.spyOn(
+            setFocused = vi.spyOn(
                 (vm as unknown as { guest: { setFocused: (focused: boolean) => void } }).guest,
                 "setFocused",
-            );
-            const popout = Object.assign(new EventTarget(), {
+            ) as unknown as ReturnType<typeof vi.fn>;
+            popout = Object.assign(new EventTarget(), {
                 document: { hasFocus: vi.fn(() => false) },
-                navigator: { getGamepads: () => [] },
+                navigator: { getGamepads: vi.fn(() => []) },
             }) as unknown as Window;
-            const unwatch = vm.watchStageWindow(popout);
-            // The person clicks into the popped-out stage: this window blurs, then the popout gains focus.
+            vm.watchStageWindow(popout);
             vi.spyOn(document, "hasFocus").mockReturnValue(false);
+        });
+
+        afterEach(() => {
+            vi.useRealTimers();
+        });
+
+        it("keeps playing while it gains focus a little after this window loses it", () => {
             window.dispatchEvent(new Event("blur"));
+            vi.advanceTimersByTime(30);
             vi.mocked(popout.document.hasFocus).mockReturnValue(true);
             popout.dispatchEvent(new Event("focus"));
             vi.runAllTimers();
-            expect(guest).toHaveBeenLastCalledWith(true);
-            expect(guest).not.toHaveBeenCalledWith(false);
+            expect(setFocused).toHaveBeenLastCalledWith(true);
+            expect(setFocused).not.toHaveBeenCalledWith(false);
+        });
+
+        it("stops once no call window has focus", () => {
+            vi.mocked(popout.document.hasFocus).mockReturnValue(true);
+            popout.dispatchEvent(new Event("focus"));
             vi.mocked(popout.document.hasFocus).mockReturnValue(false);
             popout.dispatchEvent(new Event("blur"));
             vi.runAllTimers();
-            expect(guest).toHaveBeenLastCalledWith(false);
-            unwatch();
-        } finally {
-            vi.useRealTimers();
-        }
+            expect(setFocused).toHaveBeenLastCalledWith(false);
+        });
+
+        it("reads a controller this window sees while the popped-out stage does not see it yet", () => {
+            gamepads = [new FakeGamepad()];
+            vi.mocked(popout.document.hasFocus).mockReturnValue(true);
+            expect((vm as unknown as { gamepads: () => unknown[] }).gamepads()).toEqual(gamepads);
+            // And one only the popped-out stage sees.
+            const seenThere = new FakeGamepad();
+            gamepads = [];
+            vi.mocked(popout.navigator.getGamepads).mockReturnValue([seenThere as unknown as Gamepad]);
+            expect((vm as unknown as { gamepads: () => unknown[] }).gamepads()).toEqual([seenThere]);
+        });
     });
 
     it("does not offer another game while this device asks to play one", async () => {

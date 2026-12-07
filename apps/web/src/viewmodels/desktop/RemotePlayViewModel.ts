@@ -54,6 +54,12 @@ function readGamepads(source: Navigator | undefined): readonly (GamepadLike | nu
     return source?.getGamepads ? source.getGamepads() : [];
 }
 
+/**
+ * Moving focus between the call's windows blurs one before the other gains it, in no set order and not always
+ * within one task: focus counts as lost only once no call window has had it for this long.
+ */
+const FOCUS_HANDOFF_MS = 50;
+
 /** Events on a window showing the call that change whether controllers can be used. */
 const WINDOW_EVENTS = ["focus", "blur", "gamepadconnected", "gamepaddisconnected"] as const;
 
@@ -182,9 +188,21 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         };
     };
 
-    /** The controllers, read in the call's window that has focus. */
-    private readonly gamepads = (): readonly (GamepadLike | null)[] =>
-        readGamepads(this.focusedStageWindow()?.navigator ?? globalThis.navigator);
+    /**
+     * The controllers. A window only sees a controller once it has been used there, so a popped-out stage that just
+     * gained focus may not see one the call's own window does: each slot comes from this window if it can read it.
+     */
+    private readonly gamepads = (): readonly (GamepadLike | null)[] => {
+        const own = readGamepads(globalThis.navigator);
+        const stageWindow = this.focusedStageWindow();
+        if (!stageWindow) return own;
+        const other = readGamepads(stageWindow.navigator);
+        const usable = (pad: GamepadLike | null | undefined): pad is GamepadLike =>
+            !!pad && padStateFromGamepad(pad) !== null;
+        return Array.from({ length: Math.max(own.length, other.length) }, (_, index) =>
+            usable(own[index]) ? own[index] : (other[index] ?? own[index] ?? null),
+        );
+    };
 
     private focusedStageWindow(): Window | undefined {
         return [...this.stageWindows].find((stageWindow) => stageWindow.document.hasFocus());
@@ -196,11 +214,14 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
     }
 
     private readonly onFocus = (): void => {
-        // Moving focus between the call's windows blurs one before the other gains it: look once both have happened.
         clearTimeout(this.focusTimer);
+        if (this.hasFocus()) {
+            this.guest.setFocused(true);
+            return;
+        }
         this.focusTimer = setTimeout(() => {
             if (!this.isDisposed) this.guest.setFocused(this.hasFocus());
-        }, 0);
+        }, FOCUS_HANDOFF_MS);
     };
 
     private readonly onScreenShare = (): void => {
