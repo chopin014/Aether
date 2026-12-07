@@ -490,9 +490,8 @@ export class DesktopCallStageViewModel
             } else if (!this.remotePlayHosting && this.frameRateBeforeRemotePlay !== null) {
                 const previous = this.frameRateBeforeRemotePlay;
                 this.frameRateBeforeRemotePlay = null;
-                if (this.snapshot.current.sharingScreen && previous !== frameRate) {
-                    await this.applyScreenShareQuality({ frameRate: previous });
-                }
+                // Also after the share stopped: the raised rate is otherwise kept as the next share's preference.
+                if (previous !== frameRate) await this.applyScreenShareQuality({ frameRate: previous });
             }
         });
     };

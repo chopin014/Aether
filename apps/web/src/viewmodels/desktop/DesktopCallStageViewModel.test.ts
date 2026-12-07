@@ -331,6 +331,27 @@ describe("DesktopCallStageViewModel", () => {
         vm.dispose();
     });
 
+    it("puts the sharer's frame rate back when the share itself stops", async () => {
+        const bridge = createBridge({
+            sharingScreen: true,
+            screenShareQuality: { resolutionHeight: 1080, frameRate: 30, maxBitrate: null, includeSystemAudio: false },
+        });
+        const vm = new DesktopCallStageViewModel({ client: mockClient, call: mockCall, bridge });
+        remotePlay.setHost({ kind: "on" });
+        await vi.waitFor(() => expect(vm.getSnapshot().screenShareQuality.frameRate).toBe(60));
+        vm.setBridge({
+            ...bridge,
+            state: { ...bridge.state, sharingScreen: false, screenShareQuality: vm.getSnapshot().screenShareQuality },
+        });
+        remotePlay.setHost(null);
+        await vm.updateScreenShareQuality({});
+        expect(bridge.actions.updateScreenShareQuality).toHaveBeenLastCalledWith(
+            expect.objectContaining({ frameRate: 30 }),
+        );
+        expect(vm.getSnapshot().screenShareQuality.frameRate).toBe(30);
+        vm.dispose();
+    });
+
     it("does not load ignored profiles and unsubscribes when a participant leaves", () => {
         vi.spyOn(SettingsStore, "getValue").mockImplementation((key) => key === "showProfileAppearance");
         vi.mocked(mockClient.isUserIgnored).mockImplementation((userId) => userId === "@ignored:example.org");
