@@ -621,10 +621,7 @@
             "notification_description": "Room Notification",
             "role_a11y": "Role Autocomplete",
             "role_description": "Roles",
-            "role_notifies": {
-                "one": "Notifies %(count)s member here",
-                "other": "Notifies %(count)s members here"
-            },
+            "role_notifies": "Notify users with this role who have permission to view this channel.",
             "room_a11y": "Room Autocomplete",
             "space_a11y": "Server Autocomplete",
             "user_a11y": "User Autocomplete",

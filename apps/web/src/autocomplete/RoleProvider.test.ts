@@ -59,15 +59,14 @@ describe("RoleProvider", () => {
             ["@Mods", "mods", "role"],
             ["@Raid Team", "raid", "role"],
         ]);
-        expect(all[0].component.props).toMatchObject({
-            title: "@Mods",
-            description: "Notifies 1 member here",
-            style: { "--mx-role-colour": "#ff0000" },
-        });
+        // As in Discord: "@Name" in the role's colours, then what mentioning it does.
+        const { title, description } = all[0].component.props;
+        expect(title.props).toMatchObject({ colours: { primary: "#ff0000" }, children: "@Mods" });
+        expect(description).toBe("Notify users with this role who have permission to view this channel.");
 
         const narrowed = await complete("@tea");
         expect(narrowed.map((c) => c.completionId)).toEqual(["raid"]);
-        expect(narrowed[0].component.props).toMatchObject({ description: "Notifies 3 members here" });
+        expect(narrowed[0].completion).toBe("@Raid Team");
         expect(await complete("hello")).toEqual([]);
     });
 

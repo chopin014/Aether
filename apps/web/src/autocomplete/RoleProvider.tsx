@@ -1,5 +1,6 @@
 import React from "react";
 import { type Room } from "matrix-js-sdk/src/matrix";
+import { RoleName } from "@element-hq/web-shared-components";
 
 import AutocompleteProvider from "./AutocompleteProvider";
 import QueryMatcher from "./QueryMatcher";
@@ -53,7 +54,7 @@ export default class RoleProvider extends AutocompleteProvider {
               }).match(name, limit)
             : roles.slice(0, limit > 0 ? limit : undefined);
 
-        return matches.map(({ role, notifies }) => {
+        return matches.map(({ role }) => {
             const text = roleMentionText(role.name);
             return {
                 completion: text,
@@ -64,14 +65,9 @@ export default class RoleProvider extends AutocompleteProvider {
                 component: (
                     <PillCompletion
                         className="mx_Autocomplete_rolePill"
-                        style={
-                            role.colours ? ({ "--mx-role-colour": role.colours.primary } as React.CSSProperties) : {}
-                        }
-                        title={text}
-                        description={_t("composer|autocomplete|role_notifies", { count: notifies })}
-                    >
-                        <span className="mx_Autocomplete_roleIcon" aria-hidden="true" />
-                    </PillCompletion>
+                        title={<RoleName colours={role.colours}>{text}</RoleName>}
+                        description={_t("composer|autocomplete|role_notifies")}
+                    />
                 ),
             };
         });
