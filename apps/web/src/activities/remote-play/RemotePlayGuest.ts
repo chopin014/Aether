@@ -84,6 +84,8 @@ const STALL_MS = 1500;
  * time goes on.
  */
 export const ACK_TIMEOUT_MS = LOST_SEAT_MS - 5000;
+/** Once this device's media is back, the host has at least this long to answer before the game is given up. */
+const RECOVERY_GRACE_MS = 3000;
 /** How often to look for a button press that asks to play. */
 const JOIN_WATCH_MS = 50;
 
@@ -128,8 +130,13 @@ interface Playing {
     status: SeatStatus | null;
     roundTripMs: number | null;
     controllerConnected: boolean;
-    /** When the host last answered, or this device's media came back if that is later. */
+    /** When the host last answered, or the game started. */
     lastAckAt: number;
+    /**
+     * After this device's media comes back, the host gets until this time to answer even if its answer is overdue,
+     * but never beyond the host's own patience with a silent seat.
+     */
+    graceUntil: number;
     /** Whether this device's call media dropped and is reconnecting. */
     offline: boolean;
     lastSent: PadState;
@@ -159,6 +166,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
     private requestPad = 0;
     private requestSession = "";
     private requestTimer?: ReturnType<typeof setTimeout>;
+    private expiryTimer?: ReturnType<typeof setTimeout>;
     private playing: Playing | null = null;
     /** A grant whose keys are being made, and why it ended if the host took it back meanwhile. */
     private granting: Granting | null = null;
@@ -176,6 +184,28 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         super();
         this.now = deps.now ?? ((): number => performance.now());
         deps.control.on(ControlEvent.Message, this.onControl);
+    }
+
+    /**
+     * Says when the oldest offer expires, so a host whose last announcement was lost stops being shown on time
+     * rather than at the next unrelated change.
+     */
+    private watchExpiry(): void {
+        clearTimeout(this.expiryTimer);
+        this.expiryTimer = undefined;
+        const now = this.now();
+        for (const [identity, { at }] of this.offersByIdentity) {
+            if (now - at >= OFFER_EXPIRY_MS) this.offersByIdentity.delete(identity);
+        }
+        if (this.disposed || this.offersByIdentity.size === 0) return;
+        const oldest = Math.min(...[...this.offersByIdentity.values()].map(({ at }) => at));
+        this.expiryTimer = setTimeout(
+            () => {
+                this.watchExpiry();
+                this.emit(GuestEvent.Changed);
+            },
+            oldest + OFFER_EXPIRY_MS - now,
+        );
     }
 
     public get phase(): GuestPhase {
@@ -251,7 +281,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         if (!playing || playing.offline === !online) return;
         playing.offline = !online;
         if (online) {
-            playing.lastAckAt = Math.max(playing.lastAckAt, this.now());
+            playing.graceUntil = Math.min(this.now() + RECOVERY_GRACE_MS, playing.lastAckAt + LOST_SEAT_MS);
             playing.repeats = REPEATS + 1;
         }
         this.publishPlaying();
@@ -271,6 +301,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             players: offer.players,
         };
         this.offersByIdentity.set(identity, { offer: entry, at: this.now() });
+        this.watchExpiry();
         // A host that stopped hosting has ended any game with it, in case its message saying so is lost. An
         // announcement sent just before the grant can arrive after it, so a new game waits for a later one.
         const playing = this.playing;
@@ -450,6 +481,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             roundTripMs: null,
             controllerConnected: true,
             lastAckAt: this.now(),
+            graceUntil: 0,
             offline: this.transport?.connected === false,
             lastSent: NEUTRAL_PAD,
             lastSentAt: -Infinity,
@@ -498,7 +530,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             this.end(playing.host, "host_left");
             return;
         }
-        if (this.now() - playing.lastAckAt > ACK_TIMEOUT_MS) {
+        if (this.now() - playing.lastAckAt > ACK_TIMEOUT_MS && this.now() >= playing.graceUntil) {
             // The host may still hear control messages: give the seat back rather than leave it held.
             this.end(playing.host, "unreachable");
             this.handBack(playing.host, playing.session, playing.grantId);
@@ -616,6 +648,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         if (this._phase.kind === "requesting") this.cancel();
         this.disposed = true;
         clearTimeout(this.requestTimer);
+        clearTimeout(this.expiryTimer);
         this.watchForJoin(false);
         this.stopPlaying();
         this.setTransport(null);

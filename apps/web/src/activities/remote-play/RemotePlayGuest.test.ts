@@ -17,7 +17,8 @@ import {
     settle,
     type FakeControl,
 } from "./RemotePlayFakes";
-import { ACK_TIMEOUT_MS, HEARTBEAT_MS, REQUEST_TIMEOUT_MS, RemotePlayGuest } from "./RemotePlayGuest";
+import { ACK_TIMEOUT_MS, GuestEvent, HEARTBEAT_MS, REQUEST_TIMEOUT_MS, RemotePlayGuest } from "./RemotePlayGuest";
+import { OFFER_EXPIRY_MS } from "./RemotePlayProtocol";
 import { RemotePlayHost } from "./RemotePlayHost";
 import { PadButton } from "./RemotePlayPad";
 
@@ -408,6 +409,31 @@ describe("RemotePlayGuest", () => {
             await advance(50);
             expect(guest.phase).toMatchObject({ kind: "playing", reconnecting: true });
         });
+    });
+
+    it("says when an offer expires, even if the host's last announcement was lost", async () => {
+        expect(guest.offers).toHaveLength(1);
+        // The host's media goes quiet without a word; nothing else changes here.
+        call.transportOf(FakeCall.identityOf(alice))!.setConnected(false);
+        const changed = vi.fn();
+        guest.on(GuestEvent.Changed, changed);
+        await advance(OFFER_EXPIRY_MS + 100);
+        expect(guest.offers).toEqual([]);
+        expect(changed).toHaveBeenCalled();
+    });
+
+    it("gives up on a host that stays silent however often this device's media comes back", async () => {
+        await play();
+        // The host's answers no longer arrive, though it is still in the call.
+        call.dropInput = (from) => from === FakeCall.identityOf(alice);
+        const media = call.transportOf(FakeCall.identityOf(bob))!;
+        for (let i = 0; i < 12 && guest.phase.kind === "playing"; i++) {
+            media.setConnected(false);
+            await advance(2500);
+            media.setConnected(true);
+            await advance(2500);
+        }
+        expect(guest.phase).toMatchObject({ kind: "ended", reason: "unreachable" });
     });
 
     it("plays on when the host's media comes back after a long drop", async () => {
