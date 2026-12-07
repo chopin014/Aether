@@ -175,7 +175,8 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
     private joinTimer?: ReturnType<typeof setInterval>;
     /** What was pressed on each controller at the join watch's last look. */
     private joinPressed = new Map<number, number>();
-    private focused = true;
+    /** Whether the app has focus, or focus is moving between the app's windows and not settled yet. */
+    private focus: "focused" | "moving" | "unfocused" = "focused";
     private disposed = false;
     /**
      * Changes whenever this device's call media drops or moves to a new room. A packet sealed or opened across such a
@@ -412,9 +413,21 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
 
     /** Whether the app has focus; without it the controller is held at rest. */
     public setFocused(focused: boolean): void {
-        if (this.focused === focused) return;
-        this.focused = focused;
+        const focus = focused ? "focused" : "unfocused";
+        if (this.focus === focus) return;
+        this.focus = focus;
         if (!focused && this.playing) this.release(this.playing);
+        // Buttons held on coming back were pressed elsewhere: they do not ask to play.
+        if (focused) this.joinPressed = this.pressedByPad();
+    }
+
+    /**
+     * Focus is moving between the app's windows, such as to a popped-out stage, and no window has it yet. Until
+     * {@link setFocused} says where it went, the state last sent is held: nothing new is read or sent, nothing asks to
+     * play, and a controller only the other window sees is not taken for unplugged.
+     */
+    public focusMoving(): void {
+        if (this.focus === "focused") this.focus = "moving";
     }
 
     /**
@@ -563,6 +576,16 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             this.handBack(playing.host, playing.session, playing.grantId);
             return;
         }
+        if (this.focus === "moving") {
+            // Hold what was sent last: keep it alive for the host without reading anything new.
+            if (playing.inFlight > 0 || playing.offline) return;
+            if (playing.repeats > 0 || this.now() - playing.lastSentAt >= HEARTBEAT_MS) {
+                if (playing.repeats > 0) playing.repeats--;
+                void this.sendState(playing, playing.lastSent);
+            }
+            return;
+        }
+        const focused = this.focus === "focused";
         const pad = this.deps.gamepads()[playing.padIndex] ?? null;
         const read = pad ? padStateFromGamepad(pad) : null;
         const connected = read !== null;
@@ -570,12 +593,12 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         const stalled = this.now() - playing.lastAckAt > STALL_MS;
         let changed = connected !== playing.controllerConnected;
         playing.controllerConnected = connected;
-        if (read && this.focused && !playing.armed && isPadResting(read)) {
+        if (read && focused && !playing.armed && isPadResting(read)) {
             playing.armed = true;
             changed = true;
         }
         if (changed || stalled !== (this._phase.kind === "playing" && this._phase.stalled)) this.publishPlaying();
-        const state = read && this.focused && playing.armed ? read : NEUTRAL_PAD;
+        const state = read && focused && playing.armed ? read : NEUTRAL_PAD;
         // One packet in flight at a time: the next poll carries anything newer. Nothing can go out while reconnecting.
         if (playing.inFlight > 0 || playing.offline) return;
         if (!samePadState(state, playing.lastSent)) playing.repeats = REPEATS + 1;
@@ -657,7 +680,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         this.joinTimer = setInterval(() => {
             const previous = this.joinPressed;
             this.joinPressed = this.pressedByPad();
-            if (!this.focused) return;
+            if (this.focus !== "focused") return;
             for (const [index, pressed] of this.joinPressed) {
                 // A controller that appeared since watching started has nothing held from before.
                 if (pressed & ~(previous.get(index) ?? 0)) {

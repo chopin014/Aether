@@ -412,7 +412,9 @@ describe("RemotePlayViewModel", () => {
         });
 
         it("keeps playing while it gains focus a little after this window loses it", () => {
+            const moving = vi.spyOn((vm as unknown as { guest: { focusMoving: () => void } }).guest, "focusMoving");
             window.dispatchEvent(new Event("blur"));
+            expect(moving).toHaveBeenCalled();
             vi.advanceTimersByTime(30);
             vi.mocked(popout.document.hasFocus).mockReturnValue(true);
             popout.dispatchEvent(new Event("focus"));

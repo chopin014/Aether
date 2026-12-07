@@ -120,6 +120,47 @@ describe("RemotePlayGuest", () => {
         expect(onPress).toHaveBeenCalledExactlyOnceWith(0);
     });
 
+    it("does not ask to play on a button pressed elsewhere and still held on coming back", async () => {
+        const onPress = vi.fn();
+        guest.watchForJoin(true, onPress);
+        await advance(60);
+        // Focus leaves and comes back between two looks of the join watch.
+        guest.setFocused(false);
+        pads[0]!.press(A);
+        guest.setFocused(true);
+        await advance(200);
+        expect(onPress).not.toHaveBeenCalled();
+    });
+
+    it("does not ask to play while focus moves between the app's windows", async () => {
+        const onPress = vi.fn();
+        guest.watchForJoin(true, onPress);
+        await advance(60);
+        guest.focusMoving();
+        pads[0]!.press(A);
+        await advance(200);
+        expect(onPress).not.toHaveBeenCalled();
+    });
+
+    it("holds the last state while focus moves between the app's windows, reading nothing new", async () => {
+        await play();
+        pads[0]!.press(A);
+        await advance(50);
+        expect(sink.log.at(-1)).toBe(`apply 2 ${PadButton.A}`);
+        guest.focusMoving();
+        // The window taking focus is the only one that sees the controller; a new press is not read meanwhile.
+        const pad = pads[0];
+        pads[0] = null;
+        await advance(300);
+        expect(sink.log.at(-1)).toBe(`apply 2 ${PadButton.A}`);
+        expect(guest.phase).toMatchObject({ kind: "playing", controllerConnected: true });
+        pads[0] = pad;
+        pad!.press(B);
+        guest.setFocused(true);
+        await advance(50);
+        expect(sink.log.at(-1)).toBe(`apply 2 ${PadButton.A | PadButton.B}`);
+    });
+
     it("asks to play when another button is pressed on a controller already in use", async () => {
         pads[0]!.press(A);
         const onPress = vi.fn();
