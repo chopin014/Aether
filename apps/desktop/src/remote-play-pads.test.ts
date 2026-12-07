@@ -263,6 +263,26 @@ describe("RemotePlayPads", () => {
         ]);
     });
 
+    it("does not pass on a rest of a seat's controller closed since", async () => {
+        const { pads, helpers, events } = fixture();
+        const status = pads.status();
+        helpers[0].reply(0, 0, 0);
+        await status;
+        pads.openSeat(2, 1);
+        helpers[0].reply(1, 2);
+        // The helper rested seat 2 before reading its close and reopen.
+        pads.closeSeat(2);
+        pads.openSeat(2, 2);
+        helpers[0].reply(4, 2);
+        helpers[0].reply(3, 2);
+        helpers[0].reply(1, 2);
+        await settle();
+        expect(events).toEqual([
+            { type: "opened", seat: 2, id: 1 },
+            { type: "opened", seat: 2, id: 2 },
+        ]);
+    });
+
     it("fails a seat waiting on a helper that never became ready", async () => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         try {

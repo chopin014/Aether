@@ -153,6 +153,16 @@ describe("RemotePlaySeats", () => {
         expect(sink.log.filter((line) => line === `apply 2 ${PadButton.A}`)).toHaveLength(2);
     });
 
+    it("applies a release heard after the rest report crossed a newer press", async () => {
+        const { guest } = await seated();
+        // The desktop app rested the controller; before that is heard here, a press was written again.
+        await send(guest, HOLD_A);
+        seats.controllerRested(2);
+        now += 50;
+        await send(guest, NEUTRAL_PAD);
+        expect(sink.log.at(-1)).toBe("apply 2 0");
+    });
+
     it("renews the desktop deadline only while a controller exists", async () => {
         const grant = (await seats.grant(bob))!;
         seats.tick();

@@ -165,8 +165,12 @@ export class RemotePlayPads {
                         if (kind === Reply.Failed) this.open.delete(seat);
                         this.emit({ type: kind === Reply.Opened ? "opened" : "failed", seat, id: reservation.id });
                     } else if (kind === Reply.Rested) {
+                        // Replies come in order: while an open of the seat is still unanswered, the rest was of a
+                        // controller closed since.
                         const reservation = this.open.get(seat);
-                        if (reservation) this.emit({ type: "rested", seat, id: reservation.id });
+                        if (reservation && !this.awaiting.get(seat)?.length) {
+                            this.emit({ type: "rested", seat, id: reservation.id });
+                        }
                     }
                 }
             });

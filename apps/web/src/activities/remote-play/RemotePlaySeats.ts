@@ -79,7 +79,8 @@ interface Seat {
     phase: SeatPhase;
     /** Whether the virtual controller exists. */
     opened: boolean;
-    applied: PadState;
+    /** What was last written to the virtual controller; null when that is unknown, so the next state is written. */
+    applied: PadState | null;
     lastInputAt: number;
     lastAckAt: number;
     tokens: number;
@@ -251,13 +252,13 @@ export class RemotePlaySeats extends TypedEventEmitter<SeatsEvent, Events> {
     }
 
     /**
-     * The desktop app put a seat's controller at rest by itself, as renewals stopped arriving for a while. What was
-     * applied before is no longer what the controller holds, so the guest's next state is applied even if it is the
-     * same as that.
+     * The desktop app put a seat's controller at rest by itself, as renewals stopped arriving for a while. By the time
+     * this is heard a newer state may already have been written, so what the controller holds is unknown: the next
+     * state is written whatever it is, a release too.
      */
     public controllerRested(seat: number): void {
         for (const entry of this.seats.values()) {
-            if (entry.seat === seat && entry.opened) entry.applied = NEUTRAL_PAD;
+            if (entry.seat === seat && entry.opened) entry.applied = null;
         }
     }
 
@@ -323,7 +324,7 @@ export class RemotePlaySeats extends TypedEventEmitter<SeatsEvent, Events> {
             this.sink.open(entry.seat);
         }
         entry.phase = "active";
-        if (!samePadState(entry.applied, state) || before !== "active") {
+        if (!entry.applied || !samePadState(entry.applied, state) || before !== "active") {
             entry.applied = state;
             this.sink.apply(entry.seat, state);
         }
@@ -332,7 +333,7 @@ export class RemotePlaySeats extends TypedEventEmitter<SeatsEvent, Events> {
 
     private rest(entry: Seat): void {
         if (entry.phase === "active") entry.phase = "idle";
-        if (entry.opened && !samePadState(entry.applied, NEUTRAL_PAD)) {
+        if (entry.opened && (!entry.applied || !samePadState(entry.applied, NEUTRAL_PAD))) {
             entry.applied = NEUTRAL_PAD;
             this.sink.apply(entry.seat, NEUTRAL_PAD);
         }
