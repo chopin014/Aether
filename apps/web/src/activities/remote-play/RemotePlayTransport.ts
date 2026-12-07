@@ -32,28 +32,47 @@ export interface RemotePlayTransport {
 export interface RoutedMembership {
     readonly userId: string;
     readonly deviceId: string;
-    /** The media identity the call engine gives this membership. */
-    readonly rtcBackendIdentity?: string;
+    /**
+     * The media identities the call engine may give this membership: a derived identity for newer media
+     * transports, the user and device for older ones.
+     */
+    readonly backendIdentities?: readonly string[];
 }
 
 /** Media identity to device, both ways, from the call's current memberships. */
 export class Routes {
-    public constructor(private readonly memberships: () => readonly RoutedMembership[]) {}
+    /**
+     * @param memberships - the call's current memberships.
+     * @param present - the media identities connected to this device's media room right now, used to choose
+     *     between a membership's identities.
+     */
+    public constructor(
+        private readonly memberships: () => readonly RoutedMembership[],
+        private readonly present: () => readonly string[] = () => [],
+    ) {}
 
-    private static identityOf(membership: RoutedMembership): string {
-        return membership.rtcBackendIdentity || `${membership.userId}:${membership.deviceId}`;
+    private static identitiesOf(membership: RoutedMembership): readonly string[] {
+        return membership.backendIdentities?.length
+            ? membership.backendIdentities
+            : [`${membership.userId}:${membership.deviceId}`];
     }
 
     /** The device behind a media identity, or undefined unless exactly one membership has it. */
     public deviceOf(identity: string): Device | undefined {
-        const matches = this.memberships().filter((membership) => Routes.identityOf(membership) === identity);
+        const matches = this.memberships().filter((membership) => Routes.identitiesOf(membership).includes(identity));
         if (matches.length !== 1) return undefined;
         return { userId: matches[0].userId, deviceId: matches[0].deviceId };
     }
 
-    /** The media identity of a device in the call, or undefined if it is not in the call. */
+    /**
+     * The media identity of a device in the call: the one connected to this media room if any, otherwise its first.
+     * Undefined if the device is not in the call.
+     */
     public identityOf(device: Device): string | undefined {
         const membership = this.memberships().find((m) => m.userId === device.userId && m.deviceId === device.deviceId);
-        return membership && Routes.identityOf(membership);
+        if (!membership) return undefined;
+        const identities = Routes.identitiesOf(membership);
+        const present = this.present();
+        return identities.find((identity) => present.includes(identity)) ?? identities[0];
     }
 }
