@@ -57,7 +57,6 @@ const isSeat = (seat: unknown): seat is number =>
 export class RemotePlayPads {
     private helper?: Helper;
     private ready?: Promise<RemotePlayPadStatus>;
-    private replies = Buffer.alloc(0);
     /** Whether the running helper said it can make controllers. */
     private available = false;
     private readonly open = new Set<number>();
@@ -78,11 +77,18 @@ export class RemotePlayPads {
 
     private launch(): Promise<RemotePlayPadStatus> {
         return new Promise((resolve) => {
+            // Everything here belongs to this one helper process: a helper replaced meanwhile (it crashed, or the
+            // page reloaded) must not answer for, or stop, the one after it.
+            let helper: Helper | undefined;
             let settled = false;
             const settle = (status: RemotePlayPadStatus): void => {
                 if (settled) return;
                 settled = true;
                 clearTimeout(timer);
+                if (helper && this.helper !== helper) {
+                    resolve({ available: false, problem: "helper_failed" });
+                    return;
+                }
                 this.available = status.available;
                 // A helper that could not start is tried again next time: the user may have fixed the problem.
                 if (!status.available) this.ready = undefined;
@@ -90,32 +96,34 @@ export class RemotePlayPads {
             };
             const timer = setTimeout(() => {
                 settle({ available: false, problem: "helper_failed" });
-                this.stop();
+                if (!helper) return;
+                if (this.helper === helper) this.reset();
+                RemotePlayPads.terminate(helper);
             }, READY_TIMEOUT_MS);
-            let helper: Helper;
             try {
                 helper = this.start();
             } catch {
                 settle({ available: false, problem: "helper_failed" });
                 return;
             }
-            this.helper = helper;
-            this.replies = Buffer.alloc(0);
-            helper.on("error", () => {
+            const started = helper;
+            this.helper = started;
+            started.on("error", () => {
                 settle({ available: false, problem: "helper_failed" });
-                this.lost(helper);
+                this.lost(started);
             });
-            helper.on("exit", () => {
+            started.on("exit", () => {
                 settle({ available: false, problem: "helper_failed" });
-                this.lost(helper);
+                this.lost(started);
             });
-            helper.stdin.on("error", () => this.lost(helper));
-            helper.stdout.on("data", (chunk: Buffer) => {
-                this.replies = Buffer.concat([this.replies, chunk]);
-                while (this.replies.byteLength >= REPLY_BYTES) {
-                    const [kind, seat] = this.replies;
-                    const code = this.replies.readUInt16LE(2);
-                    this.replies = this.replies.subarray(REPLY_BYTES);
+            started.stdin.on("error", () => this.lost(started));
+            let replies = Buffer.alloc(0);
+            started.stdout.on("data", (chunk: Buffer) => {
+                replies = Buffer.concat([replies, chunk]);
+                while (replies.byteLength >= REPLY_BYTES) {
+                    const [kind, seat] = replies;
+                    const code = replies.readUInt16LE(2);
+                    replies = replies.subarray(REPLY_BYTES);
                     if (kind === Reply.Ready) {
                         settle(
                             code === 0
@@ -125,6 +133,8 @@ export class RemotePlayPads {
                                       problem: code === EACCES || code === EPERM ? "no_permission" : "helper_failed",
                                   },
                         );
+                    } else if (this.helper !== started) {
+                        // A replaced helper's controllers are gone; what it says about them no longer matters.
                     } else if (kind === Reply.Opened) {
                         this.emit({ type: "opened", seat });
                     } else if (kind === Reply.Failed) {
@@ -196,17 +206,24 @@ export class RemotePlayPads {
     /** Stops the helper, which removes every controller. */
     public stop = (): void => {
         const helper = this.helper;
+        this.reset();
+        if (helper) RemotePlayPads.terminate(helper);
+    };
+
+    private reset(): void {
         this.helper = undefined;
         this.ready = undefined;
         this.available = false;
         this.open.clear();
-        if (!helper) return;
+    }
+
+    private static terminate(helper: Helper): void {
         helper.stdin.end();
         // Closing its input is enough; make sure a stuck helper goes too.
         setTimeout(() => {
             if (helper.exitCode === null && helper.signalCode === null) helper.kill("SIGKILL");
         }, 1000).unref();
-    };
+    }
 }
 
 /** Install the controller IPC, restricted to the app's top-level renderer, and tie the helper's life to it. */

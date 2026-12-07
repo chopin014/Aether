@@ -7,7 +7,17 @@ Please see LICENSE in the repository root for full details.
 
 import { execFileSync, spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { accessSync, constants, existsSync, mkdtempSync, openSync, closeSync, readdirSync, readFileSync, readSync } from "node:fs";
+import {
+    accessSync,
+    constants,
+    existsSync,
+    mkdtempSync,
+    openSync,
+    closeSync,
+    readdirSync,
+    readFileSync,
+    readSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -173,6 +183,46 @@ describe("RemotePlayPads", () => {
         expect(ended).toHaveBeenCalled();
     });
 
+    it("reads each helper's replies on their own, ignoring a replaced helper", async () => {
+        const { pads, helpers, events } = fixture();
+        const status = pads.status();
+        helpers[0].reply(0, 0, 0);
+        await status;
+        pads.openSeat(2);
+        helpers[0].emit("exit", 1);
+        const again = pads.status();
+        // The old helper's last words arrive after the new one started: half a reply, then a whole one.
+        helpers[0].stdout.write(Buffer.from([1, 2]));
+        helpers[0].reply(2, 3);
+        helpers[1].reply(0, 0, 0);
+        const result = await Promise.race([again, new Promise((resolve) => setTimeout(() => resolve("pending"), 50))]);
+        expect(result).toEqual({ available: true });
+        expect(events).toEqual([{ type: "lost" }]);
+    });
+
+    it("does not let a helper that never answered stop the one after it", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+            const { pads, helpers } = fixture();
+            const first = pads.status();
+            // The page reloads before the first helper answers; the new page starts another.
+            pads.stop();
+            const second = pads.status();
+            helpers[1].reply(0, 0, 0);
+            await vi.advanceTimersByTimeAsync(10);
+            expect(await second).toEqual({ available: true });
+            await vi.advanceTimersByTimeAsync(5000);
+            expect(await first).toEqual({ available: false, problem: "helper_failed" });
+            expect(helpers[1].stdin.writableEnded).toBe(false);
+            expect(helpers[1].kill).not.toHaveBeenCalled();
+            pads.openSeat(2);
+            await vi.advanceTimersByTimeAsync(10);
+            expect(helpers[1].frames.map((frame) => frame.slice(0, 2))).toEqual([[1, 2]]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it("installs IPC that only the main frame of its renderer may use", async () => {
         const owner = Object.assign(new EventEmitter(), {
             mainFrame: {},
@@ -265,7 +315,9 @@ describe.skipIf(!canMakeDevices)("aether-pad on this kernel", () => {
             await vi.waitFor(() => expect(events).toContainEqual({ type: "opened", seat: 4 }));
             const node = readdirSync("/sys/class/input").find((name) => {
                 try {
-                    return readFileSync(`/sys/class/input/${name}/device/phys`, "utf8").trim() === "aether/remote-play/4";
+                    return (
+                        readFileSync(`/sys/class/input/${name}/device/phys`, "utf8").trim() === "aether/remote-play/4"
+                    );
                 } catch {
                     return false;
                 }
@@ -274,9 +326,12 @@ describe.skipIf(!canMakeDevices)("aether-pad on this kernel", () => {
             expect(readFileSync(`/sys/class/input/${node}/device/name`, "utf8").trim()).toBe("Microsoft X-Box 360 pad");
             expect(readFileSync(`/sys/class/input/${node}/device/id/vendor`, "utf8").trim()).toBe("045e");
             // udev gives the new node its group a moment after the kernel makes it.
-            const fd = await vi.waitFor(() => openSync(`/dev/input/${node}`, constants.O_RDONLY | constants.O_NONBLOCK), {
-                timeout: 2000,
-            });
+            const fd = await vi.waitFor(
+                () => openSync(`/dev/input/${node}`, constants.O_RDONLY | constants.O_NONBLOCK),
+                {
+                    timeout: 2000,
+                },
+            );
             try {
                 // A pressed, left stick fully up, right trigger fully pressed.
                 pads.apply(4, Uint8Array.from([0x00, 0x10, 0, 0, 0xff, 0x7f, 0, 0, 0, 0, 0, 255, 0, 0]));
