@@ -317,6 +317,8 @@ export class DesktopCallStageViewModel
     private remotePlay?: RemotePlayViewModel;
     /** The share's frame rate before others started playing on it, to go back to when they stop. */
     private frameRateBeforeRemotePlay: number | null = null;
+    /** The frame rate hosting left as the sharer's preference; any other one there was chosen since. */
+    private remotePlayFrameRate: number | null = null;
     /** Whether this device was hosting remote play when last checked. */
     private remotePlayHosting = false;
     private participantsOpenBeforeFullscreen = true;
@@ -488,9 +490,15 @@ export class DesktopCallStageViewModel
                 this.frameRateBeforeRemotePlay = frameRate;
                 if (frameRate < REMOTE_PLAY_FRAME_RATE)
                     await this.applyScreenShareQuality({ frameRate: REMOTE_PLAY_FRAME_RATE });
+                this.remotePlayFrameRate = DesktopVoicePipeline.instance.getScreenShareQuality().frameRate;
             } else if (!this.remotePlayHosting && this.frameRateBeforeRemotePlay !== null) {
                 const previous = this.frameRateBeforeRemotePlay;
+                const raised = this.remotePlayFrameRate;
                 this.frameRateBeforeRemotePlay = null;
+                this.remotePlayFrameRate = null;
+                // A rate chosen meanwhile outside this stage, such as in the source picker of a restarted share,
+                // is the sharer's: it stays.
+                if (DesktopVoicePipeline.instance.getScreenShareQuality().frameRate !== raised) return;
                 // Also after the share stopped: the raised rate is otherwise kept as the next share's preference.
                 if (previous !== frameRate) await this.applyScreenShareQuality({ frameRate: previous });
             }
@@ -842,6 +850,7 @@ export class DesktopCallStageViewModel
             // A frame rate chosen while others play is the sharer's own choice: it stays after hosting stops.
             if (quality.frameRate !== undefined && this.frameRateBeforeRemotePlay !== null) {
                 this.frameRateBeforeRemotePlay = quality.frameRate;
+                this.remotePlayFrameRate = null;
             }
             return this.applyScreenShareQuality(quality);
         });
