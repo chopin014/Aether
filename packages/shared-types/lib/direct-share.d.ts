@@ -5,6 +5,9 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
+// The page side of this API takes the File objects the user dropped or picked.
+/// <reference lib="dom" />
+
 /** One file of a bundle, by its path inside the bundle ("/" between folders) and its size in bytes. */
 export interface DirectShareFile {
     path: string;
