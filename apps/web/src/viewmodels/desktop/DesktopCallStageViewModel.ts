@@ -120,6 +120,7 @@ const mapScreenShareTile = (
     return {
         id: item.id,
         userId: item.userId,
+        sharerIdentity: item.identity ?? undefined,
         displayName: item.displayName,
         avatarUrl,
         initialLetter: getInitialLetter(item.displayName || item.userId) || "?",

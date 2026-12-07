@@ -81,6 +81,8 @@ export interface AetherParticipantMediaItem {
 export interface AetherScreenShareMediaItem {
     readonly id: string;
     readonly userId: string;
+    /** The sharing device's media identity; null or absent for this device's own share. */
+    readonly identity?: string | null;
     readonly displayName: string;
     readonly avatarMxcUrl?: string;
     readonly local: boolean;

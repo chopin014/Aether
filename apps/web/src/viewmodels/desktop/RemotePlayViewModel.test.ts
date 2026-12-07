@@ -22,6 +22,7 @@ import { sameDevice, type Device, type PadSink } from "../../activities/remote-p
 
 const me = { userId: "@me:example.org", deviceId: "ME" };
 const alice = { userId: "@alice:example.org", deviceId: "ALICE" };
+const aliceShare = FakeCall.identityOf(alice);
 
 class FakeElementCall extends EventEmitter {
     public readonly roomId = "!call:example.org";
@@ -210,13 +211,13 @@ describe("RemotePlayViewModel", () => {
         await host.transport.sendOffer(encodeOffer({ session: "aliceSession1", open: true, seats: 4, players: [] }));
         await settle();
         expect(vm.getSnapshot().guests).toEqual({
-            [alice.userId]: { kind: "offer", open: true, full: false, hasController: false },
+            [aliceShare]: { kind: "offer", open: true, full: false, hasController: false },
         });
 
         const pad = new FakeGamepad();
         gamepads = [pad];
         pad.press(0);
-        await vi.waitFor(() => expect(vm.getSnapshot().guests[alice.userId]).toEqual({ kind: "requesting" }));
+        await vi.waitFor(() => expect(vm.getSnapshot().guests[aliceShare]).toEqual({ kind: "requesting" }));
         expect(queueToDevice).toHaveBeenLastCalledWith(
             expect.objectContaining({
                 batch: [
@@ -229,7 +230,7 @@ describe("RemotePlayViewModel", () => {
         );
 
         vm.cancelRequest();
-        expect(vm.getSnapshot().guests[alice.userId]).toMatchObject({ kind: "offer" });
+        expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ kind: "offer" });
     });
 
     it("tells the other side it is going before closing its messages", () => {
@@ -263,7 +264,7 @@ describe("RemotePlayViewModel", () => {
             }),
         );
         call.remoteShare(alice, true);
-        expect(vm.getSnapshot().guests[alice.userId]).toMatchObject({ kind: "offer" });
+        expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ kind: "offer" });
     });
 
     it("does not guess between two devices of one person offering at once", async () => {
@@ -281,7 +282,20 @@ describe("RemotePlayViewModel", () => {
         await new Promise((resolve) => setTimeout(resolve, 80));
         pad.press(0);
         await new Promise((resolve) => setTimeout(resolve, 120));
-        expect(vm.getSnapshot().guests[alice.userId]).toMatchObject({ kind: "offer" });
+        expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ kind: "offer" });
+        // Each share has its own state and button: asking on the phone's share asks the phone.
+        expect(vm.getSnapshot().guests[FakeCall.identityOf(alicePhone)]).toMatchObject({ kind: "offer" });
+        queueToDevice.mockClear();
+        vm.requestToPlay(FakeCall.identityOf(alicePhone));
+        await vi.waitFor(() =>
+            expect(queueToDevice).toHaveBeenLastCalledWith(
+                expect.objectContaining({
+                    batch: [
+                        expect.objectContaining({ ...alicePhone, payload: expect.objectContaining({ op: "request" }) }),
+                    ],
+                }),
+            ),
+        );
     });
 
     it("does not show one device's offer on the share of another device of the same person", async () => {
@@ -292,11 +306,17 @@ describe("RemotePlayViewModel", () => {
         call.remoteShare(alice, true);
         await host.transport.sendOffer(encodeOffer({ session: "aliceSession1", open: true, seats: 4, players: [] }));
         await settle();
-        expect(vm.getSnapshot().guests[alice.userId]).toMatchObject({ kind: "offer" });
+        expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ kind: "offer" });
         // The laptop's share ends while the phone's goes on; the laptop's announcement is still fresh.
         call.remoteShare(alice, false);
         call.remoteShare(alicePhone, true);
         expect(vm.getSnapshot().guests).toEqual({});
+        // Nor does asking on the phone's share ask the laptop.
+        queueToDevice.mockClear();
+        vm.requestToPlay(FakeCall.identityOf(alicePhone));
+        vm.requestToPlay(aliceShare);
+        await settle();
+        expect(queueToDevice).not.toHaveBeenCalled();
     });
 
     it("clears an ended game's message on time, however often hosts announce", () => {

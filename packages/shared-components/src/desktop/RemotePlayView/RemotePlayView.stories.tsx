@@ -49,7 +49,7 @@ function Stage({ local, ...snapshot }: Args): JSX.Element {
         >
             <RemotePlayTileOverlay
                 vm={vm}
-                userId={local ? "@alice:example.org" : bob.userId}
+                share={local ? "@alice:example.org:ALICE" : bob.userId}
                 displayName="Bob"
                 local={local}
             />

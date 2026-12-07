@@ -85,14 +85,14 @@ describe("RemotePlayRequests", () => {
 describe("RemotePlayTileOverlay on the host's own share", () => {
     it("offers to let others play", async () => {
         const vm = makeVm({ host: { kind: "off", unavailable: null, starting: false } });
-        render(<RemotePlayTileOverlay vm={vm} userId="@alice:example.org" displayName="Alice" local />);
+        render(<RemotePlayTileOverlay vm={vm} share="@alice:example.org:ALICE" displayName="Alice" local />);
         await userEvent.click(screen.getByRole("button", { name: "Let others play" }));
         expect(vm.startHosting).toHaveBeenCalled();
     });
 
     it("explains why it cannot", () => {
         const vm = makeVm({ host: { kind: "off", unavailable: "missing_driver", starting: false } });
-        render(<RemotePlayTileOverlay vm={vm} userId="@alice:example.org" displayName="Alice" local />);
+        render(<RemotePlayTileOverlay vm={vm} share="@alice:example.org:ALICE" displayName="Alice" local />);
         const button = screen.getByRole("button", { name: "Let others play" });
         expect(button).toBeDisabled();
         expect(button).toHaveAccessibleDescription("Needs the virtual controller driver on Windows");
@@ -100,7 +100,7 @@ describe("RemotePlayTileOverlay on the host's own share", () => {
 
     it("lets the host try again after a problem they can fix", async () => {
         const vm = makeVm({ host: { kind: "off", unavailable: "helper_failed", starting: false } });
-        render(<RemotePlayTileOverlay vm={vm} userId="@alice:example.org" displayName="Alice" local />);
+        render(<RemotePlayTileOverlay vm={vm} share="@alice:example.org:ALICE" displayName="Alice" local />);
         const button = screen.getByRole("button", { name: "Let others play" });
         expect(button).toHaveAccessibleDescription(expect.any(String));
         await userEvent.click(button);
@@ -109,7 +109,7 @@ describe("RemotePlayTileOverlay on the host's own share", () => {
 
     it("lists seats and lets the host remove, pause, close and stop", async () => {
         const vm = makeVm({ host: hostOn() });
-        render(<RemotePlayTileOverlay vm={vm} userId="@alice:example.org" displayName="Alice" local />);
+        render(<RemotePlayTileOverlay vm={vm} share="@alice:example.org:ALICE" displayName="Alice" local />);
         await userEvent.click(screen.getByRole("button", { name: "Players 2/4" }));
         const menu = screen.getByRole("dialog", { name: "Players" });
         expect(within(menu).getByText("You (host)")).toBeInTheDocument();
@@ -128,7 +128,7 @@ describe("RemotePlayTileOverlay on the host's own share", () => {
 
     it("shows nothing unless sharing", () => {
         const { container } = render(
-            <RemotePlayTileOverlay vm={makeVm()} userId="@alice:example.org" displayName="Alice" local />,
+            <RemotePlayTileOverlay vm={makeVm()} share="@alice:example.org:ALICE" displayName="Alice" local />,
         );
         expect(container).toBeEmptyDOMElement();
     });
@@ -137,7 +137,7 @@ describe("RemotePlayTileOverlay on the host's own share", () => {
 describe("RemotePlayTileOverlay on someone else's share", () => {
     const renderGuest = (guests: RemotePlayViewSnapshot["guests"]) => {
         const vm = makeVm({ guests });
-        render(<RemotePlayTileOverlay vm={vm} userId={bob.userId} displayName="Bob" local={false} />);
+        render(<RemotePlayTileOverlay vm={vm} share={bob.userId} displayName="Bob" local={false} />);
         return vm;
     };
 

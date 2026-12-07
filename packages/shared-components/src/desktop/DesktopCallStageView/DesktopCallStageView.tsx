@@ -156,6 +156,8 @@ export interface DesktopCallStageCallee {
 export interface DesktopCallStageScreenShareTile {
     readonly id: string;
     readonly userId: string;
+    /** The sharing device's media identity, when known; one person may share from two devices. */
+    readonly sharerIdentity?: string;
     readonly displayName: string;
     readonly avatarUrl?: string;
     readonly initialLetter: string;
@@ -773,7 +775,7 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
                 {!preview && snapshot.remotePlay && (
                     <RemotePlayTileOverlay
                         vm={snapshot.remotePlay}
-                        userId={tile.userId}
+                        share={tile.sharerIdentity ?? tile.userId}
                         displayName={tile.displayName}
                         local={tile.local}
                     />

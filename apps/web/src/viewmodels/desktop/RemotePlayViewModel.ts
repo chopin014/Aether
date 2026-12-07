@@ -220,13 +220,16 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         };
     }
 
+    /** The key of a host's screen share tile: its media identity. */
+    private shareOf(host: Device): string {
+        return this.routes.identityOf(host) ?? `${host.userId}:${host.deviceId}`;
+    }
+
     private guestStates(): Record<string, RemotePlayGuestState> {
         const states: Record<string, RemotePlayGuestState> = {};
         const hasController = this.guest.hasController;
-        // Offers come freshest first: a person sharing from two devices is shown by their latest.
         for (const offer of this.visibleOffers()) {
-            if (states[offer.host.userId]) continue;
-            states[offer.host.userId] = {
+            states[offer.identity] = {
                 kind: "offer",
                 open: offer.open,
                 full: offer.players.length + 1 >= offer.seats,
@@ -236,10 +239,10 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         const phase = this.guest.phase;
         switch (phase.kind) {
             case "requesting":
-                states[phase.host.userId] = { kind: "requesting" };
+                states[this.shareOf(phase.host)] = { kind: "requesting" };
                 break;
             case "playing":
-                states[phase.host.userId] = {
+                states[this.shareOf(phase.host)] = {
                     kind: "playing",
                     seat: phase.seat,
                     status: phase.status ?? "starting",
@@ -250,7 +253,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
                 };
                 break;
             case "ended":
-                states[phase.host.userId] = { kind: "ended", reason: phase.reason };
+                states[this.shareOf(phase.host)] = { kind: "ended", reason: phase.reason };
                 break;
         }
         return states;
@@ -277,13 +280,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
 
     /** Offers that a button press would ask to join. */
     private joinableOffers(): HostOffer[] {
-        const offers = this.visibleOffers();
-        // Someone offering from two devices at once is ambiguous: their tile cannot say which one a press would ask.
-        const devicesOf = new Map<string, number>();
-        for (const offer of offers) devicesOf.set(offer.host.userId, (devicesOf.get(offer.host.userId) ?? 0) + 1);
-        return offers.filter(
-            (offer) => devicesOf.get(offer.host.userId) === 1 && offer.open && offer.players.length + 1 < offer.seats,
-        );
+        return this.visibleOffers().filter((offer) => offer.open && offer.players.length + 1 < offer.seats);
     }
 
     /**
@@ -422,8 +419,9 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         this.host?.remove(grantId);
     };
 
-    public requestToPlay = (hostUserId: string): void => {
-        const offer = this.guest.offers.find((candidate) => candidate.host.userId === hostUserId);
+    public requestToPlay = (share: string): void => {
+        // Checked again now: the share on screen must still be the device that offers.
+        const offer = this.visibleOffers().find((candidate) => candidate.identity === share);
         if (!offer) return;
         // The first controller the app can read plays; a button press picks one instead.
         const pads = readGamepads();

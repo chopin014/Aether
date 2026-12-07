@@ -114,7 +114,7 @@ export interface RemotePlayViewSnapshot {
     readonly host: RemotePlayHostState | null;
     /** Requests waiting for the host's answer, oldest first. */
     readonly requests: readonly RemotePlayRequestEntry[];
-    /** This device's state with each sharer offering to let people play, by the sharer's user ID. */
+    /** This device's state with each screen share offering to let people play, by the sharer's media identity. */
     readonly guests: Readonly<Record<string, RemotePlayGuestState>>;
 }
 
@@ -128,11 +128,11 @@ export interface RemotePlayViewActions {
     allow(requestId: string): void;
     decline(requestId: string): void;
     removePlayer(grantId: string): void;
-    /** Asks a sharer to play. */
-    requestToPlay(hostUserId: string): void;
+    /** Asks the device behind a screen share to play. */
+    requestToPlay(share: string): void;
     cancelRequest(): void;
     leaveGame(): void;
-    dismiss(hostUserId: string): void;
+    dismiss(share: string): void;
 }
 
 export type RemotePlayViewModel = ViewModel<RemotePlayViewSnapshot, RemotePlayViewActions>;
@@ -210,8 +210,8 @@ function freeSeat(host: Extract<RemotePlayHostState, { kind: "on" }>): number | 
 /** Props for {@link RemotePlayTileOverlay}. */
 export interface RemotePlayTileOverlayProps {
     vm: RemotePlayViewModel;
-    /** The sharer whose screen the tile shows. */
-    userId: string;
+    /** The screen share the tile shows, named by its sharer's media identity: one person may share from two devices. */
+    share: string;
     displayName: string;
     /** The tile is this device's own share. */
     local: boolean;
@@ -413,10 +413,10 @@ function endText(_t: ReturnType<typeof useI18n>["translate"], reason: RemotePlay
     }
 }
 
-function GuestStatus({ vm, userId, displayName }: RemotePlayTileOverlayProps): JSX.Element | null {
+function GuestStatus({ vm, share, displayName }: RemotePlayTileOverlayProps): JSX.Element | null {
     const { translate: _t } = useI18n();
     const { guests } = useViewModel(vm);
-    const state = guests[userId];
+    const state = guests[share];
     if (!state) return null;
 
     switch (state.kind) {
@@ -438,7 +438,7 @@ function GuestStatus({ vm, userId, displayName }: RemotePlayTileOverlayProps): J
                             ? _t("desktop|remote_play|offer_press_any_button")
                             : _t("desktop|remote_play|offer_connect_controller", { name: displayName })}
                     </Text>
-                    <button type="button" className={styles.primaryButton} onClick={() => vm.requestToPlay(userId)}>
+                    <button type="button" className={styles.primaryButton} onClick={() => vm.requestToPlay(share)}>
                         {_t("desktop|remote_play|ask_to_play")}
                     </button>
                 </div>
@@ -496,7 +496,7 @@ function GuestStatus({ vm, userId, displayName }: RemotePlayTileOverlayProps): J
                         type="button"
                         className={styles.iconButton}
                         aria-label={_t("desktop|remote_play|dismiss")}
-                        onClick={() => vm.dismiss(userId)}
+                        onClick={() => vm.dismiss(share)}
                     >
                         <CloseIcon width={16} height={16} />
                     </button>
