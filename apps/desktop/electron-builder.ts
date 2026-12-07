@@ -73,6 +73,16 @@ type Writable<T> = NonNullable<
 
 // Load the default variant as a base configuration
 const DEFAULT_VARIANT = path.join("element.io", "release", "build.json");
+
+/**
+ * The game list for activity detection, when this build fetched one (see scripts/fetch-game-index.ts). Shared with
+ * aether-builder.ts, which sets its own resources.
+ */
+export function gameIndexResources(projectDir = "."): { from: string; to: string; filter: string[] }[] {
+    return fs.existsSync(path.join(projectDir, "game-index", "detect-index.json.gz"))
+        ? [{ from: "game-index", to: "game-index", filter: ["detect-index.json.gz"] }]
+        : [];
+}
 let variant: Variant = JSON.parse(fs.readFileSync(DEFAULT_VARIANT, "utf8"));
 
 /**
@@ -128,14 +138,7 @@ const config: Omit<Writable<Configuration>, "electronFuses"> & {
         enableEmbeddedAsarIntegrityValidation: true,
     },
     files: ["package.json", "lib/**"],
-    extraResources: [
-        "build/icon.*",
-        "webapp.asar",
-        // The game list for activity detection, when this build fetched one (see scripts/fetch-game-index.ts).
-        ...(fs.existsSync("game-index/detect-index.json.gz")
-            ? [{ from: "game-index", to: "game-index", filter: ["detect-index.json.gz"] }]
-            : []),
-    ],
+    extraResources: ["build/icon.*", "webapp.asar", ...gameIndexResources()],
     extraMetadata: {
         name: variant.name,
         productName: variant.productName,

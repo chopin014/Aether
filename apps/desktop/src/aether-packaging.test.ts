@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import { isBuiltin } from "node:module";
 import { AppImageUpdater } from "electron-updater/out/AppImageUpdater.js";
 import { ModuleKind, preProcessFile, transpileModule } from "typescript";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -163,6 +163,30 @@ describe("Aether distribution identity", () => {
         expect(config.win.forceCodeSigning).toBe(false);
         expect(config.nsis).toMatchObject({ oneClick: false, perMachine: false, allowElevation: false });
         expect(config.extraResources).toContainEqual({ from: "aether", to: "build", filter: ["icon.*"] });
+    });
+    it("ships the game list in release builds when the build fetched one", async () => {
+        const entry = { from: "game-index", to: "game-index", filter: ["detect-index.json.gz"] };
+        const project = await mkdtemp(path.join(tmpdir(), "aether game index "));
+        try {
+            const { gameIndexResources } = await import("../electron-builder.ts");
+            expect(gameIndexResources(project)).toEqual([]);
+            await mkdir(path.join(project, "game-index"));
+            await writeFile(path.join(project, "game-index", "detect-index.json.gz"), "");
+            expect(gameIndexResources(project)).toEqual([entry]);
+        } finally {
+            await rm(project, { recursive: true, force: true });
+        }
+        vi.resetModules();
+        vi.doMock("../electron-builder.ts", async (original) => ({
+            ...(await original<typeof import("../electron-builder.ts")>()),
+            gameIndexResources: () => [entry],
+        }));
+        try {
+            const { default: release } = await import("../aether-builder.ts");
+            expect(release.extraResources).toContainEqual(entry);
+        } finally {
+            vi.doUnmock("../electron-builder.ts");
+        }
     });
     it("brands the Windows installer with Aether art NSIS can load", () => {
         const art = {
