@@ -70,22 +70,20 @@ describe("RemotePlaySeats", () => {
     let now: number;
     let sink: RecordingSink;
     let seats: RemotePlaySeats;
-    let sentAt: number;
 
     /** A guest channel for a new seat of `device`, already at rest so it drives its controller. */
     async function seated(device = bob): Promise<{ guest: RemotePlayChannel; grant: NewGrant }> {
         const grant = (await seats.grant(device))!;
         const guest = await guestFor(grant);
-        await seats.take(await guest.sealPad({ sentAt: sentAt++, state: NEUTRAL_PAD }), device);
+        await seats.take(await guest.sealPad({ sentAt: now, state: NEUTRAL_PAD }), device);
         return { guest, grant };
     }
 
     const send = async (guest: RemotePlayChannel, state: PadState, from = bob): Promise<Uint8Array | null> =>
-        seats.take(await guest.sealPad({ sentAt: sentAt++, state }), from);
+        seats.take(await guest.sealPad({ sentAt: now, state }), from);
 
     beforeEach(() => {
         now = 1000;
-        sentAt = 1;
         sink = new RecordingSink();
         seats = new RemotePlaySeats(sink, () => now);
     });
@@ -105,7 +103,7 @@ describe("RemotePlaySeats", () => {
         const ack = await send(guest, DRIFTING);
         expect(sink.log).toEqual(["open 2", "apply 2 0"]);
         expect(seats.list[0].phase).toBe("active");
-        expect(await guest.open(ack!)).toMatchObject({ ack: { seq: 2, echo: 2, status: "applying" } });
+        expect(await guest.open(ack!)).toMatchObject({ ack: { seq: 2, echo: now, status: "applying" } });
 
         await send(guest, HOLD_A);
         expect(sink.log.at(-1)).toBe(`apply 2 ${PadButton.A}`);
@@ -117,7 +115,7 @@ describe("RemotePlaySeats", () => {
     it("ignores input sealed for a seat from any other device, even the same person's", async () => {
         const grant = (await seats.grant(bob))!;
         const guest = await guestFor(grant);
-        const packet = await guest.sealPad({ sentAt: 1, state: NEUTRAL_PAD });
+        const packet = await guest.sealPad({ sentAt: now, state: NEUTRAL_PAD });
         expect(await seats.take(packet, bobPhone)).toBeNull();
         expect(await seats.take(packet, carol)).toBeNull();
         expect(sink.log).toEqual([]);
@@ -147,7 +145,7 @@ describe("RemotePlaySeats", () => {
         const grant = (await seats.grant(bob))!;
         seats.tick();
         expect(sink.renewals).toBe(0);
-        await seats.take(await (await guestFor(grant)).sealPad({ sentAt: 1, state: NEUTRAL_PAD }), bob);
+        await seats.take(await (await guestFor(grant)).sealPad({ sentAt: now, state: NEUTRAL_PAD }), bob);
         seats.tick();
         expect(sink.renewals).toBe(1);
     });
@@ -155,7 +153,7 @@ describe("RemotePlaySeats", () => {
     it("releases and removes a held controller when the seat ends, and never takes its grant again", async () => {
         const { guest, grant } = await seated();
         await send(guest, HOLD_A);
-        const late = await guest.sealPad({ sentAt: 99, state: HOLD_A });
+        const late = await guest.sealPad({ sentAt: now, state: HOLD_A });
 
         expect(seats.end(grant.grantId)).toMatchObject({ seat: 2, holder: bob });
         expect(sink.log.slice(-2)).toEqual(["apply 2 0", "close 2"]);
@@ -167,7 +165,7 @@ describe("RemotePlaySeats", () => {
     it("drops a packet that finishes decrypting after its seat ended", async () => {
         const grant = (await seats.grant(bob))!;
         const guest = await guestFor(grant);
-        const pending = seats.take(await guest.sealPad({ sentAt: 1, state: NEUTRAL_PAD }), bob);
+        const pending = seats.take(await guest.sealPad({ sentAt: now, state: NEUTRAL_PAD }), bob);
         seats.end(grant.grantId);
         expect(await pending).toBeNull();
         expect(sink.log).toEqual([]);
@@ -180,7 +178,7 @@ describe("RemotePlaySeats", () => {
 
         it("is dropped after a pause and resume", async () => {
             const { guest } = await seated();
-            const packet = await guest.sealPad({ sentAt: sentAt++, state: HOLD_A });
+            const packet = await guest.sealPad({ sentAt: now, state: HOLD_A });
             const release = holdDecryption();
             const pending = seats.take(packet, bob);
             seats.setPaused(true);
@@ -192,7 +190,7 @@ describe("RemotePlaySeats", () => {
 
         it("is dropped once stale", async () => {
             const { guest } = await seated();
-            const packet = await guest.sealPad({ sentAt: sentAt++, state: HOLD_A });
+            const packet = await guest.sealPad({ sentAt: now, state: HOLD_A });
             const release = holdDecryption();
             const pending = seats.take(packet, bob);
             now += STALE_INPUT_MS;
@@ -204,7 +202,7 @@ describe("RemotePlaySeats", () => {
         it("is dropped when its sender is no longer routed to its seat", async () => {
             const { guest } = await seated();
             let routed = true;
-            const packet = await guest.sealPad({ sentAt: sentAt++, state: HOLD_A });
+            const packet = await guest.sealPad({ sentAt: now, state: HOLD_A });
             const release = holdDecryption();
             const pending = seats.take(packet, bob, () => routed);
             routed = false;
@@ -213,9 +211,35 @@ describe("RemotePlaySeats", () => {
             expect(sink.log).not.toContain(`apply 2 ${PadButton.A}`);
         });
 
+        it("is dropped when it spent too long on the way", async () => {
+            const { guest } = await seated();
+            now += 1000;
+            await send(guest, NEUTRAL_PAD);
+            // Sent a while ago, held up in the network, and newer than anything taken since.
+            const late = await guest.sealPad({ sentAt: now - STALE_INPUT_MS - 10, state: HOLD_A });
+            expect(await seats.take(late, bob)).toBeNull();
+            expect(sink.log).not.toContain(`apply 2 ${PadButton.A}`);
+            // A packet that came the quick way is taken.
+            await send(guest, HOLD_A);
+            expect(sink.log.at(-1)).toBe(`apply 2 ${PadButton.A}`);
+        });
+
+        it("allows for clocks that drift apart over a long game", async () => {
+            const { guest } = await seated();
+            // The guest's clock runs slow: an hour later it is a second behind, though nothing is delayed.
+            let guestClock = now;
+            for (let minute = 0; minute < 60; minute++) {
+                now += 60_000;
+                guestClock += 60_000 - 1000 / 60;
+                await seats.take(await guest.sealPad({ sentAt: Math.floor(guestClock), state: NEUTRAL_PAD }), bob);
+            }
+            await seats.take(await guest.sealPad({ sentAt: Math.floor(guestClock), state: HOLD_A }), bob);
+            expect(sink.log.at(-1)).toBe(`apply 2 ${PadButton.A}`);
+        });
+
         it("is applied when nothing changed", async () => {
             const { guest } = await seated();
-            const packet = await guest.sealPad({ sentAt: sentAt++, state: HOLD_A });
+            const packet = await guest.sealPad({ sentAt: now, state: HOLD_A });
             const release = holdDecryption();
             const pending = seats.take(packet, bob, () => true);
             release();
@@ -266,7 +290,7 @@ describe("RemotePlaySeats", () => {
         const { guest } = await seated();
         const packets = await Promise.all(
             Array.from({ length: PACKET_BURST + 5 }, (_, index) =>
-                guest.sealPad({ sentAt: 100 + index, state: index % 2 ? HOLD_A : NEUTRAL_PAD }),
+                guest.sealPad({ sentAt: now, state: index % 2 ? HOLD_A : NEUTRAL_PAD }),
             ),
         );
         const applied = sink.log.length;

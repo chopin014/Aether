@@ -40,6 +40,8 @@ export interface PadSink {
 
 /** Input older than this is not trusted to still be what the guest is doing: the controller is released. */
 export const STALE_INPUT_MS = 200;
+/** How far two devices' clocks may drift apart each second, with a wide margin, in milliseconds. */
+const CLOCK_DRIFT_MS = 0.5;
 /** A seat whose guest sent nothing for this long is given up: their app or their connection is gone. */
 export const LOST_SEAT_MS = 30_000;
 /** The host tells a guest what it took at most this often. */
@@ -84,6 +86,12 @@ interface Seat {
     lastAckAt: number;
     tokens: number;
     tokensAt: number;
+    /**
+     * The least (arrival here − sending time there) seen so far, in this device's milliseconds: the two clocks'
+     * offset plus the quickest trip. A packet that took much longer than that is old news.
+     */
+    quickest: number | null;
+    quickestAt: number;
 }
 
 export enum SeatsEvent {
@@ -190,6 +198,8 @@ export class RemotePlaySeats extends TypedEventEmitter<SeatsEvent, Events> {
             lastAckAt: -Infinity,
             tokens: PACKET_BURST,
             tokensAt: now,
+            quickest: null,
+            quickestAt: now,
         };
         this.seats.set(seat, entry);
         this.byTag.set(channel.tag, entry);
@@ -273,7 +283,8 @@ export class RemotePlaySeats extends TypedEventEmitter<SeatsEvent, Events> {
             this.seats.get(entry.seat) !== entry ||
             this.epoch !== epoch ||
             receivedAt - arrivedAt >= STALE_INPUT_MS ||
-            (stillValid && !stillValid())
+            (stillValid && !stillValid()) ||
+            this.delayedInTransit(entry, opened.pad.sentAt, arrivedAt)
         ) {
             return null;
         }
@@ -287,6 +298,22 @@ export class RemotePlaySeats extends TypedEventEmitter<SeatsEvent, Events> {
             held: this.now() - receivedAt,
             status: this.statusOf(entry),
         });
+    }
+
+    /**
+     * Whether a packet spent longer on the way than {@link STALE_INPUT_MS} beyond the quickest trip seen: held up in
+     * the network, it is no longer what the guest is doing, even if nothing newer has arrived.
+     */
+    private delayedInTransit(entry: Seat, sentAt: number, arrivedAt: number): boolean {
+        // Sending times are the guest's milliseconds, wrapped to 32 bits; the difference is taken the same way.
+        const skew = ((Math.floor(arrivedAt) >>> 0) - sentAt) | 0;
+        // Clocks drift apart slowly; let the quickest trip seen loosen by a little each second so drift never
+        // builds up into false delays. Packets arrive many times a second, so a real quick trip resets it at once.
+        const loosened =
+            entry.quickest === null ? skew : entry.quickest + ((arrivedAt - entry.quickestAt) / 1000) * CLOCK_DRIFT_MS;
+        entry.quickest = Math.min(skew, loosened);
+        entry.quickestAt = arrivedAt;
+        return skew - entry.quickest >= STALE_INPUT_MS;
     }
 
     private statusOf(entry: Seat): SeatStatus {

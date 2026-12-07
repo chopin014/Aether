@@ -7,6 +7,7 @@ Please see LICENSE in the repository root for full details.
 
 // Stand-ins for the call, its devices and controllers, shared by the remote play tests.
 
+import { vi } from "vitest";
 import { TypedEventEmitter } from "matrix-js-sdk/src/matrix";
 
 import { ControlEvent, type ControlLink } from "./RemotePlayControl";
@@ -28,6 +29,27 @@ export async function settle(): Promise<void> {
     do await new Promise((resolve) => setImmediate(resolve));
     while (performance.now() < until);
 }
+
+/**
+ * Moves the tests' fake clock forward the way a real one moves: a little at a time, letting packets on their way
+ * arrive between steps. One big jump would make every packet still being encrypted look long delayed.
+ */
+export async function advance(ms: number): Promise<void> {
+    if (ms > STEADY_LIMIT_MS) {
+        await vi.advanceTimersByTimeAsync(ms);
+    } else {
+        for (let left = ms; left > 0; left -= STEP_MS) {
+            await vi.advanceTimersByTimeAsync(Math.min(STEP_MS, left));
+            const until = performance.now() + 1;
+            do await new Promise((resolve) => setImmediate(resolve));
+            while (performance.now() < until);
+        }
+    }
+    await settle();
+}
+const STEP_MS = 8;
+/** Longer waits are for silence, where nothing is on its way. */
+const STEADY_LIMIT_MS = 2000;
 
 /** One call: its members, their control channels and their media connections. */
 export class FakeCall {
