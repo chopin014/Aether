@@ -18,7 +18,7 @@ import { KnownMembership } from "matrix-js-sdk/src/types";
 import { logger } from "matrix-js-sdk/src/logger";
 
 import { MatrixClientPeg } from "../../MatrixClientPeg";
-import { SDKContextClass } from "../../contexts/SDKContextClass";
+import type SpaceStore from "../spaces/SpaceStore";
 import {
     ENABLED_PACKS_EVENT_TYPE,
     type ImagePack,
@@ -128,9 +128,21 @@ export interface ImagePackSources {
     parentSpaceIds(roomId: string): string[];
 }
 
+/**
+ * The signed-in user's servers, set when the client starts. Importing the app's stores here instead would change the
+ * order modules load in for everything that imports the emoji picker, and break classes that extend each other.
+ */
+let spaceStoreSource: (() => SpaceStore) | undefined;
+
+/** Tells the store where the signed-in user's servers come from, or that there are none when signed out. */
+export function setImagePackSpaceStore(source: (() => SpaceStore) | undefined): void {
+    spaceStoreSource = source;
+}
+
 /** The servers a room is in, from the user's joined servers: direct parents first, then their parents. */
 function spaceParentsFromSpaceStore(roomId: string): string[] {
-    const spaceStore = SDKContextClass.instance.spaceStore;
+    const spaceStore = spaceStoreSource?.();
+    if (!spaceStore) return [];
     const direct = [...spaceStore.getKnownParents(roomId)];
     const all = spaceStore.getKnownParents(roomId, true);
     return [...direct, ...[...all].filter((id) => !direct.includes(id))];
