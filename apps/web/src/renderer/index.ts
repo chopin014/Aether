@@ -8,5 +8,6 @@ Please see LICENSE files in the repository root for full details.
 export { ambiguousLinkTooltipRenderer } from "./link-tooltip";
 export { keywordPillRenderer, mentionPillRenderer } from "./pill";
 export { spoilerRenderer } from "./spoiler";
+export { roleMentionRenderer } from "./role-mention";
 export { codeBlockRenderer } from "./code-block";
 export { combineRenderers, type RendererMap, type Replacer } from "./utils";

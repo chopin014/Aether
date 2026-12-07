@@ -1169,7 +1169,9 @@ body.mx_DesktopShell [class*="_arrow_"]:has(~ [class*="_caption_"] > [data-serve
      * colour is the readable accent pulled towards the body text, so it stays legible on the wash in every theme.
      */
     .mx_Pill.mx_Pill_desktopMention,
-    .mx_BasicMessageComposer .mx_BasicMessageComposer_input span:is(.mx_UserPill, .mx_RoomPill, .mx_SpacePill) {
+    .mx_BasicMessageComposer
+        .mx_BasicMessageComposer_input
+        span:is(.mx_UserPill, .mx_RoomPill, .mx_SpacePill, .mx_RolePill) {
         --mx-desktop-mention-text: color-mix(
             in srgb,
             var(--cpd-color-text-action-accent) 75%,
@@ -1201,6 +1203,26 @@ body.mx_DesktopShell [class*="_arrow_"]:has(~ [class*="_caption_"] > [data-serve
         background-color: var(--mx-desktop-mention-background) !important; /* To override .markdown-body */
     }
 
+    /*
+     * A role mention takes the role's colour, as in Discord: its text in the colour and a wash of it behind. A role
+     * without a colour reads like any other mention. It isn't a link, so hovering changes nothing.
+     */
+    .mx_Pill.mx_Pill_desktopMention.mx_RolePill,
+    .mx_BasicMessageComposer .mx_BasicMessageComposer_input span.mx_RolePill {
+        --mx-desktop-mention-text: color-mix(
+            in srgb,
+            var(--mx-role-colour, var(--cpd-color-text-action-accent)) 75%,
+            var(--cpd-color-text-primary)
+        );
+        --mx-desktop-mention-background: color-mix(
+            in srgb,
+            var(--mx-role-colour, var(--cpd-color-bg-accent-rest)) 22%,
+            transparent
+        );
+
+        cursor: default;
+    }
+
     /* In the composer the avatar slot carries the mention's sigil instead. */
     .mx_BasicMessageComposer .mx_BasicMessageComposer_input span.mx_UserPill::before {
         all: unset;
@@ -1212,7 +1234,9 @@ body.mx_DesktopShell [class*="_arrow_"]:has(~ [class*="_caption_"] > [data-serve
         content: "#";
     }
 
-    .mx_BasicMessageComposer .mx_BasicMessageComposer_input span:is(.mx_UserPill, .mx_RoomPill, .mx_SpacePill):hover {
+    .mx_BasicMessageComposer
+        .mx_BasicMessageComposer_input
+        span:is(.mx_UserPill, .mx_RoomPill, .mx_SpacePill, .mx_RolePill):hover {
         background-color: var(--mx-desktop-mention-background) !important; /* To override the base composer rule */
     }
 
