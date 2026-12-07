@@ -1,0 +1,670 @@
+/*
+Copyright 2026 Gabriel
+
+SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
+Please see LICENSE in the repository root for full details.
+*/
+
+/*
+ * The recovery kit keeps the arrival's palette and type in every theme: it is one of the brand's own moments.
+ * Colours are the landing's (Vácuo, Gelo, Texto, Lunar, Polar).
+ *
+ * One sheet, two halves: the words on the left, and on the right a piece of night sky holding the card. The card
+ * stays put from start to end while the words change beside it.
+ */
+.root {
+    --void: #05060c;
+    --gelo: #eceaf6;
+    --nevoa: #f6f5fb;
+    --texto: #b4b6d2;
+    --lunar: #8b8db2;
+    --polar: #8ed8ea;
+    --hairline: rgb(236 234 246 / 0.08);
+    --serif: "Aether Display Serif", "Iowan Old Style", Georgia, serif;
+    --sans: "Aether Display Sans", "Inter", system-ui, sans-serif;
+    --mono: "Fira Code", "JetBrains Mono", ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+    /* Gentle and long: for things settling into place. */
+    --settle: cubic-bezier(0.16, 1, 0.3, 1);
+
+    position: relative;
+    box-sizing: border-box;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 400px;
+    width: min(840px, calc(100vw - 32px));
+    min-height: 440px;
+    max-height: calc(100vh - 32px);
+    overflow: hidden auto;
+    border-radius: 22px;
+    background: #0b0c14;
+    border: 1px solid var(--hairline);
+    box-shadow:
+        inset 0 1px 0 rgb(255 255 255 / 0.045),
+        0 1px 2px rgb(0 0 0 / 0.5),
+        0 48px 96px -36px rgb(0 0 0 / 0.9);
+    color: var(--gelo);
+    font-family: var(--sans);
+    text-align: left;
+    -webkit-font-smoothing: antialiased;
+    animation: arrive 0.6s var(--settle) both;
+    outline: none;
+}
+
+@keyframes arrive {
+    from {
+        opacity: 0;
+        transform: translateY(10px);
+    }
+}
+
+/* --- The words. */
+
+.words {
+    display: flex;
+    align-items: center;
+    padding: 48px 44px 44px;
+}
+
+.content {
+    width: 100%;
+}
+
+.reveal {
+    opacity: 0;
+    animation: rise 0.7s var(--settle) forwards;
+    animation-delay: var(--at, 0ms);
+}
+
+@keyframes rise {
+    from {
+        opacity: 0;
+        transform: translateY(8px);
+    }
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}
+
+.exiting .reveal {
+    animation: leave 0.26s ease-in forwards !important;
+    animation-delay: 0ms !important;
+}
+
+@keyframes leave {
+    from {
+        opacity: 1;
+    }
+    to {
+        opacity: 0;
+        transform: translateY(-6px);
+    }
+}
+
+.kicker {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 0 0 18px;
+    font-size: 11.5px;
+    font-weight: 500;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--lunar);
+}
+
+/* A short rule before the kicker, like a chapter mark. */
+.kicker::before {
+    content: "";
+    width: 20px;
+    height: 1px;
+    background: currentcolor;
+    opacity: 0.6;
+}
+
+/* Within the kit, so it wins over Compound's heading type. */
+.root .heading {
+    margin: 0;
+    font-family: var(--serif);
+    font-weight: 400;
+    font-size: 34px;
+    line-height: 1.08;
+    letter-spacing: -0.015em;
+    color: var(--nevoa);
+    text-wrap: balance;
+}
+
+.body {
+    margin: 16px 0 0;
+    max-width: 30em;
+    font-size: 14.5px;
+    line-height: 1.62;
+    color: var(--texto);
+    text-wrap: pretty;
+}
+
+.note {
+    margin: 12px 0 0;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--lunar);
+}
+
+/* --- Buttons. */
+
+.actions {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    margin-top: 32px;
+}
+
+.primary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    height: 44px;
+    padding: 0 20px;
+    border: none;
+    border-radius: 11px;
+    background: var(--gelo);
+    color: #0b0c14;
+    font: 500 14.5px/1 var(--sans);
+    letter-spacing: 0.005em;
+    cursor: pointer;
+    box-shadow:
+        inset 0 1px 0 rgb(255 255 255 / 0.7),
+        0 1px 2px rgb(0 0 0 / 0.5);
+    transition:
+        background-color 0.2s ease,
+        transform 0.2s ease;
+}
+
+.primary:hover:not(:disabled) {
+    background: #ffffff;
+}
+
+.primary:active:not(:disabled) {
+    transform: scale(0.98);
+}
+
+.primary:focus-visible,
+.quiet:focus-visible,
+.tool:focus-visible {
+    outline: 2px solid var(--polar);
+    outline-offset: 3px;
+}
+
+/* Working: the button steps back and shows the orbit. */
+.primary.busy {
+    cursor: default;
+    background: rgb(236 234 246 / 0.06);
+    color: var(--gelo);
+    box-shadow: inset 0 0 0 1px rgb(236 234 246 / 0.12);
+}
+
+.quiet {
+    height: 32px;
+    padding: 0;
+    border: none;
+    background: none;
+    border-radius: 8px;
+    color: var(--lunar);
+    font: 400 14px/1 var(--sans);
+    cursor: pointer;
+    transition:
+        color 0.2s ease,
+        opacity 0.2s ease;
+}
+
+.quiet:hover:not(:disabled) {
+    color: var(--nevoa);
+}
+
+.quiet:disabled {
+    opacity: 0.35;
+    cursor: default;
+}
+
+/* A small planet with a light going round it: "working on it". */
+.orbitSpinner {
+    position: relative;
+    width: 16px;
+    height: 16px;
+    flex: none;
+}
+
+.orbitSpinnerPlanet {
+    position: absolute;
+    inset: 5px;
+    border-radius: 50%;
+    background: var(--gelo);
+}
+
+.orbitSpinnerPath {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    border: 1px solid rgb(236 234 246 / 0.2);
+    animation: spin 1.1s linear infinite;
+}
+
+.orbitSpinnerMoon {
+    position: absolute;
+    top: -2px;
+    left: 50%;
+    width: 4px;
+    height: 4px;
+    margin-left: -2px;
+    border-radius: 50%;
+    background: var(--polar);
+}
+
+@keyframes spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+/* --- The stage: a piece of night sky holding the card. */
+
+.stage {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 22px;
+    padding: 40px 36px;
+    border-left: 1px solid var(--hairline);
+    background: radial-gradient(80% 60% at 60% 40%, rgb(124 112 222 / 0.08), transparent 75%), #07080e;
+    overflow: hidden;
+}
+
+/* A few faint stars. */
+.stage::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image:
+        radial-gradient(1.2px 1.2px at 14% 22%, rgb(255 255 255 / 0.55), transparent),
+        radial-gradient(1px 1px at 82% 12%, rgb(255 255 255 / 0.45), transparent),
+        radial-gradient(1.2px 1.2px at 70% 88%, rgb(255 255 255 / 0.5), transparent),
+        radial-gradient(1px 1px at 22% 78%, rgb(255 255 255 / 0.35), transparent),
+        radial-gradient(1.6px 1.6px at 91% 60%, rgb(255 255 255 / 0.55), transparent),
+        radial-gradient(1px 1px at 42% 7%, rgb(255 255 255 / 0.4), transparent),
+        radial-gradient(1px 1px at 8% 52%, rgb(255 255 255 / 0.3), transparent),
+        radial-gradient(1px 1px at 55% 95%, rgb(255 255 255 / 0.3), transparent);
+    pointer-events: none;
+}
+
+/* --- The card. */
+
+.card {
+    position: relative;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 324px;
+    aspect-ratio: 1.586;
+    margin: 0;
+    padding: 18px 20px 15px;
+    display: flex;
+    flex-direction: column;
+    border-radius: 14px;
+    overflow: hidden;
+    background:
+        radial-gradient(120% 90% at 100% 0%, rgb(142 216 234 / 0.1), transparent 55%),
+        linear-gradient(160deg, #1b1d31 0%, #111223 50%, #0c0d19 100%);
+    border: 1px solid rgb(236 234 246 / 0.12);
+    box-shadow:
+        inset 0 1px 0 rgb(255 255 255 / 0.08),
+        0 2px 4px rgb(0 0 0 / 0.4),
+        0 28px 50px -18px rgb(0 0 0 / 0.85);
+    animation: cardIn 0.9s 0.1s var(--settle) both;
+    transition:
+        border-color 0.6s ease,
+        box-shadow 0.6s ease;
+}
+
+@keyframes cardIn {
+    from {
+        opacity: 0;
+        transform: translateY(14px) rotate(-1.5deg);
+    }
+}
+
+.cardOrbits {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    fill: none;
+    stroke: rgb(236 234 246 / 0.07);
+    stroke-width: 1;
+    pointer-events: none;
+}
+
+.cardOrbits circle {
+    fill: rgb(236 234 246 / 0.025);
+}
+
+.cardTop,
+.cardBottom {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.cardBrand {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+}
+
+.cardMark {
+    flex: none;
+    width: 24px;
+    color: var(--nevoa);
+}
+
+.cardLabel {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 9.5px;
+    font-weight: 500;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--lunar);
+}
+
+.cardDate {
+    white-space: nowrap;
+    font-size: 11px;
+    color: var(--lunar);
+    font-variant-numeric: tabular-nums;
+}
+
+/* Recovery is on: a small seal where the date was. */
+.cardSeal {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: var(--polar);
+    color: #07080e;
+    animation: seal 0.5s var(--settle) both;
+}
+
+.cardSeal svg {
+    width: 13px;
+    height: 13px;
+}
+
+@keyframes seal {
+    from {
+        opacity: 0;
+        transform: scale(0.6);
+    }
+}
+
+.key {
+    position: relative;
+    flex: 1;
+    display: flex;
+    align-items: center;
+    margin: 0;
+    user-select: text;
+}
+
+.keyGroups {
+    display: grid;
+    grid-template-columns: repeat(4, max-content);
+    column-gap: 0.85em;
+    row-gap: 3px;
+    font-family: var(--mono);
+    font-size: 16.5px;
+    line-height: 1.4;
+    letter-spacing: 0.08em;
+    font-variant-ligatures: none;
+    color: var(--nevoa);
+}
+
+.keyGroup {
+    white-space: pre;
+}
+
+/* A character still finding its place. */
+.keyCharMoving {
+    color: var(--polar);
+    opacity: 0.5;
+}
+
+/* Before the key: quiet dots where it will go. */
+.keyGroupBlank {
+    white-space: pre;
+    color: rgb(236 234 246 / 0.22);
+}
+
+/* Making the key: the dots brighten one after another. */
+.card_making .keyGroupBlank {
+    animation: wait 1.2s calc(var(--i) * 60ms) ease-in-out infinite;
+}
+
+@keyframes wait {
+    50% {
+        color: rgb(142 216 234 / 0.7);
+    }
+}
+
+.cardBottom {
+    padding-top: 10px;
+    border-top: 1px solid rgb(236 234 246 / 0.07);
+}
+
+.cardHandle {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11.5px;
+    color: var(--texto);
+    user-select: text;
+}
+
+.cardWordmark {
+    flex: none;
+    font-family: var(--serif);
+    font-style: italic;
+    font-size: 15px;
+    line-height: 1;
+    color: var(--gelo);
+    opacity: 0.8;
+}
+
+/* Once the key has settled, a band of light crosses the card. */
+.cardSheen {
+    position: absolute;
+    inset: -40% -60%;
+    background: linear-gradient(
+        105deg,
+        transparent 42%,
+        rgb(255 255 255 / 0.06) 48%,
+        rgb(255 255 255 / 0.11) 50%,
+        rgb(255 255 255 / 0.06) 52%,
+        transparent 58%
+    );
+    transform: translateX(-60%);
+    animation: sheen 1.6s 1.7s cubic-bezier(0.45, 0, 0.3, 1) forwards;
+    pointer-events: none;
+}
+
+@keyframes sheen {
+    to {
+        transform: translateX(60%);
+    }
+}
+
+/* Turning recovery on: a light runs round the card's edge while Aether works. */
+@property --rk-sweep {
+    syntax: "<angle>";
+    inherits: false;
+    initial-value: 0deg;
+}
+
+.card_sealing::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    background: conic-gradient(
+        from var(--rk-sweep),
+        transparent 0deg,
+        rgb(142 216 234 / 0.9) 40deg,
+        transparent 90deg,
+        transparent 360deg
+    );
+    mask:
+        linear-gradient(#000 0 0) content-box exclude,
+        linear-gradient(#000 0 0);
+    animation: sweep 1.6s linear infinite;
+    pointer-events: none;
+}
+
+@keyframes sweep {
+    to {
+        --rk-sweep: 360deg;
+    }
+}
+
+.card_sealed {
+    border-color: rgb(142 216 234 / 0.28);
+}
+
+/* --- Copy and save, under the card once the key is on it. */
+
+.tools {
+    position: relative;
+    display: flex;
+    gap: 8px;
+    opacity: 0;
+    transform: translateY(6px);
+    pointer-events: none;
+    transition:
+        opacity 0.5s ease,
+        transform 0.6s var(--settle);
+}
+
+.toolsShown {
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
+    transition-delay: 0.8s;
+}
+
+.tool {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 34px;
+    padding: 0 13px;
+    border-radius: 9px;
+    border: 1px solid rgb(236 234 246 / 0.1);
+    background: rgb(236 234 246 / 0.03);
+    color: var(--texto);
+    font: 400 13px/1 var(--sans);
+    cursor: pointer;
+    transition:
+        color 0.2s ease,
+        border-color 0.2s ease,
+        background-color 0.2s ease;
+}
+
+.tool:hover:not(:disabled) {
+    color: var(--nevoa);
+    border-color: rgb(236 234 246 / 0.2);
+    background: rgb(236 234 246 / 0.06);
+}
+
+.tool:disabled {
+    cursor: default;
+    opacity: 0.45;
+}
+
+.tool svg {
+    width: 15px;
+    height: 15px;
+}
+
+.toolDone {
+    color: var(--polar);
+    border-color: rgb(142 216 234 / 0.25);
+}
+
+/* --- Narrow windows: the card above the words. */
+
+@media (max-width: 760px) {
+    .root {
+        grid-template-columns: minmax(0, 1fr);
+        min-height: 0;
+    }
+
+    .stage {
+        order: -1;
+        padding: 28px 24px 22px;
+        border-left: none;
+        border-bottom: 1px solid var(--hairline);
+    }
+
+    .words {
+        padding: 28px 26px 26px;
+    }
+
+    .root .heading {
+        font-size: 28px;
+    }
+}
+
+/* --- Less motion: things fade instead of moving. */
+
+.reduced,
+.reduced .card,
+.reduced .reveal {
+    animation-name: fade !important;
+    animation-duration: 0.2s !important;
+}
+
+.reduced .exiting .reveal {
+    animation-name: fadeOut !important;
+}
+
+.reduced .card_making .keyGroupBlank,
+.reduced .card_sealing::before,
+.reduced .orbitSpinnerPath {
+    animation: none !important;
+}
+
+.reduced .tools {
+    transform: none;
+}
+
+@keyframes fade {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 1;
+    }
+}
+
+@keyframes fadeOut {
+    to {
+        opacity: 0;
+    }
+}

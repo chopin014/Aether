@@ -8,7 +8,7 @@ Please see LICENSE in the repository root for full details.
 // @vitest-environment happy-dom
 
 import { describe, expect, it } from "vitest";
-import { Room, RoomMember as SdkRoomMember } from "matrix-js-sdk/src/matrix";
+import { EventType, MatrixEvent, Room, RoomMember as SdkRoomMember } from "matrix-js-sdk/src/matrix";
 import { KnownMembership } from "matrix-js-sdk/src/types";
 import { mkThirdPartyInviteEvent, stubClient } from "test-utils";
 
@@ -153,6 +153,38 @@ describe("groupDesktopMembers", () => {
         expect(names(items)[0]).toBe("Server admin");
         expect(serverAdmin.member.powerLevel).toBe(0);
         expect(serverAdmin.member.roomId).toBe("!channel:example.org");
+    });
+
+    it("should list members under their highest role shown separately on a server with roles", () => {
+        const client = stubClient();
+        const space = new Room("!roles:example.org", client, client.getSafeUserId());
+        const owner = "@owner:example.org";
+        const state = (type: string, key: string, content: object): MatrixEvent =>
+            new MatrixEvent({ type, state_key: key, room_id: space.roomId, sender: owner, content });
+        space.currentState.setStateEvents([
+            state(EventType.RoomPowerLevels, "", { users: { [owner]: 100 } }),
+            state("io.aether.role", "mod", { v: 1, name: "Moderators", position: 3, hoist: true, permissions: [] }),
+            state("io.aether.role", "vip", { v: 1, name: "VIP", position: 2, hoist: true, permissions: [] }),
+            state("io.aether.role", "colour", { v: 1, name: "Colour", position: 4, permissions: [] }),
+            state("io.aether.role.member", "mod:@mo:example.org", { v: 1 }),
+            state("io.aether.role.member", "vip:@mo:example.org", { v: 1 }),
+            state("io.aether.role.member", "vip:@vi:example.org", { v: 1 }),
+            state("io.aether.role.member", "colour:@co:example.org", { v: 1 }),
+        ]);
+        const rows = [member("Mo"), member("Vi"), member("Co"), member("Admin", 100)];
+        for (const { member: row } of rows) {
+            const spaceMember = new SdkRoomMember(space.roomId, row.userId);
+            spaceMember.membership = KnownMembership.Join;
+            space.currentState.members[row.userId] = spaceMember;
+        }
+        const items = groupDesktopMembers(rows, true, space, "en");
+        // A role that isn't shown separately only colours names; power levels no longer make groups.
+        expect(headings(items)).toEqual([
+            ["Moderators", 1],
+            ["VIP", 1],
+            ["Online", 2],
+        ]);
+        expect(names(items)).toEqual(["Mo", "Vi", "Admin", "Co"]);
     });
 
     it("should combine unknown and unreachable members with received offline presence", () => {

@@ -12,7 +12,7 @@ import React from "react";
 import { vi, describe, it, expect, beforeEach, afterEach, type Mocked } from "vitest";
 import { act, render, screen } from "test-utils-rtl";
 import userEvent from "@testing-library/user-event";
-import { type MatrixClient } from "matrix-js-sdk/src/matrix";
+import { type MatrixClient, MatrixEvent } from "matrix-js-sdk/src/matrix";
 import { type CryptoApi, DecryptionKeyDoesNotMatchError } from "matrix-js-sdk/src/crypto-api";
 import { type SecretStorageKeyDescriptionAesV1 } from "matrix-js-sdk/src/secret-storage";
 
@@ -25,6 +25,8 @@ import Modal from "../Modal";
 import ConfirmKeyStorageOffDialog from "../components/views/dialogs/ConfirmKeyStorageOffDialog";
 import SetupEncryptionDialog from "../components/views/dialogs/security/SetupEncryptionDialog";
 import { stubClient } from "test-utils";
+import SettingsStore from "../settings/SettingsStore";
+import { RECOVERY_KIT_ACCOUNT_DATA_TYPE } from "../viewmodels/encryption/recoveryKitRecord";
 
 vi.mock("../dispatcher/dispatcher", () => ({
     default: {
@@ -61,6 +63,35 @@ describe("SetupEncryptionToast", () => {
 
             expect(DeviceListener.sharedInstance().recordRecoveryDisabled).toHaveBeenCalled();
             expect(DeviceListener.sharedInstance().dismissEncryptionSetup).toHaveBeenCalled();
+        });
+
+        describe("in the desktop shell", () => {
+            let client: Mocked<MatrixClient>;
+
+            beforeEach(() => {
+                client = vi.mocked(stubClient());
+                const getValue = SettingsStore.getValue.bind(SettingsStore);
+                vi.spyOn(SettingsStore, "getValue").mockImplementation(((name: string, ...rest: never[]) =>
+                    name === "feature_desktop_shell" ? true : getValue(name as never, ...rest)) as never);
+            });
+
+            afterEach(() => {
+                vi.restoreAllMocks();
+            });
+
+            it("leaves recovery to the recovery kit until a key is saved through it", async () => {
+                client.getAccountData.mockReturnValue(undefined);
+                act(() => showToast("set_up_recovery"));
+                expect(screen.queryByRole("heading", { name: "Back up your chats" })).not.toBeInTheDocument();
+
+                client.getAccountData.mockImplementation((type) =>
+                    type === RECOVERY_KIT_ACCOUNT_DATA_TYPE
+                        ? new MatrixEvent({ type, content: { state: "done" } })
+                        : undefined,
+                );
+                act(() => showToast("set_up_recovery"));
+                expect(await screen.findByRole("heading", { name: "Back up your chats" })).toBeInTheDocument();
+            });
         });
     });
 

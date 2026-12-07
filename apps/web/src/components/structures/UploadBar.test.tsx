@@ -43,4 +43,13 @@ describe("UploadBar", () => {
         const { getByText } = render(<UploadBar room={room} />);
         expect(getByText("Uploading file1.zip (400.54 MB)")).toBeInTheDocument();
     });
+
+    it("says files shared directly are being made ready, not uploaded", () => {
+        vi.spyOn(ContentMessages.sharedInstance(), "getCurrentUploads").mockReturnValue([
+            new RoomUpload(room.roomId, "Modpack", undefined, 420000000, true),
+        ]);
+
+        const { getByText } = render(<UploadBar room={room} />);
+        expect(getByText("Getting Modpack ready to share (400.54 MB)")).toBeInTheDocument();
+    });
 });

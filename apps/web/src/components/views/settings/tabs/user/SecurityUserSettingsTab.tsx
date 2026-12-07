@@ -23,6 +23,7 @@ import SettingsStore from "../../../../../settings/SettingsStore";
 import { UIFeature } from "../../../../../settings/UIFeature";
 import { type ActionPayload } from "../../../../../dispatcher/payloads";
 import SettingsFlag from "../../../elements/SettingsFlag";
+import { DirectShareManager } from "../../../../../direct-share/DirectShareManager";
 import EventIndexPanel from "../../EventIndexPanel";
 import InlineSpinner from "../../../elements/InlineSpinner";
 import { PosthogAnalytics } from "../../../../../PosthogAnalytics";
@@ -366,6 +367,11 @@ export default class SecurityUserSettingsTab extends React.Component<EmptyObject
                     <SettingsSubsection heading={_t("settings|preferences|room_directory_heading")} formWrap card>
                         <SettingsFlag name="SpotlightSearch.showNsfwPublicRooms" level={SettingLevel.ACCOUNT} />
                     </SettingsSubsection>
+                    {DirectShareManager.isSupported && (
+                        <SettingsSubsection heading={_t("settings|direct_share|heading")} formWrap card>
+                            <SettingsFlag name="directShare.helpShare" level={SettingLevel.DEVICE} />
+                        </SettingsSubsection>
+                    )}
                 </SettingsSection>
                 {peopleSection}
                 <SettingsSection heading={_t("settings|security|encryption_section")}>

@@ -15,6 +15,7 @@ import {
     OverflowHorizontalIcon,
     PlusIcon,
     SearchIcon,
+    UserAddSolidIcon,
 } from "@vector-im/compound-design-tokens/assets/web/icons";
 import classNames from "classnames";
 
@@ -124,8 +125,8 @@ export function DesktopContactsView({ vm }: { vm: DesktopContactsViewModel }): J
                             )}
                         </button>
                     ))}
-                    <Button className={styles.addFriend} size="md" onClick={vm.startChat}>
-                        {_t("desktop|contacts|add_friend")}
+                    <Button className={styles.addFriend} size="md" Icon={UserAddSolidIcon} onClick={vm.startChat}>
+                        <span className={styles.addFriendLabel}>{_t("desktop|contacts|add_friend")}</span>
                     </Button>
                 </nav>
                 <IconButton tooltip={_t("desktop|contacts|new_message")} onClick={vm.startChat}>
