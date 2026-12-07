@@ -18,10 +18,13 @@ export type RemotePlayPadProblem =
 
 export type RemotePlayPadStatus = { available: true } | { available: false; problem: RemotePlayPadProblem };
 
-/** What the desktop app reports about the virtual controllers. */
+/**
+ * What the desktop app reports about the virtual controllers. `id` names the open it answers, so an answer that
+ * arrives after its seat was closed and opened again is not taken for the new one.
+ */
 export type RemotePlayPadEvent =
-    | { type: "opened"; seat: number }
-    | { type: "failed"; seat: number }
+    | { type: "opened"; seat: number; id: number }
+    | { type: "failed"; seat: number; id: number }
     /** Every controller is gone: the helper stopped. Seats must end. */
     | { type: "lost" };
 
@@ -31,7 +34,8 @@ export type RemotePlayPadEvent =
  */
 export interface RemotePlayPadApi {
     status: () => Promise<RemotePlayPadStatus>;
-    open: (seat: number) => void;
+    /** Makes a seat's controller; `id` comes back with its answer. */
+    open: (seat: number, id: number) => void;
     apply: (seat: number, state: Uint8Array) => void;
     close: (seat: number) => void;
     /** Must be called at least every 250 ms while any controller is open, or they are all put at rest. */

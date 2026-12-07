@@ -18,7 +18,7 @@ import { RemotePlayViewModel } from "./RemotePlayViewModel";
 import { FakeCall, FakeGamepad, settle, type FakeTransport } from "../../activities/remote-play/RemotePlayFakes";
 import { encodeOffer } from "../../activities/remote-play/RemotePlayProtocol";
 import { GuestEvent } from "../../activities/remote-play/RemotePlayGuest";
-import { sameDevice, type Device } from "../../activities/remote-play/RemotePlaySeats";
+import { sameDevice, type Device, type PadSink } from "../../activities/remote-play/RemotePlaySeats";
 
 const me = { userId: "@me:example.org", deviceId: "ME" };
 const alice = { userId: "@alice:example.org", deviceId: "ALICE" };
@@ -154,6 +154,25 @@ describe("RemotePlayViewModel", () => {
         expect(vm.getSnapshot().host).toEqual({ kind: "on", open: true, paused: false, seats: 4, players: [] });
         call.share(false);
         expect(vm.getSnapshot().host).toBeNull();
+    });
+
+    it("ends a seat only for a failure of its current controller", async () => {
+        create();
+        call.share(true);
+        await vm.startHosting();
+        const host = (vm as unknown as { host: { controllerFailed: (seat: number) => void; deps: { sink: PadSink } } })
+            .host;
+        const failed = vi.spyOn(host, "controllerFailed");
+        const sink = host.deps.sink;
+        // Seat 2 is opened, closed and opened again before the desktop app answers the first open.
+        sink.open(2);
+        sink.close(2);
+        sink.open(2);
+        const [first, second] = vi.mocked(pads.open).mock.calls.map(([, id]) => id);
+        pads.emit({ type: "failed", seat: 2, id: first });
+        expect(failed).not.toHaveBeenCalled();
+        pads.emit({ type: "failed", seat: 2, id: second });
+        expect(failed).toHaveBeenCalledExactlyOnceWith(2);
     });
 
     it("explains why this device cannot host", async () => {

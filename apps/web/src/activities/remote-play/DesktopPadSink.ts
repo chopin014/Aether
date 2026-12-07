@@ -12,10 +12,24 @@ import type { PadSink } from "./RemotePlaySeats";
 
 /** The host's virtual controllers, made by the desktop app. */
 export class DesktopPadSink implements PadSink {
+    private nextId = 0;
+    /** The open each seat's controller came from, while open. */
+    private readonly opens = new Map<number, number>();
+
     public constructor(private readonly api: RemotePlayPadApi) {}
 
     public open(seat: number): void {
-        this.api.open(seat);
+        const id = this.nextId++;
+        this.opens.set(seat, id);
+        this.api.open(seat, id);
+    }
+
+    /**
+     * Whether an answer from the desktop app is about the seat's current controller. The seat may have been closed
+     * and opened again while the answer was on its way.
+     */
+    public isCurrent(seat: number, id: number): boolean {
+        return this.opens.get(seat) === id;
     }
 
     public apply(seat: number, state: PadState): void {
@@ -25,6 +39,7 @@ export class DesktopPadSink implements PadSink {
     }
 
     public close(seat: number): void {
+        this.opens.delete(seat);
         this.api.close(seat);
     }
 

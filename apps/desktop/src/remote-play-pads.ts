@@ -48,6 +48,12 @@ export function helperPath(resourcesPath: string | undefined): string {
 
 const isSeat = (seat: unknown): seat is number =>
     typeof seat === "number" && Number.isInteger(seat) && seat >= FIRST_SEAT && seat <= LAST_SEAT;
+const isOpenId = (id: unknown): id is number => typeof id === "number" && Number.isSafeInteger(id) && id >= 0;
+
+/** One open of a seat, with the renderer's name for it. Each is its own object, even if a reloaded page reuses ids. */
+interface Reservation {
+    readonly id: number;
+}
 
 /**
  * The host's virtual controllers, made by a small helper program that this class starts on demand and stops with
@@ -60,12 +66,12 @@ export class RemotePlayPads {
     /** Whether the running helper said it can make controllers. */
     private available = false;
     /** Seats opened or being opened, each with the reservation that opened it. */
-    private readonly open = new Map<number, symbol>();
+    private readonly open = new Map<number, Reservation>();
     /**
      * Opens sent to the running helper and not yet answered, oldest first, per seat. The helper answers in order, so
      * each answer belongs to the oldest: an answer for a seat closed and opened again since must not touch the new one.
      */
-    private awaiting = new Map<number, symbol[]>();
+    private awaiting = new Map<number, Reservation[]>();
 
     public constructor(
         private readonly emit: (event: RemotePlayPadEvent) => void,
@@ -151,7 +157,7 @@ export class RemotePlayPads {
                         const reservation = this.awaiting.get(seat)?.shift();
                         if (!reservation || this.open.get(seat) !== reservation) continue;
                         if (kind === Reply.Failed) this.open.delete(seat);
-                        this.emit({ type: kind === Reply.Opened ? "opened" : "failed", seat });
+                        this.emit({ type: kind === Reply.Opened ? "opened" : "failed", seat, id: reservation.id });
                     }
                 }
             });
@@ -182,16 +188,16 @@ export class RemotePlayPads {
         return true;
     }
 
-    private sendOpen(seat: number, reservation: symbol): void {
+    private sendOpen(seat: number, reservation: Reservation): void {
         if (!this.send(Op.Open, seat)) return;
         const queue = this.awaiting.get(seat) ?? [];
         queue.push(reservation);
         this.awaiting.set(seat, queue);
     }
 
-    public openSeat(seat: unknown): void {
-        if (!isSeat(seat) || this.open.has(seat)) return;
-        const reservation = Symbol(`seat ${seat}`);
+    public openSeat(seat: unknown, id: unknown): void {
+        if (!isSeat(seat) || !isOpenId(id) || this.open.has(seat)) return;
+        const reservation: Reservation = { id };
         this.open.set(seat, reservation);
         // Usually the host checked the status before seating anyone: open at once, so the first state follows it.
         if (this.available) {
@@ -203,7 +209,7 @@ export class RemotePlayPads {
             if (this.open.get(seat) !== reservation) return;
             if (!status.available) {
                 this.open.delete(seat);
-                this.emit({ type: "failed", seat });
+                this.emit({ type: "failed", seat, id });
                 return;
             }
             this.sendOpen(seat, reservation);
@@ -269,10 +275,10 @@ export function setupRemotePlayPads(owner: WebContents, start?: () => Helper): R
         return pads.status();
     });
     ipcMain.removeAllListeners("aether:remote-play-pad");
-    ipcMain.on("aether:remote-play-pad", (event, op: unknown, seat: unknown, state: unknown) => {
+    ipcMain.on("aether:remote-play-pad", (event, op: unknown, seat: unknown, extra: unknown) => {
         if (!fromOwner(event)) return;
-        if (op === "open") pads.openSeat(seat);
-        else if (op === "apply") pads.apply(seat, state);
+        if (op === "open") pads.openSeat(seat, extra);
+        else if (op === "apply") pads.apply(seat, extra);
         else if (op === "close") pads.closeSeat(seat);
         else if (op === "renew") pads.renew();
     });

@@ -113,7 +113,7 @@ contextBridge.exposeInMainWorld("electron", {
     // Virtual controllers for remote play. Linux helper only for now; the status explains anything else.
     remotePlay: {
         status: () => ipcRenderer.invoke("aether:remote-play-status"),
-        open: (seat: number) => ipcRenderer.send("aether:remote-play-pad", "open", seat),
+        open: (seat: number, id: number) => ipcRenderer.send("aether:remote-play-pad", "open", seat, id),
         apply: (seat: number, state: Uint8Array) => ipcRenderer.send("aether:remote-play-pad", "apply", seat, state),
         close: (seat: number) => ipcRenderer.send("aether:remote-play-pad", "close", seat),
         renew: () => ipcRenderer.send("aether:remote-play-pad", "renew"),

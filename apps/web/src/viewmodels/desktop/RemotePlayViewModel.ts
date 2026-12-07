@@ -342,10 +342,11 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         this.refresh();
     };
 
-    private readonly onPadEvent = (event: RemotePlayPadEvent): void => {
-        if (event.type === "lost") this.host?.controllersLost();
-        else if (event.type === "failed") this.host?.controllerFailed(event.seat);
-    };
+    private onPadEvent(host: RemotePlayHost, sink: DesktopPadSink, event: RemotePlayPadEvent): void {
+        if (event.type === "lost") host.controllersLost();
+        // Only a failure of the seat's current controller ends it, not one of a controller closed since.
+        else if (event.type === "failed" && sink.isCurrent(event.seat, event.id)) host.controllerFailed(event.seat);
+    }
 
     public startHosting = async (): Promise<void> => {
         const pads = this.pads;
@@ -370,16 +371,17 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
     };
 
     private beginHosting(pads: RemotePlayPadApi): void {
+        const sink = new DesktopPadSink(pads);
         const host = new RemotePlayHost({
             control: this.control,
             routes: this.routes,
-            sink: new DesktopPadSink(pads),
+            sink,
             trustOf: this.trustOf,
         });
         host.on(HostEvent.Changed, this.onHostChanged);
         host.on(HostEvent.Requested, this.onRequested);
         this.host = host;
-        this.stopPadEvents = pads.onEvent(this.onPadEvent);
+        this.stopPadEvents = pads.onEvent((event) => this.onPadEvent(host, sink, event));
         host.setTransport(this.props.call.remotePlayTransport);
         this.refresh();
     }

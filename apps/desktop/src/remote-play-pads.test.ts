@@ -105,13 +105,15 @@ describe("RemotePlayPads", () => {
         helpers[0].reply(0, 0, 0);
         await status;
 
-        pads.openSeat(2);
+        pads.openSeat(2, 1);
         pads.apply(2, STATE);
         pads.apply(3, STATE);
         pads.apply(2, STATE.subarray(1));
         pads.apply(2, [...STATE]);
-        pads.openSeat(5);
-        pads.openSeat(2.5);
+        pads.openSeat(5, 2);
+        pads.openSeat(2.5, 3);
+        pads.openSeat(3, -1);
+        pads.openSeat(3, "4");
         pads.renew();
         pads.closeSeat(2);
         pads.closeSeat(2);
@@ -143,8 +145,8 @@ describe("RemotePlayPads", () => {
 
     it("opens a seat requested before the helper was ready, unless it closed meanwhile", async () => {
         const { pads, helpers } = fixture();
-        pads.openSeat(2);
-        pads.openSeat(3);
+        pads.openSeat(2, 1);
+        pads.openSeat(3, 2);
         pads.closeSeat(3);
         helpers[0].reply(0, 0, 0);
         await settle();
@@ -156,10 +158,10 @@ describe("RemotePlayPads", () => {
 
     it("fails a seat when controllers are unavailable", async () => {
         const { pads, helpers, events } = fixture();
-        pads.openSeat(2);
+        pads.openSeat(2, 1);
         helpers[0].reply(0, 0, 1);
         await settle();
-        expect(events).toEqual([{ type: "failed", seat: 2 }]);
+        expect(events).toEqual([{ type: "failed", seat: 2, id: 1 }]);
     });
 
     it("reports lost controllers when the helper dies, and stops it with the renderer", async () => {
@@ -167,7 +169,7 @@ describe("RemotePlayPads", () => {
         const status = pads.status();
         helpers[0].reply(0, 0, 0);
         await status;
-        pads.openSeat(2);
+        pads.openSeat(2, 1);
         helpers[0].emit("exit", 1);
         expect(events).toEqual([{ type: "lost" }]);
 
@@ -186,7 +188,7 @@ describe("RemotePlayPads", () => {
         const status = pads.status();
         helpers[0].reply(0, 0, 0);
         await status;
-        pads.openSeat(2);
+        pads.openSeat(2, 1);
         helpers[0].emit("exit", 1);
         const again = pads.status();
         // The old helper's last words arrive after the new one started: half a reply, then a whole one.
@@ -200,13 +202,13 @@ describe("RemotePlayPads", () => {
 
     it("does not let a helper that failed to start fail a seat opened again with the next one", async () => {
         const { pads, helpers, events } = fixture();
-        pads.openSeat(2);
+        pads.openSeat(2, 1);
         // The first helper dies before it is ready; the seat is asked for again at once and a second helper starts.
         helpers[0].emit("exit", 1);
-        pads.openSeat(2);
+        pads.openSeat(2, 2);
         helpers[1].reply(0, 0, 0);
         await settle();
-        expect(events).not.toContainEqual({ type: "failed", seat: 2 });
+        expect(events.filter((event) => event.type === "failed")).toEqual([]);
         expect(helpers[1].frames.map((frame) => frame.slice(0, 2))).toEqual([[1, 2]]);
     });
 
@@ -216,16 +218,16 @@ describe("RemotePlayPads", () => {
         helpers[0].reply(0, 0, 0);
         await status;
         // A seat is opened, closed and opened again before the helper answers the first open: it failed.
-        pads.openSeat(2);
+        pads.openSeat(2, 1);
         pads.closeSeat(2);
-        pads.openSeat(2);
+        pads.openSeat(2, 2);
         helpers[0].reply(2, 2);
         await settle();
         expect(events).toEqual([]);
         pads.apply(2, STATE);
         helpers[0].reply(1, 2);
         await settle();
-        expect(events).toEqual([{ type: "opened", seat: 2 }]);
+        expect(events).toEqual([{ type: "opened", seat: 2, id: 2 }]);
         expect(helpers[0].frames.map((frame) => frame.slice(0, 2)).at(-1)).toEqual([2, 2]);
     });
 
@@ -233,9 +235,9 @@ describe("RemotePlayPads", () => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         try {
             const { pads, events } = fixture();
-            pads.openSeat(2);
+            pads.openSeat(2, 1);
             await vi.advanceTimersByTimeAsync(5000);
-            expect(events).toEqual([{ type: "failed", seat: 2 }]);
+            expect(events).toEqual([{ type: "failed", seat: 2, id: 1 }]);
         } finally {
             vi.useRealTimers();
         }
@@ -256,7 +258,7 @@ describe("RemotePlayPads", () => {
             expect(await first).toEqual({ available: false, problem: "helper_failed" });
             expect(helpers[1].stdin.writableEnded).toBe(false);
             expect(helpers[1].kill).not.toHaveBeenCalled();
-            pads.openSeat(2);
+            pads.openSeat(2, 1);
             await vi.advanceTimersByTimeAsync(10);
             expect(helpers[1].frames.map((frame) => frame.slice(0, 2))).toEqual([[1, 2]]);
         } finally {
@@ -283,14 +285,14 @@ describe("RemotePlayPads", () => {
         expect(await pending).toEqual({ available: true });
 
         const pad = listeners.get("aether:remote-play-pad")!;
-        pad({ sender: {}, senderFrame: owner.mainFrame }, "open", 2);
-        pad({ sender: owner, senderFrame: owner.mainFrame }, "open", 3);
+        pad({ sender: {}, senderFrame: owner.mainFrame }, "open", 2, 1);
+        pad({ sender: owner, senderFrame: owner.mainFrame }, "open", 3, 2);
         await settle();
         expect(helpers[0].frames.map((frame) => frame.slice(0, 2))).toEqual([[1, 3]]);
 
         helpers[0].reply(1, 3);
         await settle();
-        expect(owner.send).toHaveBeenCalledWith("aether:remote-play-event", { type: "opened", seat: 3 });
+        expect(owner.send).toHaveBeenCalledWith("aether:remote-play-event", { type: "opened", seat: 3, id: 2 });
 
         owner.emit("render-process-gone");
         await settle();
@@ -352,8 +354,8 @@ describe.skipIf(!canMakeDevices)("aether-pad on this kernel", () => {
         );
         try {
             expect(await pads.status()).toEqual({ available: true });
-            pads.openSeat(4);
-            await vi.waitFor(() => expect(events).toContainEqual({ type: "opened", seat: 4 }));
+            pads.openSeat(4, 1);
+            await vi.waitFor(() => expect(events).toContainEqual({ type: "opened", seat: 4, id: 1 }));
             const node = readdirSync("/sys/class/input").find((name) => {
                 try {
                     return (
