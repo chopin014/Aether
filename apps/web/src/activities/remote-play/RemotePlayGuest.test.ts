@@ -9,7 +9,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { RemotePlayChannel } from "./RemotePlayChannel";
 import { advance, FakeCall, FakeGamepad, RecordingSink, settle, type FakeControl } from "./RemotePlayFakes";
-import { ACK_TIMEOUT_MS, HEARTBEAT_MS, REQUEST_TIMEOUT_MS, RemotePlayGuest } from "./RemotePlayGuest";
+import {
+    ACK_TIMEOUT_MS,
+    HEARTBEAT_MS,
+    RECONNECT_TIMEOUT_MS,
+    REQUEST_TIMEOUT_MS,
+    RemotePlayGuest,
+} from "./RemotePlayGuest";
 import { RemotePlayHost } from "./RemotePlayHost";
 import { PadButton } from "./RemotePlayPad";
 
@@ -344,6 +350,50 @@ describe("RemotePlayGuest", () => {
         expect(guest.phase).toMatchObject({ kind: "playing", stalled: true });
         await advance(ACK_TIMEOUT_MS / 2 + 100);
         expect(guest.phase).toMatchObject({ kind: "ended", reason: "unreachable" });
+    });
+
+    describe("when this device's call media drops", () => {
+        it("waits for it, sending nothing, and plays on once it is back without asking again", async () => {
+            await play();
+            pads[0]!.press(A);
+            await advance(50);
+            expect(pressedWith(PadButton.A)).not.toEqual([]);
+            const media = call.transportOf(FakeCall.identityOf(bob))!;
+            const sent = vi.spyOn(media, "sendInput");
+            media.setConnected(false);
+            await settle();
+            expect(guest.phase).toMatchObject({ kind: "playing", reconnecting: true });
+            // Longer than the host may stay silent while this device is connected.
+            await advance(ACK_TIMEOUT_MS + 1000);
+            expect(guest.phase).toMatchObject({ kind: "playing", reconnecting: true });
+            expect(sent).not.toHaveBeenCalled();
+            expect(sink.log.at(-1)).toBe("apply 2 0");
+
+            media.setConnected(true);
+            await advance(50);
+            expect(sink.log.at(-1)).toBe(`apply 2 ${PadButton.A}`);
+            expect(guest.phase).toMatchObject({ kind: "playing", reconnecting: false, stalled: false });
+        });
+
+        it("gives the seat back when it does not come back in time", async () => {
+            await play();
+            call.transportOf(FakeCall.identityOf(bob))!.setConnected(false);
+            await advance(RECONNECT_TIMEOUT_MS - 1000);
+            expect(guest.phase).toMatchObject({ kind: "playing", reconnecting: true });
+            await advance(1100);
+            expect(guest.phase).toMatchObject({ kind: "ended", reason: "unreachable" });
+            await settle();
+            expect(host.seats.list).toEqual([]);
+        });
+
+        it("starts a game granted meanwhile as reconnecting", async () => {
+            await guest.request(alice);
+            await settle();
+            call.transportOf(FakeCall.identityOf(bob))!.setConnected(false);
+            await host.allow(host.requests[0].requestId);
+            await advance(50);
+            expect(guest.phase).toMatchObject({ kind: "playing", reconnecting: true });
+        });
     });
 
     it("asks to play on a controller plugged in with a button already down", async () => {

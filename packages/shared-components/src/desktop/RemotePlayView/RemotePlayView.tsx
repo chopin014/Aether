@@ -104,6 +104,8 @@ export type RemotePlayGuestState =
           readonly controllerConnected: boolean;
           /** The host has not answered for a while. */
           readonly stalled: boolean;
+          /** This device's call connection dropped; the game goes on once it is back. */
+          readonly reconnecting: boolean;
       }
     | { readonly kind: "ended"; readonly reason: RemotePlayEndReason };
 
@@ -453,12 +455,13 @@ function GuestStatus({ vm, userId, displayName }: RemotePlayTileOverlayProps): J
             );
         case "playing": {
             let hint: string | null = null;
-            if (!state.controllerConnected) hint = _t("desktop|remote_play|controller_disconnected");
+            if (state.reconnecting) hint = _t("desktop|remote_play|reconnecting");
+            else if (!state.controllerConnected) hint = _t("desktop|remote_play|controller_disconnected");
             else if (state.stalled) hint = _t("desktop|remote_play|stalled", { name: displayName });
             else if (state.status === "paused") hint = _t("desktop|remote_play|paused_by_host", { name: displayName });
             else if (state.status === "waiting") hint = _t("desktop|remote_play|release_to_start");
             else if (state.status === "starting") hint = _t("desktop|remote_play|connecting");
-            const warn = !state.controllerConnected || state.stalled;
+            const warn = state.reconnecting || !state.controllerConnected || state.stalled;
             return (
                 <div className={styles.guestBar} data-playing="true" data-testid="remote-play-playing">
                     <span className={styles.playerBadge}>

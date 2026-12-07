@@ -115,6 +115,7 @@ export const GuestPlaying: Story = {
                 roundTripMs: 21,
                 controllerConnected: true,
                 stalled: false,
+                reconnecting: false,
             },
         },
     },
@@ -130,6 +131,23 @@ export const GuestWaitingForRest: Story = {
                 roundTripMs: 24,
                 controllerConnected: true,
                 stalled: false,
+                reconnecting: false,
+            },
+        },
+    },
+};
+
+export const GuestReconnecting: Story = {
+    args: {
+        guests: {
+            [bob.userId]: {
+                kind: "playing",
+                seat: 2,
+                status: "applying",
+                roundTripMs: 21,
+                controllerConnected: true,
+                stalled: true,
+                reconnecting: true,
             },
         },
     },

@@ -134,23 +134,35 @@ export class FakeTransport implements RemotePlayTransport {
     public readonly offersSent: Uint8Array[] = [];
     /** Participants whose stream is shown with the least delay. */
     public readonly lowLatency = new Set<string>();
+    /** Whether this device's media is connected; nothing goes out or comes in while it is not. */
+    public connected = true;
 
     public constructor(
         private readonly call: FakeCall,
         public readonly localIdentity: string,
     ) {}
 
+    /** This device's media drops or comes back, in place. */
+    public setConnected(connected: boolean): void {
+        if (this.connected === connected) return;
+        this.connected = connected;
+        this.deliver(connected ? "online" : "offline", null, this.localIdentity);
+    }
+
     public async sendInput(identity: string, payload: Uint8Array): Promise<boolean> {
+        if (!this.connected) return false;
         if (this.call.dropInput?.(this.localIdentity, identity)) return true;
         const target = this.call.transportOf(identity);
-        target?.deliver("input", payload, this.localIdentity);
+        if (target?.connected) target.deliver("input", payload, this.localIdentity);
         return !!target;
     }
 
     public async sendOffer(payload: Uint8Array, identities?: string[]): Promise<boolean> {
+        if (!this.connected) return false;
         this.offersSent.push(payload);
         for (const identity of identities ?? this.remoteIdentities()) {
-            this.call.transportOf(identity)?.deliver("offer", payload, this.localIdentity);
+            const target = this.call.transportOf(identity);
+            if (target?.connected) target.deliver("offer", payload, this.localIdentity);
         }
         return true;
     }

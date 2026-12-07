@@ -174,6 +174,7 @@ describe("RemotePlayTileOverlay on someone else's share", () => {
                 roundTripMs: 23.4,
                 controllerConnected: true,
                 stalled: false,
+                reconnecting: false,
             },
         });
         expect(screen.getByText("Player 3")).toBeInTheDocument();
@@ -192,9 +193,27 @@ describe("RemotePlayTileOverlay on someone else's share", () => {
                 roundTripMs: 20,
                 controllerConnected: false,
                 stalled: false,
+                reconnecting: false,
             },
         });
         expect(screen.getByText("Controller disconnected")).toBeInTheDocument();
+        expect(screen.queryByText("20 ms")).not.toBeInTheDocument();
+    });
+
+    it("says it is reconnecting rather than blaming the host when this device's connection drops", () => {
+        renderGuest({
+            [bob.userId]: {
+                kind: "playing",
+                seat: 2,
+                status: "applying",
+                roundTripMs: 20,
+                controllerConnected: true,
+                stalled: true,
+                reconnecting: true,
+            },
+        });
+        expect(screen.getByText("Reconnecting to the call…")).toBeInTheDocument();
+        expect(screen.queryByText("Connection to Bob is struggling")).not.toBeInTheDocument();
         expect(screen.queryByText("20 ms")).not.toBeInTheDocument();
     });
 

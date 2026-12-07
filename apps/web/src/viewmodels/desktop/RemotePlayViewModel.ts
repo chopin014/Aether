@@ -245,6 +245,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
                     roundTripMs: phase.roundTripMs,
                     controllerConnected: phase.controllerConnected,
                     stalled: phase.stalled,
+                    reconnecting: phase.reconnecting,
                 };
                 break;
             case "ended":

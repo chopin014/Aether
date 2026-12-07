@@ -172,6 +172,21 @@ describe("RemotePlayHost", () => {
         return started;
     }
 
+    it("rests every controller at once when its own media drops, and lets the players go on when it is back", async () => {
+        const { guest } = await playing();
+        expect(sink.log.at(-1)).toBe(`apply 2 ${PadButton.A}`);
+        const media = call.transportOf(FakeCall.identityOf(alice))!;
+        media.setConnected(false);
+        await settle();
+        // Before the watchdog would have.
+        expect(sink.log.at(-1)).toBe("apply 2 0");
+        media.setConnected(true);
+        await advance(50);
+        expect(sink.log.at(-1)).toBe(`apply 2 ${PadButton.A}`);
+        expect(host.seats.list).toHaveLength(1);
+        guest.dispose();
+    });
+
     it("releases the controller at once when the host removes a player", async () => {
         const { guest } = await playing();
         expect(sink.log.at(-1)).toBe(`apply 2 ${PadButton.A}`);

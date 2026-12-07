@@ -7,8 +7,11 @@ Please see LICENSE in the repository root for full details.
 
 import type { Device } from "./RemotePlaySeats";
 
-/** What arrives on the transport: a controller packet, an announcement, or a participant coming or going. */
-export type TransportEventKind = "input" | "offer" | "joined" | "left";
+/**
+ * What arrives on the transport: a controller packet, an announcement, a participant coming or going, or this
+ * device's media dropping and coming back ("offline", "online") while the transport stays bound.
+ */
+export type TransportEventKind = "input" | "offer" | "joined" | "left" | "online" | "offline";
 
 /**
  * Remote play's data in the call's media room, provided by the call engine while connected. Participants are named
@@ -17,6 +20,8 @@ export type TransportEventKind = "input" | "offer" | "joined" | "left";
 export interface RemotePlayTransport {
     /** This device's media identity, once connected. */
     readonly localIdentity: string | null;
+    /** Whether this device's call media is connected, so data can be sent now. */
+    readonly connected: boolean;
     /** Sends a sealed controller packet or acknowledgement to one participant. Lossy unless `reliable`. */
     sendInput(identity: string, payload: Uint8Array, reliable?: boolean): Promise<boolean>;
     /** Sends an announcement to everyone, or to the given participants, reliably and encrypted. */

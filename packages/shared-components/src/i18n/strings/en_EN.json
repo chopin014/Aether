@@ -714,6 +714,7 @@
             "phase_idle": "Idle",
             "phase_waiting": "Getting ready",
             "player_number": "Player %(seat)s",
+            "reconnecting": "Reconnecting to the call…",
             "release_to_start": "Let go of every button to start",
             "remove_player": "Remove %(name)s",
             "request_detail": "They'll play your game with their own controller.",

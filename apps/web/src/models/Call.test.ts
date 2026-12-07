@@ -1230,6 +1230,7 @@ describe("ElementCall with the React component embedding", () => {
     it("clears the remote play transport when closing and refuses it after destruction", () => {
         const transport = {
             localIdentity: "me",
+            connected: true,
             sendInput: vi.fn(),
             sendOffer: vi.fn(),
             subscribe: vi.fn(),

@@ -149,6 +149,17 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
             this.transportGeneration++;
             return;
         }
+        if (kind === "offline") {
+            // This device's media dropped: no input can arrive, so the controllers rest now rather than at the
+            // watchdog, and packets still being decrypted are not applied. Seats stay for the guests to resume.
+            this.transportGeneration++;
+            this.seats.restAll();
+            return;
+        }
+        if (kind === "online") {
+            void this.announce();
+            return;
+        }
         if (kind !== "input" || !payload) return;
         const from = this.deps.routes.deviceOf(identity);
         if (!from) return;

@@ -229,6 +229,13 @@ export class RemotePlaySeats extends TypedEventEmitter<SeatsEvent, Events> {
         this.emit(SeatsEvent.Changed);
     }
 
+    /** Puts every controller at rest now, as the watchdog would; input that arrives later drives them again. */
+    public restAll(): void {
+        this.epoch++;
+        for (const entry of this.seats.values()) this.rest(entry);
+        this.emit(SeatsEvent.Changed);
+    }
+
     /**
      * The desktop app lost its virtual controllers (its helper stopped): they must be made again before use, starting
      * from a controller at rest.
