@@ -10,16 +10,21 @@ import type { RemotePlayPadApi } from "shared-types";
 import { PAD_STATE_BYTES, writePadState, type PadState } from "./RemotePlayPad";
 import type { PadSink } from "./RemotePlaySeats";
 
+/**
+ * Names for opens, unique across hosting sessions in this page and, starting at a random point, very likely across
+ * page loads too: an answer for an open of an earlier session must not match one of a later session.
+ */
+let nextOpenId = Math.floor(Math.random() * 2 ** 40);
+
 /** The host's virtual controllers, made by the desktop app. */
 export class DesktopPadSink implements PadSink {
-    private nextId = 0;
     /** The open each seat's controller came from, while open. */
     private readonly opens = new Map<number, number>();
 
     public constructor(private readonly api: RemotePlayPadApi) {}
 
     public open(seat: number): void {
-        const id = this.nextId++;
+        const id = nextOpenId++;
         this.opens.set(seat, id);
         this.api.open(seat, id);
     }
