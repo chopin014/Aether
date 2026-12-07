@@ -301,7 +301,9 @@ app.on("ready", async () => {
     const preloadScript = path.normalize(`${__dirname}/preload.cjs`);
     global.mainWindow = new BrowserWindow({
         // https://www.electronjs.org/docs/faq#the-font-looks-blurry-what-is-this-and-what-can-i-do
-        backgroundColor: "#fff",
+        // Aether's night sky: the first frame of its arrival, and close to its dark theme, so opening the app
+        // never flashes white.
+        backgroundColor: "#05060c",
 
         titleBarStyle: process.platform === "darwin" ? "hidden" : "default",
         trafficLightPosition: { x: 12, y: 8 },
