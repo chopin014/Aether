@@ -156,6 +156,7 @@ export * from "./desktop/ServerNicknameDialogView";
 export * from "./desktop/MuteMenu";
 export * from "./desktop/UnreadConversationsView";
 export * from "./desktop/ServerMenuView";
+export * from "./desktop/ServerDiscoverySettingsView";
 export * from "./desktop/DesktopSearchBoxView";
 export * from "./desktop/DesktopSearchResultsView";
 export * from "./desktop/DesktopKeybindsView";

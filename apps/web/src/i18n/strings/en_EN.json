@@ -3495,6 +3495,7 @@
         "user_lacks_permission": "You don't have permission"
     },
     "space_settings": {
+        "discovery": "Discovery",
         "title": "Settings - %(spaceName)s"
     },
     "spotlight": {
