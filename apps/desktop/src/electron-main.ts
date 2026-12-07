@@ -20,6 +20,7 @@ import {
     type StableMediaDrivers,
 } from "./mediaAcceleration.js";
 import { installMediaDrivers, mediaDriverDirectory } from "./mediaDrivers.js";
+import { configureVideoPlayout } from "./videoPlayout.js";
 
 import { app, BrowserWindow, Menu, dialog, type Input, type Event, session, protocol, desktopCapturer } from "electron";
 import path from "node:path";
@@ -167,6 +168,9 @@ function getStableMediaDrivers(): StableMediaDrivers | undefined {
         install: installMediaDrivers,
     };
 }
+
+// Games played on a shared screen need each frame shown as soon as it arrives.
+configureVideoPlayout(app.commandLine);
 
 // Disable hardware acceleration if the setting has been set.
 if (store.get("disableHardwareAcceleration")) {
