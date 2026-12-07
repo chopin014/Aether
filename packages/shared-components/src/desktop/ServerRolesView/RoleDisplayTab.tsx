@@ -8,6 +8,7 @@ Please see LICENSE in the repository root for full details.
 import React, { type JSX, useEffect, useId, useRef, useState } from "react";
 import { Button, Text, TextInput, ToggleInput } from "@vector-im/compound-web";
 import {
+    ArrowRightIcon,
     CheckIcon,
     CloseIcon,
     EditIcon,
@@ -71,6 +72,7 @@ export function RoleDisplayTab({ vm, editor }: { vm: ServerRolesViewModel; edito
     const nameId = useId();
     const hoistId = useId();
     const mentionId = useId();
+    const viewAsId = useId();
     return (
         <div className={styles.displayTab}>
             <label className={styles.field} htmlFor={nameId}>
@@ -145,6 +147,28 @@ export function RoleDisplayTab({ vm, editor }: { vm: ServerRolesViewModel; edito
                     onChange={(event) => vm.setMentionable(event.target.checked)}
                 />
             </div>
+            {editor.viewable && (
+                <>
+                    <hr className={styles.divider} />
+                    <section className={styles.viewAsSection} aria-labelledby={`${viewAsId}-title`}>
+                        <Text as="h3" size="md" weight="semibold" id={`${viewAsId}-title`}>
+                            {_t("desktop|roles|view_as_role")}
+                        </Text>
+                        <Text as="p" size="sm" className={styles.muted}>
+                            {_t("desktop|roles|view_as_role_description")}
+                        </Text>
+                        <Button
+                            kind="secondary"
+                            size="md"
+                            className={styles.viewAsButton}
+                            onClick={() => vm.viewAsRole(editor.roleId)}
+                        >
+                            {_t("desktop|roles|view_as_role")}
+                            <ArrowRightIcon width={20} height={20} aria-hidden="true" />
+                        </Button>
+                    </section>
+                </>
+            )}
         </div>
     );
 }

@@ -986,8 +986,8 @@
             "unnamed": "new role",
             "unsaved": "Careful — you have unsaved changes!",
             "view": "View role",
-            "view_as_role": "View server as role",
-            "view_as_role_save_first": "Save your changes first"
+            "view_as_role": "View Server As Role",
+            "view_as_role_description": "This will let you test what actions this role can take and what channels it can see. Only available to Server Owners and Admins."
         },
         "search": {
             "box": {

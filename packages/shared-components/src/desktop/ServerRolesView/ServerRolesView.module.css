@@ -433,9 +433,22 @@ Please see LICENSE in the repository root for full details.
     margin: 0;
 }
 
-.viewAsRole {
-    align-self: flex-start;
+/* Discord's "View Server As Role" section, at the foot of the Display tab. */
+.viewAsSection {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--cpd-space-2x);
+
+    h3,
+    p {
+        margin: 0;
+    }
+}
+
+.viewAsButton {
     margin-top: var(--cpd-space-2x);
+    gap: var(--cpd-space-2x);
 }
 
 .editorTitle {

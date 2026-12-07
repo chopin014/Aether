@@ -58,7 +58,7 @@ function ServerRolesStory(snapshot: ServerRolesViewSnapshot): JSX.Element {
 }
 
 const roles: ServerRolesViewSnapshot["roles"] = [
-    { id: "admin", name: "Admin", colours: { primary: "#e74c3c" }, memberCount: 2, editable: false },
+    { id: "admin", name: "Admin", colours: { primary: "#e74c3c" }, memberCount: 2, editable: false, viewable: true },
     {
         id: "mod",
         name: "Moderator",
@@ -66,6 +66,7 @@ const roles: ServerRolesViewSnapshot["roles"] = [
         icon: { emoji: "🛡️" },
         memberCount: 5,
         editable: true,
+        viewable: true,
     },
     {
         id: "vip",
@@ -73,9 +74,10 @@ const roles: ServerRolesViewSnapshot["roles"] = [
         colours: { primary: "#a9c9ff", secondary: "#ffbbec", tertiary: "#ffc3a0" },
         memberCount: 12,
         editable: true,
+        viewable: true,
     },
-    { id: "gamer", name: "Gamer", colours: { primary: "#2ecc71" }, memberCount: 40, editable: true },
-    { id: "music", name: "Music", memberCount: 7, editable: true },
+    { id: "gamer", name: "Gamer", colours: { primary: "#2ecc71" }, memberCount: 40, editable: true, viewable: true },
+    { id: "music", name: "Music", memberCount: 7, editable: true, viewable: true },
 ];
 
 const permissionGroups: RolePermissionGroup[] = [
@@ -156,6 +158,7 @@ const editor: RoleEditorSnapshot = {
     memberQuery: "",
     candidates: [],
     canManageMembers: true,
+    viewable: true,
     dirty: false,
     saving: false,
     nag: 0,
@@ -173,7 +176,6 @@ const meta = {
         memberCount: 64,
         status: { outOfDate: 0, notes: [] },
         busy: false,
-        canViewAsRole: true,
     },
 } satisfies Meta<typeof ServerRolesStory>;
 

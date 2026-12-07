@@ -126,7 +126,7 @@ describe("ServerRolesViewModel", () => {
     it("hides setup and management from people who can't manage roles", () => {
         me = BOB;
         load();
-        expect(vm.getSnapshot()).toMatchObject({ canManage: false, canSetUp: false, canViewAsRole: false });
+        expect(vm.getSnapshot()).toMatchObject({ canManage: false, canSetUp: false });
     });
 
     describe("with roles", () => {
@@ -155,7 +155,7 @@ describe("ServerRolesViewModel", () => {
             DMRoomMap.makeShared(client);
             const closeSettings = vi.fn();
             vm = new ServerRolesViewModel({ client, space: rooms.get(SPACE)!, closeSettings });
-            expect(vm.getSnapshot().canViewAsRole).toBe(true);
+            expect(vm.getSnapshot().roles.map((role) => role.viewable)).toEqual([true, true]);
             makeRoom(STAFF, false, "staff");
             set(SPACE, EventType.SpaceChild, { via: ["test"] }, STAFF, OWNER);
             set(
@@ -172,6 +172,11 @@ describe("ServerRolesViewModel", () => {
                 OWNER,
             );
             vi.spyOn(SDKContextClass.instance.roomViewStore, "getRoomId").mockReturnValue(STAFF);
+            // #staff comes first in the server's order, so a role that can't see it lands in #general.
+            vi.spyOn(SDKContextClass.instance.spaceStore, "getChildRooms").mockReturnValue([
+                rooms.get(STAFF)!,
+                rooms.get(TEXT)!,
+            ]);
             const dispatch = vi.spyOn(defaultDispatcher, "dispatch").mockImplementation(() => {});
 
             // Helpers can't see #staff, which is open, so #general opens.
@@ -188,6 +193,26 @@ describe("ServerRolesViewModel", () => {
 
             vm.viewAsRole("everyone");
             expect(ViewAsRoleStore.instance.rolesFor(SPACE)).toEqual([]);
+        });
+
+        it("asks to save first, as Discord does, before viewing the server as a role", () => {
+            const closeSettings = vi.fn();
+            vm = new ServerRolesViewModel({ client, space: rooms.get(SPACE)!, closeSettings });
+            vm.openRole("helper");
+            expect(vm.getSnapshot().editor?.viewable).toBe(true);
+            vm.setName("Helpers");
+            vm.viewAsRole("helper");
+            expect(ViewAsRoleStore.instance.current).toBeUndefined();
+            expect(closeSettings).not.toHaveBeenCalled();
+            expect(vm.getSnapshot().editor?.nag).toBe(1);
+        });
+
+        it("lets people with Manage Roles but not Manage Server leave the server as it is", () => {
+            me = MOD;
+            load();
+            expect(vm.getSnapshot().roles.map((role) => role.viewable)).toEqual([false, false]);
+            vm.viewAsRole("helper");
+            expect(ViewAsRoleStore.instance.current).toBeUndefined();
         });
 
         it("edits and saves a role, then carries it into the channels", async () => {
