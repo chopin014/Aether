@@ -21,6 +21,7 @@ import { ACK_TIMEOUT_MS, GuestEvent, HEARTBEAT_MS, REQUEST_TIMEOUT_MS, RemotePla
 import { OFFER_EXPIRY_MS } from "./RemotePlayProtocol";
 import { RemotePlayHost } from "./RemotePlayHost";
 import { PadButton } from "./RemotePlayPad";
+import { LOST_SEAT_MS } from "./RemotePlaySeats";
 
 const alice = { userId: "@alice:example.org", deviceId: "ALICE" };
 const bob = { userId: "@bob:example.org", deviceId: "BOB" };
@@ -381,7 +382,8 @@ describe("RemotePlayGuest", () => {
         it("gives the seat back when it does not come back in time", async () => {
             await play();
             call.transportOf(FakeCall.identityOf(bob))!.setConnected(false);
-            await advance(ACK_TIMEOUT_MS - 1000);
+            // The host heard nothing either, so it keeps the seat for its whole patience; so does this device.
+            await advance(LOST_SEAT_MS - 1000);
             expect(guest.phase).toMatchObject({ kind: "playing", reconnecting: true });
             await advance(1100);
             expect(guest.phase).toMatchObject({ kind: "ended", reason: "unreachable" });
@@ -399,6 +401,88 @@ describe("RemotePlayGuest", () => {
             // The call engine hands over a transport that is already connected, with no change to report.
             guest.setTransport(media);
             expect(guest.phase).toMatchObject({ kind: "playing", reconnecting: false });
+        });
+
+        it("does not send a press sealed before it dropped, once it is back", async () => {
+            await play();
+            const release = holdNextSeal();
+            pads[0]!.press(A);
+            await vi.advanceTimersByTimeAsync(8);
+            const media = call.transportOf(FakeCall.identityOf(bob))!;
+            media.setConnected(false);
+            await settle();
+            // The button is let go while the media is down; the press was sealed before.
+            pads[0]!.press(A, false);
+            media.setConnected(true);
+            await settle();
+            release();
+            await advance(100);
+            expect(pressedWith(PadButton.A)).toEqual([]);
+            expect(sink.log.at(-1)).toBe("apply 2 0");
+        });
+
+        it("does not send a press sealed before its media moved to a new room", async () => {
+            await play();
+            const release = holdNextSeal();
+            pads[0]!.press(A);
+            await vi.advanceTimersByTimeAsync(8);
+            call.transportOf(FakeCall.identityOf(bob))!.deliver("reset", null, FakeCall.identityOf(bob));
+            await settle();
+            pads[0]!.press(A, false);
+            release();
+            await advance(100);
+            expect(pressedWith(PadButton.A)).toEqual([]);
+        });
+
+        it("sends what is held now in place of a press it no longer sends", async () => {
+            await play();
+            const release = holdNextSeal();
+            pads[0]!.press(A);
+            await vi.advanceTimersByTimeAsync(8);
+            call.transportOf(FakeCall.identityOf(bob))!.deliver("reset", null, FakeCall.identityOf(bob));
+            await settle();
+            release();
+            await advance(30);
+            expect(sink.log.at(-1)).toBe(`apply 2 ${PadButton.A}`);
+        });
+
+        it("does not count an answer opened before its media moved to a new room", async () => {
+            await play();
+            const channel = (guest as unknown as { playing: { channel: RemotePlayChannel } }).playing.channel;
+            const open = channel.open.bind(channel);
+            let release!: () => void;
+            const gate = new Promise<void>((resolve) => (release = resolve));
+            vi.spyOn(channel, "open").mockImplementationOnce(async (payload) => {
+                const opened = await open(payload);
+                await gate;
+                return opened;
+            });
+            // One answer is being opened; the host's later answers are lost.
+            await advance(250);
+            call.dropInput = (from) => from === FakeCall.identityOf(alice);
+            await advance(2000);
+            expect(guest.phase).toMatchObject({ kind: "playing", stalled: true });
+            call.transportOf(FakeCall.identityOf(bob))!.deliver("reset", null, FakeCall.identityOf(bob));
+            await settle();
+            release();
+            await advance(10);
+            expect(guest.phase).toMatchObject({ kind: "playing", stalled: true });
+        });
+
+        it("waits for a host that comes back after this device did, while the host still keeps the seat", async () => {
+            await play();
+            const media = call.transportOf(FakeCall.identityOf(bob))!;
+            const hostMedia = call.transportOf(FakeCall.identityOf(alice))!;
+            media.setConnected(false);
+            hostMedia.setConnected(false);
+            await advance(24_000);
+            media.setConnected(true);
+            await advance(4000);
+            expect(guest.phase).toMatchObject({ kind: "playing", stalled: true });
+            hostMedia.setConnected(true);
+            await advance(500);
+            expect(guest.phase).toMatchObject({ kind: "playing", stalled: false });
+            expect(host.seats.list).toHaveLength(1);
         });
 
         it("starts a game granted meanwhile as reconnecting", async () => {
@@ -420,6 +504,19 @@ describe("RemotePlayGuest", () => {
         await advance(OFFER_EXPIRY_MS + 100);
         expect(guest.offers).toEqual([]);
         expect(changed).toHaveBeenCalled();
+    });
+
+    it("says nothing more about an offer that went with its host", async () => {
+        expect(guest.offers).toHaveLength(1);
+        // The host's media is gone, so no announcement brings the offer back.
+        call.transportOf(FakeCall.identityOf(alice))!.setConnected(false);
+        call.transportOf(FakeCall.identityOf(bob))!.deliver("left", null, FakeCall.identityOf(alice));
+        await settle();
+        expect(guest.offers).toEqual([]);
+        const changed = vi.fn();
+        guest.on(GuestEvent.Changed, changed);
+        await advance(OFFER_EXPIRY_MS + 100);
+        expect(changed).not.toHaveBeenCalled();
     });
 
     it("gives up on a host that stays silent however often this device's media comes back", async () => {

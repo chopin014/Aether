@@ -79,13 +79,12 @@ export const REQUEST_TIMEOUT_MS = 35_000;
 /** The host answers states every 200 ms; this much silence means trouble. */
 const STALL_MS = 1500;
 /**
- * With no answer from the host for this long, the game is given up: the host or the seat is gone. Either side's media
- * may be reconnecting meanwhile; the host keeps a silent seat for {@link LOST_SEAT_MS}, so a game that comes back in
- * time goes on.
+ * With no answer from the host for this long, the game is given up: the host or the seat is gone. The host's media
+ * may be reconnecting meanwhile; it keeps a silent seat for {@link LOST_SEAT_MS}, so a game that comes back in time
+ * goes on. When this device's media dropped too, the host may have heard nothing either, so the guest waits for the
+ * whole time the host keeps the seat.
  */
 export const ACK_TIMEOUT_MS = LOST_SEAT_MS - 5000;
-/** Once this device's media is back, the host has at least this long to answer before the game is given up. */
-const RECOVERY_GRACE_MS = 3000;
 /** How often to look for a button press that asks to play. */
 const JOIN_WATCH_MS = 50;
 
@@ -133,10 +132,10 @@ interface Playing {
     /** When the host last answered, or the game started. */
     lastAckAt: number;
     /**
-     * After this device's media comes back, the host gets until this time to answer even if its answer is overdue,
-     * but never beyond the host's own patience with a silent seat.
+     * Whether this device's call media dropped since the host last answered. The host then waits out its whole
+     * {@link LOST_SEAT_MS} for this device, and so does this device for the host.
      */
-    graceUntil: number;
+    droppedSinceAck: boolean;
     /** Whether this device's call media dropped and is reconnecting. */
     offline: boolean;
     lastSent: PadState;
@@ -178,6 +177,11 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
     private joinPressed = new Map<number, number>();
     private focused = true;
     private disposed = false;
+    /**
+     * Changes whenever this device's call media drops or moves to a new room. A packet sealed or opened across such a
+     * change belongs to the old connection: a press is not sent, and an answer does not count.
+     */
+    private mediaGeneration = 0;
     private readonly now: () => number;
 
     public constructor(private readonly deps: GuestDeps) {
@@ -190,22 +194,25 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
      * Says when the oldest offer expires, so a host whose last announcement was lost stops being shown on time
      * rather than at the next unrelated change.
      */
-    private watchExpiry(): void {
+    private watchExpiry(): boolean {
         clearTimeout(this.expiryTimer);
         this.expiryTimer = undefined;
         const now = this.now();
+        let expired = false;
         for (const [identity, { at }] of this.offersByIdentity) {
-            if (now - at >= OFFER_EXPIRY_MS) this.offersByIdentity.delete(identity);
+            if (now - at < OFFER_EXPIRY_MS) continue;
+            this.offersByIdentity.delete(identity);
+            expired = true;
         }
-        if (this.disposed || this.offersByIdentity.size === 0) return;
+        if (this.disposed || this.offersByIdentity.size === 0) return expired;
         const oldest = Math.min(...[...this.offersByIdentity.values()].map(({ at }) => at));
         this.expiryTimer = setTimeout(
             () => {
-                this.watchExpiry();
-                this.emit(GuestEvent.Changed);
+                if (this.watchExpiry()) this.emit(GuestEvent.Changed);
             },
             oldest + OFFER_EXPIRY_MS - now,
         );
+        return expired;
     }
 
     public get phase(): GuestPhase {
@@ -246,12 +253,16 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         this.unsubscribe = undefined;
         this.setLowLatency(false);
         this.transport = transport;
+        this.mediaGeneration++;
         this.setLowLatency(true);
         if (transport) {
             this.unsubscribe = transport.subscribe(this.onTransport);
             // A new transport may already be connected, or not yet: a game follows what it says now.
             this.mediaChanged(transport.connected);
-        } else this.offersByIdentity.clear();
+        } else {
+            this.offersByIdentity.clear();
+            this.watchExpiry();
+        }
         this.emit(GuestEvent.Changed);
     }
 
@@ -260,10 +271,15 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             this.mediaChanged(kind === "online");
             return;
         }
+        if (kind === "reset") {
+            this.mediaGeneration++;
+            return;
+        }
         if (kind === "left") {
-            const gone = this.offersByIdentity.get(identity);
-            this.offersByIdentity.delete(identity);
-            if (gone) this.emit(GuestEvent.Changed);
+            if (this.offersByIdentity.delete(identity)) {
+                this.watchExpiry();
+                this.emit(GuestEvent.Changed);
+            }
             return;
         }
         if (!payload) return;
@@ -273,17 +289,16 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
 
     /**
      * This device's call media dropped or came back. A game waits for it: nothing is sent meanwhile, so the host
-     * rests the controller, and once back the current state goes out at once and the host gets a fresh chance to
-     * answer.
+     * rests the controller, and once back the current state goes out at once. Anything still being sealed or opened
+     * from before the drop is void.
      */
     private mediaChanged(online: boolean): void {
+        if (!online) this.mediaGeneration++;
         const playing = this.playing;
         if (!playing || playing.offline === !online) return;
         playing.offline = !online;
-        if (online) {
-            playing.graceUntil = Math.min(this.now() + RECOVERY_GRACE_MS, playing.lastAckAt + LOST_SEAT_MS);
-            playing.repeats = REPEATS + 1;
-        }
+        if (online) playing.repeats = REPEATS + 1;
+        else playing.droppedSinceAck = true;
         this.publishPlaying();
         if (online) this.poll();
     }
@@ -318,13 +333,16 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
     private async takeAck(payload: Uint8Array, identity: string): Promise<void> {
         const playing = this.playing;
         if (!playing || this.deps.routes.identityOf(playing.host) !== identity) return;
+        const generation = this.mediaGeneration;
         const opened = await playing.channel.open(payload);
         if (!opened || opened.kind !== PacketKind.Ack || this.playing !== playing) return;
+        if (generation !== this.mediaGeneration) return;
         const nowMs = Math.floor(this.now()) >>> 0;
         const roundTrip = ((nowMs - opened.ack.echo) >>> 0) - opened.ack.held;
         playing.roundTripMs = roundTrip >= 0 && roundTrip < 10_000 ? roundTrip : playing.roundTripMs;
         playing.status = opened.ack.status;
         playing.lastAckAt = this.now();
+        playing.droppedSinceAck = playing.offline;
         this.publishPlaying();
     }
 
@@ -481,7 +499,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             roundTripMs: null,
             controllerConnected: true,
             lastAckAt: this.now(),
-            graceUntil: 0,
+            droppedSinceAck: this.transport?.connected === false,
             offline: this.transport?.connected === false,
             lastSent: NEUTRAL_PAD,
             lastSentAt: -Infinity,
@@ -530,7 +548,8 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             this.end(playing.host, "host_left");
             return;
         }
-        if (this.now() - playing.lastAckAt > ACK_TIMEOUT_MS && this.now() >= playing.graceUntil) {
+        const patience = playing.droppedSinceAck ? LOST_SEAT_MS : ACK_TIMEOUT_MS;
+        if (this.now() - playing.lastAckAt > patience) {
             // The host may still hear control messages: give the seat back rather than leave it held.
             this.end(playing.host, "unreachable");
             this.handBack(playing.host, playing.session, playing.grantId);
@@ -560,7 +579,8 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
 
     /**
      * Seals and sends a state. Waits its turn behind a packet in flight unless `urgent`. A state other than rest is
-     * dropped if the controller stopped being usable while it was sealed.
+     * dropped if the controller stopped being usable, or this device's media dropped or moved, while it was sealed:
+     * the next poll sends whatever is held then.
      */
     private async sendState(playing: Playing, state: PadState, urgent = false): Promise<void> {
         if (playing.inFlight > 0 && !urgent) return;
@@ -568,12 +588,18 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         const transport = this.transport;
         if (!identity || !transport) return;
         const epoch = playing.epoch;
+        const generation = this.mediaGeneration;
         playing.inFlight++;
         playing.lastSent = state;
         playing.lastSentAt = this.now();
         try {
             const packet = await playing.channel.sealPad({ sentAt: Math.floor(this.now()) >>> 0, state });
-            if (epoch !== playing.epoch && !samePadState(state, NEUTRAL_PAD)) return;
+            const stale = epoch !== playing.epoch || generation !== this.mediaGeneration;
+            if (stale && !samePadState(state, NEUTRAL_PAD)) {
+                // After a media change, whatever is held now goes on the next polls instead.
+                if (generation !== this.mediaGeneration) playing.repeats = REPEATS + 1;
+                return;
+            }
             await transport.sendInput(identity, packet);
         } catch (error) {
             logger.warn("Remote play: could not send controller input", error);
