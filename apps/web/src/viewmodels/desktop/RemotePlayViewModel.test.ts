@@ -150,7 +150,7 @@ describe("RemotePlayViewModel", () => {
         create();
         expect(vm.getSnapshot().host).toBeNull();
         call.share(true);
-        expect(vm.getSnapshot().host).toEqual({ kind: "off", unavailable: null, starting: false });
+        expect(vm.getSnapshot().host).toEqual({ kind: "off", unavailable: null, starting: false, driver: null });
 
         await vm.startHosting();
         expect(vm.getSnapshot().host).toEqual({ kind: "on", open: true, paused: false, seats: 4, players: [] });
@@ -201,7 +201,69 @@ describe("RemotePlayViewModel", () => {
         create();
         call.share(true);
         await vm.startHosting();
-        expect(vm.getSnapshot().host).toEqual({ kind: "off", unavailable: "no_permission", starting: false });
+        expect(vm.getSnapshot().host).toEqual({
+            kind: "off",
+            unavailable: "no_permission",
+            starting: false,
+            driver: null,
+        });
+    });
+
+    describe("without the controller driver on Windows", () => {
+        const missing = { available: false as const, problem: "missing_driver" as const };
+
+        beforeEach(async () => {
+            vi.mocked(pads.status).mockResolvedValue(missing);
+            create();
+            call.share(true);
+            await vm.startHosting();
+        });
+
+        it("installs it in one go and carries on to hosting", async () => {
+            expect(vm.getSnapshot().host).toMatchObject({
+                kind: "off",
+                unavailable: "missing_driver",
+                driver: "ready",
+            });
+            let finish!: (result: "installed") => void;
+            vi.mocked(pads.installDriver).mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+            const installing = vm.installDriver();
+            expect(vm.getSnapshot().host).toMatchObject({ driver: "installing" });
+            // A second click while it installs does nothing more.
+            void vm.installDriver();
+            expect(pads.installDriver).toHaveBeenCalledOnce();
+            vi.mocked(pads.status).mockResolvedValue({ available: true });
+            finish("installed");
+            await installing;
+            expect(vm.getSnapshot().host).toMatchObject({ kind: "on", open: true });
+        });
+
+        it("asks for a restart when the installed driver is not there yet", async () => {
+            await vm.installDriver();
+            expect(vm.getSnapshot().host).toMatchObject({
+                kind: "off",
+                unavailable: "missing_driver",
+                driver: "restart",
+            });
+        });
+
+        it("says what the installer said", async () => {
+            vi.mocked(pads.installDriver).mockResolvedValueOnce("restart");
+            await vm.installDriver();
+            expect(vm.getSnapshot().host).toMatchObject({ driver: "restart" });
+        });
+
+        it("offers the install again after a cancel, and a retry after a failure", async () => {
+            vi.mocked(pads.installDriver).mockResolvedValueOnce("cancelled");
+            await vm.installDriver();
+            expect(vm.getSnapshot().host).toMatchObject({ driver: "ready" });
+            vi.mocked(pads.installDriver).mockResolvedValueOnce("failed");
+            await vm.installDriver();
+            expect(vm.getSnapshot().host).toMatchObject({ driver: "failed" });
+            vi.mocked(pads.installDriver).mockRejectedValueOnce(new Error("gone"));
+            await vm.installDriver();
+            expect(vm.getSnapshot().host).toMatchObject({ driver: "failed" });
+        });
     });
 
     it("cannot host outside the desktop app", () => {

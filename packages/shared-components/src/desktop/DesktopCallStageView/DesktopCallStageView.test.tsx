@@ -219,6 +219,7 @@ function makeScreenShare(overrides: Partial<DesktopCallStageScreenShareTile> = {
 function makeRemotePlay() {
     const actions: RemotePlayViewActions = {
         startHosting: vi.fn(),
+        installDriver: vi.fn(),
         stopHosting: vi.fn(),
         setOpen: vi.fn(),
         setPaused: vi.fn(),

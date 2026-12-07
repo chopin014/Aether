@@ -25,6 +25,7 @@ const carol = { userId: "@carol:example.org", displayName: "Carol", initialLette
 function makeVm(overrides: Partial<RemotePlayViewSnapshot> = {}) {
     const actions: RemotePlayViewActions = {
         startHosting: vi.fn(),
+        installDriver: vi.fn(),
         stopHosting: vi.fn(),
         setOpen: vi.fn(),
         setPaused: vi.fn(),
@@ -87,22 +88,62 @@ describe("RemotePlayRequests", () => {
 
 describe("RemotePlayTileOverlay on the host's own share", () => {
     it("offers to let others play", async () => {
-        const vm = makeVm({ host: { kind: "off", unavailable: null, starting: false } });
+        const vm = makeVm({ host: { kind: "off", unavailable: null, starting: false, driver: null } });
         render(<RemotePlayTileOverlay vm={vm} share="@alice:example.org:ALICE" displayName="Alice" local />);
         await userEvent.click(screen.getByRole("button", { name: "Let others play" }));
         expect(vm.startHosting).toHaveBeenCalled();
     });
 
     it("explains why it cannot", () => {
-        const vm = makeVm({ host: { kind: "off", unavailable: "missing_driver", starting: false } });
+        const vm = makeVm({ host: { kind: "off", unavailable: "missing_driver", starting: false, driver: null } });
         render(<RemotePlayTileOverlay vm={vm} share="@alice:example.org:ALICE" displayName="Alice" local />);
         const button = screen.getByRole("button", { name: "Let others play" });
         expect(button).toBeDisabled();
         expect(button).toHaveAccessibleDescription("Needs the virtual controller driver on Windows");
     });
 
+    it("sets up the missing driver in one click, saying what it does", async () => {
+        const vm = makeVm({ host: { kind: "off", unavailable: "missing_driver", starting: false, driver: "ready" } });
+        render(<RemotePlayTileOverlay vm={vm} share="@alice:example.org:ALICE" displayName="Alice" local />);
+        const button = screen.getByRole("button", { name: "Set up controllers" });
+        expect(button).toHaveAccessibleDescription(
+            "One-time setup so others can play with their own controllers. Windows will ask for permission.",
+        );
+        await userEvent.click(button);
+        expect(vm.installDriver).toHaveBeenCalled();
+        expect(vm.startHosting).not.toHaveBeenCalled();
+    });
+
+    it("shows the driver install under way, a needed restart and a failure to retry", async () => {
+        const overlay = (driver: "installing" | "restart" | "failed") => {
+            const vm = makeVm({ host: { kind: "off", unavailable: "missing_driver", starting: false, driver } });
+            const view = render(
+                <RemotePlayTileOverlay vm={vm} share="@alice:example.org:ALICE" displayName="Alice" local />,
+            );
+            return { vm, unmount: view.unmount };
+        };
+
+        let shown = overlay("installing");
+        expect(screen.getByRole("button", { name: "Installing the controller driver…" })).toBeDisabled();
+        shown.unmount();
+
+        shown = overlay("restart");
+        const restart = screen.getByRole("button", { name: "Restart Windows to finish" });
+        expect(restart).toBeDisabled();
+        expect(restart).toHaveAccessibleDescription(
+            "The controller driver is installed. Restart Windows, then let others play.",
+        );
+        shown.unmount();
+
+        shown = overlay("failed");
+        const retry = screen.getByRole("button", { name: "Try setup again" });
+        expect(retry).toHaveAccessibleDescription("The controller driver couldn't be installed.");
+        await userEvent.click(retry);
+        expect(shown.vm.installDriver).toHaveBeenCalled();
+    });
+
     it("lets the host try again after a problem they can fix", async () => {
-        const vm = makeVm({ host: { kind: "off", unavailable: "helper_failed", starting: false } });
+        const vm = makeVm({ host: { kind: "off", unavailable: "helper_failed", starting: false, driver: null } });
         render(<RemotePlayTileOverlay vm={vm} share="@alice:example.org:ALICE" displayName="Alice" local />);
         const button = screen.getByRole("button", { name: "Let others play" });
         expect(button).toHaveAccessibleDescription(expect.any(String));

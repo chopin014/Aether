@@ -12,11 +12,12 @@ import {
     type RemotePlayGuestState,
     type RemotePlayHostState,
     type RemotePlayPerson,
+    type RemotePlayDriverState,
     type RemotePlayUnavailableReason,
     type RemotePlayViewActions,
     type RemotePlayViewSnapshot,
 } from "@element-hq/web-shared-components";
-import type { RemotePlayPadApi, RemotePlayPadEvent } from "shared-types";
+import type { RemotePlayDriverInstallResult, RemotePlayPadApi, RemotePlayPadEvent } from "shared-types";
 
 import { CallEvent, type ElementCall } from "../../models/Call";
 import { mediaFromMxc } from "../../customisations/Media";
@@ -101,6 +102,10 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
     /** Why the last attempt to host failed, until the next attempt. */
     private unavailable: RemotePlayUnavailableReason | null = null;
     private starting = false;
+    /** Installing the missing controller driver, while it is missing. */
+    private driver: RemotePlayDriverState = "ready";
+    /** Whether the driver installer finished, so a driver still missing needs a restart rather than another install. */
+    private driverInstalled = false;
     private stopPadEvents?: () => void;
     private joinTarget: string | null = null;
     /** What each stage showing this call shows of remote screen shares; a button press only joins one of these. */
@@ -278,7 +283,8 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         const host = this.host;
         if (!host) {
             const unavailable = this.pads ? this.unavailable : "not_desktop";
-            return { kind: "off", unavailable, starting: this.starting };
+            const driver = unavailable === "missing_driver" ? this.driver : null;
+            return { kind: "off", unavailable, starting: this.starting, driver };
         }
         return {
             kind: "on",
@@ -463,12 +469,37 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         } finally {
             this.starting = false;
         }
+        if (this.unavailable === "missing_driver" && this.driverInstalled) this.driver = "restart";
         // The share may have stopped while the controllers were checked.
         if (this.unavailable || this.host || this.isDisposed || !this.props.call.screenShare.sharing) {
             this.refresh();
             return;
         }
         this.beginHosting(pads);
+    };
+
+    public installDriver = async (): Promise<void> => {
+        const pads = this.pads;
+        if (!pads || this.unavailable !== "missing_driver" || this.driver === "installing") return;
+        this.driver = "installing";
+        this.refresh();
+        let result: RemotePlayDriverInstallResult;
+        try {
+            result = await pads.installDriver();
+        } catch (error) {
+            logger.warn("Remote play: could not install the controller driver", error);
+            result = "failed";
+        }
+        if (this.isDisposed) return;
+        if (result === "installed") {
+            // Carry on to what the host asked for in the first place.
+            this.driverInstalled = true;
+            this.driver = "ready";
+            await this.startHosting();
+            return;
+        }
+        this.driver = result === "restart" ? "restart" : result === "cancelled" ? "ready" : "failed";
+        this.refresh();
     };
 
     private beginHosting(pads: RemotePlayPadApi): void {

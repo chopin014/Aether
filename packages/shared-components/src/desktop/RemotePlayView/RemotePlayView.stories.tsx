@@ -14,6 +14,7 @@ import { useMockedViewModel } from "../../core/viewmodel";
 
 const actions = {
     startHosting: fn(),
+    installDriver: fn(),
     stopHosting: fn(),
     setOpen: fn(),
     setPaused: fn(),
@@ -71,11 +72,19 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const HostOff: Story = {
-    args: { local: true, host: { kind: "off", unavailable: null, starting: false } },
+    args: { local: true, host: { kind: "off", unavailable: null, starting: false, driver: null } },
 };
 
 export const HostUnavailable: Story = {
-    args: { local: true, host: { kind: "off", unavailable: "missing_driver", starting: false } },
+    args: { local: true, host: { kind: "off", unavailable: "missing_driver", starting: false, driver: null } },
+};
+
+export const HostDriverSetup: Story = {
+    args: { local: true, host: { kind: "off", unavailable: "missing_driver", starting: false, driver: "ready" } },
+};
+
+export const HostDriverInstalling: Story = {
+    args: { local: true, host: { kind: "off", unavailable: "missing_driver", starting: false, driver: "installing" } },
 };
 
 export const HostWithRequests: Story = {

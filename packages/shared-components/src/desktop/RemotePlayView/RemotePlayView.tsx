@@ -51,6 +51,12 @@ export interface RemotePlayPlayerEntry extends RemotePlayPerson {
     readonly phase: "waiting" | "active" | "idle";
 }
 
+/**
+ * Setting up the virtual controller driver on Windows: ready to install, installing, installed but needing a restart,
+ * or failed.
+ */
+export type RemotePlayDriverState = "ready" | "installing" | "restart" | "failed";
+
 /** The host's side, while they share their screen. */
 export type RemotePlayHostState =
     | {
@@ -59,6 +65,8 @@ export type RemotePlayHostState =
           readonly unavailable: RemotePlayUnavailableReason | null;
           /** Whether the virtual controllers are being set up. */
           readonly starting: boolean;
+          /** Where the app can install the missing driver itself, how that is going; null otherwise. */
+          readonly driver: RemotePlayDriverState | null;
       }
     | {
           readonly kind: "on";
@@ -127,6 +135,8 @@ export interface RemotePlayViewSnapshot {
 export interface RemotePlayViewActions {
     /** Lets others ask to play on the shared screen. */
     startHosting(): void;
+    /** Installs the missing virtual controller driver, then lets others play. */
+    installDriver(): void;
     /** Removes every player and stops taking requests. */
     stopHosting(): void;
     setOpen(open: boolean): void;
@@ -291,6 +301,42 @@ function phaseText(_t: ReturnType<typeof useI18n>["translate"], phase: RemotePla
     }
 }
 
+/** The one-time driver install that stands in for "Let others play" on Windows without the driver. */
+function DriverSetup({ vm, state }: { vm: RemotePlayViewModel; state: RemotePlayDriverState }): JSX.Element {
+    const { translate: _t } = useI18n();
+    const label = {
+        ready: _t("desktop|remote_play|driver_install"),
+        installing: _t("desktop|remote_play|driver_installing"),
+        restart: _t("desktop|remote_play|driver_restart"),
+        failed: _t("desktop|remote_play|driver_retry"),
+    }[state];
+    const description = {
+        ready: _t("desktop|remote_play|driver_install_description"),
+        installing: _t("desktop|remote_play|driver_install_description"),
+        restart: _t("desktop|remote_play|driver_restart_description"),
+        failed: _t("desktop|remote_play|driver_failed_description"),
+    }[state];
+    return (
+        <div className={styles.hostDock}>
+            <button
+                type="button"
+                className={styles.pill}
+                disabled={state === "installing" || state === "restart"}
+                title={description}
+                aria-describedby="remote-play-driver"
+                onClick={() => vm.installDriver()}
+                data-testid="remote-play-install-driver"
+            >
+                <GamepadIcon width={16} height={16} aria-hidden="true" />
+                {label}
+            </button>
+            <span id="remote-play-driver" className={styles.visuallyHidden}>
+                {description}
+            </span>
+        </div>
+    );
+}
+
 function HostControls({ vm }: RemotePlayTileOverlayProps): JSX.Element | null {
     const { translate: _t } = useI18n();
     const { host } = useViewModel(vm);
@@ -298,6 +344,7 @@ function HostControls({ vm }: RemotePlayTileOverlayProps): JSX.Element | null {
     if (!host) return null;
 
     if (host.kind === "off") {
+        if (host.driver) return <DriverSetup vm={vm} state={host.driver} />;
         const reason = host.unavailable ? unavailableText(_t, host.unavailable) : undefined;
         return (
             <div className={styles.hostDock}>
