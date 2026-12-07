@@ -25,7 +25,12 @@ import PlatformPeg from "../../PlatformPeg";
 import { _t } from "../../languageHandler";
 import { DesktopPadSink } from "../../activities/remote-play/DesktopPadSink";
 import { RemotePlayControl, type ControlSession } from "../../activities/remote-play/RemotePlayControl";
-import { GuestEvent, RemotePlayGuest, type HostOffer } from "../../activities/remote-play/RemotePlayGuest";
+import {
+    GuestEvent,
+    RemotePlayGuest,
+    type GuestPhase,
+    type HostOffer,
+} from "../../activities/remote-play/RemotePlayGuest";
 import {
     HostEvent,
     RemotePlayHost,
@@ -89,6 +94,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
     private stopPadEvents?: () => void;
     private joinTarget: string | null = null;
     private endedTimer?: ReturnType<typeof setTimeout>;
+    private lastGuestPhase?: GuestPhase;
     private readonly notifications = new Map<string, Notification>();
 
     public constructor(props: Props) {
@@ -159,10 +165,26 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
 
     private readonly onGuestChanged = (): void => {
         const phase = this.guest.phase;
-        clearTimeout(this.endedTimer);
-        if (phase.kind === "ended") this.endedTimer = setTimeout(() => this.guest.dismiss(), ENDED_MESSAGE_MS);
+        // The guest changes with every announcement too: only a game that just ended starts the countdown.
+        if (phase.kind === "ended" && this.lastGuestPhase !== phase) {
+            clearTimeout(this.endedTimer);
+            this.endedTimer = setTimeout(() => this.guest.dismiss(), ENDED_MESSAGE_MS);
+        } else if (phase.kind !== "ended") {
+            clearTimeout(this.endedTimer);
+        }
+        this.lastGuestPhase = phase;
         this.refresh();
     };
+
+    /**
+     * Offers from people whose screen share is shown here, freshest first. An offer belongs with a share: without one,
+     * there is no game to see and nothing to leave it with.
+     */
+    private visibleOffers(): HostOffer[] {
+        const sharers = new Set(this.props.call.screenShare.remoteSharerIds);
+        const ownUserId = this.props.client.getUserId();
+        return this.guest.offers.filter((offer) => offer.host.userId !== ownUserId && sharers.has(offer.host.userId));
+    }
 
     private person(userId: string): RemotePlayPerson {
         const member = this.props.client.getRoom(this.props.call.roomId)?.getMember(userId);
@@ -198,12 +220,11 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
     }
 
     private guestStates(): Record<string, RemotePlayGuestState> {
-        const ownUserId = this.props.client.getUserId();
         const states: Record<string, RemotePlayGuestState> = {};
         const hasController = this.guest.hasController;
         // Offers come freshest first: a person sharing from two devices is shown by their latest.
-        for (const offer of this.guest.offers) {
-            if (offer.host.userId === ownUserId || states[offer.host.userId]) continue;
+        for (const offer of this.visibleOffers()) {
+            if (states[offer.host.userId]) continue;
             states[offer.host.userId] = {
                 kind: "offer",
                 open: offer.open,
@@ -254,9 +275,12 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
 
     /** Offers that a button press would ask to join. */
     private joinableOffers(): HostOffer[] {
-        const ownUserId = this.props.client.getUserId();
-        return this.guest.offers.filter(
-            (offer) => offer.host.userId !== ownUserId && offer.open && offer.players.length + 1 < offer.seats,
+        const offers = this.visibleOffers();
+        // Someone offering from two devices at once is ambiguous: their tile cannot say which one a press would ask.
+        const devicesOf = new Map<string, number>();
+        for (const offer of offers) devicesOf.set(offer.host.userId, (devicesOf.get(offer.host.userId) ?? 0) + 1);
+        return offers.filter(
+            (offer) => devicesOf.get(offer.host.userId) === 1 && offer.open && offer.players.length + 1 < offer.seats,
         );
     }
 

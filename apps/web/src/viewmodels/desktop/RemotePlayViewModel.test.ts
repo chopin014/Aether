@@ -17,6 +17,7 @@ import { CallEvent, type ElementCall } from "../../models/Call";
 import { RemotePlayViewModel } from "./RemotePlayViewModel";
 import { FakeCall, FakeGamepad, settle, type FakeTransport } from "../../activities/remote-play/RemotePlayFakes";
 import { encodeOffer } from "../../activities/remote-play/RemotePlayProtocol";
+import { GuestEvent } from "../../activities/remote-play/RemotePlayGuest";
 
 const me = { userId: "@me:example.org", deviceId: "ME" };
 const alice = { userId: "@alice:example.org", deviceId: "ALICE" };
@@ -38,6 +39,13 @@ class FakeElementCall extends EventEmitter {
             },
             aetherSendSealed: async () => [],
         };
+    }
+
+    /** Someone else starts or stops sharing their screen. */
+    public remoteShare(userId: string, sharing: boolean): void {
+        const others = this.screenShare.remoteSharerIds.filter((id) => id !== userId);
+        this.screenShare = { ...this.screenShare, remoteSharerIds: sharing ? [...others, userId] : others };
+        this.emit(CallEvent.ScreenShare, this.screenShare);
     }
 
     public share(sharing: boolean): void {
@@ -165,6 +173,7 @@ describe("RemotePlayViewModel", () => {
     it("shows a sharer's offer and asks them on a button press", async () => {
         const host = network.join(alice);
         create();
+        call.remoteShare(alice.userId, true);
         await host.transport.sendOffer(encodeOffer({ session: "aliceSession1", open: true, seats: 4, players: [] }));
         await settle();
         expect(vm.getSnapshot().guests).toEqual({
@@ -200,6 +209,61 @@ describe("RemotePlayViewModel", () => {
         const guest = vi.spyOn(parts.guest, "dispose");
         release();
         expect(guest.mock.invocationCallOrder[0]).toBeLessThan(control.mock.invocationCallOrder[0]);
+    });
+
+    it("shows an offer only beside its sharer's screen share", async () => {
+        queueToDevice.mockClear();
+        const host = network.join(alice);
+        create();
+        await host.transport.sendOffer(encodeOffer({ session: "aliceSession1", open: true, seats: 4, players: [] }));
+        await settle();
+        expect(vm.getSnapshot().guests).toEqual({});
+        // Nor does a controller press ask to play a game nobody can see.
+        const pad = new FakeGamepad();
+        gamepads = [pad];
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        pad.press(0);
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        expect(queueToDevice).not.toHaveBeenCalledWith(
+            expect.objectContaining({
+                batch: [expect.objectContaining({ payload: expect.objectContaining({ op: "request" }) })],
+            }),
+        );
+        call.remoteShare(alice.userId, true);
+        expect(vm.getSnapshot().guests[alice.userId]).toMatchObject({ kind: "offer" });
+    });
+
+    it("does not guess between two devices of one person offering at once", async () => {
+        const phone = network.join({ userId: alice.userId, deviceId: "PHONE" });
+        const host = network.join(alice);
+        create();
+        call.remoteShare(alice.userId, true);
+        await host.transport.sendOffer(encodeOffer({ session: "aliceSession1", open: true, seats: 4, players: [] }));
+        await phone.transport.sendOffer(encodeOffer({ session: "phoneSession1", open: true, seats: 4, players: [] }));
+        await settle();
+        const pad = new FakeGamepad();
+        gamepads = [pad];
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        pad.press(0);
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        expect(vm.getSnapshot().guests[alice.userId]).toMatchObject({ kind: "offer" });
+    });
+
+    it("clears an ended game's message on time, however often hosts announce", () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+            create();
+            const guest = (vm as unknown as { guest: { emit: (event: GuestEvent) => void; phase: unknown } }).guest;
+            Object.assign(guest, { _phase: { kind: "ended", host: alice, reason: "removed" } });
+            guest.emit(GuestEvent.Changed);
+            vi.advanceTimersByTime(5000);
+            // An announcement arrives: the guest changes, its game does not.
+            guest.emit(GuestEvent.Changed);
+            vi.advanceTimersByTime(3500);
+            expect(guest.phase).toEqual({ kind: "idle" });
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it("is shared by every view of a call and disposed with the last", () => {
