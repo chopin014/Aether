@@ -10,7 +10,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Readable, Writable } from "node:stream";
 import { app, ipcMain, type WebContents } from "electron";
-import type { RemotePlayPadEvent, RemotePlayPadStatus } from "shared-types";
+import type {
+    RemotePlayDriverInstallResult,
+    RemotePlayPadEvent,
+    RemotePlayPadProblem,
+    RemotePlayPadStatus,
+} from "shared-types";
+
+import { installDriverOnce } from "./remote-play-driver.js";
 
 /** The helper's request frame: operation, seat, 14 bytes of controller state. */
 const FRAME_BYTES = 16;
@@ -39,13 +46,16 @@ const enum Reply {
 
 const EACCES = 13;
 const EPERM = 1;
+/** On Windows: the virtual controller driver is not installed. */
+const ENOENT = 2;
 
 export type Helper = ChildProcessByStdio<Writable, Readable, null>;
 
 /** Where the controller helper is: in the app's resources once packaged, next to the build output otherwise. */
-export function helperPath(resourcesPath: string | undefined): string {
-    if (resourcesPath) return path.join(resourcesPath, "native", "remote-play", "aether-pad");
-    return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "native-pad", "aether-pad");
+export function helperPath(resourcesPath: string | undefined, platform: NodeJS.Platform = process.platform): string {
+    const name = platform === "win32" ? "aether-pad.exe" : "aether-pad";
+    if (resourcesPath) return path.join(resourcesPath, "native", "remote-play", name);
+    return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "native-pad", name);
 }
 
 const isSeat = (seat: unknown): seat is number =>
@@ -87,8 +97,9 @@ export class RemotePlayPads {
 
     /** Whether controllers can be made here, starting the helper to find out. */
     public status(): Promise<RemotePlayPadStatus> {
-        if (this.platform === "win32") return Promise.resolve({ available: false, problem: "missing_driver" });
-        if (this.platform !== "linux") return Promise.resolve({ available: false, problem: "unsupported_os" });
+        if (this.platform !== "linux" && this.platform !== "win32") {
+            return Promise.resolve({ available: false, problem: "unsupported_os" });
+        }
         this.ready ??= this.launch();
         return this.ready;
     }
@@ -149,14 +160,7 @@ export class RemotePlayPads {
                     const code = replies.readUInt16LE(2);
                     replies = replies.subarray(REPLY_BYTES);
                     if (kind === Reply.Ready) {
-                        settle(
-                            code === 0
-                                ? { available: true }
-                                : {
-                                      available: false,
-                                      problem: code === EACCES || code === EPERM ? "no_permission" : "helper_failed",
-                                  },
-                        );
+                        settle(code === 0 ? { available: true } : { available: false, problem: this.problemOf(code) });
                     } else if (this.helper !== started) {
                         // A replaced helper's controllers are gone; what it says about them no longer matters.
                     } else if (kind === Reply.Opened || kind === Reply.Failed) {
@@ -175,6 +179,12 @@ export class RemotePlayPads {
                 }
             });
         });
+    }
+
+    private problemOf(code: number): RemotePlayPadProblem {
+        if (code === EACCES || code === EPERM) return "no_permission";
+        if (code === ENOENT && this.platform === "win32") return "missing_driver";
+        return "helper_failed";
     }
 
     /** The helper went away: its controllers went with it. */
@@ -276,7 +286,12 @@ export class RemotePlayPads {
 }
 
 /** Install the controller IPC, restricted to the app's top-level renderer, and tie the helper's life to it. */
-export function setupRemotePlayPads(owner: WebContents, start?: () => Helper): RemotePlayPads {
+export function setupRemotePlayPads(
+    owner: WebContents,
+    start?: () => Helper,
+    installDriver: () => Promise<RemotePlayDriverInstallResult> = installDriverOnce,
+    platform: NodeJS.Platform = process.platform,
+): RemotePlayPads {
     const pads = new RemotePlayPads(
         (event) => {
             if (!owner.isDestroyed()) owner.send("aether:remote-play-event", event);
@@ -285,7 +300,9 @@ export function setupRemotePlayPads(owner: WebContents, start?: () => Helper): R
             ((): Helper =>
                 spawn(helperPath(app.isPackaged ? process.resourcesPath : undefined), [], {
                     stdio: ["pipe", "pipe", "ignore"],
+                    windowsHide: true,
                 })),
+        platform,
     );
     const fromOwner = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean =>
         event.sender === owner && event.senderFrame === owner.mainFrame;
@@ -293,6 +310,12 @@ export function setupRemotePlayPads(owner: WebContents, start?: () => Helper): R
     ipcMain.handle("aether:remote-play-status", (event) => {
         if (!fromOwner(event)) throw new Error("Invalid remote play sender");
         return pads.status();
+    });
+    ipcMain.removeHandler("aether:remote-play-install-driver");
+    ipcMain.handle("aether:remote-play-install-driver", (event): Promise<RemotePlayDriverInstallResult> => {
+        if (!fromOwner(event)) throw new Error("Invalid remote play sender");
+        // Only Windows needs a driver; the renderer names nothing to download or run.
+        return platform === "win32" ? installDriver() : Promise.resolve("failed");
     });
     ipcMain.removeAllListeners("aether:remote-play-pad");
     ipcMain.on("aether:remote-play-pad", (event, op: unknown, seat: unknown, extra: unknown) => {

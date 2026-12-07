@@ -170,6 +170,9 @@ jobs:
                       [ref]$syntaxErrors
                   )
                   if ($syntaxErrors.Count -gt 0) { throw ($syntaxErrors | Out-String) }
+            - name: Test the Windows controller helper's protocol
+              if: matrix.platform == 'win'
+              run: pnpm --dir apps/desktop exec vitest run src/remote-play-pads.test.ts
             - run: pnpm --dir apps/desktop run build:aether --${{ matrix.platform }} --x64
             - name: Validate installers and updater metadata
               shell: bash

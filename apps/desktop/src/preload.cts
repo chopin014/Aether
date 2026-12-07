@@ -110,7 +110,7 @@ contextBridge.exposeInMainWorld("electron", {
               } satisfies DesktopAudioApi)
             : undefined,
 
-    // Virtual controllers for remote play. Linux helper only for now; the status explains anything else.
+    // Virtual controllers for remote play, on Linux and Windows; the status explains anything else.
     remotePlay: {
         status: () => ipcRenderer.invoke("aether:remote-play-status"),
         open: (seat: number, id: number) => ipcRenderer.send("aether:remote-play-pad", "open", seat, id),
@@ -122,6 +122,7 @@ contextBridge.exposeInMainWorld("electron", {
             ipcRenderer.on("aether:remote-play-event", handler);
             return () => ipcRenderer.removeListener("aether:remote-play-event", handler);
         },
+        installDriver: () => ipcRenderer.invoke("aether:remote-play-install-driver"),
     } satisfies RemotePlayPadApi,
 
     siteView: {

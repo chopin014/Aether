@@ -22,7 +22,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { WebContents } from "electron";
 import type { RemotePlayPadEvent } from "shared-types";
 
@@ -84,8 +84,22 @@ const STATE = Uint8Array.from([0x00, 0x10, 1, 0, 2, 0, 3, 0, 4, 0, 5, 6, 0, 0]);
 
 describe("RemotePlayPads", () => {
     it("says why other systems have no controllers yet", async () => {
-        expect(await fixture("win32").pads.status()).toEqual({ available: false, problem: "missing_driver" });
         expect(await fixture("darwin").pads.status()).toEqual({ available: false, problem: "unsupported_os" });
+    });
+
+    it("reports a missing driver on Windows only, and looks again next time", async () => {
+        const windows = fixture("win32");
+        const first = windows.pads.status();
+        windows.helpers[0].reply(0, 0, 2);
+        expect(await first).toEqual({ available: false, problem: "missing_driver" });
+        const second = windows.pads.status();
+        windows.helpers[1].reply(0, 0, 0);
+        expect(await second).toEqual({ available: true });
+
+        const linux = fixture("linux");
+        const status = linux.pads.status();
+        linux.helpers[0].reply(0, 0, 2);
+        expect(await status).toEqual({ available: false, problem: "helper_failed" });
     });
 
     it("reports a helper without access to uinput, and tries again next time", async () => {
@@ -352,8 +366,40 @@ describe("RemotePlayPads", () => {
     });
 
     it("finds the bundled helper in the app's resources", () => {
-        expect(helperPath("/opt/Aether/resources")).toBe("/opt/Aether/resources/native/remote-play/aether-pad");
-        expect(helperPath(undefined)).toMatch(/native-pad\/aether-pad$/);
+        const resources = path.join("Aether", "resources");
+        expect(helperPath(resources, "linux")).toBe(path.join(resources, "native", "remote-play", "aether-pad"));
+        expect(helperPath(resources, "win32")).toBe(path.join(resources, "native", "remote-play", "aether-pad.exe"));
+        expect(helperPath(undefined, "linux")).toBe(
+            path.join(path.dirname(helperPath(undefined, "win32")), "aether-pad"),
+        );
+        expect(path.basename(path.dirname(helperPath(undefined, "linux")))).toBe("native-pad");
+    });
+
+    it("installs the driver only for its renderer, and only on Windows", async () => {
+        const owner = Object.assign(new EventEmitter(), { mainFrame: {}, isDestroyed: () => false, send: vi.fn() });
+        const install = vi.fn(async () => "installed" as const);
+        setupRemotePlayPads(
+            owner as unknown as WebContents,
+            () => new FakeHelper() as unknown as Helper,
+            install,
+            "win32",
+        );
+        const handler = handlers.get("aether:remote-play-install-driver")!;
+        await expect(async () => handler({ sender: owner, senderFrame: {} })).rejects.toThrow();
+        expect(install).not.toHaveBeenCalled();
+        expect(await handler({ sender: owner, senderFrame: owner.mainFrame })).toBe("installed");
+        expect(install).toHaveBeenCalledOnce();
+
+        setupRemotePlayPads(
+            owner as unknown as WebContents,
+            () => new FakeHelper() as unknown as Helper,
+            install,
+            "linux",
+        );
+        expect(
+            await handlers.get("aether:remote-play-install-driver")!({ sender: owner, senderFrame: owner.mainFrame }),
+        ).toBe("failed");
+        expect(install).toHaveBeenCalledOnce();
     });
 });
 
@@ -447,4 +493,108 @@ describe.skipIf(!canMakeDevices)("aether-pad on this kernel", () => {
             pads.stop();
         }
     });
+});
+
+/**
+ * The Windows helper's protocol, with its bus kept in memory: natively on Windows with clang, or elsewhere through Wine
+ * when AETHER_PAD_ZIG names a zig compiler to build it with.
+ */
+const windowsHelper = ((): { build: (source: string, binary: string) => void; command: string[] } | null => {
+    const flags = ["-O2", "-Wall", "-Wextra", "-Werror", "-DAETHER_PAD_FAKE_BUS"];
+    try {
+        if (process.platform === "win32") {
+            execFileSync("clang", ["--version"], { stdio: "ignore" });
+            return {
+                build: (source, binary) =>
+                    execFileSync("clang", [
+                        ...flags,
+                        "-I",
+                        path.join(path.dirname(source), "vigem/include"),
+                        source,
+                        "-lsetupapi",
+                        "-o",
+                        binary,
+                    ]),
+                command: [],
+            };
+        }
+        const zig = process.env.AETHER_PAD_ZIG;
+        if (!zig) return null;
+        execFileSync("wine", ["--version"], { stdio: "ignore" });
+        return {
+            build: (source, binary) =>
+                execFileSync(zig, [
+                    "cc",
+                    "-target",
+                    "x86_64-windows-gnu",
+                    ...flags,
+                    "-I",
+                    path.join(path.dirname(source), "vigem/include"),
+                    source,
+                    "-lsetupapi",
+                    "-o",
+                    binary,
+                ]),
+            command: ["wine"],
+        };
+    } catch {
+        return null;
+    }
+})();
+
+describe.skipIf(!windowsHelper)("aether-pad for Windows", () => {
+    const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../native/aether-pad-windows.c");
+    let binary: string;
+
+    beforeAll(() => {
+        binary = path.join(mkdtempSync(path.join(tmpdir(), "aether-pad-")), "aether-pad.exe");
+        windowsHelper!.build(source, binary);
+    }, 120_000);
+
+    function start(env: NodeJS.ProcessEnv = {}): () => Helper {
+        const [runner, ...rest] = windowsHelper!.command;
+        const environment = { ...process.env, WINEDEBUG: "-all", ...env };
+        return () =>
+            (runner
+                ? spawn(runner, [...rest, binary], { stdio: ["pipe", "pipe", "ignore"], env: environment })
+                : spawn(binary, [], {
+                      stdio: ["pipe", "pipe", "ignore"],
+                      env: environment,
+                      windowsHide: true,
+                  })) as Helper;
+    }
+
+    it("makes controllers, puts them at rest on its deadline and closes them", async () => {
+        const events: RemotePlayPadEvent[] = [];
+        const pads = new RemotePlayPads((event) => events.push(event), start(), "win32");
+        try {
+            expect(await waitForStatus(pads)).toEqual({ available: true });
+            pads.openSeat(3, 7);
+            await vi.waitFor(() => expect(events).toContainEqual({ type: "opened", seat: 3, id: 7 }), {
+                timeout: 5000,
+            });
+            // A pressed, then no renewal: the helper lets go by itself.
+            pads.apply(3, Uint8Array.from([0x00, 0x10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+            await vi.waitFor(() => expect(events).toContainEqual({ type: "rested", seat: 3, id: 7 }), {
+                timeout: 3000,
+            });
+            pads.closeSeat(3);
+        } finally {
+            pads.stop();
+        }
+    }, 60_000);
+
+    it("says the driver is missing", async () => {
+        const pads = new RemotePlayPads(() => {}, start({ AETHER_PAD_FAKE_BUS: "missing" }), "win32");
+        expect(await waitForStatus(pads)).toEqual({ available: false, problem: "missing_driver" });
+        pads.stop();
+    }, 60_000);
+
+    /** Wine may take longer than the helper's ready timeout to start the first time: ask until it has started once. */
+    async function waitForStatus(pads: RemotePlayPads): Promise<unknown> {
+        for (let attempt = 0; ; attempt++) {
+            const status = await pads.status();
+            if (!("problem" in status) || status.problem !== "helper_failed" || attempt >= 5) return status;
+        }
+    }
 });

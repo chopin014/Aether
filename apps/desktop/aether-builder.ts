@@ -63,6 +63,8 @@ const config = {
         target: ["nsis"],
         icon: "aether/icon.ico",
         forceCodeSigning: false,
+        // Remote play's virtual controllers (see src/remote-play-pads.ts).
+        extraResources: [{ from: "native-pad", to: "native/remote-play" }],
     },
     nsis: {
         oneClick: false,

@@ -33,6 +33,15 @@ export type RemotePlayPadEvent =
     /** Every controller is gone: the helper stopped. Seats must end. */
     | { type: "lost" };
 
+/** How installing the virtual controller driver went. */
+export type RemotePlayDriverInstallResult =
+    | "installed"
+    /** Installed, but Windows must restart before controllers can be made. */
+    | "restart"
+    /** The person cancelled, or refused administrator approval. */
+    | "cancelled"
+    | "failed";
+
 /**
  * Narrow bridge to the virtual controllers on the host. Seats are 2 to 4; a state is the 14-byte encoding of a
  * complete controller state. The app releases every controller when input stops being renewed.
@@ -46,4 +55,6 @@ export interface RemotePlayPadApi {
     /** Must be called at least every 250 ms while any controller is open, or they are all put at rest. */
     renew: () => void;
     onEvent: (listener: (event: RemotePlayPadEvent) => void) => () => void;
+    /** Windows: downloads and runs the official driver installer, which asks for administrator approval itself. */
+    installDriver: () => Promise<RemotePlayDriverInstallResult>;
 }

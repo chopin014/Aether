@@ -99,6 +99,7 @@ function fakePads(available = true): RemotePlayPadApi & { emit: (event: RemotePl
         apply: vi.fn(),
         close: vi.fn(),
         renew: vi.fn(),
+        installDriver: vi.fn(async () => "installed" as const),
         onEvent: (listener) => {
             listeners.add(listener);
             return () => listeners.delete(listener);

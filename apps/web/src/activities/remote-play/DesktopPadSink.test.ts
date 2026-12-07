@@ -4,7 +4,15 @@ import type { RemotePlayPadApi } from "shared-types";
 import { DesktopPadSink } from "./DesktopPadSink";
 
 function fakeApi(): RemotePlayPadApi {
-    return { status: vi.fn(), open: vi.fn(), apply: vi.fn(), close: vi.fn(), renew: vi.fn(), onEvent: vi.fn() };
+    return {
+        status: vi.fn(),
+        open: vi.fn(),
+        apply: vi.fn(),
+        close: vi.fn(),
+        renew: vi.fn(),
+        onEvent: vi.fn(),
+        installDriver: vi.fn(),
+    };
 }
 
 describe("DesktopPadSink", () => {

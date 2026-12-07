@@ -20,6 +20,7 @@ $application = Join-Path $installDirectory "Aether.exe"
 $uninstaller = Join-Path $installDirectory "Uninstall Aether.exe"
 $appArchive = Join-Path $installDirectory "resources\app.asar"
 $updateConfig = Join-Path $installDirectory "resources\app-update.yml"
+$controllerHelper = Join-Path $installDirectory "resources\native\remote-play\aether-pad.exe"
 $profileMarker = Join-Path $profileDirectory "release-smoke.marker"
 
 function Invoke-SilentInstall {
@@ -50,6 +51,9 @@ function Assert-InstalledPackage {
     }
     if (-not (Test-Path -LiteralPath $updateConfig -PathType Leaf)) {
         throw "resources/app-update.yml is missing after $Stage."
+    }
+    if (-not (Test-Path -LiteralPath $controllerHelper -PathType Leaf)) {
+        throw "Remote play's controller helper is missing after $Stage."
     }
 
     $nodeScript = @'
