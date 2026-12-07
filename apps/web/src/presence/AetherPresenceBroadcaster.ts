@@ -199,6 +199,10 @@ export class AetherPresenceBroadcaster {
                 if (!device.dehydrated) devices.push({ userId, deviceId });
             }
         }
+        // Everyone sent to, including people none of whose devices could be reached or whose devices are not known
+        // yet: a device they sign in on next is new to us and hears the status at once.
+        const reached = new Map(recipients.map((userId) => [userId, new Set<string>()]));
+        this.reached = reached;
         if (devices.length) {
             // One device that cannot be reached, such as an old session out of one-time keys, must not stop the rest.
             const batch = await encryptToReachableDevices(
@@ -211,10 +215,7 @@ export class AetherPresenceBroadcaster {
             if (!batch.batch.length) return false;
             // The SDK queue splits large batches and retries with its own back-off, including after 429.
             await this.client.queueToDevice(batch);
-            // Everyone sent to, including people none of whose devices could be reached: a device they sign in on
-            // next is new and hears the status at once.
-            this.reached = new Map([...deviceMap.keys()].map((userId) => [userId, new Set<string>()]));
-            for (const { userId, deviceId } of batch.batch) this.reached.get(userId)?.add(deviceId);
+            for (const { userId, deviceId } of batch.batch) reached.get(userId)?.add(deviceId);
         }
         this.lastSent = state;
         return true;

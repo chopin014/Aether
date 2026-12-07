@@ -152,6 +152,20 @@ describe("AetherPresenceBroadcaster", () => {
         broadcaster.stop();
     });
 
+    it("tells the first device of someone who had none with keys yet when the status was sent", async () => {
+        const devices: Record<string, string[]> = { "@bob:example.org": [], "@carol:example.org": [] };
+        const { client, crypto, broadcaster } = setup(makeFakeCrypto(devices));
+        broadcaster.start(SetPresence.Online);
+        await flush();
+        expect(crypto!.encryptToDeviceMessages).not.toHaveBeenCalled();
+        devices["@bob:example.org"] = ["FIRST"];
+        client.emit(CryptoEvent.DevicesUpdated, ["@bob:example.org"], false);
+        await vi.advanceTimersByTimeAsync(2_000);
+        const [batch] = vi.mocked(client.queueToDevice).mock.calls[0];
+        expect(batch.batch.map(({ userId, deviceId }) => `${userId}:${deviceId}`)).toEqual(["@bob:example.org:FIRST"]);
+        broadcaster.stop();
+    });
+
     it("never sends in plaintext when crypto is unavailable", async () => {
         const { client, broadcaster } = setup(null);
         broadcaster.start(SetPresence.Online);
