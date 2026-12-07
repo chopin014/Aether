@@ -321,4 +321,27 @@ describe("parseActivityContent", () => {
         ]);
         expect(parseActivityContent({ v: 2, ts: 1, ttl_ms: 1, activities: [] })).toBeUndefined();
     });
+
+    it("accepts images only as mxc: media, and times only within the date range", () => {
+        const parsed = parseActivityContent({
+            v: 1,
+            ts: 1,
+            ttl_ms: 1000,
+            activities: [
+                {
+                    id: "a",
+                    kind: 0,
+                    name: "Game",
+                    origin: "rich-presence",
+                    startedAt: 1e300,
+                    assets: { largeImageUrl: "https://tracker.example/pixel.png" },
+                    game: { iconUrl: "https://tracker.example/icon.png" },
+                },
+            ],
+            recent: [{ id: "r", kind: 0, name: "Game", lastSeenAt: 2000, iconUrl: "https://tracker.example/r.png" }],
+        });
+        expect(parsed?.activities).toEqual([{ id: "a", kind: 0, name: "Game", origin: "rich-presence" }]);
+        expect(parsed?.recent?.[0]).not.toHaveProperty("iconUrl");
+        expect(parseActivityContent({ v: 1, ts: 1e300, ttl_ms: 1000, activities: [] })).toBeUndefined();
+    });
 });

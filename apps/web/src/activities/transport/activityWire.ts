@@ -73,16 +73,26 @@ function text(value: unknown, max: number, min = 1): string | undefined {
     return typeof value === "string" && value.trim().length >= min ? value.trim().slice(0, max) : undefined;
 }
 
+/** The latest time a JavaScript date can hold; anything later would show as an invalid date. */
+const MAX_TIME = 8.64e15;
+
 function time(value: unknown): number | undefined {
-    return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+    return typeof value === "number" && Number.isFinite(value) && value > 0 && value <= MAX_TIME ? value : undefined;
 }
 
-/** Only https: links and mxc: media may be shown; anything else (javascript:, data:, Discord asset keys) is dropped. */
-function safeUrl(value: unknown, mxcAllowed: boolean): string | undefined {
+/**
+ * Images must be mxc: media, loaded through the person's own homeserver. An https: image would be fetched from a
+ * server the sender picks and tell it the viewer's address; anything else (data:, Discord asset keys) is dropped too.
+ */
+function mediaUrl(value: unknown): string | undefined {
     const url = text(value, 1024);
-    if (!url) return undefined;
-    if (mxcAllowed && /^mxc:\/\/[^/\s]+\/[A-Za-z0-9_-]+$/.test(url)) return url;
-    return /^https:\/\/[^\s]+$/i.test(url) ? url : undefined;
+    return url && /^mxc:\/\/[^/\s]+\/[A-Za-z0-9_-]+$/.test(url) ? url : undefined;
+}
+
+/** Links are opened only on a click, and only https: ones; javascript:, data: and the rest are dropped. */
+function linkUrl(value: unknown): string | undefined {
+    const url = text(value, 1024);
+    return url && /^https:\/\/[^\s]+$/i.test(url) ? url : undefined;
 }
 
 function parseJoin(value: unknown): ActivityJoin | undefined {
@@ -123,9 +133,9 @@ export function parseWireActivity(value: unknown): WireActivity | undefined {
     if (a.assets && typeof a.assets === "object") {
         const s = a.assets as Record<string, unknown>;
         const assets = {
-            largeImageUrl: safeUrl(s.largeImageUrl, true),
+            largeImageUrl: mediaUrl(s.largeImageUrl),
             largeText: text(s.largeText, 128, 2),
-            smallImageUrl: safeUrl(s.smallImageUrl, true),
+            smallImageUrl: mediaUrl(s.smallImageUrl),
             smallText: text(s.smallText, 128, 2),
         };
         const kept = Object.fromEntries(Object.entries(assets).filter(([, v]) => v !== undefined));
@@ -150,7 +160,7 @@ export function parseWireActivity(value: unknown): WireActivity | undefined {
             .map((b) => {
                 const button = (b ?? {}) as Record<string, unknown>;
                 const label = text(button.label, 32);
-                const url = safeUrl(button.url, false);
+                const url = linkUrl(button.url);
                 return label && url ? { label, url } : undefined;
             })
             .filter((b): b is { label: string; url: string } => b !== undefined);
@@ -168,7 +178,7 @@ export function parseWireActivity(value: unknown): WireActivity | undefined {
             ...(typeof g.platform === "string" && PLATFORMS.has(g.platform)
                 ? { platform: g.platform as GamePlatform }
                 : {}),
-            ...(safeUrl(g.iconUrl, true) ? { iconUrl: safeUrl(g.iconUrl, true) } : {}),
+            ...(mediaUrl(g.iconUrl) ? { iconUrl: mediaUrl(g.iconUrl) } : {}),
         };
         if (Object.keys(game).length) activity.game = game;
     }
@@ -222,7 +232,7 @@ export function parseWireRecent(value: unknown): WireRecent | undefined {
     };
     const details = text(r.details, 128, 2);
     const state = text(r.state, 128, 2);
-    const iconUrl = safeUrl(r.iconUrl, true);
+    const iconUrl = mediaUrl(r.iconUrl);
     if (details) entry.details = details;
     if (state) entry.state = state;
     if (iconUrl) entry.iconUrl = iconUrl;
