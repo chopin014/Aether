@@ -6,6 +6,7 @@ Please see LICENSE in the repository root for full details.
 */
 
 import { ClientEvent, RoomMemberEvent } from "matrix-js-sdk/src/matrix";
+import { CryptoEvent } from "matrix-js-sdk/src/crypto-api";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { type FakeRoomSpec, makeFakeClient, makeFakeCrypto } from "../../test/test-utils/aetherPresence";
@@ -167,6 +168,32 @@ describe("ActivityTransport", () => {
         await flush();
         expect(reached()).toEqual([MEMBER, FRIEND]);
         await transport.stop();
+    });
+
+    it("sends the activity again to someone who signs in on a new device, without waiting for the heartbeat", async () => {
+        const devices: Record<string, string[]> = { [FRIEND]: ["F1"], [MEMBER]: ["M1"] };
+        const { client, crypto, transport } = setup({ crypto: makeFakeCrypto(devices) });
+        transport.start();
+        await flush();
+        expect(crypto.encryptToDeviceMessages).toHaveBeenCalledTimes(1);
+
+        devices[FRIEND] = ["F1", "F2"];
+        client.emit(CryptoEvent.DevicesUpdated, [FRIEND, STRANGER], false);
+        await flush();
+        expect(crypto.encryptToDeviceMessages).toHaveBeenCalledTimes(2);
+        const [, sentTo, payload] = crypto.encryptToDeviceMessages.mock.calls[1];
+        expect(sentTo.map((d) => d.deviceId)).toEqual(["F1", "F2"]);
+        expect(payload).toMatchObject({ activities: [{ name: "Factorio" }] });
+
+        // Once is enough: with nothing else changed, the next update sends nothing.
+        transport.update();
+        await flush();
+        expect(crypto.encryptToDeviceMessages).toHaveBeenCalledTimes(2);
+        await transport.stop();
+
+        client.emit(CryptoEvent.DevicesUpdated, [FRIEND], false);
+        await flush();
+        expect(crypto.encryptToDeviceMessages).toHaveBeenCalledTimes(3); // only the clear sent on stop
     });
 
     it("sends nothing again when nothing changed, and clears people who may no longer see it", async () => {

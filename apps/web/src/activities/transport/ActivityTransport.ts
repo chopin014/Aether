@@ -15,6 +15,7 @@ import {
     RoomMemberEvent,
     type SendToDeviceContentMap,
 } from "matrix-js-sdk/src/matrix";
+import { CryptoEvent } from "matrix-js-sdk/src/crypto-api";
 import { logger as rootLogger } from "matrix-js-sdk/src/logger";
 import { KnownMembership } from "matrix-js-sdk/src/types";
 
@@ -77,6 +78,8 @@ export class ActivityTransport {
     private readonly remote = new Map<string, RemoteState>();
     /** Fingerprint of the last content each person received; removed after they got an empty update. */
     private readonly sent = new Map<string, string>();
+    /** People who see our activity and signed in on another device since: they get it again, not only on a change. */
+    private readonly devicesChanged = new Set<string>();
     private readonly sendTimes: number[] = [];
     private debounce?: ReturnType<typeof setTimeout>;
     private heartbeat?: ReturnType<typeof setInterval>;
@@ -103,6 +106,8 @@ export class ActivityTransport {
         // heartbeat: someone who left a Space or a DM gets their last (empty) update at once.
         this.opts.client.on(RoomMemberEvent.Membership, this.onMembership);
         this.opts.client.on(ClientEvent.AccountData, this.onAccountData);
+        // A device signed in after the last update would otherwise wait for the next heartbeat.
+        this.opts.client.on(CryptoEvent.DevicesUpdated, this.onDevicesUpdated);
         this.heartbeat = setInterval(() => void this.send(true), ACTIVITY_HEARTBEAT_MS);
         this.update();
     }
@@ -115,6 +120,8 @@ export class ActivityTransport {
         this.opts.client.off(ClientEvent.ReceivedToDeviceMessage, this.onToDevice);
         this.opts.client.off(RoomMemberEvent.Membership, this.onMembership);
         this.opts.client.off(ClientEvent.AccountData, this.onAccountData);
+        this.opts.client.off(CryptoEvent.DevicesUpdated, this.onDevicesUpdated);
+        this.devicesChanged.clear();
         clearInterval(this.heartbeat);
         clearTimeout(this.debounce);
         await this.sending;
@@ -128,6 +135,10 @@ export class ActivityTransport {
     /** Local activity, privacy or the set of recipients changed; send soon. */
     public update(): void {
         this.generation++;
+        this.schedule();
+    }
+
+    private schedule(): void {
         if (!this.started) return;
         clearTimeout(this.debounce);
         this.debounce = setTimeout(() => void this.send(false), DEBOUNCE_MS);
@@ -184,6 +195,8 @@ export class ActivityTransport {
             const local = this.opts.getLocal();
             const recent = this.opts.getRecent();
             const recipients: ActivityRecipient[] = selectActivityRecipients(this.opts.client, privacy);
+            const refresh = new Set(this.devicesChanged);
+            this.devicesChanged.clear();
             const outgoing = new Map<string, ActivityWireContent>();
             const current = new Set<string>();
             for (const { userId, viewer } of recipients) {
@@ -196,7 +209,7 @@ export class ActivityTransport {
                 current.add(userId);
                 const content = this.content(activities, shareRecent ? viewerRecent : undefined);
                 const fingerprint = JSON.stringify([content.activities, content.recent]);
-                if (heartbeat ? activities.length > 0 : this.sent.get(userId) !== fingerprint)
+                if (heartbeat ? activities.length > 0 : this.sent.get(userId) !== fingerprint || refresh.has(userId))
                     outgoing.set(userId, content);
             }
             // People who saw something before but are no longer recipients (sharing off, hidden, left the Space).
@@ -210,6 +223,10 @@ export class ActivityTransport {
                 const content = outgoing.get(userId)!;
                 if (isEmpty(content)) this.sent.delete(userId);
                 else this.sent.set(userId, JSON.stringify([content.activities, content.recent]));
+            }
+            // Someone whose new device could not be reached yet is tried again with the next send.
+            for (const userId of refresh) {
+                if (!delivered.has(userId) && this.sent.has(userId)) this.devicesChanged.add(userId);
             }
             // Something changed while this was prepared; what was held back goes out with the next send.
             if (delivered.size < outgoing.size && generation !== this.generation) this.resend = true;
@@ -301,6 +318,14 @@ export class ActivityTransport {
         if (!room) return;
         const own = member.userId === this.opts.client.getUserId();
         if (own || room.isSpaceRoom() || isDirectRoom(this.opts.client, member.roomId)) this.update();
+    };
+
+    private readonly onDevicesUpdated = (userIds: string[]): void => {
+        const seeing = userIds.filter((userId) => this.sent.has(userId));
+        if (!seeing.length) return;
+        for (const userId of seeing) this.devicesChanged.add(userId);
+        // Not a change in who may see what, so a send already being prepared stays valid.
+        this.schedule();
     };
 
     private readonly onAccountData = (event: MatrixEvent): void => {
