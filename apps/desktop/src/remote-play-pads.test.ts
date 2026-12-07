@@ -33,7 +33,16 @@ vi.mock("electron", () => ({
         on: vi.fn((channel, callback) => listeners.set(channel, callback)),
         removeAllListeners: vi.fn(),
     },
+    powerMonitor: { on: vi.fn(), removeListener: vi.fn() },
+    globalShortcut: { register: vi.fn(() => true), unregister: vi.fn() },
+    dialog: { showMessageBox: vi.fn() },
+    BrowserWindow: { fromWebContents: vi.fn() },
+    Notification: Object.assign(
+        vi.fn(() => ({ show: vi.fn() })),
+        { isSupported: () => true },
+    ),
 }));
+vi.mock("./tray.js", () => ({ setRemoteControlStop: vi.fn() }));
 
 /** A helper that records frames and answers as told. */
 class FakeHelper extends EventEmitter {
@@ -358,6 +367,34 @@ describe("RemotePlayPads", () => {
         expect(helpers[0].stdin.writableEnded).toBe(true);
     });
 
+    it("asks the host before the page may make a keyboard and mouse, and only for its main frame", async () => {
+        const owner = Object.assign(new EventEmitter(), { mainFrame: {}, isDestroyed: () => false, send: vi.fn() });
+        const helpers: FakeHelper[] = [];
+        const confirm = vi.fn(async () => true);
+        const stopKey = { register: vi.fn(async () => true), unregister: vi.fn() };
+        const pads = setupRemotePlayPads(
+            owner as unknown as WebContents,
+            () => {
+                const helper = new FakeHelper();
+                helpers.push(helper);
+                return helper as unknown as Helper;
+            },
+            undefined,
+            "linux",
+            { confirm, stopKey, setTrayStop: vi.fn() },
+        );
+        const ask = handlers.get("aether:remote-play-confirm-control")!;
+        await expect(async () => ask({ sender: owner, senderFrame: {} }, "Bob", "@bob:example.org")).rejects.toThrow();
+        expect(confirm).not.toHaveBeenCalled();
+        expect(await ask({ sender: owner, senderFrame: owner.mainFrame }, "Bob", "@bob:example.org")).toBe(true);
+        expect(pads.isArmed).toBe(true);
+
+        const pad = listeners.get("aether:remote-play-pad")!;
+        pad({ sender: owner, senderFrame: owner.mainFrame }, "desk-close");
+        expect(pads.isArmed).toBe(false);
+        expect(stopKey.unregister).toHaveBeenCalledOnce();
+    });
+
     it("finds the bundled helper in the app's resources", () => {
         const resources = path.join("Aether", "resources");
         expect(helperPath(resources, "linux")).toBe(path.join(resources, "native", "remote-play", "aether-pad"));
@@ -393,6 +430,175 @@ describe("RemotePlayPads", () => {
             await handlers.get("aether:remote-play-install-driver")!({ sender: owner, senderFrame: owner.mainFrame }),
         ).toBe("failed");
         expect(install).toHaveBeenCalledOnce();
+    });
+});
+
+/** A 42-byte keyboard and mouse frame holding the given HID usages and buttons, moving by the given amounts. */
+function deskFrame(usages: number[], buttons = 0, dx = 0, dy = 0, wheel = 0): Uint8Array {
+    const frame = new Uint8Array(42);
+    for (const usage of usages) frame[usage >> 3] |= 1 << (usage & 7);
+    frame[32] = buttons;
+    const view = new DataView(frame.buffer);
+    view.setInt16(34, dx, true);
+    view.setInt16(36, dy, true);
+    view.setInt16(38, wheel, true);
+    return frame;
+}
+
+const KEY_W = 0x1a;
+const ESCAPE = 0x29;
+const CTRL = 0xe0;
+const SHIFT = 0xe1;
+const ALT = 0xe2;
+/** Desk frames sent to a helper: operation and the payload bytes after the seat. */
+const deskFrames = (helper: FakeHelper): number[][] =>
+    helper.frames.filter((frame) => frame[1] === 1).map((frame) => [frame[0], ...frame.slice(2, 6)]);
+
+describe("RemotePlayPads keyboard and mouse", () => {
+    async function ready(platform: NodeJS.Platform = "linux"): Promise<ReturnType<typeof fixture>> {
+        const result = fixture(platform);
+        const status = result.pads.status();
+        result.helpers[0].reply(0, 0, 0);
+        await status;
+        return result;
+    }
+
+    it("makes nothing until the host agreed in the app's own dialog", async () => {
+        const { pads, events, helpers } = await ready();
+        pads.openDesk(5);
+        pads.applyDesk(deskFrame([KEY_W]));
+        await settle();
+        expect(deskFrames(helpers[0])).toEqual([]);
+        expect(events).toEqual([{ type: "desk-failed", id: 5 }]);
+
+        pads.arm();
+        pads.openDesk(6);
+        helpers[0].reply(1, 1);
+        await settle();
+        expect(events.at(-1)).toEqual({ type: "desk-opened", id: 6 });
+        expect(deskFrames(helpers[0])).toEqual([[5, 0, 0, 0, 0]]);
+        // One keyboard at a time.
+        pads.openDesk(7);
+        expect(events.at(-1)).toEqual({ type: "desk-failed", id: 7 });
+    });
+
+    it("presses and lets go of exactly the frame's keys and buttons, then moves", async () => {
+        const { pads, helpers } = await ready();
+        pads.arm();
+        pads.openDesk(1);
+        pads.applyDesk(deskFrame([KEY_W], 0x01, 5, -2, 120));
+        pads.applyDesk(deskFrame([KEY_W], 0x01));
+        pads.applyDesk(deskFrame([], 0));
+        await settle();
+        expect(deskFrames(helpers[0])).toEqual([
+            [5, 0, 0, 0, 0],
+            // W is Linux's key 17, down.
+            [6, 17, 0, 1, 0],
+            [7, 0x01, 1, 0, 0],
+            [8, 5, 0, 0xfe, 0xff],
+            [9, 120, 0, 0, 0],
+            // The same keys again press nothing.
+            [6, 17, 0, 0, 0],
+            [7, 0x01, 0, 0, 0],
+        ]);
+    });
+
+    it("sends Windows scan codes on Windows, extended keys marked", async () => {
+        const { pads, helpers } = await ready("win32");
+        pads.arm();
+        pads.openDesk(1);
+        // W, then the right arrow (E0 4D).
+        pads.applyDesk(deskFrame([KEY_W, 0x4f]));
+        await settle();
+        expect(deskFrames(helpers[0]).slice(1)).toEqual([
+            [6, 0x11, 0, 1, 0],
+            [6, 0x4d, 0x01, 1, 0],
+        ]);
+    });
+
+    it("never presses the host's stop key, or keys outside an ordinary keyboard", async () => {
+        const { pads, helpers } = await ready();
+        pads.arm();
+        pads.openDesk(1);
+        pads.applyDesk(deskFrame([CTRL, ALT, SHIFT, ESCAPE, 0xa5]));
+        await settle();
+        const pressed = deskFrames(helpers[0])
+            .filter((frame) => frame[0] === 6)
+            .map((frame) => frame[1]);
+        // Control, Alt and Shift go down; Escape and the unknown usage do not.
+        expect(pressed.sort((a, b) => a - b)).toEqual([29, 42, 56]);
+        // Escape alone is fine.
+        pads.applyDesk(deskFrame([ESCAPE]));
+        await settle();
+        expect(deskFrames(helpers[0]).at(-1)).toEqual([6, 1, 0, 1, 0]);
+    });
+
+    it("holds keys given while the helper starts, without their movement", async () => {
+        const { pads, helpers } = fixture();
+        pads.arm();
+        pads.openDesk(1);
+        pads.applyDesk(deskFrame([KEY_W], 0, 40, 40));
+        helpers[0].reply(0, 0, 0);
+        await settle();
+        expect(deskFrames(helpers[0])).toEqual([
+            [5, 0, 0, 0, 0],
+            [6, 17, 0, 1, 0],
+        ]);
+    });
+
+    it("presses again after the helper let go by itself, and says so", async () => {
+        const { pads, events, helpers } = await ready();
+        pads.arm();
+        pads.openDesk(3);
+        helpers[0].reply(1, 1);
+        pads.applyDesk(deskFrame([KEY_W]));
+        await settle();
+        helpers[0].reply(4, 1);
+        await settle();
+        expect(events.at(-1)).toEqual({ type: "desk-rested", id: 3 });
+        pads.applyDesk(deskFrame([KEY_W]));
+        await settle();
+        expect(deskFrames(helpers[0]).filter((frame) => frame[0] === 6)).toHaveLength(2);
+    });
+
+    it("ends the host's agreement with the keyboard and mouse, and when control is taken back", async () => {
+        const { pads, events, helpers } = await ready();
+        pads.arm();
+        pads.openDesk(1);
+        pads.closeDesk();
+        expect(pads.isArmed).toBe(false);
+        pads.openDesk(2);
+        expect(events.at(-1)).toEqual({ type: "desk-failed", id: 2 });
+        await settle();
+        expect(deskFrames(helpers[0]).map((frame) => frame[0])).toEqual([5, 10]);
+
+        pads.arm();
+        pads.openDesk(4);
+        pads.endControl("stop_key");
+        expect(events.at(-1)).toEqual({ type: "control-ended", reason: "stop_key" });
+        expect(pads.isArmed).toBe(false);
+        // Nobody had control: nothing to say.
+        const count = events.length;
+        pads.endControl("locked");
+        expect(events).toHaveLength(count);
+    });
+
+    it("renews while only the keyboard and mouse are open, and counts them lost with the helper", async () => {
+        const { pads, events, helpers } = await ready();
+        pads.arm();
+        pads.openDesk(1);
+        pads.renew();
+        await settle();
+        expect(helpers[0].frames.at(-1)?.[0]).toBe(4);
+        helpers[0].emit("exit", 1);
+        expect(events.at(-1)).toEqual({ type: "lost" });
+    });
+
+    it("stops the agreement with the page", async () => {
+        const { pads } = await ready();
+        pads.arm();
+        pads.stop();
+        expect(pads.isArmed).toBe(false);
     });
 });
 
@@ -489,6 +695,127 @@ describe.skipIf(!canMakeDevices)("aether-pad on this kernel", () => {
 });
 
 /**
+ * Takes an input device for itself (EVIOCGRAB) and prints its key and relative events, so a test can press keys and
+ * move the pointer without any of it reaching the desktop it runs on.
+ */
+const GRABBER = `
+#include <fcntl.h>
+#include <linux/input.h>
+#include <poll.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+    if (argc < 3) return 2;
+    int fd = open(argv[1], O_RDONLY);
+    if (fd < 0 || ioctl(fd, EVIOCGRAB, 1) != 0) { printf("nograb\\n"); fflush(stdout); return 1; }
+    printf("grabbed\\n");
+    fflush(stdout);
+    int timeout = atoi(argv[2]);
+    struct input_event event;
+    struct pollfd input = {.fd = fd, .events = POLLIN};
+    while (poll(&input, 1, timeout) > 0 && read(fd, &event, sizeof(event)) == (ssize_t)sizeof(event)) {
+        if (event.type == EV_KEY || event.type == EV_REL) {
+            printf("%d %d %d\\n", event.type, event.code, event.value);
+            fflush(stdout);
+        }
+    }
+    return 0;
+}
+`;
+
+describe.skipIf(!canMakeDevices)("aether-pad keyboard and mouse on this kernel", () => {
+    const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../native/aether-pad.c");
+
+    /** Whether a key code is in a /sys capabilities bitmap: hex words, most significant first. */
+    function hasCapability(bitmap: string, code: number): boolean {
+        const words = bitmap.trim().split(" ").reverse();
+        const bits = BigInt("0x" + (words[Math.floor(code / 64)] ?? "0"));
+        return ((bits >> BigInt(code % 64)) & 1n) === 1n;
+    }
+
+    it("makes a keyboard and mouse of ordinary keys only, lets go on its deadline and removes it", async () => {
+        const directory = mkdtempSync(path.join(tmpdir(), "aether-desk-"));
+        const binary = path.join(directory, "aether-pad");
+        const grabber = path.join(directory, "grab");
+        execFileSync("cc", ["-O2", "-Wall", "-Wextra", "-Werror", source, "-o", binary]);
+        execFileSync("cc", ["-O2", "-x", "c", "-", "-o", grabber], { input: GRABBER });
+        const events: RemotePlayPadEvent[] = [];
+        const pads = new RemotePlayPads(
+            (event) => events.push(event),
+            () => spawn(binary, [], { stdio: ["pipe", "pipe", "ignore"] }),
+        );
+        try {
+            expect(await pads.status()).toEqual({ available: true });
+            pads.arm();
+            pads.openDesk(9);
+            await vi.waitFor(() => expect(events).toContainEqual({ type: "desk-opened", id: 9 }));
+            const node = readdirSync("/sys/class/input").find((name) => {
+                try {
+                    return (
+                        readFileSync(`/sys/class/input/${name}/device/phys`, "utf8").trim() === "aether/remote-play/1"
+                    );
+                } catch {
+                    return false;
+                }
+            });
+            expect(node).toMatch(/^event\d+$/);
+            const device = `/sys/class/input/${node}/device`;
+            expect(readFileSync(`${device}/name`, "utf8").trim()).toBe("Aether remote keyboard and mouse");
+            const keys = readFileSync(`${device}/capabilities/key`, "utf8");
+            // Letters and mouse buttons, but no power, sleep or wake key.
+            expect(hasCapability(keys, 30)).toBe(true);
+            expect(hasCapability(keys, 0x110)).toBe(true);
+            for (const code of [116, 142, 143]) expect(hasCapability(keys, code)).toBe(false);
+
+            // Nothing is sent until the device is ours alone.
+            const reader = await vi.waitFor(
+                () => {
+                    const child = spawn(grabber, [`/dev/input/${node}`, "1500"], {
+                        stdio: ["ignore", "pipe", "ignore"],
+                    });
+                    return child;
+                },
+                { timeout: 2000 },
+            );
+            let output = "";
+            // The reader process, and its output with it, ends with the test.
+            // oxlint-disable-next-line element-web/no-leaked-emitter-listener
+            reader.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
+            await vi.waitFor(() => expect(output).toMatch(/^(grabbed|nograb)/), { timeout: 2000 });
+            expect(output.startsWith("grabbed")).toBe(true);
+
+            // W and the left button down, moved right 3 and up 4, wheel up a notch.
+            const frame = new Uint8Array(42);
+            frame[0x1a >> 3] |= 1 << (0x1a & 7);
+            frame[32] = 0x01;
+            const view = new DataView(frame.buffer);
+            view.setInt16(34, 3, true);
+            view.setInt16(36, -4, true);
+            view.setInt16(38, 120, true);
+            pads.applyDesk(frame);
+            const lines = (): string[] => output.split("\n").slice(1).filter(Boolean);
+            await vi.waitFor(() =>
+                expect(lines()).toEqual(
+                    expect.arrayContaining(["1 17 1", "1 272 1", "2 0 3", "2 1 -4", "2 11 120", "2 8 1"]),
+                ),
+            );
+            // No renewal: the helper lets go by itself.
+            await vi.waitFor(() => expect(lines()).toEqual(expect.arrayContaining(["1 17 0", "1 272 0"])), {
+                timeout: 1500,
+            });
+            await vi.waitFor(() => expect(events).toContainEqual({ type: "desk-rested", id: 9 }));
+            pads.closeDesk();
+            await vi.waitFor(() => expect(existsSync(`/sys/class/input/${node}`)).toBe(false));
+            reader.kill();
+        } finally {
+            pads.stop();
+        }
+    });
+});
+
+/**
  * The Windows helper's protocol, with its bus kept in memory: natively on Windows with clang, or elsewhere through Wine
  * when AETHER_PAD_ZIG names a zig compiler to build it with.
  */
@@ -572,6 +899,27 @@ describe.skipIf(!windowsHelper)("aether-pad for Windows", () => {
                 timeout: 3000,
             });
             pads.closeSeat(3);
+        } finally {
+            pads.stop();
+        }
+    }, 60_000);
+
+    it("takes keyboard and mouse frames, lets go on its deadline and closes them", async () => {
+        const events: RemotePlayPadEvent[] = [];
+        const pads = new RemotePlayPads((event) => events.push(event), start(), "win32");
+        try {
+            expect(await waitForStatus(pads)).toEqual({ available: true });
+            pads.arm();
+            pads.openDesk(11);
+            await vi.waitFor(() => expect(events).toContainEqual({ type: "desk-opened", id: 11 }), { timeout: 5000 });
+            // W held, then no renewal: the helper lets go by itself and says so.
+            const frame = new Uint8Array(42);
+            frame[0x1a >> 3] |= 1 << (0x1a & 7);
+            pads.applyDesk(frame);
+            await vi.waitFor(() => expect(events).toContainEqual({ type: "desk-rested", id: 11 }), {
+                timeout: 3000,
+            });
+            pads.closeDesk();
         } finally {
             pads.stop();
         }

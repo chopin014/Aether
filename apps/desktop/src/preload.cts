@@ -124,6 +124,11 @@ contextBridge.exposeInMainWorld("electron", {
             return () => ipcRenderer.removeListener("aether:remote-play-event", handler);
         },
         installDriver: () => ipcRenderer.invoke("aether:remote-play-install-driver"),
+        confirmControl: (displayName: string, userId: string) =>
+            ipcRenderer.invoke("aether:remote-play-confirm-control", displayName, userId),
+        openDesk: (id: number) => ipcRenderer.send("aether:remote-play-pad", "desk-open", id),
+        applyDesk: (frame: Uint8Array) => ipcRenderer.send("aether:remote-play-pad", "desk-apply", frame),
+        closeDesk: () => ipcRenderer.send("aether:remote-play-pad", "desk-close"),
     } satisfies RemotePlayPadApi,
 
     siteView: {

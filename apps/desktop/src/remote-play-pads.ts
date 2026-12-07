@@ -2,8 +2,9 @@ import { spawn, type ChildProcessByStdio } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Readable, Writable } from "node:stream";
-import { app, ipcMain, type WebContents } from "electron";
+import { app, ipcMain, powerMonitor, type WebContents } from "electron";
 import type {
+    RemotePlayControlEndReason,
     RemotePlayDriverInstallResult,
     RemotePlayPadEvent,
     RemotePlayPadProblem,
@@ -11,6 +12,17 @@ import type {
 } from "shared-types";
 
 import { installDriverOnce } from "./remote-play-driver.js";
+import { hostKeyCode, makesStopKey } from "./remote-play-keys.js";
+import {
+    confirmInDialog,
+    nativeStopKey,
+    portalStopKey,
+    RemotePlayControlGate,
+    systemNotify,
+    type ControlDeps,
+} from "./remote-play-control.js";
+import { setRemoteControlStop } from "./tray.js";
+import { getBuildConfig } from "./build-config.js";
 
 /** The helper's request frame: operation, seat, 14 bytes of controller state. */
 const FRAME_BYTES = 16;
@@ -26,7 +38,22 @@ const enum Op {
     State = 2,
     Close = 3,
     Renew = 4,
+    DeskOpen = 5,
+    /** A key, by the host's own code (u16 at 2), down or up (byte 4). */
+    DeskKey = 6,
+    /** A mouse button bit (byte 2), down or up (byte 3). */
+    DeskButton = 7,
+    /** Pointer movement: two i16 at 2 and 4. */
+    DeskMove = 8,
+    /** Wheel turning in 120ths of a notch: vertical and horizontal i16 at 2 and 4. */
+    DeskWheel = 9,
+    DeskClose = 10,
 }
+
+/** The helper's seat number for the keyboard and mouse; controllers are 2 to 4. */
+const DESK_SEAT = 1;
+const DESK_FRAME_BYTES = 42;
+const DESK_BUTTONS = [0x01, 0x02, 0x04, 0x08, 0x10];
 
 const enum Reply {
     Ready = 0,
@@ -64,6 +91,18 @@ interface Reservation {
     pending?: Uint8Array;
 }
 
+/** The guest's keyboard and mouse on this computer, while open. */
+interface Desk {
+    readonly id: number;
+    /** Whether its Open frame went to the helper. */
+    sent: boolean;
+    /** Keys held, by HID usage. */
+    readonly held: Set<number>;
+    buttons: number;
+    /** The latest frame given before the Open frame went, without its movement. */
+    pending?: Uint8Array;
+}
+
 /**
  * The host's virtual controllers, made by a small helper program that this class starts on demand and stops with
  * the renderer that uses it. The helper releases every controller on its own when renewals stop, and removes them all
@@ -81,6 +120,14 @@ export class RemotePlayPads {
      * each answer belongs to the oldest: an answer for a seat closed and opened again since must not touch the new one.
      */
     private awaiting = new Map<number, Reservation[]>();
+    /**
+     * Whether the host agreed, in the app's own dialog, to give someone the keyboard and mouse. Nothing the page
+     * asks makes them otherwise; the agreement lasts until they are closed.
+     */
+    private armed = false;
+    private desk: Desk | null = null;
+    /** Keyboard and mouse opens sent to the running helper and not yet answered, oldest first. */
+    private deskAwaiting: Desk[] = [];
 
     public constructor(
         private readonly emit: (event: RemotePlayPadEvent) => void,
@@ -156,6 +203,8 @@ export class RemotePlayPads {
                         settle(code === 0 ? { available: true } : { available: false, problem: this.problemOf(code) });
                     } else if (this.helper !== started) {
                         // A replaced helper's controllers are gone; what it says about them no longer matters.
+                    } else if (seat === DESK_SEAT) {
+                        this.deskReply(kind);
                     } else if (kind === Reply.Opened || kind === Reply.Failed) {
                         const reservation = this.awaiting.get(seat)?.shift();
                         if (!reservation || this.open.get(seat) !== reservation) continue;
@@ -174,6 +223,20 @@ export class RemotePlayPads {
         });
     }
 
+    private deskReply(kind: number): void {
+        if (kind === Reply.Opened || kind === Reply.Failed) {
+            const desk = this.deskAwaiting.shift();
+            if (!desk || this.desk !== desk) return;
+            if (kind === Reply.Failed) this.desk = null;
+            this.emit({ type: kind === Reply.Opened ? "desk-opened" : "desk-failed", id: desk.id });
+        } else if (kind === Reply.Rested && this.desk && !this.deskAwaiting.length) {
+            // The helper let go of everything: the next frame must press again whatever is held then.
+            this.desk.held.clear();
+            this.desk.buttons = 0;
+            this.emit({ type: "desk-rested", id: this.desk.id });
+        }
+    }
+
     private problemOf(code: number): RemotePlayPadProblem {
         if (code === EACCES || code === EPERM) return "no_permission";
         if (code === ENOENT && this.platform === "win32") return "missing_driver";
@@ -187,8 +250,10 @@ export class RemotePlayPads {
         this.ready = undefined;
         this.available = false;
         this.awaiting = new Map();
-        if (this.open.size > 0) {
+        this.deskAwaiting = [];
+        if (this.open.size > 0 || this.desk) {
             this.open.clear();
+            this.desk = null;
             this.emit({ type: "lost" });
         }
     }
@@ -202,6 +267,19 @@ export class RemotePlayPads {
         if (state) frame.set(state, 2);
         helper.stdin.write(frame);
         return true;
+    }
+
+    /** Sends a keyboard and mouse frame with two 16-bit values. */
+    private sendDesk(op: Op, first: number, second = 0, signed = false): void {
+        const payload = Buffer.alloc(4);
+        if (signed) {
+            payload.writeInt16LE(first, 0);
+            payload.writeInt16LE(second, 2);
+        } else {
+            payload.writeUInt16LE(first, 0);
+            payload.writeUInt16LE(second, 2);
+        }
+        this.send(op, DESK_SEAT, payload);
     }
 
     private sendOpen(seat: number, reservation: Reservation): void {
@@ -251,7 +329,111 @@ export class RemotePlayPads {
     }
 
     public renew(): void {
-        if (this.open.size > 0) this.send(Op.Renew, 0);
+        if (this.open.size > 0 || this.desk) this.send(Op.Renew, 0);
+    }
+
+    /** The host agreed in the app's own dialog: the page may now make the keyboard and mouse. */
+    public arm(): void {
+        this.armed = true;
+    }
+
+    public get isArmed(): boolean {
+        return this.armed;
+    }
+
+    public openDesk(id: unknown): void {
+        if (!isOpenId(id)) return;
+        if (!this.armed || this.desk) {
+            // Nobody agreed here, or they are open already: the page gets no second keyboard.
+            this.emit({ type: "desk-failed", id });
+            return;
+        }
+        const desk: Desk = { id, sent: false, held: new Set(), buttons: 0 };
+        this.desk = desk;
+        if (this.available) {
+            this.sendDeskOpen(desk);
+            return;
+        }
+        void this.status().then((status) => {
+            if (this.desk !== desk) return;
+            if (!status.available) {
+                this.desk = null;
+                this.emit({ type: "desk-failed", id });
+                return;
+            }
+            this.sendDeskOpen(desk);
+        });
+    }
+
+    private sendDeskOpen(desk: Desk): void {
+        if (!this.send(Op.DeskOpen, DESK_SEAT)) return;
+        desk.sent = true;
+        this.deskAwaiting.push(desk);
+        const pending = desk.pending;
+        desk.pending = undefined;
+        if (pending) this.applyDesk(pending);
+    }
+
+    /**
+     * Applies a frame from the page: presses and releases keys and buttons until exactly the frame's are held, then
+     * moves. Keys outside the allowed set, and the host's own stop key, are never pressed.
+     */
+    public applyDesk(frame: unknown): void {
+        const desk = this.desk;
+        if (!this.armed || !desk || !(frame instanceof Uint8Array) || frame.byteLength !== DESK_FRAME_BYTES) return;
+        if (!desk.sent) {
+            // Held keys and buttons still count once it opens; movement from before does not.
+            const held = frame.slice();
+            held.fill(0, 34);
+            desk.pending = held;
+            return;
+        }
+        const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+        const wanted = new Set<number>();
+        for (let usage = 0; usage < 256; usage++) {
+            if (frame[usage >> 3] & (1 << (usage & 7))) wanted.add(usage);
+        }
+        // Letting go first, so a key moving between two held ones is never held twice over.
+        // Deleting the key being visited is safe while going through a set.
+        for (const usage of desk.held) {
+            if (wanted.has(usage)) continue;
+            desk.held.delete(usage);
+            this.sendDesk(Op.DeskKey, hostKeyCode(usage, this.platform)!, 0);
+        }
+        for (const usage of wanted) {
+            if (desk.held.has(usage)) continue;
+            const code = hostKeyCode(usage, this.platform);
+            if (code === undefined || makesStopKey(wanted, usage)) continue;
+            desk.held.add(usage);
+            this.sendDesk(Op.DeskKey, code, 1);
+        }
+        const buttons = view.getUint8(32);
+        for (const bit of DESK_BUTTONS) {
+            if ((buttons & bit) === (desk.buttons & bit)) continue;
+            this.sendDesk(Op.DeskButton, bit | ((buttons & bit ? 1 : 0) << 8));
+        }
+        desk.buttons = buttons & DESK_BUTTONS.reduce((mask, bit) => mask | bit, 0);
+        const dx = view.getInt16(34, true);
+        const dy = view.getInt16(36, true);
+        if (dx || dy) this.sendDesk(Op.DeskMove, dx, dy, true);
+        const wheel = view.getInt16(38, true);
+        const hwheel = view.getInt16(40, true);
+        if (wheel || hwheel) this.sendDesk(Op.DeskWheel, wheel, hwheel, true);
+    }
+
+    /** Lets go of everything and removes the keyboard and mouse; the host's agreement ends with them. */
+    public closeDesk = (): void => {
+        this.armed = false;
+        const desk = this.desk;
+        this.desk = null;
+        if (desk?.sent) this.send(Op.DeskClose, DESK_SEAT);
+    };
+
+    /** The host took back control outside the page: close at once, then tell the page. */
+    public endControl(reason: RemotePlayControlEndReason): void {
+        if (!this.armed && !this.desk) return;
+        this.closeDesk();
+        this.emit({ type: "control-ended", reason });
     }
 
     /** Stops the helper, which removes every controller. */
@@ -262,6 +444,9 @@ export class RemotePlayPads {
     };
 
     private reset(): void {
+        this.armed = false;
+        this.desk = null;
+        this.deskAwaiting = [];
         this.awaiting = new Map();
         this.helper = undefined;
         this.ready = undefined;
@@ -278,12 +463,21 @@ export class RemotePlayPads {
     }
 }
 
+/** The stop key for this desktop: the shortcut portal under Wayland, Electron's own shortcuts elsewhere. */
+function stopKeyFor(platform: NodeJS.Platform): ControlDeps["stopKey"] {
+    if (platform === "linux" && (process.env.XDG_SESSION_TYPE === "wayland" || process.env.WAYLAND_DISPLAY)) {
+        return portalStopKey(getBuildConfig().desktopName.replace(/\.desktop$/, ""));
+    }
+    return platform === "win32" || platform === "linux" ? nativeStopKey() : null;
+}
+
 /** Install the controller IPC, restricted to the app's top-level renderer, and tie the helper's life to it. */
 export function setupRemotePlayPads(
     owner: WebContents,
     start?: () => Helper,
     installDriver: () => Promise<RemotePlayDriverInstallResult> = installDriverOnce,
     platform: NodeJS.Platform = process.platform,
+    controlDeps?: ControlDeps,
 ): RemotePlayPads {
     const pads = new RemotePlayPads(
         (event) => {
@@ -299,6 +493,20 @@ export function setupRemotePlayPads(
     );
     const fromOwner = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean =>
         event.sender === owner && event.senderFrame === owner.mainFrame;
+    const gate = new RemotePlayControlGate(
+        pads,
+        controlDeps ?? {
+            confirm: confirmInDialog(owner),
+            stopKey: stopKeyFor(platform),
+            setTrayStop: setRemoteControlStop,
+            notify: systemNotify,
+        },
+    );
+    ipcMain.removeHandler("aether:remote-play-confirm-control");
+    ipcMain.handle("aether:remote-play-confirm-control", (event, displayName: unknown, userId: unknown) => {
+        if (!fromOwner(event)) throw new Error("Invalid remote play sender");
+        return gate.confirm(displayName, userId);
+    });
     ipcMain.removeHandler("aether:remote-play-status");
     ipcMain.handle("aether:remote-play-status", (event) => {
         if (!fromOwner(event)) throw new Error("Invalid remote play sender");
@@ -317,11 +525,29 @@ export function setupRemotePlayPads(
         else if (op === "apply") pads.apply(seat, extra);
         else if (op === "close") pads.closeSeat(seat);
         else if (op === "renew") pads.renew();
+        else if (op === "desk-open") pads.openDesk(seat);
+        else if (op === "desk-apply") pads.applyDesk(seat);
+        else if (op === "desk-close") {
+            pads.closeDesk();
+            gate.stopWatching();
+        }
     });
-    // Controllers belong to the page that opened them.
-    owner.on("destroyed", pads.stop);
-    owner.on("render-process-gone", pads.stop);
-    owner.on("did-start-loading", pads.stop);
-    app.on("will-quit", pads.stop);
+    // Locking the screen takes back control: whoever had it cannot use the computer past the lock screen anyway.
+    const locked = (): void => gate.end("locked");
+    powerMonitor.on("lock-screen", locked);
+    powerMonitor.on("suspend", locked);
+    const stop = (): void => {
+        pads.stop();
+        gate.stopWatching();
+    };
+    // Controllers, and the keyboard and mouse, belong to the page that opened them.
+    owner.on("destroyed", stop);
+    owner.on("render-process-gone", stop);
+    owner.on("did-start-loading", stop);
+    app.on("will-quit", stop);
+    owner.once("destroyed", () => {
+        powerMonitor.removeListener("lock-screen", locked);
+        powerMonitor.removeListener("suspend", locked);
+    });
     return pads;
 }

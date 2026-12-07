@@ -3,13 +3,16 @@
  *
  * Aether starts this program and talks to it over its standard input and output; it has no other way in. Every
  * request is a fixed 16-byte frame: an operation, a seat (2 to 4), and for a state the controller's complete state.
- * The program cannot be asked to open any file, make any other kind of device or send keyboard or mouse input.
+ * Seat 1 stands for the keyboard and mouse of a guest the host gave control: Aether opens them only after the host
+ * agreed in Aether's own dialog, and they can press only the keys of an ordinary keyboard listed here, never power or
+ * sleep keys. The program cannot be asked to open any file or make any other kind of device.
  *
  * Controllers look like a wired Xbox 360 controller to games, the way the kernel's own driver presents one, which
  * every game and game library recognises.
  *
  * It keeps controllers safe on its own: when nothing arrives from Aether for DEADLINE_MS it puts every controller at
- * rest, and says so for each one it moved, so Aether applies the next state even if it is the one it sent before.
+ * rest and lets go of every key and mouse button, and says so for each one it moved, so Aether applies the next state
+ * even if it is the one it sent before.
  * When Aether goes away (its end of the pipe closes) it exits, which removes the controllers.
  */
 
@@ -27,11 +30,14 @@
 #include <unistd.h>
 
 #define FRAME_BYTES 16
+#define DESK_SEAT 1
 #define FIRST_SEAT 2
 #define LAST_SEAT 4
 #define DEADLINE_MS 500
+#define WHEEL_NOTCH 120
 
 enum { OP_OPEN = 1, OP_STATE = 2, OP_CLOSE = 3, OP_RENEW = 4 };
+enum { OP_DESK_OPEN = 5, OP_DESK_KEY = 6, OP_DESK_BUTTON = 7, OP_DESK_MOVE = 8, OP_DESK_WHEEL = 9, OP_DESK_CLOSE = 10 };
 enum { REPLY_READY = 0, REPLY_OPENED = 1, REPLY_FAILED = 2, REPLY_CLOSED = 3, REPLY_RESTED = 4 };
 
 /* XInput button bits, as Aether sends them. */
@@ -75,6 +81,38 @@ struct seat {
 };
 
 static struct seat seats[LAST_SEAT + 1];
+
+/* The keys a guest may press: those of an ordinary keyboard. Aether's own list must match this one. */
+static const uint16_t DESK_KEYS[] = {
+    1,   2,   3,   4,   5,   6,   7,   8,   9,   10,  11,  12,  13,  14,  15,  16,  17,  18,  19,  20,  21,  22,
+    23,  24,  25,  26,  27,  28,  29,  30,  31,  32,  33,  34,  35,  36,  37,  38,  39,  40,  41,  42,  43,  44,
+    45,  46,  47,  48,  49,  50,  51,  52,  53,  54,  55,  56,  57,  58,  59,  60,  61,  62,  63,  64,  65,  66,
+    67,  68,  69,  70,  71,  72,  73,  74,  75,  76,  77,  78,  79,  80,  81,  82,  83,  86,  87,  88,  89,  92,
+    93,  94,  96,  97,  98,  99,  100, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 113, 114, 115, 117, 119,
+    121, 124, 125, 126, 127, 183, 184, 185, 186, 187, 188, 189, 190, 191, 192, 193, 194,
+};
+#define DESK_KEY_COUNT (sizeof(DESK_KEYS) / sizeof(DESK_KEYS[0]))
+
+static const struct {
+    uint8_t bit;
+    uint16_t code;
+} DESK_BUTTONS[] = {{0x01, BTN_LEFT}, {0x02, BTN_RIGHT}, {0x04, BTN_MIDDLE}, {0x08, BTN_SIDE}, {0x10, BTN_EXTRA}};
+#define DESK_BUTTON_COUNT (sizeof(DESK_BUTTONS) / sizeof(DESK_BUTTONS[0]))
+
+static struct {
+    int fd;
+    /* Keys held, by code: bit (code % 8) of byte (code / 8). */
+    uint8_t held[32];
+    uint8_t buttons;
+    /* Wheel turning not yet a whole notch, in 120ths. */
+    int32_t wheel_rest, hwheel_rest;
+} desk = {.fd = -1};
+
+static int is_desk_key(uint16_t code) {
+    for (size_t i = 0; i < DESK_KEY_COUNT; i++)
+        if (DESK_KEYS[i] == code) return 1;
+    return 0;
+}
 
 static uint16_t read_u16(const uint8_t *bytes) {
     return (uint16_t)(bytes[0] | (bytes[1] << 8));
@@ -180,6 +218,139 @@ static void close_pad(uint8_t seat) {
     memset(&entry->state, 0, sizeof(entry->state));
 }
 
+static int open_desk(void) {
+    int fd = open("/dev/uinput", O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return -errno;
+    int ok = ioctl(fd, UI_SET_EVBIT, EV_KEY) == 0 && ioctl(fd, UI_SET_EVBIT, EV_REL) == 0 &&
+             ioctl(fd, UI_SET_EVBIT, EV_SYN) == 0;
+    for (size_t i = 0; ok && i < DESK_KEY_COUNT; i++) ok = ioctl(fd, UI_SET_KEYBIT, DESK_KEYS[i]) == 0;
+    for (size_t i = 0; ok && i < DESK_BUTTON_COUNT; i++) ok = ioctl(fd, UI_SET_KEYBIT, DESK_BUTTONS[i].code) == 0;
+    ok = ok && ioctl(fd, UI_SET_RELBIT, REL_X) == 0 && ioctl(fd, UI_SET_RELBIT, REL_Y) == 0 &&
+         ioctl(fd, UI_SET_RELBIT, REL_WHEEL) == 0 && ioctl(fd, UI_SET_RELBIT, REL_HWHEEL) == 0 &&
+         ioctl(fd, UI_SET_RELBIT, REL_WHEEL_HI_RES) == 0 && ioctl(fd, UI_SET_RELBIT, REL_HWHEEL_HI_RES) == 0;
+    ok = ok && ioctl(fd, UI_SET_PHYS, "aether/remote-play/1") == 0;
+    struct uinput_setup setup;
+    memset(&setup, 0, sizeof(setup));
+    setup.id.bustype = BUS_VIRTUAL;
+    snprintf(setup.name, sizeof(setup.name), "Aether remote keyboard and mouse");
+    ok = ok && ioctl(fd, UI_DEV_SETUP, &setup) == 0 && ioctl(fd, UI_DEV_CREATE) == 0;
+    if (!ok) {
+        int error = errno ? errno : EIO;
+        close(fd);
+        return -error;
+    }
+    return fd;
+}
+
+static int desk_holds(uint16_t code) {
+    return (desk.held[code >> 3] >> (code & 7)) & 1;
+}
+
+static void desk_key(uint16_t code, int down) {
+    if (desk.fd < 0 || code >= 256 || !is_desk_key(code) || desk_holds(code) == !!down) return;
+    if (down) desk.held[code >> 3] |= (uint8_t)(1 << (code & 7));
+    else desk.held[code >> 3] &= (uint8_t)~(1 << (code & 7));
+    emit(desk.fd, EV_KEY, code, down ? 1 : 0);
+    emit(desk.fd, EV_SYN, SYN_REPORT, 0);
+}
+
+static void desk_button(uint8_t bit, int down) {
+    for (size_t i = 0; desk.fd >= 0 && i < DESK_BUTTON_COUNT; i++) {
+        if (DESK_BUTTONS[i].bit != bit || !!(desk.buttons & bit) == !!down) continue;
+        if (down) desk.buttons |= bit;
+        else desk.buttons &= (uint8_t)~bit;
+        emit(desk.fd, EV_KEY, DESK_BUTTONS[i].code, down ? 1 : 0);
+        emit(desk.fd, EV_SYN, SYN_REPORT, 0);
+    }
+}
+
+/* Smooth scrolling gets every 120th; older programs get whole notches as they add up. */
+static void desk_wheel(int16_t wheel, int16_t hwheel) {
+    if (desk.fd < 0) return;
+    if (wheel) {
+        emit(desk.fd, EV_REL, REL_WHEEL_HI_RES, wheel);
+        desk.wheel_rest += wheel;
+        int32_t notches = desk.wheel_rest / WHEEL_NOTCH;
+        if (notches) emit(desk.fd, EV_REL, REL_WHEEL, notches);
+        desk.wheel_rest -= notches * WHEEL_NOTCH;
+    }
+    if (hwheel) {
+        emit(desk.fd, EV_REL, REL_HWHEEL_HI_RES, hwheel);
+        desk.hwheel_rest += hwheel;
+        int32_t notches = desk.hwheel_rest / WHEEL_NOTCH;
+        if (notches) emit(desk.fd, EV_REL, REL_HWHEEL, notches);
+        desk.hwheel_rest -= notches * WHEEL_NOTCH;
+    }
+    emit(desk.fd, EV_SYN, SYN_REPORT, 0);
+}
+
+/* Lets go of every key and button. Returns whether anything was held. */
+static int desk_release(void) {
+    if (desk.fd < 0) return 0;
+    int any = 0;
+    for (uint16_t code = 0; code < 256; code++) {
+        if (!desk_holds(code)) continue;
+        emit(desk.fd, EV_KEY, code, 0);
+        any = 1;
+    }
+    for (size_t i = 0; i < DESK_BUTTON_COUNT; i++) {
+        if (!(desk.buttons & DESK_BUTTONS[i].bit)) continue;
+        emit(desk.fd, EV_KEY, DESK_BUTTONS[i].code, 0);
+        any = 1;
+    }
+    memset(desk.held, 0, sizeof(desk.held));
+    desk.buttons = 0;
+    if (any) emit(desk.fd, EV_SYN, SYN_REPORT, 0);
+    return any;
+}
+
+static void close_desk(void) {
+    if (desk.fd < 0) return;
+    desk_release();
+    ioctl(desk.fd, UI_DEV_DESTROY);
+    close(desk.fd);
+    desk.fd = -1;
+    desk.wheel_rest = desk.hwheel_rest = 0;
+}
+
+static void handle_desk(const uint8_t *frame) {
+    uint8_t op = frame[0];
+    switch (op) {
+    case OP_DESK_OPEN:
+        if (desk.fd < 0) {
+            int fd = open_desk();
+            if (fd < 0) {
+                reply(REPLY_FAILED, DESK_SEAT, -fd);
+                return;
+            }
+            desk.fd = fd;
+        }
+        reply(REPLY_OPENED, DESK_SEAT, 0);
+        return;
+    case OP_DESK_KEY:
+        desk_key(read_u16(frame + 2), frame[4]);
+        return;
+    case OP_DESK_BUTTON:
+        desk_button(frame[2], frame[3]);
+        return;
+    case OP_DESK_MOVE:
+        if (desk.fd < 0) return;
+        emit(desk.fd, EV_REL, REL_X, (int16_t)read_u16(frame + 2));
+        emit(desk.fd, EV_REL, REL_Y, (int16_t)read_u16(frame + 4));
+        emit(desk.fd, EV_SYN, SYN_REPORT, 0);
+        return;
+    case OP_DESK_WHEEL:
+        desk_wheel((int16_t)read_u16(frame + 2), (int16_t)read_u16(frame + 4));
+        return;
+    case OP_DESK_CLOSE:
+        close_desk();
+        reply(REPLY_CLOSED, DESK_SEAT, 0);
+        return;
+    default:
+        reply(REPLY_FAILED, DESK_SEAT, EINVAL);
+    }
+}
+
 static int parse_state(const uint8_t *bytes, struct pad_state *state) {
     const uint16_t known = PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT | PAD_START | PAD_BACK | PAD_LEFT_STICK |
                            PAD_RIGHT_STICK | PAD_LEFT_SHOULDER | PAD_RIGHT_SHOULDER | PAD_GUIDE | PAD_A | PAD_B |
@@ -198,6 +369,10 @@ static int parse_state(const uint8_t *bytes, struct pad_state *state) {
 static void handle(const uint8_t *frame) {
     uint8_t op = frame[0], seat = frame[1];
     if (op == OP_RENEW) return;
+    if (seat == DESK_SEAT) {
+        handle_desk(frame);
+        return;
+    }
     if (seat < FIRST_SEAT || seat > LAST_SEAT) {
         reply(REPLY_FAILED, seat, EINVAL);
         return;
@@ -246,6 +421,7 @@ static void rest_all(void) {
         write_state(entry->fd, &rest);
         reply(REPLY_RESTED, (uint8_t)seat, 0);
     }
+    if (desk_release()) reply(REPLY_RESTED, DESK_SEAT, 0);
 }
 
 int main(void) {
@@ -285,5 +461,6 @@ int main(void) {
         if (now_ms() - last_heard >= DEADLINE_MS) rest_all();
     }
     for (int seat = FIRST_SEAT; seat <= LAST_SEAT; seat++) close_pad((uint8_t)seat);
+    close_desk();
     return 0;
 }

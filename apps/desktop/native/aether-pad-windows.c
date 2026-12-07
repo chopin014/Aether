@@ -3,19 +3,21 @@
  *
  * It speaks the same protocol as the Linux helper (aether-pad.c): Aether starts this program and talks to it over its
  * standard input and output only. Every request is a fixed 16-byte frame: an operation, a seat (2 to 4), and for a
- * state the controller's complete state. The program cannot be asked to open any file, make any other kind of device
- * or send keyboard or mouse input.
+ * state the controller's complete state. Seat 1 stands for the keyboard and mouse of a guest the host gave control,
+ * sent with SendInput: Aether opens it only after the host agreed in Aether's own dialog, and it presses only the keys
+ * of an ordinary keyboard listed here. The program cannot be asked to open any file or make any other kind of device.
  *
  * Controllers are wired Xbox 360 controllers on the ViGEm bus, which Windows' own driver and XInput then serve to games
  * like real ones. ViGEmBus must be installed; when it is not, the first reply says so (ENOENT) and Aether offers to
  * install it.
  *
  * It keeps controllers safe on its own, as the Linux helper does: when nothing arrives from Aether for DEADLINE_MS it
- * puts every controller at rest and says so for each one it moved. When Aether goes away (its end of the pipe closes)
+ * puts every controller at rest and lets go of every key and mouse button, and says so for each one it moved. When Aether goes away (its end of the pipe closes)
  * it removes the controllers and exits. Should it be killed instead, the bus removes them itself as the handle closes.
  *
- * Built with AETHER_PAD_FAKE_BUS, it keeps controllers in memory instead, so the protocol can be tested without the
- * driver. AETHER_PAD_FAKE_BUS=missing in the environment then makes it report the driver missing.
+ * Built with AETHER_PAD_FAKE_BUS, it keeps controllers in memory instead and sends no keyboard or mouse input, so the
+ * protocol can be tested without the driver. AETHER_PAD_FAKE_BUS=missing in the environment then makes it report the
+ * driver missing.
  */
 
 #define WIN32_LEAN_AND_MEAN
@@ -30,6 +32,7 @@
 #include "ViGEm/km/BusShared.h"
 
 #define FRAME_BYTES 16
+#define DESK_SEAT 1
 #define FIRST_SEAT 2
 #define LAST_SEAT 4
 #define DEADLINE_MS 500
@@ -45,6 +48,12 @@
 #define E_PROTO 71
 
 enum { OP_OPEN = 1, OP_STATE = 2, OP_CLOSE = 3, OP_RENEW = 4 };
+enum { OP_DESK_OPEN = 5, OP_DESK_KEY = 6, OP_DESK_BUTTON = 7, OP_DESK_MOVE = 8, OP_DESK_WHEEL = 9, OP_DESK_CLOSE = 10 };
+
+/* Key codes as Aether sends them: a scan code, with this bit when it is extended (E0)... */
+#define KEY_EXTENDED 0x100
+/* ...or a virtual key, for the few keys Windows cannot be sent by scan code. */
+#define KEY_VIRTUAL 0x8000
 enum { REPLY_READY = 0, REPLY_OPENED = 1, REPLY_FAILED = 2, REPLY_CLOSED = 3, REPLY_RESTED = 4 };
 
 /* XInput button bits, as Aether sends them and as the bus takes them. */
@@ -63,6 +72,28 @@ struct seat {
 };
 
 static struct seat seats[LAST_SEAT + 1];
+
+/* The keys a guest may press: those of an ordinary keyboard. Aether's own list must match this one. */
+static const uint16_t DESK_KEYS[] = {
+    0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7, 0x8, 0x9, 0xa, 0xb, 0xc, 0xd, 0xe, 0xf, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15,
+    0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28,
+    0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b,
+    0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x43, 0x44, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x4b, 0x4c, 0x4d, 0x4e, 0x4f,
+    0x50, 0x51, 0x52, 0x53, 0x56, 0x57, 0x58, 0x59, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6a, 0x6b, 0x6c, 0x6d, 0x6e,
+    0x70, 0x73, 0x76, 0x79, 0x7b, 0x7d, 0x7e, 0x11c, 0x11d, 0x120, 0x12e, 0x130, 0x135, 0x137, 0x138, 0x147, 0x148,
+    0x149, 0x14b, 0x14d, 0x14f, 0x150, 0x151, 0x152, 0x153, 0x15b, 0x15c, 0x15d, 0x8013, 0x8090,
+};
+#define DESK_KEY_COUNT (sizeof(DESK_KEYS) / sizeof(DESK_KEYS[0]))
+
+static const uint8_t DESK_BUTTON_BITS[] = {0x01, 0x02, 0x04, 0x08, 0x10};
+#define DESK_BUTTON_COUNT (sizeof(DESK_BUTTON_BITS) / sizeof(DESK_BUTTON_BITS[0]))
+
+static struct {
+    BOOL open;
+    /* Whether each allowed key is held, by its place in DESK_KEYS. */
+    uint8_t held[DESK_KEY_COUNT];
+    uint8_t buttons;
+} desk;
 static HANDLE output;
 /* Taken while handling a frame or putting controllers at rest: the two happen on different threads. */
 static CRITICAL_SECTION lock;
@@ -198,6 +229,154 @@ static void submit(ULONG serial, const struct pad_state *state) {
 
 #endif
 
+#ifdef AETHER_PAD_FAKE_BUS
+static void send_inputs(INPUT *inputs, UINT count) {
+    (void)inputs;
+    (void)count;
+}
+#else
+static void send_inputs(INPUT *inputs, UINT count) {
+    /* Windows refuses input for windows of programs running as administrator; nothing else can be done about it. */
+    SendInput(count, inputs, sizeof(INPUT));
+}
+#endif
+
+static int desk_key_index(uint16_t code) {
+    for (size_t i = 0; i < DESK_KEY_COUNT; i++)
+        if (DESK_KEYS[i] == code) return (int)i;
+    return -1;
+}
+
+static void send_key(uint16_t code, BOOL down) {
+    INPUT input;
+    memset(&input, 0, sizeof(input));
+    input.type = INPUT_KEYBOARD;
+    if (code & KEY_VIRTUAL) {
+        input.ki.wVk = (WORD)(code & 0xff);
+    } else {
+        input.ki.wScan = (WORD)(code & 0xff);
+        input.ki.dwFlags = KEYEVENTF_SCANCODE | ((code & KEY_EXTENDED) ? KEYEVENTF_EXTENDEDKEY : 0);
+    }
+    if (!down) input.ki.dwFlags |= KEYEVENTF_KEYUP;
+    send_inputs(&input, 1);
+}
+
+static void send_button(uint8_t bit, BOOL down) {
+    INPUT input;
+    memset(&input, 0, sizeof(input));
+    input.type = INPUT_MOUSE;
+    switch (bit) {
+    case 0x01: input.mi.dwFlags = down ? MOUSEEVENTF_LEFTDOWN : MOUSEEVENTF_LEFTUP; break;
+    case 0x02: input.mi.dwFlags = down ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_RIGHTUP; break;
+    case 0x04: input.mi.dwFlags = down ? MOUSEEVENTF_MIDDLEDOWN : MOUSEEVENTF_MIDDLEUP; break;
+    case 0x08:
+    case 0x10:
+        input.mi.dwFlags = down ? MOUSEEVENTF_XDOWN : MOUSEEVENTF_XUP;
+        input.mi.mouseData = bit == 0x08 ? XBUTTON1 : XBUTTON2;
+        break;
+    default: return;
+    }
+    send_inputs(&input, 1);
+}
+
+static void desk_key(uint16_t code, BOOL down) {
+    int index = desk_key_index(code);
+    if (!desk.open || index < 0 || desk.held[index] == (down ? 1 : 0)) return;
+    desk.held[index] = down ? 1 : 0;
+    send_key(code, down);
+}
+
+static void desk_button(uint8_t bit, BOOL down) {
+    for (size_t i = 0; desk.open && i < DESK_BUTTON_COUNT; i++) {
+        if (DESK_BUTTON_BITS[i] != bit || !!(desk.buttons & bit) == !!down) continue;
+        if (down) desk.buttons |= bit;
+        else desk.buttons &= (uint8_t)~bit;
+        send_button(bit, down);
+    }
+}
+
+static void desk_move(int16_t dx, int16_t dy) {
+    if (!desk.open) return;
+    INPUT input;
+    memset(&input, 0, sizeof(input));
+    input.type = INPUT_MOUSE;
+    input.mi.dx = dx;
+    input.mi.dy = dy;
+    input.mi.dwFlags = MOUSEEVENTF_MOVE;
+    send_inputs(&input, 1);
+}
+
+static void desk_wheel(int16_t wheel, int16_t hwheel) {
+    if (!desk.open) return;
+    INPUT inputs[2];
+    UINT count = 0;
+    memset(inputs, 0, sizeof(inputs));
+    if (wheel) {
+        inputs[count].type = INPUT_MOUSE;
+        inputs[count].mi.dwFlags = MOUSEEVENTF_WHEEL;
+        inputs[count].mi.mouseData = (DWORD)(int32_t)wheel;
+        count++;
+    }
+    if (hwheel) {
+        inputs[count].type = INPUT_MOUSE;
+        inputs[count].mi.dwFlags = MOUSEEVENTF_HWHEEL;
+        inputs[count].mi.mouseData = (DWORD)(int32_t)hwheel;
+        count++;
+    }
+    if (count) send_inputs(inputs, count);
+}
+
+/* Lets go of every key and button. Returns whether anything was held. */
+static BOOL desk_release(void) {
+    if (!desk.open) return FALSE;
+    BOOL any = FALSE;
+    for (size_t i = 0; i < DESK_KEY_COUNT; i++) {
+        if (!desk.held[i]) continue;
+        desk.held[i] = 0;
+        send_key(DESK_KEYS[i], FALSE);
+        any = TRUE;
+    }
+    for (size_t i = 0; i < DESK_BUTTON_COUNT; i++) {
+        if (!(desk.buttons & DESK_BUTTON_BITS[i])) continue;
+        send_button(DESK_BUTTON_BITS[i], FALSE);
+        any = TRUE;
+    }
+    desk.buttons = 0;
+    return any;
+}
+
+static void close_desk(void) {
+    desk_release();
+    desk.open = FALSE;
+}
+
+static void handle_desk(const uint8_t *frame) {
+    switch (frame[0]) {
+    case OP_DESK_OPEN:
+        desk.open = TRUE;
+        reply(REPLY_OPENED, DESK_SEAT, 0);
+        return;
+    case OP_DESK_KEY:
+        desk_key(read_u16(frame + 2), frame[4] != 0);
+        return;
+    case OP_DESK_BUTTON:
+        desk_button(frame[2], frame[3] != 0);
+        return;
+    case OP_DESK_MOVE:
+        desk_move((int16_t)read_u16(frame + 2), (int16_t)read_u16(frame + 4));
+        return;
+    case OP_DESK_WHEEL:
+        desk_wheel((int16_t)read_u16(frame + 2), (int16_t)read_u16(frame + 4));
+        return;
+    case OP_DESK_CLOSE:
+        close_desk();
+        reply(REPLY_CLOSED, DESK_SEAT, 0);
+        return;
+    default:
+        reply(REPLY_FAILED, DESK_SEAT, E_INVAL);
+    }
+}
+
 static void close_pad(uint8_t seat) {
     struct seat *entry = &seats[seat];
     if (entry->serial == 0) return;
@@ -224,6 +403,10 @@ static int parse_state(const uint8_t *bytes, struct pad_state *state) {
 static void handle(const uint8_t *frame) {
     uint8_t op = frame[0], seat = frame[1];
     if (op == OP_RENEW) return;
+    if (seat == DESK_SEAT) {
+        handle_desk(frame);
+        return;
+    }
     if (seat < FIRST_SEAT || seat > LAST_SEAT) {
         reply(REPLY_FAILED, seat, E_INVAL);
         return;
@@ -273,6 +456,7 @@ static void rest_all(void) {
         submit(entry->serial, &rest);
         reply(REPLY_RESTED, (uint8_t)seat, 0);
     }
+    if (desk_release()) reply(REPLY_RESTED, DESK_SEAT, 0);
 }
 
 /* Reads frames until Aether's end of the pipe closes. A pipe read cannot wait with a timeout, hence its own thread. */
@@ -325,5 +509,6 @@ int main(void) {
     }
     EnterCriticalSection(&lock);
     for (int seat = FIRST_SEAT; seat <= LAST_SEAT; seat++) close_pad((uint8_t)seat);
+    close_desk();
     return 0;
 }
