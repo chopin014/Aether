@@ -226,7 +226,8 @@ function makeRemotePlay() {
         decline: vi.fn(),
         removePlayer: vi.fn(),
         requestToPlay: vi.fn(),
-        setShownShares: vi.fn(),
+        showShares: vi.fn(() => () => {}),
+        watchStageWindow: vi.fn(() => () => {}),
         cancelRequest: vi.fn(),
         leaveGame: vi.fn(),
         dismiss: vi.fn(),
@@ -237,13 +238,15 @@ function makeRemotePlay() {
 describe("DesktopCallStageView", () => {
     it("tells remote play which games the stage shows, and that none are once it goes", () => {
         const remotePlay = makeRemotePlay();
+        const hidden: string[][] = [];
+        vi.mocked(remotePlay.showShares).mockImplementation((shares) => () => hidden.push([...shares]));
         const bob = makeScreenShare({ id: "share-bob", sharerIdentity: "@bob:example.org:BOB" });
         const carol = makeScreenShare({ id: "share-carol", userId: "@carol:example.org", displayName: "Carol" });
         const own = makeScreenShare({ id: "share-own", userId: "@me:example.org", local: true });
         const vm = new TestCallStageViewModel({ screenShares: [bob, carol, own], remotePlay });
         const { unmount } = render(<DesktopCallStageView vm={vm} />);
         // In the grid every remote share shows its overlay, named by its sharer's media identity where known.
-        expect(remotePlay.setShownShares).toHaveBeenLastCalledWith(["@bob:example.org:BOB", "@carol:example.org"]);
+        expect(remotePlay.showShares).toHaveBeenLastCalledWith(["@bob:example.org:BOB", "@carol:example.org"]);
         // With someone else in the spotlight, the shares are only previews.
         act(() =>
             vm.updateSnapshot({
@@ -252,11 +255,18 @@ describe("DesktopCallStageView", () => {
                 layoutMode: "spotlight",
             }),
         );
-        expect(remotePlay.setShownShares).toHaveBeenLastCalledWith([]);
+        expect(hidden).toEqual([["@bob:example.org:BOB", "@carol:example.org"]]);
+        expect(remotePlay.showShares).toHaveBeenCalledTimes(1);
         act(() => vm.updateSnapshot({ spotlightTileId: "share-carol" }));
-        expect(remotePlay.setShownShares).toHaveBeenLastCalledWith(["@carol:example.org"]);
+        expect(remotePlay.showShares).toHaveBeenLastCalledWith(["@carol:example.org"]);
+        // An error card takes the stage's place: no game is shown.
+        act(() => vm.updateSnapshot({ fatalError: { code: "lost", title: "", message: "Lost", canReconnect: true } }));
+        expect(hidden.at(-1)).toEqual(["@carol:example.org"]);
+        expect(remotePlay.showShares).toHaveBeenCalledTimes(2);
+        act(() => vm.updateSnapshot({ fatalError: null }));
         unmount();
-        expect(remotePlay.setShownShares).toHaveBeenLastCalledWith([]);
+        expect(hidden.at(-1)).toEqual(["@carol:example.org"]);
+        expect(hidden).toHaveLength(3);
     });
 
     it("keeps audio in the main window and opens usable menus in the floating stage", async () => {

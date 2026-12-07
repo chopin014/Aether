@@ -137,10 +137,15 @@ export interface RemotePlayViewActions {
     /** Asks the device behind a screen share to play. */
     requestToPlay(share: string): void;
     /**
-     * Says which remote screen shares the stage shows with their remote play overlay, by media identity. A button
-     * press only asks to join a game shown here.
+     * Says which remote screen shares a stage shows with their remote play overlay, by media identity, until the
+     * returned function is called. A button press only asks to join a game some stage shows.
      */
-    setShownShares(shares: readonly string[]): void;
+    showShares(shares: readonly string[]): () => void;
+    /**
+     * Says the stage is shown in another window too, such as a popped-out stage, until the returned function is
+     * called. Controllers keep playing while that window has focus.
+     */
+    watchStageWindow(stageWindow: Window): () => void;
     cancelRequest(): void;
     leaveGame(): void;
     dismiss(share: string): void;

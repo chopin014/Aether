@@ -49,10 +49,13 @@ interface Props {
 /** A finished game's message goes away by itself after this long. */
 const ENDED_MESSAGE_MS = 8_000;
 
-/** The browser's controllers; empty where the Gamepad API is missing. */
-function readGamepads(): readonly (GamepadLike | null)[] {
-    return typeof navigator !== "undefined" && navigator.getGamepads ? navigator.getGamepads() : [];
+/** A window's controllers; empty where the Gamepad API is missing. */
+function readGamepads(source: Navigator | undefined): readonly (GamepadLike | null)[] {
+    return source?.getGamepads ? source.getGamepads() : [];
 }
+
+/** Events on a window showing the call that change whether controllers can be used. */
+const WINDOW_EVENTS = ["focus", "blur", "gamepadconnected", "gamepaddisconnected"] as const;
 
 /**
  * Remote play for one call: lets the person sharing a game take others as players, each with their own controller,
@@ -93,8 +96,11 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
     private starting = false;
     private stopPadEvents?: () => void;
     private joinTarget: string | null = null;
-    /** The remote screen shares the stage shows with their overlay; a button press only joins one of these. */
-    private shownShares: ReadonlySet<string> = new Set();
+    /** What each stage showing this call shows of remote screen shares; a button press only joins one of these. */
+    private readonly shownByStage = new Set<readonly string[]>();
+    /** Windows other than this one showing the call, such as a popped-out stage. */
+    private readonly stageWindows = new Set<Window>();
+    private focusTimer?: ReturnType<typeof setTimeout>;
     private endedTimer?: ReturnType<typeof setTimeout>;
     private lastGuestPhase?: GuestPhase;
     private readonly notifications = new Map<string, Notification>();
@@ -117,7 +123,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         this.guest = new RemotePlayGuest({
             control: this.control,
             routes: this.routes,
-            gamepads: readGamepads,
+            gamepads: this.gamepads,
             self: { userId: props.client.getUserId() ?? "", deviceId: props.client.getDeviceId() ?? "" },
         });
         this.disposables.track(() => this.guest.dispose());
@@ -125,21 +131,15 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
 
         this.disposables.trackListener(call, CallEvent.RemotePlayTransport, this.bindTransport);
         this.disposables.trackListener(call, CallEvent.ScreenShare, this.onScreenShare);
-        const windowEvents: [string, () => void][] = [
-            ["focus", this.onFocus],
-            ["blur", this.onFocus],
-            ["gamepadconnected", this.onControllersChanged],
-            ["gamepaddisconnected", this.onControllersChanged],
-        ];
-        for (const [name, listener] of windowEvents) window.addEventListener(name, listener);
+        this.disposables.track(this.watchWindow(window));
         this.disposables.track(() => {
-            for (const [name, listener] of windowEvents) window.removeEventListener(name, listener);
+            clearTimeout(this.endedTimer);
+            clearTimeout(this.focusTimer);
         });
-        this.disposables.track(() => clearTimeout(this.endedTimer));
         this.disposables.track(this.stopHosting);
         // Last: the guest and host above still tell the other side they are going.
         this.disposables.track(() => this.control.dispose());
-        this.guest.setFocused(typeof document === "undefined" || document.hasFocus());
+        this.guest.setFocused(typeof document === "undefined" || this.hasFocus());
         this.bindTransport();
         this.onScreenShare();
     }
@@ -155,8 +155,52 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         this.host?.setTransport(transport);
     };
 
+    private watchWindow(target: Window): () => void {
+        const onEvent = (event: Event): void => {
+            if (event.type === "focus" || event.type === "blur") this.onFocus();
+            else this.onControllersChanged();
+        };
+        for (const name of WINDOW_EVENTS) target.addEventListener(name, onEvent);
+        return () => {
+            for (const name of WINDOW_EVENTS) target.removeEventListener(name, onEvent);
+        };
+    }
+
+    /**
+     * Shows the call's stage in another window too, such as a popped-out stage: controllers keep playing while that
+     * window has focus. Returns the function to call when it stops.
+     */
+    public watchStageWindow = (stageWindow: Window): (() => void) => {
+        if (stageWindow === window || this.stageWindows.has(stageWindow)) return () => {};
+        this.stageWindows.add(stageWindow);
+        const unwatch = this.watchWindow(stageWindow);
+        this.onFocus();
+        return () => {
+            unwatch();
+            this.stageWindows.delete(stageWindow);
+            this.onFocus();
+        };
+    };
+
+    /** The controllers, read in the call's window that has focus. */
+    private readonly gamepads = (): readonly (GamepadLike | null)[] =>
+        readGamepads(this.focusedStageWindow()?.navigator ?? globalThis.navigator);
+
+    private focusedStageWindow(): Window | undefined {
+        return [...this.stageWindows].find((stageWindow) => stageWindow.document.hasFocus());
+    }
+
+    /** Whether any window showing the call has focus. */
+    private hasFocus(): boolean {
+        return document.hasFocus() || this.focusedStageWindow() !== undefined;
+    }
+
     private readonly onFocus = (): void => {
-        this.guest.setFocused(document.hasFocus());
+        // Moving focus between the call's windows blurs one before the other gains it: look once both have happened.
+        clearTimeout(this.focusTimer);
+        this.focusTimer = setTimeout(() => {
+            if (!this.isDisposed) this.guest.setFocused(this.hasFocus());
+        }, 0);
     };
 
     private readonly onScreenShare = (): void => {
@@ -296,13 +340,21 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
     /** Offers that a button press would ask to join: open, with a free seat, and shown on the stage. */
     private joinableOffers(): HostOffer[] {
         return this.visibleOffers().filter(
-            (offer) => offer.open && offer.players.length + 1 < offer.seats && this.shownShares.has(offer.identity),
+            (offer) =>
+                offer.open &&
+                offer.players.length + 1 < offer.seats &&
+                [...this.shownByStage].some((shares) => shares.includes(offer.identity)),
         );
     }
 
-    public setShownShares = (shares: readonly string[]): void => {
-        this.shownShares = new Set(shares);
+    public showShares = (shares: readonly string[]): (() => void) => {
+        // Each stage's list is its own, even when two stages show the same shares.
+        const entry = [...shares];
+        this.shownByStage.add(entry);
         this.refresh();
+        return () => {
+            if (this.shownByStage.delete(entry) && !this.isDisposed) this.refresh();
+        };
     };
 
     /**
@@ -448,7 +500,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         const offer = this.visibleOffers().find((candidate) => candidate.identity === share);
         if (!offer) return;
         // The first controller the app can read plays; a button press picks one instead.
-        const pads = readGamepads();
+        const pads = this.gamepads();
         const padIndex = pads.findIndex((pad) => pad !== null && padStateFromGamepad(pad) !== null);
         void this.guest.request(offer.host, Math.max(0, padIndex));
     };

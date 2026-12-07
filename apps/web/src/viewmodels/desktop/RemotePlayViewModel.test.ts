@@ -226,7 +226,7 @@ describe("RemotePlayViewModel", () => {
         const host = network.join(alice);
         create();
         call.remoteShare(alice, true);
-        vm.setShownShares([aliceShare]);
+        vm.showShares([aliceShare]);
         await host.transport.sendOffer(encodeOffer({ session: "aliceSession1", open: true, seats: 4, players: [] }));
         await settle();
         expect(vm.getSnapshot().guests).toEqual({
@@ -305,7 +305,7 @@ describe("RemotePlayViewModel", () => {
         create();
         call.remoteShare(alice, true);
         call.remoteShare(alicePhone, true);
-        vm.setShownShares([aliceShare, FakeCall.identityOf(alicePhone)]);
+        vm.showShares([aliceShare, FakeCall.identityOf(alicePhone)]);
         await host.transport.sendOffer(encodeOffer({ session: "aliceSession1", open: true, seats: 4, players: [] }));
         await phone.transport.sendOffer(encodeOffer({ session: "phoneSession1", open: true, seats: 4, players: [] }));
         await settle();
@@ -345,7 +345,6 @@ describe("RemotePlayViewModel", () => {
         gamepads = [pad];
         window.dispatchEvent(new Event("gamepadconnected"));
         // Someone else is in the spotlight: the offer's tile is not shown, so a press asks nobody.
-        vm.setShownShares([]);
         expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ kind: "offer", pressToJoin: false });
         queueToDevice.mockClear();
         await new Promise((resolve) => setTimeout(resolve, 80));
@@ -355,11 +354,58 @@ describe("RemotePlayViewModel", () => {
         pad.press(0, false);
         await new Promise((resolve) => setTimeout(resolve, 80));
         // Once it is shown, the press joins.
-        vm.setShownShares([aliceShare]);
+        vm.showShares([aliceShare]);
         expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ pressToJoin: true });
         await new Promise((resolve) => setTimeout(resolve, 80));
         pad.press(0);
         await vi.waitFor(() => expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ kind: "requesting" }));
+    });
+
+    it("keeps a game joinable by button press while any stage still shows it", async () => {
+        const host = network.join(alice);
+        create();
+        call.remoteShare(alice, true);
+        await host.transport.sendOffer(encodeOffer({ session: "aliceSession1", open: true, seats: 4, players: [] }));
+        await settle();
+        gamepads = [new FakeGamepad()];
+        window.dispatchEvent(new Event("gamepadconnected"));
+        const hideInRoom = vm.showShares([aliceShare]);
+        const hideInPopout = vm.showShares([aliceShare]);
+        hideInRoom();
+        expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ pressToJoin: true });
+        hideInPopout();
+        expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ pressToJoin: false });
+    });
+
+    it("keeps playing while a popped-out stage has focus, and stops when no call window has it", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+            create();
+            const guest = vi.spyOn(
+                (vm as unknown as { guest: { setFocused: (focused: boolean) => void } }).guest,
+                "setFocused",
+            );
+            const popout = Object.assign(new EventTarget(), {
+                document: { hasFocus: vi.fn(() => false) },
+                navigator: { getGamepads: () => [] },
+            }) as unknown as Window;
+            const unwatch = vm.watchStageWindow(popout);
+            // The person clicks into the popped-out stage: this window blurs, then the popout gains focus.
+            vi.spyOn(document, "hasFocus").mockReturnValue(false);
+            window.dispatchEvent(new Event("blur"));
+            vi.mocked(popout.document.hasFocus).mockReturnValue(true);
+            popout.dispatchEvent(new Event("focus"));
+            vi.runAllTimers();
+            expect(guest).toHaveBeenLastCalledWith(true);
+            expect(guest).not.toHaveBeenCalledWith(false);
+            vi.mocked(popout.document.hasFocus).mockReturnValue(false);
+            popout.dispatchEvent(new Event("blur"));
+            vi.runAllTimers();
+            expect(guest).toHaveBeenLastCalledWith(false);
+            unwatch();
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it("does not offer another game while this device asks to play one", async () => {
@@ -370,7 +416,7 @@ describe("RemotePlayViewModel", () => {
         create();
         call.remoteShare(alice, true);
         call.remoteShare(bobDevice, true);
-        vm.setShownShares([aliceShare, bobShare]);
+        vm.showShares([aliceShare, bobShare]);
         await host.transport.sendOffer(encodeOffer({ session: "aliceSession1", open: true, seats: 4, players: [] }));
         await bob.transport.sendOffer(encodeOffer({ session: "bobSession1", open: true, seats: 4, players: [] }));
         await settle();

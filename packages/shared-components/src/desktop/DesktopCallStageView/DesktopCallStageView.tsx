@@ -1095,17 +1095,24 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
         };
     }, [snapshot.isFullscreen]);
 
-    // Remote play overlays show on every remote share in the grid, or on the spotlight's share alone.
+    // Remote play overlays show on every remote share in the grid, or on the spotlight's share alone, and on none
+    // while a lobby, ended or error card takes the stage's place.
     const remotePlayVm = snapshot.remotePlay;
-    const shownShares = (hasSpotlight ? (spotlightShare ? [spotlightShare] : []) : allScreenShares)
-        .filter((tile) => !tile.local)
-        .map((tile) => tile.sharerIdentity ?? tile.userId);
+    const tilesShown = !snapshot.fatalError && snapshot.phase !== "ended" && snapshot.phase !== "lobby";
+    const shownShares = tilesShown
+        ? (hasSpotlight ? (spotlightShare ? [spotlightShare] : []) : allScreenShares)
+              .filter((tile) => !tile.local)
+              .map((tile) => tile.sharerIdentity ?? tile.userId)
+        : [];
     const shownSharesKey = shownShares.join("\n");
     useEffect(() => {
-        if (!remotePlayVm) return;
-        remotePlayVm.setShownShares(shownSharesKey ? shownSharesKey.split("\n") : []);
-        return () => remotePlayVm.setShownShares([]);
+        if (!remotePlayVm || !shownSharesKey) return;
+        return remotePlayVm.showShares(shownSharesKey.split("\n"));
     }, [remotePlayVm, shownSharesKey]);
+    useEffect(() => {
+        if (!remotePlayVm || !popoutWindow) return;
+        return remotePlayVm.watchStageWindow(popoutWindow);
+    }, [remotePlayVm, popoutWindow]);
 
     // A playable link pasted while the call is focused goes straight to the shared player.
     const watchTogetherVm = snapshot.watchTogether;
