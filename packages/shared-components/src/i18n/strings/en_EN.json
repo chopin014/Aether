@@ -630,6 +630,7 @@
         },
         "profile": {
             "activity": "Activity",
+            "add_role": "Add role",
             "board": "Board",
             "change_nickname": "Change nickname",
             "copy_link": "Copy link",
@@ -675,6 +676,8 @@
             "presence_offline": "Offline",
             "presence_online": "Online",
             "presence_unavailable": "Away",
+            "remove_role": "Remove role %(role)s",
+            "remove_timeout": "Remove timeout",
             "roles": "Roles",
             "section": "Profile of %(name)s",
             "self_note": "This is your own profile.",
@@ -684,6 +687,8 @@
             },
             "shared_context": "Shared with this person",
             "tag_from": "Tag of %(space)s",
+            "timed_out_until": "Timed out until %(time)s",
+            "timeout": "Timeout %(name)s",
             "unignore": "Unignore",
             "verification": "Verification",
             "verified": "Verified",
@@ -860,6 +865,104 @@
             "saved_file": "Saved",
             "try_again": "Try again"
         },
+        "roles": {
+            "actions": "Actions",
+            "add": "Add",
+            "add_members": "Add members",
+            "apply_now": "Update now",
+            "applying": "Updating channel permissions… %(done)s of %(total)s",
+            "applying_slowed": "Updating channel permissions… %(done)s of %(total)s. The homeserver asked to slow down, so this takes a little longer.",
+            "clear_permissions": "Clear permissions",
+            "colour": "Role colour",
+            "colour_custom": "Custom colour",
+            "colour_default": "Default",
+            "colour_hint": "Members use the colour of the highest role they have on the roles list.",
+            "count": {
+                "one": "Roles — %(count)s",
+                "other": "Roles — %(count)s"
+            },
+            "create": "Create role",
+            "default_permissions": "Default permissions",
+            "default_permissions_description": {
+                "one": "@everyone · applies to %(count)s member",
+                "other": "@everyone · applies to all %(count)s members"
+            },
+            "delete": "Delete role",
+            "delete_confirm": "Delete %(name)s?",
+            "duplicate": "Duplicate",
+            "edit": "Edit role",
+            "edit_prefix": "Edit role —",
+            "edit_title": "Edit role — %(name)s",
+            "elevated": "Powerful",
+            "elevated_tooltip": "This permission lets people moderate or change the server. Give it only to people you trust.",
+            "empty": "No roles yet. Create one to give people a colour and permissions.",
+            "enforced_app": "Aether only",
+            "enforced_app_tooltip": "Aether follows this, but Matrix has no way to enforce it, so people using other apps aren't held to it.",
+            "enforced_server": "Enforced by the server",
+            "enforced_server_tooltip": "The homeserver enforces this for everyone, whatever app they use.",
+            "enforced_unencrypted": "Server, unencrypted channels",
+            "enforced_unencrypted_tooltip": "The homeserver enforces this in unencrypted channels. In encrypted channels it can't tell these messages apart, so only Aether enforces it.",
+            "everyone_description": "Everyone in the server has these permissions. Roles add to them; channels can change them.",
+            "gradient_end": "End colour",
+            "gradient_presets": "Gradient presets",
+            "gradient_start": "Start colour",
+            "hierarchy_hint": "Members use the colour of the highest role they have. Drag roles to reorder them; people can only manage roles below their own highest role.",
+            "hoist": "Display role members separately from online members",
+            "holographic_note": "Holographic roles shimmer in a fixed blend of soft blue, pink and peach.",
+            "icon": "Role icon",
+            "icon_emoji": "Choose emoji",
+            "icon_hint": "Shown next to members' names in chat. Upload a small square image or pick an emoji.",
+            "icon_remove": "Remove icon",
+            "icon_upload": "Upload image",
+            "members": "Members",
+            "mentionable": "Allow anyone to @mention this role",
+            "mentionable_note": "People with \"Mention @everyone, @here and all roles\" can always mention it.",
+            "more": "More options for %(name)s",
+            "name": "Role name",
+            "no_members": "Nobody has this role yet. Search for people above to give it to them.",
+            "no_results": "No results",
+            "notes_title": {
+                "one": "%(count)s note on how Matrix applies these roles",
+                "other": "%(count)s notes on how Matrix applies these roles"
+            },
+            "out_of_date": {
+                "one": "%(count)s channel doesn't match the roles yet.",
+                "other": "%(count)s channels don't match the roles yet."
+            },
+            "permission_unconfirmed": "Listed on the role, but not active yet: someone who holds this permission must save the role.",
+            "permissions_found": {
+                "one": "%(count)s permission found",
+                "other": "%(count)s permissions found"
+            },
+            "preview": "Preview",
+            "preview_message": "rocks a new role!",
+            "preview_name": "Your name",
+            "remove_member": "Remove %(name)s from this role",
+            "reset": "Reset",
+            "save": "Save changes",
+            "search": "Search roles",
+            "search_members": "Search members",
+            "search_or_add_members": "Search members or find people to add",
+            "search_permissions": "Search permissions",
+            "setup_action": "Set up roles",
+            "setup_description": "This server still uses Matrix power levels. Turn them into roles you can name, colour and edit — nobody gains or loses access.",
+            "setup_title": "Set up roles",
+            "style": "Role style",
+            "style_gradient": "Gradient",
+            "style_holographic": "Holographic",
+            "style_solid": "Solid",
+            "subtitle": "Use roles to group your server members and give them permissions. Names take the colour of their highest coloured role.",
+            "tab_display": "Display",
+            "tab_members": {
+                "one": "Manage members (%(count)s)",
+                "other": "Manage members (%(count)s)"
+            },
+            "tab_permissions": "Permissions",
+            "title": "Roles",
+            "unnamed": "new role",
+            "unsaved": "Careful — you have unsaved changes!",
+            "view": "View role"
+        },
         "search": {
             "box": {
                 "clear": "Clear search",
@@ -968,15 +1071,6 @@
                 "yesterday": "Yesterday"
             }
         },
-        "server_folder": {
-            "back": "Back to %(server)s",
-            "description": "Folder",
-            "label_mentions": {
-                "one": "%(server)s, %(count)s mention",
-                "other": "%(server)s, %(count)s mentions"
-            },
-            "open": "Open %(server)s"
-        },
         "server_discovery": {
             "add_description": "Add description",
             "add_icon": "Add icon",
@@ -1030,6 +1124,15 @@
             "title": "Discovery",
             "try_again": "Try again",
             "unlist": "Unlist"
+        },
+        "server_folder": {
+            "back": "Back to %(server)s",
+            "description": "Folder",
+            "label_mentions": {
+                "one": "%(server)s, %(count)s mention",
+                "other": "%(server)s, %(count)s mentions"
+            },
+            "open": "Open %(server)s"
         },
         "server_menu": {
             "change_nickname": "Change nickname",
@@ -1118,6 +1221,23 @@
             "starter": "Starter message",
             "starter_sent": "The starter was sent. Retry to send its first reply.",
             "unread": "Unread"
+        },
+        "timeout_dialog": {
+            "description": "Members in timeout can still read the server, but can't send messages, react or join voice channels until it ends.",
+            "duration": {
+                "10m": "10 minutes",
+                "1d": "1 day",
+                "1h": "1 hour",
+                "1w": "1 week",
+                "5m": "5 minutes",
+                "60s": "60 seconds"
+            },
+            "duration_label": "Duration",
+            "lift_note": "Their Aether holds them back straight away. Matrix has no timer of its own, so the app of someone online who manages roles makes the homeserver enforce it, and lifts it when it ends.",
+            "reason_label": "Reason (optional)",
+            "reason_placeholder": "Only people who can time out members see this",
+            "submit": "Timeout",
+            "title": "Timeout %(name)s"
         },
         "topic_dialog": {
             "edit": "Edit topic",

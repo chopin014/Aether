@@ -11,6 +11,7 @@ import EditIcon from "@vector-im/compound-design-tokens/assets/web/icons/edit";
 import ChatIcon from "@vector-im/compound-design-tokens/assets/web/icons/chat";
 import OverflowHorizontalIcon from "@vector-im/compound-design-tokens/assets/web/icons/overflow-horizontal";
 import CheckCircleIcon from "@vector-im/compound-design-tokens/assets/web/icons/check-circle";
+import TimeIcon from "@vector-im/compound-design-tokens/assets/web/icons/time";
 
 import { type ViewModel, useViewModel } from "../../core/viewmodel";
 import { useI18n } from "../../core/i18n/i18nContext";
@@ -41,6 +42,10 @@ export interface DesktopProfileAvailability {
     canModerate: boolean;
     /** The current user may change this person's nickname in the server of the room being viewed. */
     canChangeNickname?: boolean;
+    /** The current user may time this person out in the server of the room being viewed, or lift their timeout. */
+    canTimeout?: boolean;
+    /** When the person's timeout in that server ends, ready to show, while they are timed out. */
+    timedOutUntil?: string;
 }
 
 /** Everything the popout card renders. */
@@ -63,6 +68,14 @@ export interface DesktopProfilePopoutViewActions {
     /** Open the dialog that changes the person's nickname in the server. Offered when `canChangeNickname`. */
     changeNickname?(this: void): void;
     openFullProfile(this: void): void;
+    /** Open the dialog that times the person out. Offered when `canTimeout` and they aren't timed out. */
+    timeout?(this: void): void;
+    /** Lift the person's timeout. Offered when `canTimeout` and they are timed out. */
+    removeTimeout?(this: void): void;
+    /** Give the person one of the server's roles. Offered when `assignableRoles` lists any. */
+    addRole?(this: void, roleId: string): void;
+    /** Take a role from the person. Offered on roles marked removable. */
+    removeRole?(this: void, roleId: string): void;
     /** Open a room, such as the voice channel the person is in. */
     openRoom(this: void, id: string): void;
     /** Open the profile editor. Only offered on the person's own profile. */
@@ -162,6 +175,16 @@ export function DesktopProfilePopoutView({ vm }: DesktopProfilePopoutViewProps):
                         {snapshot.canChangeNickname && vm.changeNickname && (
                             <MenuItem label={_t("desktop|profile|change_nickname")} onSelect={vm.changeNickname} />
                         )}
+                        {snapshot.canTimeout && snapshot.timedOutUntil && vm.removeTimeout && (
+                            <MenuItem label={_t("desktop|profile|remove_timeout")} onSelect={vm.removeTimeout} />
+                        )}
+                        {snapshot.canTimeout && !snapshot.timedOutUntil && vm.timeout && (
+                            <MenuItem
+                                kind="critical"
+                                label={_t("desktop|profile|timeout", { name: displayName })}
+                                onSelect={vm.timeout}
+                            />
+                        )}
                         {snapshot.canModerate && (
                             <MenuItem label={_t("desktop|profile|moderate")} onSelect={vm.moderate} />
                         )}
@@ -177,6 +200,12 @@ export function DesktopProfilePopoutView({ vm }: DesktopProfilePopoutViewProps):
                             </button>
                         )}
                     />
+                    {snapshot.timedOutUntil && (
+                        <Text as="p" size="sm" weight="semibold" className={styles.timedOut}>
+                            <TimeIcon aria-hidden="true" />
+                            {_t("desktop|profile|timed_out_until", { time: snapshot.timedOutUntil })}
+                        </Text>
+                    )}
                     {snapshot.mutual && <DesktopProfileMutualLine mutual={snapshot.mutual} />}
                     {snapshot.bio && <DesktopProfileBio bio={snapshot.bio} onViewFull={vm.openFullProfile} />}
                     {snapshot.activity && (
@@ -185,7 +214,12 @@ export function DesktopProfilePopoutView({ vm }: DesktopProfilePopoutViewProps):
                             onJoin={snapshot.isMe ? undefined : () => vm.openRoom(snapshot.activity!.roomId)}
                         />
                     )}
-                    <DesktopProfileRoles roles={snapshot.roles} />
+                    <DesktopProfileRoles
+                        roles={snapshot.roles}
+                        assignable={snapshot.assignableRoles}
+                        onAdd={vm.addRole}
+                        onRemove={vm.removeRole}
+                    />
                     {snapshot.isMe && (
                         <Button
                             size="md"

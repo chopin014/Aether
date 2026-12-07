@@ -24,6 +24,8 @@ function PopoutStory(snapshot: DesktopProfilePopoutViewSnapshot): JSX.Element {
         copyLink: fn(),
         toggleIgnore: fn(),
         moderate: fn(),
+        timeout: fn(),
+        removeTimeout: fn(),
         openFullProfile: fn(),
         openRoom: fn(),
         editProfile: fn(),
@@ -120,3 +122,5 @@ export const InVoice: Story = {
 };
 /** Nothing chosen at all: the banner takes the avatar's colour. */
 export const Plain: Story = { args: { roles: [], canVerify: false } };
+/** A member in timeout, seen by a moderator who may lift it. */
+export const TimedOut: Story = { args: { canTimeout: true, timedOutUntil: "Today at 15:30" } };

@@ -117,29 +117,30 @@ export async function listServerChildren(client: MatrixClient, spaceId: string):
     return result;
 }
 
-/** How long to wait when the homeserver refuses a join for coming too soon but doesn't say how long. */
+/** How long to wait when the homeserver refuses a request for coming too soon but doesn't say how long. */
 const DEFAULT_RATE_LIMIT_WAIT_MS = 5_000;
 
 /**
- * Holds joins back while the homeserver refuses them for coming too quickly. Synapse lets a user join 10 rooms at
- * once by default, then one every 10 seconds, so a join past that has to wait rather than fail.
+ * Holds requests back while the homeserver refuses them for coming too quickly, so a request past the allowance waits
+ * rather than fails. Each kind of request the homeserver counts separately gets its own hold: Synapse, for instance,
+ * lets a user join 10 rooms at once by default, then one every 10 seconds.
  */
-export class JoinRateLimit {
+export class RateLimitHold {
     private resumeAt = 0;
 
-    /** Whether the homeserver is still refusing joins for now. */
+    /** Whether the homeserver is still refusing these requests for now. */
     public get holding(): boolean {
         return this.resumeAt > Date.now();
     }
 
-    /** Wait until the homeserver accepts joins again. */
+    /** Wait until the homeserver accepts these requests again. */
     public async wait(): Promise<void> {
         for (let delay = this.resumeAt - Date.now(); delay > 0; delay = this.resumeAt - Date.now()) {
             await new Promise((resolve) => setTimeout(resolve, delay));
         }
     }
 
-    /** Whether a join failed only for coming too soon; later joins then wait for the time the homeserver asked. */
+    /** Whether a request failed only for coming too soon; later ones then wait for the time the homeserver asked. */
     public hold(error: unknown): boolean {
         if (!(error instanceof MatrixError) || error.httpStatus !== 429) return false;
         const wait = error.getRetryAfterMs() ?? DEFAULT_RATE_LIMIT_WAIT_MS;
@@ -149,7 +150,7 @@ export class JoinRateLimit {
 }
 
 /** Shared by every join of channels, as the homeserver counts them all against the same allowance. */
-export const joinRateLimit = new JoinRateLimit();
+export const joinRateLimit = new RateLimitHold();
 
 /** How joining a set of channels went. */
 export interface JoinChannelsResult {

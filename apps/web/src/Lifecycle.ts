@@ -33,6 +33,9 @@ import { DirectShareManager } from "./direct-share/DirectShareManager";
 import { watchDirectShareCalls } from "./toasts/DirectShareCallToast";
 import { ServerNicknameKeeper } from "./models/ServerNicknameKeeper";
 import { RecoveryKitPrompter } from "./models/RecoveryKitPrompter";
+import { RoleStore } from "./roles/RoleStore";
+import { RoleRepair } from "./roles/RoleRepair";
+import { TimeoutKeeper } from "./roles/TimeoutKeeper";
 import dis from "./dispatcher/dispatcher";
 import DMRoomMap from "./utils/DMRoomMap";
 import { NewChannelJoiner } from "./stores/spaces/NewChannelJoiner";
@@ -1176,6 +1179,12 @@ async function startMatrixClient(
 
     // Per-server nicknames are written into the user's memberships by their own app.
     if (SettingsStore.getValue("feature_desktop_shell")) ServerNicknameKeeper.instance.start(client);
+    // Servers' roles colour names everywhere, so they are followed from the start.
+    RoleStore.instance.watch(client);
+    // A save cut short when the app closed is finished once it opens again.
+    RoleRepair.instance.start(client);
+    // Matrix can't end a timeout by itself, so moderators' apps lift them when they end.
+    TimeoutKeeper.instance.start(client);
 
     // Aether's recovery kit offers a recovery key after the person's first conversation.
     if (SettingsStore.getValue("feature_desktop_shell")) RecoveryKitPrompter.instance.start(client);
@@ -1350,6 +1359,9 @@ export function stopMatrixClient(unsetClient = true): void {
     stopDirectShareCallToasts = undefined;
     ServerNicknameKeeper.instance.stop();
     RecoveryKitPrompter.instance.stop();
+    RoleRepair.instance.stop();
+    TimeoutKeeper.instance.stop();
+    RoleStore.instance.stop();
     Presence.stop();
     ActiveWidgetStore.instance.stop();
     IntegrationManagers.sharedInstance().stopWatching();
