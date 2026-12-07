@@ -9,7 +9,7 @@ import { EventEmitter } from "node:events";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { DesktopActivitiesConfig } from "shared-types";
+import type { DesktopActivitiesConfig, DesktopActivitiesState } from "shared-types";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { webContents } from "electron";
@@ -18,6 +18,7 @@ import {
     ActivitiesHost,
     answerGoLiveRequest,
     findGameWindow,
+    iconRequest,
     PendingStream,
     pickSteamIcon,
     resolveGameIndexPath,
@@ -180,6 +181,19 @@ describe("answerGoLiveRequest", () => {
 });
 
 describe("icons and paths", () => {
+    it("asks for icons only of games detected running, and only with a Steam app id", () => {
+        const state = {
+            games: [{ exePath: "C:\\Games\\Hades\\Hades.exe" }],
+        } as unknown as DesktopActivitiesState;
+        expect(iconRequest({ exePath: "C:\\Games\\Hades\\Hades.exe", steamAppId: "1145360" }, state)).toEqual({
+            exePath: "C:\\Games\\Hades\\Hades.exe",
+            steamAppId: "1145360",
+        });
+        expect(iconRequest({ exePath: "\\\\attacker\\share\\x.exe", steamAppId: "../../etc" }, state)).toEqual({});
+        expect(iconRequest({ exePath: "C:\\Games\\Hades\\Hades.exe" }, null)).toEqual({});
+        expect(iconRequest(null, state)).toEqual({});
+    });
+
     it("prefers the hash-named Steam icon, then the logo, then the header", () => {
         expect(pickSteamIcon(["header.jpg", "7807d6dcd71d8161465619b4f041794b0353a6d0.jpg"])).toBe(
             "7807d6dcd71d8161465619b4f041794b0353a6d0.jpg",

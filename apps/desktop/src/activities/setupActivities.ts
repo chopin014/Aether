@@ -230,6 +230,23 @@ export function pickSteamIcon(files: string[]): string | undefined {
     );
 }
 
+/**
+ * What the renderer may ask an icon for: a Steam app id, and a program path only when it is a game detected running
+ * now. Any other path is dropped: reading the icon of an arbitrary path would let a compromised renderer probe the
+ * disk, and on Windows a network path makes the system sign in to whatever server it names.
+ */
+export function iconRequest(
+    game: unknown,
+    state: DesktopActivitiesState | null,
+): { exePath?: string; steamAppId?: string } {
+    if (!game || typeof game !== "object") return {};
+    const { exePath, steamAppId } = game as Record<string, unknown>;
+    return {
+        ...(typeof steamAppId === "string" && /^\d{1,10}$/.test(steamAppId) ? { steamAppId } : {}),
+        ...(typeof exePath === "string" && state?.games.some((g) => g.exePath === exePath) ? { exePath } : {}),
+    };
+}
+
 /** The game's icon from local files only: Steam's library cache, else the executable's own icon. */
 export async function gameIcon(game: { exePath?: string; steamAppId?: string }): Promise<string | null> {
     if (game.steamAppId && /^\d+$/.test(game.steamAppId)) {
@@ -339,8 +356,8 @@ export function setupActivities(owner: () => WebContents | undefined): {
     ipcMain.handle("aether:activities-cover", (event, game: { steamAppId?: unknown }) =>
         fromOwner(event) && typeof game?.steamAppId === "string" ? gameCover({ steamAppId: game.steamAppId }) : null,
     );
-    ipcMain.handle("aether:activities-icon", (event, game: { exePath?: string; steamAppId?: string }) =>
-        fromOwner(event) ? gameIcon(game ?? {}) : null,
+    ipcMain.handle("aether:activities-icon", (event, game: unknown) =>
+        fromOwner(event) ? gameIcon(iconRequest(game, host.current)) : null,
     );
     ipcMain.handle("aether:activities-prepare-stream", async (event, pid: number) => {
         if (!fromOwner(event) || typeof pid !== "number") return null;
