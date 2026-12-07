@@ -425,8 +425,11 @@ export const SETTINGS: Settings & { test_setting: IBaseSetting<string> } = {
         labsGroup: LabGroup.Profile,
         displayName: _td("labs|activities"),
         description: _td("labs|activities_description"),
-        supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS_WITH_CONFIG,
-        default: false,
+        // On for everyone: people choose what they share in the activity privacy settings. The config wins over a
+        // value saved on the device, so a deployment can still turn the whole feature off.
+        supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS_WITH_CONFIG_PRIORITISED,
+        supportedLevelsAreOrdered: true,
+        default: true,
     },
 
     "feature_video_rooms": {
