@@ -21,11 +21,13 @@ import { createSpace } from "../../components/views/spaces/SpaceCreateMenu";
 import { privateShouldBeEncrypted } from "../rooms";
 import { waitForRoom } from "../room/waitForRoom";
 import { createServer } from "./createServer";
+import { giveServerAddress, publishServer } from "./listServer";
 
 vi.mock("../../createRoom", () => ({ default: vi.fn() }));
 vi.mock("../../components/views/spaces/SpaceCreateMenu", () => ({ createSpace: vi.fn() }));
 vi.mock("../rooms", () => ({ privateShouldBeEncrypted: vi.fn() }));
 vi.mock("../room/waitForRoom", () => ({ waitForRoom: vi.fn() }));
+vi.mock("./listServer", () => ({ giveServerAddress: vi.fn(), publishServer: vi.fn() }));
 
 describe("createServer", () => {
     const client = {} as MatrixClient;
@@ -39,6 +41,8 @@ describe("createServer", () => {
         );
         vi.mocked(waitForRoom).mockImplementation(async (_client, roomId) => (roomId === "!space:x" ? space : null));
         vi.mocked(privateShouldBeEncrypted).mockReturnValue(true);
+        vi.mocked(giveServerAddress).mockReset().mockResolvedValue("#club:x");
+        vi.mocked(publishServer).mockReset().mockResolvedValue("listed");
     });
 
     it("creates a private friends server with a general text and a General voice channel", async () => {
@@ -77,6 +81,9 @@ describe("createServer", () => {
         // The text channel is opened afterwards, so creation waits until it is joined.
         const joined = vi.mocked(waitForRoom).mock.calls.find(([, roomId]) => roomId === "!text:x")![2];
         expect(joined({ getMyMembership: () => KnownMembership.Join } as Room)).toBe(true);
+        // A friends server is never given a public address or listed.
+        expect(giveServerAddress).not.toHaveBeenCalled();
+        expect(publishServer).not.toHaveBeenCalled();
     });
 
     it("keeps the text channel a text room when createRoom writes into its options", async () => {
@@ -105,7 +112,9 @@ describe("createServer", () => {
     });
 
     it("makes a community server and its channels public", async () => {
-        await createServer(client, { name: "Club", audience: "community" });
+        await expect(createServer(client, { name: "Club", audience: "community" })).resolves.toMatchObject({
+            listing: "listed",
+        });
         expect(createSpace).toHaveBeenCalledWith(
             client,
             "Club",
@@ -128,6 +137,18 @@ describe("createServer", () => {
         );
         // Public channels already show their history to anyone through their preset.
         for (const [, opts] of vi.mocked(createRoom).mock.calls) expect(opts.historyVisibility).toBeUndefined();
+        // Crawlers only index rooms with an address, and the directory entry is checked rather than assumed.
+        expect(giveServerAddress).toHaveBeenCalledWith(client, "!space:x", "Club");
+        expect(publishServer).toHaveBeenCalledWith(client, "!space:x");
+    });
+
+    it("reports a community server its homeserver refused to list", async () => {
+        vi.mocked(publishServer).mockResolvedValue("refused");
+        vi.mocked(giveServerAddress).mockResolvedValue(undefined);
+        await expect(createServer(client, { name: "Club", audience: "community" })).resolves.toMatchObject({
+            spaceId: "!space:x",
+            listing: "refused",
+        });
     });
 
     it("fails when the server never arrives or a channel is not created", async () => {

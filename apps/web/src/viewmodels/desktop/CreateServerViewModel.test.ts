@@ -14,8 +14,10 @@ import { CreateServerViewModel } from "./CreateServerViewModel";
 import defaultDispatcher from "../../dispatcher/dispatcher";
 import { Action } from "../../dispatcher/actions";
 import { OwnProfileStore } from "../../stores/OwnProfileStore";
-import { Filter } from "../../components/views/dialogs/spotlight/Filter";
+import { showServerNotListedToast } from "../../toasts/ServerNotListedToast";
 import { type createServer as defaultCreateServer } from "../../utils/servers/createServer";
+
+vi.mock("../../toasts/ServerNotListedToast", () => ({ showServerNotListedToast: vi.fn() }));
 
 describe("CreateServerViewModel", () => {
     let client: MatrixClient;
@@ -146,11 +148,32 @@ describe("CreateServerViewModel", () => {
         expect(onFinished).toHaveBeenCalled();
     });
 
-    it("opens the public server directory", () => {
+    it("opens Discover on public servers", () => {
         make().explore();
-        expect(defaultDispatcher.dispatch).toHaveBeenCalledWith({
-            action: Action.OpenSpotlight,
-            initialFilter: Filter.PublicSpaces,
+        expect(defaultDispatcher.dispatch).toHaveBeenCalledWith({ action: Action.ViewDiscover, section: "spaces" });
+    });
+
+    it("tells the owner when the homeserver would not list a community server", async () => {
+        createServer.mockResolvedValue({
+            spaceId: "!s:x",
+            textChannelId: "!t:x",
+            voiceChannelId: "!v:x",
+            listing: "refused",
         });
+        const vm = make();
+        vm.setName(" Club ");
+        await vm.create();
+        expect(showServerNotListedToast).toHaveBeenCalledWith(client, "!s:x", "Club");
+    });
+
+    it("stays quiet when the server was listed", async () => {
+        createServer.mockResolvedValue({
+            spaceId: "!s:x",
+            textChannelId: "!t:x",
+            voiceChannelId: "!v:x",
+            listing: "listed",
+        });
+        await make().create();
+        expect(showServerNotListedToast).not.toHaveBeenCalled();
     });
 });
