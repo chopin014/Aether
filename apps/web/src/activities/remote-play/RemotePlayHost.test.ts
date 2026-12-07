@@ -7,6 +7,7 @@ Please see LICENSE in the repository root for full details.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { RemotePlayChannel } from "./RemotePlayChannel";
 import { FakeCall, FakeGamepad, RecordingSink, settle } from "./RemotePlayFakes";
 import { ACK_TIMEOUT_MS, RemotePlayGuest } from "./RemotePlayGuest";
 import { HostEvent, REQUEST_TIMEOUT_MS, RemotePlayHost, type DeviceTrust } from "./RemotePlayHost";
@@ -18,6 +19,7 @@ const bob = { userId: "@bob:example.org", deviceId: "BOB" };
 const carol = { userId: "@carol:example.org", deviceId: "CAROL" };
 
 const A = 0;
+const B = 1;
 
 describe("RemotePlayHost", () => {
     let call: FakeCall;
@@ -323,6 +325,20 @@ describe("RemotePlayHost", () => {
             guest.dispose();
         });
 
+        it("refuses a request when requests close, even if they reopen before the check ends", async () => {
+            const { guest } = startGuest();
+            await settle();
+            await guest.request(alice);
+            await settle();
+            host.setOpen(false);
+            host.setOpen(true);
+            release();
+            await settle();
+            expect(host.requests).toEqual([]);
+            expect(guest.phase).toMatchObject({ kind: "ended", reason: "closed" });
+            guest.dispose();
+        });
+
         it("refuses a request once every seat is taken", async () => {
             host.setCapacity(2);
             const first = startGuest();
@@ -353,5 +369,56 @@ describe("RemotePlayHost", () => {
         call.deliverControl(bob, alice, { op: "request", session: host.sessionId, request_id: "earlyRequest1" });
         await settle();
         expect(host.requests).toEqual([]);
+    });
+
+    it("does not seat a guest who cancelled while the seat's keys were made", async () => {
+        const { guest } = startGuest();
+        await settle();
+        await guest.request(alice);
+        await settle();
+        const create = RemotePlayChannel.create.bind(RemotePlayChannel);
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        vi.spyOn(RemotePlayChannel, "create").mockImplementationOnce(async (role, grantId, secret) => {
+            const channel = await create(role, grantId, secret);
+            await gate;
+            return channel;
+        });
+        const allowed = host.allow(host.requests[0].requestId);
+        await settle();
+        guest.cancel();
+        await settle();
+        release();
+        expect(await allowed).toBeNull();
+        expect(host.seats.list).toEqual([]);
+        expect(call.lastTo(bob, "grant")).toBeUndefined();
+        guest.dispose();
+    });
+
+    it("does not apply a packet still being decrypted when its sender leaves the media room", async () => {
+        const { guest, pad } = await playing();
+        const open = RemotePlayChannel.prototype.open;
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        vi.spyOn(RemotePlayChannel.prototype, "open").mockImplementationOnce(async function (
+            this: RemotePlayChannel,
+            packet: Uint8Array,
+        ) {
+            const opened = await open.call(this, packet);
+            await gate;
+            return opened;
+        });
+        pad.press(B);
+        await vi.advanceTimersByTimeAsync(8);
+        await settle();
+        // Bob's media connection drops; his membership is still there.
+        call.transportOf(FakeCall.identityOf(alice))!.deliver("left", null, FakeCall.identityOf(bob));
+        await settle();
+        release();
+        await settle();
+        expect(sink.log.filter((line) => line.startsWith("apply 2 ") && Number(line.slice(8)) & PadButton.B)).toEqual(
+            [],
+        );
+        guest.dispose();
     });
 });

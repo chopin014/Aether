@@ -73,7 +73,7 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
     /** Recently cancelled requests: a cancel can overtake its request on the way. */
     private readonly cancelled = new Set<string>();
     private transport: RemotePlayTransport | null = null;
-    /** Changes with every new or lost connection to the media room. */
+    /** Changes with every new or lost connection to the media room, and whenever someone leaves it. */
     private transportGeneration = 0;
     private unsubscribe?: () => void;
     private offerTimer?: ReturnType<typeof setInterval>;
@@ -110,7 +110,11 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
     public setOpen(open: boolean): void {
         if (this.open === open || this.stopped) return;
         this.open = open;
-        if (!open) for (const request of this.requests) void this.decline(request.requestId, "closed");
+        if (!open) {
+            for (const request of this.requests) void this.decline(request.requestId, "closed");
+            for (const [requestId, device] of this.checking) void this.refuse(requestId, device, "closed");
+            this.checking.clear();
+        }
         void this.announce();
         this.changed();
     }
@@ -136,6 +140,11 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
     private readonly onTransport = (kind: TransportEventKind, payload: Uint8Array | null, identity: string): void => {
         if (kind === "joined") {
             void this.announce([identity]);
+            return;
+        }
+        if (kind === "left") {
+            // Packets from the departed participant still being decrypted are not applied.
+            this.transportGeneration++;
             return;
         }
         if (kind !== "input" || !payload) return;
@@ -252,6 +261,11 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
         const grant = await this.seats.grant(request.from);
         if (!grant) {
             void this.refuse(requestId, request.from, "full");
+            return null;
+        }
+        // The guest may have cancelled, or hosting stopped, while the seat's keys were made.
+        if (this.cancelled.has(requestId) || this.stopped) {
+            this.seats.end(grant.grantId);
             return null;
         }
         try {

@@ -62,6 +62,24 @@ describe("RemotePlayGuest", () => {
         await advance(50);
     }
 
+    /** Holds the guest's next sealed packet until the returned function is called. */
+    function holdNextSeal(): () => void {
+        const channel = (guest as unknown as { playing: { channel: { sealPad: (p: unknown) => Promise<Uint8Array> } } })
+            .playing.channel;
+        const seal = channel.sealPad.bind(channel);
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        vi.spyOn(channel, "sealPad").mockImplementationOnce(async (pad) => {
+            const packet = await seal(pad);
+            await gate;
+            return packet;
+        });
+        return release;
+    }
+
+    const pressedWith = (button: number): string[] =>
+        sink.log.filter((line) => line.startsWith("apply 2 ") && Number(line.slice(8)) & button);
+
     it("asks to play only on a new button press, naming the controller pressed", async () => {
         pads[0]!.press(A);
         const onPress = vi.fn();
@@ -313,6 +331,9 @@ describe("RemotePlayGuest", () => {
             await host.allow(host.requests[0].requestId);
             await settle();
             guest.cancel();
+            // Given back at once, not when the keys are ready: the app may be closing.
+            await settle();
+            expect(host.seats.list).toEqual([]);
             release();
             await advance(50);
             expect(guest.phase).toEqual({ kind: "idle" });
@@ -328,5 +349,50 @@ describe("RemotePlayGuest", () => {
         expect(guest.phase).toMatchObject({ kind: "playing", stalled: true });
         await advance(ACK_TIMEOUT_MS / 2 + 100);
         expect(guest.phase).toMatchObject({ kind: "ended", reason: "unreachable" });
+    });
+
+    it("asks to play on a controller plugged in with a button already down", async () => {
+        pads = [null];
+        const onPress = vi.fn();
+        guest.watchForJoin(true, onPress);
+        await advance(60);
+        const late = new FakeGamepad();
+        late.press(A);
+        pads = [late];
+        await advance(60);
+        expect(onPress).toHaveBeenCalledExactlyOnceWith(0);
+        guest.watchForJoin(false);
+    });
+
+    it("drops a press still being sealed when the controller is unplugged", async () => {
+        await play();
+        const release = holdNextSeal();
+        pads[0]!.press(B);
+        await vi.advanceTimersByTimeAsync(8);
+        pads[0] = null;
+        guest.checkControllers();
+        release();
+        await settle();
+        expect(pressedWith(PadButton.B)).toEqual([]);
+        await advance(50);
+        expect(sink.log.at(-1)).toBe("apply 2 0");
+    });
+
+    it("drops a press still being sealed when it gives up on the host", async () => {
+        await play();
+        call.dropInput = (from) => from === FakeCall.identityOf(alice);
+        // The message giving the seat back is slower than the media room, as it can be.
+        const deliver = call.deliverControl.bind(call);
+        vi.spyOn(call, "deliverControl").mockImplementation((from, to, body) => {
+            if (body.op !== "leave") deliver(from, to, body);
+        });
+        await advance(ACK_TIMEOUT_MS - 100);
+        const release = holdNextSeal();
+        pads[0]!.press(B);
+        await vi.advanceTimersByTimeAsync(200);
+        expect(guest.phase).toMatchObject({ kind: "ended", reason: "unreachable" });
+        release();
+        await settle();
+        expect(pressedWith(PadButton.B)).toEqual([]);
     });
 });

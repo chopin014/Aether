@@ -97,8 +97,21 @@ export interface GuestDeps {
     now?: () => number;
 }
 
+/** A grant whose keys are being made. */
+interface Granting {
+    readonly grantId: string;
+    readonly host: Device;
+    /** The share it belongs to, which a later request may have replaced by the time it is handed back. */
+    readonly session: string;
+    /** Why it ended, if the host took it back meanwhile. */
+    revoked?: GuestEndReason;
+    /** Whether this device already gave the seat back. */
+    handedBack?: boolean;
+}
+
 interface Playing {
     readonly host: Device;
+    readonly session: string;
     readonly seat: number;
     readonly grantId: string;
     readonly channel: RemotePlayChannel;
@@ -137,7 +150,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
     private requestTimer?: ReturnType<typeof setTimeout>;
     private playing: Playing | null = null;
     /** A grant whose keys are being made, and why it ended if the host took it back meanwhile. */
-    private granting: { readonly grantId: string; readonly host: Device; revoked?: GuestEndReason } | null = null;
+    private granting: Granting | null = null;
     private pollTimer?: ReturnType<typeof setInterval>;
     private joinTimer?: ReturnType<typeof setInterval>;
     /** What was pressed on each controller at the join watch's last look. */
@@ -221,7 +234,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             const seated = offer.players.some(
                 (player) => player.seat === playing.seat && player.user_id === userId && player.device_id === deviceId,
             );
-            if (!seated && (!offer.open || offer.session !== this.requestSession)) this.end(host, "stopped");
+            if (!seated && (!offer.open || offer.session !== playing.session)) this.end(host, "stopped");
         }
         this.emit(GuestEvent.Changed);
     }
@@ -275,6 +288,12 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         void this.deps.control
             .send(phase.host, { op: "cancel", session: this.requestSession, request_id: phase.requestId })
             .catch((error) => logger.warn("Remote play: could not cancel a request", error));
+        // A grant may already be here, its keys still being made: give its seat back now, while messages still go.
+        const granting = this.granting;
+        if (granting && !granting.revoked && !granting.handedBack) {
+            granting.handedBack = true;
+            this.handBack(granting.host, granting.session, granting.grantId);
+        }
         this.setPhase({ kind: "idle" });
     }
 
@@ -282,12 +301,8 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
     public leave(): void {
         const playing = this.playing;
         if (!playing) return;
-        // No more polls will repeat it, so every copy of the last resting state goes now.
-        this.release(playing, REPEATS + 1);
         this.stopPlaying();
-        void this.deps.control
-            .send(playing.host, { op: "leave", session: this.requestSession, grant_id: playing.grantId })
-            .catch((error) => logger.warn("Remote play: could not tell the host", error));
+        this.handBack(playing.host, playing.session, playing.grantId);
         this.setPhase({ kind: "idle" });
     }
 
@@ -307,11 +322,11 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
      * The controller stopped being usable: drops any press still being sealed, sends a resting state at once (a few
      * times, as packets can be lost), and waits for the controller to be at rest again before sending anything else.
      */
-    private release(playing: Playing, copies = 1): void {
+    private release(playing: Playing, copies = 1, publish = true): void {
         playing.epoch++;
         if (playing.armed) {
             playing.armed = false;
-            this.publishPlaying();
+            if (publish) this.publishPlaying();
         }
         playing.repeats = REPEATS + 1 - copies;
         for (let i = 0; i < copies; i++) void this.sendState(playing, NEUTRAL_PAD, true);
@@ -334,7 +349,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
                 this.end(from, message.reason);
                 return;
             }
-            this.granting = { grantId: message.grant_id, host: from };
+            this.granting = { grantId: message.grant_id, host: from, session: message.session };
             void this.startPlaying(from, message.seat, message.grant_id, message.secret, phase.requestId);
             return;
         }
@@ -361,10 +376,8 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         const phase = this._phase;
         // The request may have been cancelled while the keys were made: hand the seat straight back.
         if (this.disposed || phase.kind !== "requesting" || phase.requestId !== requestId) {
-            if (!granting?.revoked) {
-                void this.deps.control
-                    .send(host, { op: "leave", session: this.requestSession, grant_id: grantId })
-                    .catch((error) => logger.warn("Remote play: could not hand back a seat", error));
+            if (granting && !granting.revoked && !granting.handedBack) {
+                this.handBack(host, granting.session, grantId);
             }
             return;
         }
@@ -375,6 +388,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         }
         this.playing = {
             host,
+            session: granting?.session ?? this.requestSession,
             seat,
             grantId,
             channel,
@@ -418,6 +432,11 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         });
     }
 
+    /** Controllers were connected or disconnected: look at once rather than at the next poll. */
+    public checkControllers(): void {
+        this.poll();
+    }
+
     private readonly poll = (): void => {
         const playing = this.playing;
         if (!playing) return;
@@ -427,10 +446,8 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         }
         if (this.now() - playing.lastAckAt > ACK_TIMEOUT_MS) {
             // The host may still hear control messages: give the seat back rather than leave it held.
-            void this.deps.control
-                .send(playing.host, { op: "leave", session: this.requestSession, grant_id: playing.grantId })
-                .catch((error) => logger.warn("Remote play: could not hand back a seat", error));
             this.end(playing.host, "unreachable");
+            this.handBack(playing.host, playing.session, playing.grantId);
             return;
         }
         const pad = this.deps.gamepads()[playing.padIndex] ?? null;
@@ -479,7 +496,17 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         }
     }
 
+    /** Tells a host this device gave up its seat. */
+    private handBack(host: Device, session: string, grantId: string): void {
+        void this.deps.control
+            .send(host, { op: "leave", session, grant_id: grantId })
+            .catch((error) => logger.warn("Remote play: could not give a seat back", error));
+    }
+
     private stopPlaying(): void {
+        // However the game ends, a press still being sealed must not reach it, and the controller goes to rest. No more
+        // polls will repeat that, so every copy goes now.
+        if (this.playing) this.release(this.playing, REPEATS + 1, false);
         this.setLowLatency(false);
         clearInterval(this.pollTimer);
         this.pollTimer = undefined;
@@ -506,9 +533,8 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             const previous = this.joinPressed;
             this.joinPressed = this.pressedByPad();
             for (const [index, pressed] of this.joinPressed) {
-                // A controller connected since the last look has nothing to compare with: wait for its next press.
-                if (!previous.has(index)) continue;
-                if (pressed & ~previous.get(index)!) {
+                // A controller that appeared since watching started has nothing held from before.
+                if (pressed & ~(previous.get(index) ?? 0)) {
                     onPress(index);
                     return;
                 }

@@ -120,8 +120,8 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         const windowEvents: [string, () => void][] = [
             ["focus", this.onFocus],
             ["blur", this.onFocus],
-            ["gamepadconnected", this.refresh],
-            ["gamepaddisconnected", this.refresh],
+            ["gamepadconnected", this.onControllersChanged],
+            ["gamepaddisconnected", this.onControllersChanged],
         ];
         for (const [name, listener] of windowEvents) window.addEventListener(name, listener);
         this.disposables.track(() => {
@@ -232,6 +232,12 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         }
         return states;
     }
+
+    /** A controller came or went: an unplugged one must let go of the game at once, not at the next poll. */
+    private readonly onControllersChanged = (): void => {
+        this.guest.checkControllers();
+        this.refresh();
+    };
 
     private readonly refresh = (): void => {
         this.snapshot.merge({
