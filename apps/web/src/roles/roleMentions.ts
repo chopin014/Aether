@@ -1,11 +1,4 @@
 /*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
-/*
  * Mentioning a role, as on Discord: `@Moderators` notifies everyone holding the role who can see the channel.
  *
  * Matrix has no role mentions, so a message carries one in two forms:
