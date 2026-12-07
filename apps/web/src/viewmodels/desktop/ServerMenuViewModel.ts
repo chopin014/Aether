@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import {
     BaseViewModel,
     type ServerMenuViewActions,
@@ -44,6 +37,9 @@ import { shouldShowSpaceSettings, showCreateNewRoom, showSpaceInvite, showSpaceS
 import { hasCreateRoomRights } from "../room-list/utils";
 import { reportLayoutError, showCreateCategory } from "../room-list/serverCategories";
 import { showServerNicknameDialog } from "../../components/views/desktop/DesktopServerNicknameDialog";
+import Modal from "../../Modal";
+import { CreateServerDialog } from "../../components/views/dialogs/CreateServerDialog";
+import { hasUnfinishedDiscordImport } from "../../utils/servers/discord/discordImportRecord";
 
 interface Props {
     /** The server whose menu this is. */
@@ -81,6 +77,9 @@ export class ServerMenuViewModel extends BaseViewModel<ServerMenuViewSnapshot, P
         const userId = client.getSafeUserId();
         const layout = SpaceLayoutStore.instance;
         const mute = getServerMute(space);
+        const canCreateChannel =
+            hasCreateRoomRights(client, space) && space.currentState.maySendStateEvent(EventType.SpaceChild, userId);
+        const canCreateCategory = layout.canEditLayout(space);
         return {
             canMarkAsRead: spaceStore.getNotificationState(space.roomId).level > NotificationLevel.None,
             canInvite: space.getJoinRule() === JoinRule.Public || space.canInvite(userId),
@@ -89,10 +88,10 @@ export class ServerMenuViewModel extends BaseViewModel<ServerMenuViewSnapshot, P
             notificationLevel: getServerNotificationLevel(space),
             hideMutedChannels: layout.isHidingMutedChannels(space),
             canOpenSettings: shouldShowSpaceSettings(space),
-            canCreateChannel:
-                hasCreateRoomRights(client, space) &&
-                space.currentState.maySendStateEvent(EventType.SpaceChild, userId),
-            canCreateCategory: layout.canEditLayout(space),
+            canCreateChannel,
+            canCreateCategory,
+            // Finishing an import adds channels and places them, so it needs both.
+            canFinishImport: canCreateChannel && canCreateCategory && hasUnfinishedDiscordImport(space),
             showDevtools: SettingsStore.getValue("developerMode"),
         };
     }
@@ -156,6 +155,10 @@ export class ServerMenuViewModel extends BaseViewModel<ServerMenuViewSnapshot, P
     };
 
     public createCategory = (): void => showCreateCategory(this.props.space);
+
+    public finishImport = (): void => {
+        Modal.createDialog(CreateServerDialog, { resumeImport: this.props.space });
+    };
 
     public leave = (): void => leaveSpace(this.props.space);
 

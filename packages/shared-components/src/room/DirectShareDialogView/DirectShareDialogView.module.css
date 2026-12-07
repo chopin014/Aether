@@ -1,0 +1,170 @@
+.dialog {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-3x);
+    width: 440px;
+    max-width: 100%;
+}
+
+/* Two computers, with something going straight from one to the other. */
+.picture {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--cpd-space-3x);
+    padding: var(--cpd-space-4x) 0 var(--cpd-space-2x);
+}
+
+.computer {
+    display: grid;
+    place-items: center;
+    width: 52px;
+    height: 52px;
+    border-radius: 16px;
+    background: var(--cpd-color-bg-subtle-secondary);
+    color: var(--cpd-color-icon-primary);
+
+    svg {
+        width: 28px;
+        height: 28px;
+    }
+}
+
+.beam {
+    position: relative;
+    width: 96px;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--cpd-color-border-interactive-secondary);
+}
+
+.packet {
+    position: absolute;
+    top: -3px;
+    left: 0;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--cpd-color-bg-accent-rest);
+    animation: travel 1.8s ease-in-out infinite;
+}
+
+@keyframes travel {
+    0% {
+        transform: translateX(0);
+        opacity: 0;
+    }
+    15% {
+        opacity: 1;
+    }
+    85% {
+        opacity: 1;
+    }
+    100% {
+        transform: translateX(88px);
+        opacity: 0;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .packet {
+        animation: none;
+        left: 44px;
+    }
+}
+
+.title {
+    margin: 0;
+    text-align: center;
+    color: var(--cpd-color-text-primary);
+}
+
+.lead {
+    margin: 0;
+    text-align: center;
+    color: var(--cpd-color-text-secondary);
+}
+
+.items {
+    list-style: none;
+    margin: 0;
+    padding: var(--cpd-space-2x) var(--cpd-space-3x);
+    border-radius: 12px;
+    background: var(--cpd-color-bg-subtle-secondary);
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-1x);
+}
+
+.item {
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-2x);
+    min-width: 0;
+    color: var(--cpd-color-icon-secondary);
+
+    svg {
+        flex: none;
+        width: 18px;
+        height: 18px;
+    }
+}
+
+.itemName {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--cpd-color-text-primary);
+}
+
+.itemSize {
+    flex: none;
+    color: var(--cpd-color-text-secondary);
+}
+
+.points {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-3x);
+}
+
+.point {
+    display: flex;
+    gap: var(--cpd-space-3x);
+}
+
+.pointIcon {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+    background: var(--cpd-color-bg-subtle-secondary);
+    color: var(--cpd-color-icon-secondary);
+
+    svg {
+        width: 18px;
+        height: 18px;
+    }
+}
+
+.pointTitle {
+    color: var(--cpd-color-text-primary);
+}
+
+.pointBody {
+    color: var(--cpd-color-text-secondary);
+}
+
+.buttons {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--cpd-space-2x);
+    margin-top: var(--cpd-space-2x);
+}

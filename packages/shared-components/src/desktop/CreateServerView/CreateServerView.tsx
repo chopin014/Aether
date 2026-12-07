@@ -1,31 +1,67 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import React, { type JSX, type ReactNode, useId, useRef } from "react";
-import { Button, InlineSpinner, Text, TextInput } from "@vector-im/compound-web";
+import { Button, InlineSpinner, RadioInput, Text, TextInput } from "@vector-im/compound-web";
 import {
     ChevronRightIcon,
+    DownloadIcon,
     ExploreIcon,
     GroupIcon,
+    LockIcon,
     PlusIcon,
     PublicIcon,
     TakePhotoSolidIcon,
     UserAddSolidIcon,
+    VolumeOnIcon,
 } from "@vector-im/compound-design-tokens/assets/web/icons";
+import classNames from "classnames";
 
 import { useViewModel, type ViewModel } from "../../core/viewmodel";
 import { _t } from "../../core/i18n/i18n";
+import { TextChannelIcon } from "../TextChannelIcon";
 import styles from "./CreateServerView.module.css";
 
-/** Which screen of the flow is showing. */
-export type CreateServerStep = "start" | "audience" | "customise" | "join";
+/**
+ * Which screen of the flow is showing. Importing from Discord goes through `import` (paste a template link),
+ * `importPreview` (review what will be created) and `importing` (progress).
+ */
+export type CreateServerStep = "start" | "audience" | "customise" | "join" | "import" | "importPreview" | "importing";
 
 /** Who the new server is for: friends join by invite, a community is open to anyone with the link. */
 export type CreateServerAudience = "friends" | "community";
+
+/** A channel an import will create. */
+export interface DiscordImportPreviewChannel {
+    /** Tells channels apart, such as the template's id for it. */
+    key: string;
+    name: string;
+    kind: "text" | "voice";
+    /** Whether only people invited to it can join it. */
+    private: boolean;
+    /** Whether only moderators can post in it. */
+    readOnly: boolean;
+    /** What it was in Discord, when Aether has no channel of that kind, such as "Announcement". */
+    convertedFrom?: string;
+}
+
+/** A category an import will create, with its channels in order. */
+export interface DiscordImportPreviewCategory {
+    /** Tells categories apart, such as the template's id for it. */
+    key: string;
+    /** Its name, or undefined for the channels outside any category, which come first. */
+    name?: string;
+    channels: DiscordImportPreviewChannel[];
+}
+
+/** What an import from Discord will create, shown before it starts. */
+export interface DiscordImportPreview {
+    categories: DiscordImportPreviewCategory[];
+    channelCount: number;
+    /** The template's roles, @everyone left out. */
+    roleCount: number;
+    /** How channels change on the way, one line each. */
+    changes: string[];
+    /** What is not imported and why, one line each. */
+    notImported: string[];
+}
 
 /** Everything the server creation and joining flow shows. */
 export interface CreateServerViewSnapshot {
@@ -43,6 +79,16 @@ export interface CreateServerViewSnapshot {
     avatarUrl?: string;
     /** The invite link or address typed on the join screen. */
     joinAddress: string;
+    /** The Discord template link typed on the import screen. */
+    importLink: string;
+    /** What the import will create, once its template is loaded. */
+    importPreview?: DiscordImportPreview;
+    /** How many of the import's channels are done, while it runs. */
+    importDone?: number;
+    /** How many channels the import creates. */
+    importTotal?: number;
+    /** Whether the import stopped part way and can carry on. */
+    canRetryImport?: boolean;
     /** Whether the server is being created. */
     busy: boolean;
     /** What creation is doing now. */
@@ -73,6 +119,18 @@ export interface CreateServerViewActions {
     join: () => void;
     /** Browse public servers instead. */
     explore: () => void;
+    /** Go from the first screen to importing a server from Discord. */
+    startImport: () => void;
+    /** Change the typed Discord template link. */
+    setImportLink: (link: string) => void;
+    /** Load the typed template and show what it will create. */
+    loadImport: () => void;
+    /** Choose who the imported server is for, without leaving the preview. */
+    setAudience: (audience: CreateServerAudience) => void;
+    /** Create the server from the template. */
+    runImport: () => void;
+    /** Carry on with an import that stopped part way. */
+    retryImport: () => void;
 }
 
 /** The model behind the server creation and joining flow. */
@@ -135,6 +193,96 @@ function Footer({ onBack, children }: { onBack?: () => void; children?: ReactNod
     );
 }
 
+function ErrorText({ error }: { error?: string }): JSX.Element | null {
+    if (!error) return null;
+    return (
+        <Text as="p" size="md" role="alert" className={styles.error}>
+            {error}
+        </Text>
+    );
+}
+
+function Status({ busy, text }: { busy: boolean; text?: string }): JSX.Element {
+    return (
+        <div role="status" className={styles.progress}>
+            {busy && (
+                <>
+                    <InlineSpinner />
+                    {text}
+                </>
+            )}
+        </div>
+    );
+}
+
+/** A short list under a heading, left out when empty. */
+function Notes({ title, items }: { title: string; items: string[] }): JSX.Element | null {
+    if (items.length === 0) return null;
+    return (
+        <section className={styles.notes}>
+            <Text as="h3" size="sm" weight="semibold" className={styles.title}>
+                {title}
+            </Text>
+            <ul className={styles.noteList}>
+                {items.map((item) => (
+                    <Text as="li" size="sm" key={item} className={styles.secondary}>
+                        {item}
+                    </Text>
+                ))}
+            </ul>
+        </section>
+    );
+}
+
+/** The categories and channels an import will create, as the channel list will show them. */
+function ImportChannels({ categories }: { categories: DiscordImportPreviewCategory[] }): JSX.Element {
+    return (
+        <div className={styles.channelPreview} aria-label={_t("desktop|create_server|import_channels")} role="group">
+            {categories.map((category) => (
+                <section key={category.key} className={styles.channelGroup}>
+                    {category.name !== undefined && (
+                        <Text as="h3" size="xs" weight="semibold" className={styles.channelGroupTitle}>
+                            {category.name}
+                        </Text>
+                    )}
+                    <ul className={styles.channelList}>
+                        {category.channels.map((channel) => {
+                            const Icon = channel.kind === "voice" ? VolumeOnIcon : TextChannelIcon;
+                            return (
+                                <li key={channel.key} className={styles.channelRow}>
+                                    <Icon className={styles.channelIcon} aria-hidden />
+                                    <Text as="span" size="md" className={styles.channelName}>
+                                        {channel.name}
+                                    </Text>
+                                    {channel.private && (
+                                        <LockIcon
+                                            className={styles.channelIcon}
+                                            role="img"
+                                            aria-label={_t("desktop|create_server|import_private")}
+                                        />
+                                    )}
+                                    {(channel.readOnly || channel.convertedFrom) && (
+                                        <Text as="span" size="xs" className={styles.channelNote}>
+                                            {[
+                                                channel.convertedFrom,
+                                                channel.readOnly
+                                                    ? _t("desktop|create_server|import_read_only")
+                                                    : undefined,
+                                            ]
+                                                .filter(Boolean)
+                                                .join(" · ")}
+                                        </Text>
+                                    )}
+                                </li>
+                            );
+                        })}
+                    </ul>
+                </section>
+            ))}
+        </div>
+    );
+}
+
 /**
  * A Discord-style flow for adding a server: create your own (who it is for, then its name and icon) or join one with
  * an invite. The host supplies the dialog around it.
@@ -149,6 +297,8 @@ export function CreateServerView({
     const fileInput = useRef<HTMLInputElement>(null);
     const nameId = useId();
     const joinId = useId();
+    const importId = useId();
+    const audienceId = useId();
 
     switch (s.step) {
         case "start":
@@ -162,6 +312,12 @@ export function CreateServerView({
                         icon={<PlusIcon />}
                         label={_t("desktop|create_server|create_own")}
                         onClick={vm.startCreate}
+                    />
+                    <Option
+                        icon={<DownloadIcon />}
+                        label={_t("desktop|create_server|import_discord")}
+                        description={_t("desktop|create_server|import_discord_description")}
+                        onClick={vm.startImport}
                     />
                     <div className={styles.joinSection}>
                         <Text as="h3" size="md" weight="semibold" className={styles.title}>
@@ -363,6 +519,179 @@ export function CreateServerView({
                         </Button>
                     </Footer>
                 </form>
+            );
+
+        case "import":
+            return (
+                <form
+                    className={styles.content}
+                    aria-busy={s.busy}
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        vm.loadImport();
+                    }}
+                >
+                    <Header
+                        title={_t("desktop|create_server|import_title")}
+                        description={_t("desktop|create_server|import_description")}
+                    />
+                    <label className={styles.field} htmlFor={importId}>
+                        <Text as="span" size="md" weight="semibold">
+                            {_t("desktop|create_server|import_link_label")}
+                            <span className={styles.required} aria-hidden>
+                                {" *"}
+                            </span>
+                        </Text>
+                        <TextInput
+                            id={importId}
+                            value={s.importLink}
+                            onChange={(event) => vm.setImportLink(event.target.value)}
+                            placeholder="https://discord.new/…"
+                            disabled={s.busy}
+                            required
+                            autoFocus
+                            autoComplete="off"
+                            spellCheck={false}
+                        />
+                    </label>
+                    <Text as="p" size="md" className={styles.secondary}>
+                        {_t("desktop|create_server|import_link_help")}
+                    </Text>
+                    <ErrorText error={s.error} />
+                    <Status busy={s.busy} text={s.progress} />
+                    <Footer onBack={s.busy ? undefined : vm.back}>
+                        <Button type="submit" kind="primary" disabled={s.busy || !s.importLink.trim()}>
+                            {_t("action|continue")}
+                        </Button>
+                    </Footer>
+                </form>
+            );
+
+        case "importPreview": {
+            const preview = s.importPreview;
+            return (
+                <form
+                    className={styles.content}
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        vm.runImport();
+                    }}
+                >
+                    <Header
+                        title={_t("desktop|create_server|import_preview_title")}
+                        description={_t("desktop|create_server|import_preview_description")}
+                    />
+                    <label className={styles.field} htmlFor={nameId}>
+                        <Text as="span" size="md" weight="semibold">
+                            {_t("desktop|create_server|name_label")}
+                            <span className={styles.required} aria-hidden>
+                                {" *"}
+                            </span>
+                        </Text>
+                        <TextInput
+                            id={nameId}
+                            value={s.name}
+                            onChange={(event) => vm.setName(event.target.value)}
+                            required
+                            autoComplete="off"
+                            maxLength={100}
+                        />
+                    </label>
+                    {s.canChooseAudience && (
+                        <div role="radiogroup" aria-labelledby={audienceId} className={styles.field}>
+                            <Text as="span" size="md" weight="semibold" id={audienceId}>
+                                {_t("desktop|create_server|import_audience")}
+                            </Text>
+                            {(
+                                [
+                                    [
+                                        "friends",
+                                        _t("desktop|create_server|audience_friends"),
+                                        _t("desktop|create_server|audience_friends_description"),
+                                    ],
+                                    [
+                                        "community",
+                                        _t("desktop|create_server|audience_community"),
+                                        _t("desktop|create_server|audience_community_description"),
+                                    ],
+                                ] as const
+                            ).map(([audience, label, description]) => (
+                                <label
+                                    key={audience}
+                                    htmlFor={`${audienceId}-${audience}`}
+                                    className={classNames(styles.choice, s.audience === audience && styles.chosen)}
+                                >
+                                    <RadioInput
+                                        id={`${audienceId}-${audience}`}
+                                        name={audienceId}
+                                        checked={s.audience === audience}
+                                        onChange={() => vm.setAudience(audience)}
+                                    />
+                                    <span className={styles.optionText}>
+                                        <Text as="span" size="md" weight="semibold">
+                                            {label}
+                                        </Text>
+                                        <Text as="span" size="sm" className={styles.secondary}>
+                                            {description}
+                                        </Text>
+                                    </span>
+                                </label>
+                            ))}
+                        </div>
+                    )}
+                    {preview && (
+                        <>
+                            <Text as="p" size="md" className={styles.secondary}>
+                                {_t("desktop|create_server|import_channel_count", { count: preview.channelCount })}
+                                {" · "}
+                                {_t("desktop|create_server|import_role_count", { count: preview.roleCount })}
+                            </Text>
+                            <ImportChannels categories={preview.categories} />
+                            <Notes title={_t("desktop|create_server|import_changes")} items={preview.changes} />
+                            <Notes
+                                title={_t("desktop|create_server|import_not_imported")}
+                                items={preview.notImported}
+                            />
+                        </>
+                    )}
+                    <ErrorText error={s.error} />
+                    <Footer onBack={vm.back}>
+                        <Button type="submit" kind="primary" Icon={DownloadIcon} disabled={!s.name.trim()}>
+                            {_t("desktop|create_server|import_create")}
+                        </Button>
+                    </Footer>
+                </form>
+            );
+        }
+
+        case "importing":
+            return (
+                <div className={styles.content} aria-busy={s.busy}>
+                    <Header
+                        title={_t("desktop|create_server|importing_title")}
+                        description={_t("desktop|create_server|importing_description")}
+                    />
+                    {s.importTotal !== undefined && s.importTotal > 0 && (
+                        <progress
+                            className={styles.meter}
+                            value={s.importDone ?? 0}
+                            max={s.importTotal}
+                            aria-label={_t("desktop|create_server|importing_title")}
+                        />
+                    )}
+                    <Status busy={s.busy} text={s.progress} />
+                    <ErrorText error={s.error} />
+                    <Text as="p" size="sm" className={styles.secondary}>
+                        {_t("desktop|create_server|importing_pause_note")}
+                    </Text>
+                    {s.canRetryImport && (
+                        <Footer>
+                            <Button type="button" kind="primary" onClick={vm.retryImport}>
+                                {_t("action|retry")}
+                            </Button>
+                        </Footer>
+                    )}
+                </div>
             );
     }
 }

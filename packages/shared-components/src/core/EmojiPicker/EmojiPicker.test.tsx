@@ -13,6 +13,7 @@ import { fireEvent, render, waitFor, screen } from "@test-utils";
 import { describe, expect, it, vi } from "vitest";
 
 import { EmojiPicker, filterEmojis } from "./EmojiPicker";
+import { type CustomEmojiCategory } from "./CustomEmoji";
 
 describe("EmojiPicker", function () {
     // Recent emojis as they would be provided by the app, most used first
@@ -511,6 +512,102 @@ describe("EmojiPicker", function () {
             await waitFor(() => {
                 expect(peopleTab).toHaveFocus();
             });
+        });
+    });
+
+    describe("custom emoji", () => {
+        const custom = (shortcode: string): CustomEmojiCategory["emojis"][number] => ({
+            key: `mxc://hs/${shortcode}`,
+            shortcode,
+            imageUrl: `https://hs/media/${shortcode}`,
+        });
+        const CATEGORIES: CustomEmojiCategory[] = [
+            { id: "server", name: "Server emoji", emojis: [custom("party_parrot"), custom("gg"), custom("parrot")] },
+            { id: "mine", name: "Your emoji", iconUrl: "https://hs/media/icon", emojis: [custom("blobcat")] },
+        ];
+        const cellNames = (container: HTMLElement): string[] =>
+            Array.from(container.querySelectorAll('[role="gridcell"] [role="button"]')).map(
+                (button) => button.querySelector("img")?.alt ?? button.textContent ?? "",
+            );
+
+        it("lists each group before the Unicode emoji, with its own tab, and selects the first", async () => {
+            const { container } = render(
+                <EmojiPicker onChoose={() => true} onFinished={vi.fn()} customCategories={CATEGORIES} />,
+            );
+            await waitFor(() => expect(cellNames(container)[0]).toBe(":party_parrot:"));
+
+            const tabs = screen.getAllByRole("tab");
+            expect(tabs.map((tab) => tab.getAttribute("title")).slice(0, 4)).toEqual([
+                "Frequently Used",
+                "Server emoji",
+                "Your emoji",
+                "Smileys & People",
+            ]);
+            expect(tabs[1]).toHaveAttribute("aria-selected", "true");
+            // A group's tab shows its icon, or its first emoji when it has none.
+            expect(tabs[1].querySelector("img")).toHaveAttribute("src", "https://hs/media/party_parrot");
+            expect(tabs[2].querySelector("img")).toHaveAttribute("src", "https://hs/media/icon");
+            expect(screen.getByRole("heading", { name: "Server emoji" })).toBeInTheDocument();
+            expect(cellNames(container).slice(0, 4)).toEqual([":party_parrot:", ":gg:", ":parrot:", ":blobcat:"]);
+        });
+
+        it("passes the key and the emoji to onChoose and records the key as recently used", async () => {
+            const onChoose = vi.fn(() => true);
+            const onRecordRecent = vi.fn();
+            render(
+                <EmojiPicker
+                    onChoose={onChoose}
+                    onFinished={vi.fn()}
+                    onRecordRecent={onRecordRecent}
+                    customCategories={CATEGORIES}
+                />,
+            );
+            await userEvent.click(await screen.findByRole("button", { name: ":gg:" }));
+            expect(onChoose).toHaveBeenCalledWith("mxc://hs/gg", CATEGORIES[0].emojis[1]);
+            expect(onRecordRecent).toHaveBeenCalledWith("mxc://hs/gg");
+        });
+
+        it("marks chosen and disabled custom emoji by key", async () => {
+            render(
+                <EmojiPicker
+                    onChoose={() => true}
+                    onFinished={vi.fn()}
+                    customCategories={CATEGORIES}
+                    selectedEmojis={new Set(["mxc://hs/gg"])}
+                    isEmojiDisabled={(key) => key === "mxc://hs/parrot"}
+                />,
+            );
+            expect(await screen.findByRole("checkbox", { name: ":gg:" })).toHaveAttribute("aria-checked", "true");
+            expect(screen.getByRole("checkbox", { name: ":parrot:" })).toBeDisabled();
+        });
+
+        it("shows recently used custom emoji it knows, and drops the rest", async () => {
+            const { container } = render(
+                <EmojiPicker
+                    onChoose={() => true}
+                    onFinished={vi.fn()}
+                    customCategories={CATEGORIES}
+                    recentEmojis={["mxc://hs/blobcat", "mxc://hs/gone", "🎉"]}
+                />,
+            );
+            await waitFor(() => expect(cellNames(container).slice(0, 2)).toEqual([":blobcat:", "🎉"]));
+            expect(screen.getAllByRole("tab")[0]).toHaveAttribute("aria-selected", "true");
+        });
+
+        it("finds custom emoji by shortcode, those starting with the search first", async () => {
+            const { container } = render(
+                <EmojiPicker onChoose={() => true} onFinished={vi.fn()} customCategories={CATEGORIES} />,
+            );
+            await userEvent.type(container.querySelector("input")!, "parrot");
+            await waitFor(() => expect(cellNames(container).slice(0, 2)).toEqual([":parrot:", ":party_parrot:"]));
+            expect(screen.getAllByRole("tab")[2]).toBeDisabled();
+        });
+
+        it("previews a custom emoji with its shortcode and group", async () => {
+            render(<EmojiPicker onChoose={() => true} onFinished={vi.fn()} customCategories={CATEGORIES} />);
+            fireEvent.mouseOver(await screen.findByRole("button", { name: ":blobcat:" }));
+            const footer = screen.getByText(":blobcat:").parentElement!;
+            expect(footer).toHaveTextContent(":blobcat:Your emoji");
         });
     });
 });

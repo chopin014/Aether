@@ -51,7 +51,7 @@ import { openMatrixLink } from "./openMatrixLink";
 import { _t } from "../../languageHandler";
 import { BadgeOverlayRenderer } from "../../favicon";
 import { GenericToast } from "@element-hq/web-shared-components";
-import { type DesktopUpdateState } from "shared-types";
+import { type DesktopUpdateState, type DiscordTemplateFetchResult } from "shared-types";
 
 interface SquirrelUpdate {
     releaseNotes: string;
@@ -524,6 +524,11 @@ export default class ElectronPlatform extends BasePlatform {
             // A desktop host from before this call existed answers with an error.
             return null;
         }
+    }
+
+    /** Has the desktop host's main process fetch the template, with its own size and time limits. */
+    public async fetchDiscordTemplate(code: string): Promise<DiscordTemplateFetchResult> {
+        return this.ipc.call("fetchDiscordTemplate", code);
     }
 
     /** Reads the system's Do Not Disturb state from the desktop host, where the desktop exposes it. */

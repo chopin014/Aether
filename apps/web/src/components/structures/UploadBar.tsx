@@ -100,7 +100,9 @@ export default class UploadBar extends React.PureComponent<IProps, IState> {
         }
 
         let uploadText: string;
-        if (this.state.countFiles > 1) {
+        if (this.state.currentUpload?.direct && this.state.countFiles === 1) {
+            uploadText = _t("room|upload|preparing_direct_share", { filename: this.state.currentFile });
+        } else if (this.state.countFiles > 1) {
             // MUST use var name 'count' for pluralization to kick in
             uploadText = _t("room|upload|uploading_multiple_file", {
                 filename: this.state.currentFile,

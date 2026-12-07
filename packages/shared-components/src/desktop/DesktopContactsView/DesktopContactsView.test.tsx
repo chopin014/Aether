@@ -1,14 +1,8 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@test-utils";
 import userEvent from "@testing-library/user-event";
+import { page } from "vitest/browser";
 
 import {
     DesktopContactsView,
@@ -44,6 +38,40 @@ function makeVm(snapshot: Partial<DesktopContactsViewSnapshot> = {}) {
 }
 
 describe("DesktopContactsView", () => {
+    it("keeps the header's tabs clear of the buttons beside them in a narrow window", async () => {
+        await page.viewport(1024, 768);
+        render(
+            <div style={{ width: "300px", height: "400px" }}>
+                <DesktopContactsView vm={makeVm()} />
+            </div>,
+        );
+        const tabs = screen.getByRole("navigation", { name: "Friends" });
+        const newMessage = screen.getByRole("button", { name: "New message" });
+        // Whatever doesn't fit scrolls within the tabs instead of running on under the new message button and the
+        // window controls, and the title gives up its word to make room.
+        const overflowing = tabs.scrollWidth > tabs.clientWidth;
+        expect(overflowing && getComputedStyle(tabs).overflowX === "visible").toBe(false);
+        expect(screen.getByText("Friends")).not.toBeVisible();
+        expect(tabs.getBoundingClientRect().right).toBeLessThanOrEqual(newMessage.getBoundingClientRect().left);
+    });
+
+    it.each([
+        [300, false],
+        [900, true],
+    ])("in a %ipx header, shows the add friend label: %s", async (width, labelShown) => {
+        await page.viewport(1024, 768);
+        render(
+            <div style={{ width: `${width}px`, height: "400px" }}>
+                <DesktopContactsView vm={makeVm()} />
+            </div>,
+        );
+        // Narrow, the button keeps only its icon, and its name is still read out.
+        const addFriend = screen.getByRole("button", { name: "Add Friend" });
+        const label = within(addFriend).getByText("Add Friend");
+        expect(label.getBoundingClientRect().width > 1).toBe(labelShown);
+        expect(getComputedStyle(addFriend.querySelector("svg")!).display === "none").toBe(labelShown);
+    });
+
     it.each([
         ["online", "Online"],
         ["unavailable", "Idle"],

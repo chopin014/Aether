@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 /* Theme aliases inherit into portal roots, including settings and verification dialogs. */
 body.mx_DesktopShell {
     --aether-call-background: var(--cpd-color-bg-canvas-default);
@@ -101,8 +94,16 @@ body.mx_DesktopShell {
         }
     }
 
-    /* Without the glass, a dialog keeps a hairline edge and lifts off the page with a soft shadow. */
-    .mx_Dialog_wrapper:not(.mx_Dialog_lightbox, .mx_Dialog_spinner, .mx_Dialog_desktopProfile)
+    /*
+     * Without the glass, a dialog keeps a hairline edge and lifts off the page with a soft shadow. Dialogs that draw
+     * their own card, like the profile and the recovery kit, keep only theirs.
+     */
+    .mx_Dialog_wrapper:not(
+            .mx_Dialog_lightbox,
+            .mx_Dialog_spinner,
+            .mx_Dialog_desktopProfile,
+            .mx_RecoveryKitDialog_wrapper
+        )
         .mx_Dialog_border
         > .mx_Dialog {
         box-shadow:

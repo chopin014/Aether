@@ -1,0 +1,36 @@
+/*
+ * The recovery kit draws its own card, in Aether's night palette in every theme. The dialog frame around it steps
+ * aside, and the app behind sinks into the dark under a soft blur.
+ */
+.mx_Dialog_wrapper.mx_RecoveryKitDialog_wrapper {
+    .mx_Dialog {
+        padding: 0;
+        background: none;
+        border: none;
+        outline: none;
+        box-shadow: none;
+        border-radius: 0;
+        min-width: 0;
+        overflow: visible;
+        max-height: none;
+    }
+
+    .mx_Dialog_background {
+        background-color: rgb(5 6 12 / 0.62);
+        opacity: 1;
+        backdrop-filter: blur(14px) saturate(0.8);
+        animation: mx_RecoveryKitDialog_dim 0.5s ease both;
+    }
+}
+
+@keyframes mx_RecoveryKitDialog_dim {
+    from {
+        opacity: 0;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .mx_Dialog_wrapper.mx_RecoveryKitDialog_wrapper .mx_Dialog_background {
+        animation-duration: 0.2s;
+    }
+}

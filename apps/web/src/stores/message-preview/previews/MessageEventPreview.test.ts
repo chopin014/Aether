@@ -46,6 +46,29 @@ describe("MessageEventPreview", () => {
             expect(preview.getTextFor(event)).toBeNull();
         });
 
+        it("names a direct share instead of showing its long note for other apps", () => {
+            const event = mkEvent({
+                event: true,
+                content: {
+                    "msgtype": "io.aether.direct_share",
+                    "body": "📦 Modpack (1 GB) was shared directly from the sender's computer. Open Aether to download it.",
+                    "io.aether.direct_share": {
+                        v: 1,
+                        id: "share",
+                        name: "Modpack",
+                        kind: "folder",
+                        size: 1024,
+                        files: 2,
+                        manifest: "A".repeat(43),
+                        device_id: "DEVICE",
+                    },
+                },
+                user: userId,
+                type: "m.room.message",
+            });
+            expect(preview.getTextFor(event)).toBe(`${userId}: 📦 Modpack`);
+        });
+
         it("when called with an event with body should return »user: body«", () => {
             const event = mkEvent({
                 event: true,

@@ -46,6 +46,7 @@ import { setupMacosTitleBar } from "./macos-titlebar.js";
 import { setupMediaAuth } from "./media-auth.js";
 import { setupHomeserverFetch } from "./homeserver-fetch.js";
 import { setupSiteView } from "./site-view.js";
+import { setupDirectShare } from "./direct-share.js";
 import { handleWindowClose, revealMainWindow } from "./window-close.js";
 import { type RendererRecovery, setupRendererRecovery } from "./renderer-recovery.js";
 import { getBuildConfig } from "./build-config.js";
@@ -302,7 +303,9 @@ app.on("ready", async () => {
     const preloadScript = path.normalize(`${__dirname}/preload.cjs`);
     global.mainWindow = new BrowserWindow({
         // https://www.electronjs.org/docs/faq#the-font-looks-blurry-what-is-this-and-what-can-i-do
-        backgroundColor: "#fff",
+        // Aether's night sky: the first frame of its arrival, and close to its dark theme, so opening the app
+        // never flashes white.
+        backgroundColor: "#05060c",
 
         titleBarStyle: process.platform === "darwin" ? "hidden" : "default",
         trafficLightPosition: { x: 12, y: 8 },
@@ -495,6 +498,7 @@ app.on("ready", async () => {
     setupMediaAuth(global.mainWindow);
     setupHomeserverFetch();
     setupSiteView(global.mainWindow);
+    setupDirectShare(() => global.mainWindow);
 
     // The page starts loading only once everything above is in place: a page that loads quickly must not paint
     // before the window listens for it (it would stay hidden), crash before recovery is set up, or call the main

@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 /** How the microphone is turned into what is sent to the call. */
 export interface MicrophoneGateConfig {
     /** How much of the microphone level is kept, from 0 to 1. */

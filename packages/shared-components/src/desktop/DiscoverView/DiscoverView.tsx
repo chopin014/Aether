@@ -1,13 +1,12 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
-import React, { type JSX, useEffect, useRef } from "react";
-import { Button, Form, Search, Text } from "@vector-im/compound-web";
-import { ExploreIcon, RestartIcon, SearchIcon } from "@vector-im/compound-design-tokens/assets/web/icons";
+import React, { type JSX, useEffect, useRef, useState } from "react";
+import { Button, Form, Menu, MenuItem, Search, Text } from "@vector-im/compound-web";
+import {
+    CheckIcon,
+    ChevronDownIcon,
+    ExploreIcon,
+    RestartIcon,
+    SearchIcon,
+} from "@vector-im/compound-design-tokens/assets/web/icons";
 
 import { useViewModel, type ViewModel } from "../../core/viewmodel";
 import { useI18n } from "../../core/i18n/i18nContext";
@@ -41,13 +40,27 @@ export interface DiscoverEntry {
     memberCount: number;
     /** The user is already a member, so opening it goes straight in. */
     joined: boolean;
+    /** The homeserver its address lives on, such as `matrix.org`. */
+    origin?: string;
+    /** ISO 639-1 code of its language, when known. */
+    language?: string;
 }
 
-/** A room directory the user can browse. */
-export interface DiscoverServer {
-    name: string;
-    /** The user's own homeserver. */
-    isHome: boolean;
+/** Where Discover finds communities. */
+export type DiscoverSourceKind = "home" | "directory" | "crawler";
+
+/** A directory Discover reads, which the user can turn off. */
+export interface DiscoverSource {
+    /** Server name; also how the source is shown. */
+    id: string;
+    kind: DiscoverSourceKind;
+    enabled: boolean;
+}
+
+/** A ban list Discover can follow. Its rules apply once the user has joined it. */
+export interface DiscoverBanList {
+    alias: string;
+    inUse: boolean;
 }
 
 /** Loading state of the current listing. */
@@ -58,9 +71,14 @@ export interface DiscoverViewSnapshot {
     section: DiscoverSection;
     category: DiscoverCategory;
     query: string;
-    /** The directory currently being browsed. */
-    server: string;
-    servers: DiscoverServer[];
+    /** ISO 639-1 code to search in, or an empty string for every language. */
+    language: string;
+    /** Language codes offered in the language menu. */
+    languages: string[];
+    sources: DiscoverSource[];
+    banLists: DiscoverBanList[];
+    /** Hand-picked communities for the current section and tab. Empty while searching. */
+    featured: DiscoverEntry[];
     entries: DiscoverEntry[];
     status: DiscoverStatus;
     loadingMore: boolean;
@@ -72,9 +90,13 @@ export interface DiscoverViewActions {
     setSection: (section: DiscoverSection) => void;
     setCategory: (category: DiscoverCategory) => void;
     setQuery: (query: string) => void;
-    setServer: (server: string) => void;
-    /** Ask the user for another server's directory and switch to it. */
+    setLanguage: (language: string) => void;
+    /** Turn one directory on or off. */
+    toggleSource: (id: string) => void;
+    /** Ask the user for another server's directory and add it to the sources. */
     addServer: () => void;
+    /** Join a ban list so its rules apply. */
+    followBanList: (alias: string) => void;
     loadMore: () => void;
     retry: () => void;
     /** Preview the community, or go straight in when already joined. */
@@ -88,8 +110,14 @@ const SKELETON_CARDS = 8;
 
 /** Discord-style browser for public Matrix Spaces and rooms. */
 export function DiscoverView({ vm }: { vm: DiscoverViewModel }): JSX.Element {
-    const { section, category, query, server, entries, status, loadingMore, hasMore } = useViewModel(vm);
+    const snapshot = useViewModel(vm);
+    const { section, category, query, language: searchLanguage, languages, sources, featured, entries } = snapshot;
+    const { status, loadingMore, hasMore } = snapshot;
     const { translate: _t, language } = useI18n();
+    const [languageMenuOpen, setLanguageMenuOpen] = useState(false);
+    const enabledSources = sources.filter((source) => source.enabled).length;
+    const languageNames = new Intl.DisplayNames([language], { type: "language" });
+    const languageName = (code: string): string => languageNames.of(code) ?? code;
     const sentinel = useRef<HTMLDivElement>(null);
     const scroller = useRef<HTMLDivElement>(null);
     const canLoadMore = status === "ready" && hasMore && !loadingMore;
@@ -111,7 +139,7 @@ export function DiscoverView({ vm }: { vm: DiscoverViewModel }): JSX.Element {
     // A new listing starts at the top.
     useEffect(() => {
         scroller.current?.scrollTo?.({ top: 0 });
-    }, [section, category, server]);
+    }, [section, category, searchLanguage]);
 
     const categoryLabels: Record<DiscoverCategory, string> = {
         home: _t("desktop|discover|category_home"),
@@ -161,18 +189,74 @@ export function DiscoverView({ vm }: { vm: DiscoverViewModel }): JSX.Element {
                                 ? _t("desktop|discover|hero_spaces_subtitle")
                                 : _t("desktop|discover|hero_rooms_subtitle")}
                         </Text>
-                        <Form.Root className={styles.heroSearch} onSubmit={(event) => event.preventDefault()}>
-                            <Search
-                                className={styles.search}
-                                name="discoverSearch"
-                                placeholder={searchLabel}
-                                aria-label={searchLabel}
-                                value={query}
-                                onChange={(event) => vm.setQuery(event.target.value)}
-                            />
-                        </Form.Root>
+                        <div className={styles.heroControls}>
+                            <Form.Root className={styles.heroSearch} onSubmit={(event) => event.preventDefault()}>
+                                <Search
+                                    className={styles.search}
+                                    name="discoverSearch"
+                                    placeholder={searchLabel}
+                                    aria-label={searchLabel}
+                                    value={query}
+                                    onChange={(event) => vm.setQuery(event.target.value)}
+                                />
+                            </Form.Root>
+                            <Menu
+                                open={languageMenuOpen}
+                                onOpenChange={setLanguageMenuOpen}
+                                title={_t("desktop|discover|language")}
+                                showTitle={false}
+                                align="end"
+                                trigger={
+                                    <button
+                                        type="button"
+                                        className={styles.languageButton}
+                                        aria-label={_t("desktop|discover|language_label", {
+                                            language: searchLanguage
+                                                ? languageName(searchLanguage)
+                                                : _t("desktop|discover|all_languages"),
+                                        })}
+                                    >
+                                        <span>
+                                            {searchLanguage
+                                                ? languageName(searchLanguage)
+                                                : _t("desktop|discover|all_languages")}
+                                        </span>
+                                        <ChevronDownIcon aria-hidden />
+                                    </button>
+                                }
+                            >
+                                {["", ...languages].map((code) => (
+                                    <MenuItem
+                                        key={code || "all"}
+                                        Icon={code === searchLanguage ? CheckIcon : undefined}
+                                        label={code ? languageName(code) : _t("desktop|discover|all_languages")}
+                                        onSelect={() => vm.setLanguage(code)}
+                                        hideChevron
+                                    />
+                                ))}
+                            </Menu>
+                        </div>
                     </div>
                 </section>
+                {featured.length > 0 && (
+                    <section className={styles.results} aria-labelledby="mx_DiscoverView_featured">
+                        <div className={styles.resultsHeader}>
+                            <Text as="h2" size="lg" weight="semibold" id="mx_DiscoverView_featured">
+                                {_t("desktop|discover|featured")}
+                            </Text>
+                            <Text size="sm" className={styles.directoryNote}>
+                                {_t("desktop|discover|featured_note")}
+                            </Text>
+                        </div>
+                        <ul className={styles.grid}>
+                            {featured.map((entry) => (
+                                <li key={entry.roomId}>
+                                    <DiscoverCard entry={entry} language={language} onOpen={vm.open} />
+                                </li>
+                            ))}
+                        </ul>
+                    </section>
+                )}
                 <section
                     className={styles.results}
                     aria-labelledby="mx_DiscoverView_heading"
@@ -183,13 +267,13 @@ export function DiscoverView({ vm }: { vm: DiscoverViewModel }): JSX.Element {
                             {heading}
                         </Text>
                         <Text size="sm" className={styles.directoryNote}>
-                            {_t("desktop|discover|directory_note", { server })}
+                            {_t("desktop|discover|sources_note", { count: enabledSources })}
                         </Text>
                     </div>
                     {status === "error" ? (
                         <div className={styles.state} role="alert">
                             <Text weight="semibold" className={styles.stateTitle}>
-                                {_t("desktop|discover|error_title", { server })}
+                                {_t("desktop|discover|error_title")}
                             </Text>
                             <Text size="sm">{_t("desktop|discover|error_description")}</Text>
                             <Button kind="secondary" size="md" Icon={RestartIcon} onClick={vm.retry}>

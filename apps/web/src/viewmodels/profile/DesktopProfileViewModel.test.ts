@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 // @vitest-environment happy-dom
 
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
@@ -40,6 +33,7 @@ import { AetherPresenceService } from "../../presence/AetherPresenceService";
 import { AetherPresenceStoreEvent } from "../../presence/AetherPresenceStore";
 import { showServerNicknameDialog } from "../../components/views/desktop/DesktopServerNicknameDialog";
 import { mayChangeNickname, serverOfRoom } from "../../utils/serverNickname";
+import { RoleStore } from "../../roles/RoleStore";
 
 vi.mock("../../components/views/desktop/DesktopServerNicknameDialog", () => ({ showServerNicknameDialog: vi.fn() }));
 vi.mock("../../utils/serverNickname", async (importOriginal) => ({
@@ -237,6 +231,86 @@ describe("DesktopProfileViewModel", () => {
             { key: "space-100", label: "Admin" },
             { key: "room-50", label: "Moderator" },
         ]);
+    });
+
+    it("shows a server's roles in its colours and lets a manager give and take them", async () => {
+        // Other tests read a Space with the same ID before its roles existed.
+        RoleStore.instance.stop();
+        const owner = client.getSafeUserId();
+        const space = new Room("!space:example.org", client, owner);
+        const state = (type: string, key: string, content: object): MatrixEvent =>
+            new MatrixEvent({ type, state_key: key, room_id: space.roomId, sender: owner, content });
+        space.currentState.setStateEvents([
+            state(EventType.RoomPowerLevels, "", { users: { [owner]: 100 } }),
+            state("io.aether.role", "mod", {
+                v: 1,
+                name: "Mod",
+                position: 2,
+                colours: { primary: "#e74c3c" },
+                permissions: [],
+            }),
+            state("io.aether.role", "vip", { v: 1, name: "VIP", position: 1, icon: { emoji: "⭐" }, permissions: [] }),
+            state("io.aether.role.member", `mod:${member.userId}`, { v: 1 }),
+        ]);
+        const snapshot = create({ roleSpace: space }).getSnapshot();
+        expect(snapshot.roles).toEqual([
+            { key: "mod", label: "Mod", colours: { primary: "#e74c3c" }, icon: undefined, removable: true },
+        ]);
+        expect(snapshot.assignableRoles).toEqual([
+            { key: "vip", label: "VIP", colours: undefined, icon: { emoji: "⭐" }, removable: false },
+        ]);
+
+        const sent = vi.spyOn(client, "sendStateEvent").mockImplementation(async (roomId, type, content, key) => {
+            const event = new MatrixEvent({
+                type,
+                state_key: key,
+                room_id: roomId,
+                sender: owner,
+                content,
+                event_id: `$${type}${key}`,
+            });
+            if (roomId === space.roomId) space.currentState.setStateEvents([event]);
+            return { event_id: event.getId()! };
+        });
+        create({ roleSpace: space }).addRole("vip");
+        await vi.waitFor(() =>
+            expect(sent).toHaveBeenCalledWith(space.roomId, "io.aether.role.member", { v: 1 }, `vip:${member.userId}`),
+        );
+        create({ roleSpace: space }).removeRole("mod");
+        await vi.waitFor(() =>
+            expect(sent).toHaveBeenCalledWith(space.roomId, "io.aether.role.member", {}, `mod:${member.userId}`),
+        );
+    });
+
+    it("lets an owner time a member out and lift it, and shows until when", async () => {
+        RoleStore.instance.stop();
+        const owner = client.getSafeUserId();
+        const space = new Room("!space:example.org", client, owner);
+        const state = (type: string, key: string, content: object): MatrixEvent =>
+            new MatrixEvent({ type, state_key: key, room_id: space.roomId, sender: owner, content });
+        space.currentState.setStateEvents([
+            state(EventType.RoomPowerLevels, "", { users: { [owner]: 100 } }),
+            state("io.aether.role", "mod", { v: 1, name: "Mod", position: 1, permissions: [] }),
+        ]);
+        expect(create({ roleSpace: space }).getSnapshot()).toMatchObject({
+            canTimeout: true,
+            timedOutUntil: undefined,
+        });
+
+        space.currentState.setStateEvents([
+            state("io.aether.member.timeout", member.userId, { v: 1, until: Date.now() + 60 * 60_000 }),
+        ]);
+        RoleStore.instance.stop();
+        expect(create({ roleSpace: space }).getSnapshot().timedOutUntil).toEqual(expect.any(String));
+
+        const sent = vi.spyOn(client, "sendStateEvent").mockImplementation(async (roomId, type, content, key) => {
+            const event = new MatrixEvent({ type, state_key: key, room_id: roomId, sender: owner, content });
+            return { event_id: event.getId() ?? "$lifted" };
+        });
+        create({ roleSpace: space }).removeTimeout();
+        await vi.waitFor(() =>
+            expect(sent).toHaveBeenCalledWith(space.roomId, "io.aether.member.timeout", {}, member.userId),
+        );
     });
 
     it("gives a direct conversation no roles", () => {

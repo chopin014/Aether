@@ -1,15 +1,8 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { runInNewContext } from "node:vm";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const require = createRequire(import.meta.url);
 // Exercise the dependency patch itself, so stale installed copies cannot hide regressions.
@@ -66,14 +59,16 @@ function fixture(runtime = helpers) {
         unpublishTrack: vi.fn(async (item: typeof track) => publications.delete(item.source)),
     };
     const commit = vi.fn();
+    const onError = vi.fn();
     const controller = runtime.aetherCreateScreenShareController({
         participant,
         policy: { max_resolution: 900, max_framerate: 24, max_bitrate: 2_000_000 },
         quality: { resolutionHeight: 1080, frameRate: 30, maxBitrate: null, includeSystemAudio: false },
         sources: { video: "screen", audio: "audio" },
         commit,
+        onError,
     });
-    return { controller, participant, commit, track, audio, mediaStreamTrack, sender };
+    return { controller, participant, commit, onError, track, audio, mediaStreamTrack, sender };
 }
 
 describe("Element Call screen capture publication boundary", () => {
@@ -250,17 +245,37 @@ describe("Element Call screen capture publication boundary", () => {
         expect(commit).toHaveBeenLastCalledWith(expect.objectContaining({ includeSystemAudio: false }));
     });
 
-    it("reports requested audio missing from capture instead of confirming a silent stream", async () => {
-        const { controller, participant, track, commit } = fixture();
+    it("shares the picture and reports requested audio missing from capture instead of confirming a silent stream", async () => {
+        const { controller, participant, track, commit, onError } = fixture();
         participant.createScreenTracks.mockResolvedValueOnce([track]);
 
-        await expect(controller.setEnabled(true, { includeSystemAudio: true })).rejects.toThrow(
-            "Screen capture returned no audio track",
-        );
+        await controller.setEnabled(true, { includeSystemAudio: true });
 
-        expect(track.stop).toHaveBeenCalled();
-        expect(participant.publishTrack).not.toHaveBeenCalled();
-        expect(commit).not.toHaveBeenCalled();
+        expect(track.stop).not.toHaveBeenCalled();
+        expect(participant.publishTrack).toHaveBeenCalledOnce();
+        expect(participant.publishTrack).toHaveBeenCalledWith(track, expect.anything());
+        expect(commit).toHaveBeenLastCalledWith(expect.objectContaining({ includeSystemAudio: false }));
+        expect(onError).toHaveBeenCalledWith(expect.objectContaining({ name: "ScreenShareAudioUnavailableError" }));
+        // A later quality change does not reopen the picker to retry the sound.
+        await controller.update({ frameRate: 15 });
+        expect(participant.createScreenTracks).toHaveBeenCalledOnce();
+    });
+
+    it("keeps sharing the picture when the sound cannot be published", async () => {
+        const { controller, participant, track, audio, commit, onError } = fixture();
+        const publish = participant.publishTrack.getMockImplementation()!;
+        participant.publishTrack.mockImplementation(async (item, options) => {
+            if (item.source === "audio") throw new Error("Audio publication failed");
+            return publish(item, options);
+        });
+
+        await controller.setEnabled(true, { includeSystemAudio: true });
+
+        expect(audio.stop).toHaveBeenCalled();
+        expect(track.stop).not.toHaveBeenCalled();
+        expect(controller.requested).toBe(true);
+        expect(commit).toHaveBeenLastCalledWith(expect.objectContaining({ includeSystemAudio: false }));
+        expect(onError).toHaveBeenCalledWith(expect.objectContaining({ name: "ScreenShareAudioUnavailableError" }));
     });
 
     it("bounds all encodings of a backup codec too", async () => {
@@ -609,4 +624,187 @@ it("does not publish after sharing is cancelled during a hardware capability pro
     await Promise.all([start, stop]);
     expect(participant.publishTrack).not.toHaveBeenCalled();
     expect(track.stop).toHaveBeenCalled();
+});
+
+/** Run the patched controller with timers, stored codec failures and a GPU that offers hardware H.264. */
+function recoveryRuntime(storage = new Map<string, string>()) {
+    return runInNewContext(
+        `${source.replaceAll("export ", "")}; ({ aetherChooseScreenCodec, aetherCreateScreenShareController, aetherCreateScreenShareHealth })`,
+        {
+            navigator: {
+                userAgent: "Aether/1.0 Chrome/152",
+                mediaCapabilities: {
+                    encodingInfo: async () => ({ supported: true, smooth: true, powerEfficient: true }),
+                },
+            },
+            RTCRtpSender: { getCapabilities: () => ({ codecs: [{ mimeType: "video/H264" }] }) },
+            localStorage: {
+                getItem: (key: string) => storage.get(key) ?? null,
+                setItem: (key: string, value: string) => storage.set(key, value),
+            },
+            setInterval: (handler: () => void, ms: number) => setInterval(handler, ms),
+            clearInterval: (timer: ReturnType<typeof setInterval>) => clearInterval(timer),
+        },
+    ) as typeof helpers & {
+        aetherCreateScreenShareHealth(): (stats: Map<string, Record<string, unknown>>) => string;
+    };
+}
+
+/** One second of sender statistics: `requests` keyframe requests so far, `encoded` frames out of the encoder. */
+function senderStats(second: number, { requests = 0, encoded = second * 30, active = true, limitation = "none" } = {}) {
+    return new Map<string, Record<string, unknown>>([
+        [
+            "outbound",
+            {
+                type: "outbound-rtp",
+                kind: "video",
+                framesEncoded: encoded,
+                pliCount: requests,
+                firCount: 0,
+                active,
+                qualityLimitationReason: limitation,
+            },
+        ],
+        ["source", { type: "media-source", kind: "video", frames: second * 30 }],
+    ]);
+}
+
+describe("screen share health", () => {
+    it("reports viewers that keep asking for keyframes", () => {
+        const classify = recoveryRuntime().aetherCreateScreenShareHealth();
+        const verdicts = Array.from({ length: 8 }, (_, second) => classify(senderStats(second, { requests: second })));
+        expect(verdicts.slice(0, 5)).toEqual(Array(5).fill("healthy"));
+        expect(verdicts[5]).toBe("viewers-cannot-decode");
+    });
+
+    it("ignores keyframe requests from viewers joining and from occasional loss", () => {
+        const classify = recoveryRuntime().aetherCreateScreenShareHealth();
+        // Three viewers join at once, then one lost keyframe every few seconds.
+        const requests = [0, 3, 4, 5, 5, 5, 6, 6, 6, 7, 7, 7, 8, 8, 8, 9, 9, 9, 10, 10];
+        expect(requests.map((count, second) => classify(senderStats(second, { requests: count })))).not.toContain(
+            "viewers-cannot-decode",
+        );
+    });
+
+    it("reports an encoder that stops producing frames, but not one limited by the network or paused", () => {
+        const stalled = recoveryRuntime().aetherCreateScreenShareHealth();
+        const verdicts = Array.from({ length: 7 }, (_, second) => stalled(senderStats(second, { encoded: 30 })));
+        expect(verdicts[5]).toBe("encoder-stalled");
+
+        for (const options of [{ limitation: "bandwidth" }, { active: false }]) {
+            const classify = recoveryRuntime().aetherCreateScreenShareHealth();
+            for (let second = 0; second < 12; second++) {
+                expect(classify(senderStats(second, { encoded: 30, ...options }))).toBe("healthy");
+            }
+        }
+    });
+
+    it("starts over when the sender's counters restart", () => {
+        const classify = recoveryRuntime().aetherCreateScreenShareHealth();
+        for (let second = 0; second < 5; second++) classify(senderStats(second, { requests: second }));
+        expect(classify(senderStats(1, { requests: 1 }))).toBe("healthy");
+        for (let second = 2; second < 6; second++) {
+            expect(classify(senderStats(second, { requests: second }))).toBe("healthy");
+        }
+    });
+});
+
+describe("screen share codec recovery", () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+    });
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    function failingShare(runtime: ReturnType<typeof recoveryRuntime>) {
+        const share = fixture(runtime);
+        let second = 0;
+        // Viewers never decode the share, so they keep asking for keyframes.
+        Object.assign(share.sender, {
+            getStats: vi.fn(async () => senderStats(second, { requests: second++ })),
+        });
+        return share;
+    }
+
+    const codecs = (participant: ReturnType<typeof fixture>["participant"]): string[] =>
+        participant.publishTrack.mock.calls.map(([, options]) => (options as { videoCodec: string }).videoCodec);
+
+    it("moves a share viewers cannot decode to VP8, keeping the capture and the sharing state", async () => {
+        const storage = new Map<string, string>();
+        const { controller, participant, track, commit } = failingShare(recoveryRuntime(storage));
+        const recovering: boolean[] = [];
+        const unpublish = participant.unpublishTrack.getMockImplementation()!;
+        participant.unpublishTrack.mockImplementation(async (item, ...rest) => {
+            recovering.push((controller as Controller & { recovering: boolean }).recovering);
+            return unpublish(item, ...rest);
+        });
+        await controller.setEnabled(true);
+        expect(codecs(participant)).toEqual(["h264"]);
+
+        await vi.advanceTimersByTimeAsync(8_000);
+
+        expect(participant.unpublishTrack).toHaveBeenCalledWith(track, false);
+        expect(recovering).toEqual([true]);
+        expect(codecs(participant)).toEqual(["h264", "vp8"]);
+        expect(track.stop).not.toHaveBeenCalled();
+        expect(controller.requested).toBe(true);
+        expect((controller as Controller & { recovering: boolean }).recovering).toBe(false);
+        expect(commit).toHaveBeenCalledOnce();
+
+        // The next share on this device and build starts on the codec that worked.
+        const next = fixture(recoveryRuntime(storage));
+        await next.controller.setEnabled(true);
+        expect(codecs(next.participant)).toEqual(["vp8"]);
+        await next.controller.dispose();
+        await controller.dispose();
+    });
+
+    it("tries hardware H.264 again after an app update", async () => {
+        const storage = new Map<string, string>();
+        const { controller } = failingShare(recoveryRuntime(storage));
+        await controller.setEnabled(true);
+        await vi.advanceTimersByTimeAsync(8_000);
+        await controller.dispose();
+
+        const saved = JSON.parse(storage.get("aether.screenShare.failedCodecs")!);
+        storage.set("aether.screenShare.failedCodecs", JSON.stringify({ ...saved, build: "Aether/1.1 Chrome/153" }));
+        const next = fixture(recoveryRuntime(storage));
+        await next.controller.setEnabled(true);
+        expect(codecs(next.participant)).toEqual(["h264"]);
+        await next.controller.dispose();
+    });
+
+    it("tells the user once when even VP8 is not seen, and keeps sharing", async () => {
+        const { controller, participant, onError, track } = failingShare(recoveryRuntime());
+        await controller.setEnabled(true);
+        await vi.advanceTimersByTimeAsync(30_000);
+
+        expect(codecs(participant)).toEqual(["h264", "vp8"]);
+        expect(onError).toHaveBeenCalledOnce();
+        expect(onError).toHaveBeenCalledWith(expect.objectContaining({ name: "ScreenShareUnhealthyError" }));
+        expect(track.stop).not.toHaveBeenCalled();
+        await controller.dispose();
+    });
+
+    it("stops watching when the share stops", async () => {
+        const { controller, sender } = failingShare(recoveryRuntime());
+        await controller.setEnabled(true);
+        await vi.advanceTimersByTimeAsync(2_000);
+        await controller.setEnabled(false);
+        const samples = (sender as unknown as { getStats: ReturnType<typeof vi.fn> }).getStats.mock.calls.length;
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect((sender as unknown as { getStats: ReturnType<typeof vi.fn> }).getStats).toHaveBeenCalledTimes(samples);
+    });
+
+    it("ends the capture if the share cannot be published again", async () => {
+        const { controller, participant, onError, track } = failingShare(recoveryRuntime());
+        await controller.setEnabled(true);
+        participant.publishTrack.mockRejectedValue(new Error("Publication failed"));
+        await vi.advanceTimersByTimeAsync(8_000);
+
+        expect(track.stop).toHaveBeenCalled();
+        expect(controller.requested).toBe(false);
+        expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: "Publication failed" }));
+    });
 });

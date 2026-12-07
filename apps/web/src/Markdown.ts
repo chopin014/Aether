@@ -13,6 +13,8 @@ import { escape } from "lodash";
 import { logger } from "matrix-js-sdk/src/logger";
 import { findLinksInString } from "@element-hq/web-shared-components";
 
+import { EMOTE_HTML_REGEX } from "./stores/image-packs/emoteHtml";
+
 const ALLOWED_HTML_TAGS = ["sub", "sup", "del", "s", "u", "br", "br/"];
 
 // These types of node are definitely text
@@ -24,6 +26,11 @@ function isAllowedHtmlTag(node: commonmark.Node): boolean {
     }
 
     if (node.literal.match('^<((div|span) data-mx-maths="[^"]*"|/(div|span))>$') != null) {
+        return true;
+    }
+
+    // A custom emoji the composer wrote. Only its exact form counts, so a typed image tag still shows as text.
+    if (EMOTE_HTML_REGEX.test(node.literal)) {
         return true;
     }
 

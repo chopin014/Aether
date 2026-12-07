@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 // @vitest-environment happy-dom
 
 import { describe, expect, it, vi } from "vitest";
@@ -15,7 +8,7 @@ import {
     type JoinChannelsOptions,
     type JoinChannelsResult,
     joinChannelsUntilHeldBack,
-    JoinRateLimit,
+    RateLimitHold,
     listJoinableChannels,
     listServerChildren,
     type ServerChannel,
@@ -208,16 +201,16 @@ describe("joinChannels", () => {
     });
 });
 
-describe("JoinRateLimit", () => {
+describe("RateLimitHold", () => {
     it("holds back only for a rate limit, using the homeserver's wait or a default", () => {
-        const limit = new JoinRateLimit();
+        const limit = new RateLimitHold();
         expect(limit.hold(new Error("offline"))).toBe(false);
         expect(limit.hold(new MatrixError({ errcode: "M_FORBIDDEN" }, 403))).toBe(false);
         expect(limit.hold(new MatrixError({ errcode: "M_LIMIT_EXCEEDED" }, 429))).toBe(true);
     });
 
     it("waits until the latest time the homeserver asked for", async () => {
-        const limit = new JoinRateLimit();
+        const limit = new RateLimitHold();
         expect(limit.holding).toBe(false);
         limit.hold(new MatrixError({ errcode: "M_LIMIT_EXCEEDED", retry_after_ms: 20 }, 429));
         limit.hold(new MatrixError({ errcode: "M_LIMIT_EXCEEDED", retry_after_ms: 5 }, 429));

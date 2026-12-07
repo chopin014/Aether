@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import { useLayoutEffect, useState } from "react";
 
 /** Size equal 16:9 tiles to fit the stage, including a centered incomplete last row. */

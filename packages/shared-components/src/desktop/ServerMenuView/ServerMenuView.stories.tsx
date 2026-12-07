@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import React, { type JSX } from "react";
 import { type Meta, type StoryObj } from "@storybook/react-vite";
 import { fn } from "storybook/test";
@@ -25,6 +18,7 @@ function ServerMenuStory(snapshot: ServerMenuViewSnapshot): JSX.Element {
         changeNickname: fn(),
         createChannel: fn(),
         createCategory: fn(),
+        finishImport: fn(),
         leave: fn(),
         openDevtools: fn(),
     });
@@ -52,6 +46,7 @@ const meta = {
         canOpenSettings: true,
         canCreateChannel: true,
         canCreateCategory: true,
+        canFinishImport: false,
         showDevtools: false,
     },
 } satisfies Meta<typeof ServerMenuStory>;
@@ -62,3 +57,4 @@ export const Default: Story = {};
 export const Member: Story = {
     args: { canMarkAsRead: false, canOpenSettings: false, canCreateChannel: false, canCreateCategory: false },
 };
+export const UnfinishedImport: Story = { args: { canFinishImport: true } };

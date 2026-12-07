@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 // @vitest-environment happy-dom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -25,6 +18,8 @@ import defaultDispatcher from "../../dispatcher/dispatcher";
 import { Action } from "../../dispatcher/actions";
 import SettingsStore from "../../settings/SettingsStore";
 import { showServerNicknameDialog } from "../../components/views/desktop/DesktopServerNicknameDialog";
+import Modal from "../../Modal";
+import { CreateServerDialog } from "../../components/views/dialogs/CreateServerDialog";
 
 vi.mock("../../components/views/desktop/DesktopServerNicknameDialog", () => ({ showServerNicknameDialog: vi.fn() }));
 
@@ -76,6 +71,7 @@ describe("ServerMenuViewModel", () => {
             canOpenSettings: true,
             canCreateChannel: true,
             canCreateCategory: true,
+            canFinishImport: false,
             showDevtools: false,
         });
     });
@@ -91,6 +87,31 @@ describe("ServerMenuViewModel", () => {
             canCreateChannel: false,
             canCreateCategory: false,
         });
+    });
+
+    it("offers to finish a Discord import that stopped part way, to people who may", () => {
+        const record = (status: string): MatrixEvent =>
+            new MatrixEvent({
+                type: "io.aether.import.discord",
+                state_key: "",
+                room_id: SPACE_ID,
+                sender: client.getSafeUserId(),
+                content: { audience: "friends", status, categories: [], channels: [] },
+            });
+        server.currentState.setStateEvents([record("done")]);
+        expect(create().getSnapshot().canFinishImport).toBe(false);
+
+        server.currentState.setStateEvents([record("running")]);
+        const vm = create();
+        expect(vm.getSnapshot().canFinishImport).toBe(true);
+        const createDialog = vi
+            .spyOn(Modal, "createDialog")
+            .mockReturnValue({} as ReturnType<typeof Modal.createDialog>);
+        vm.finishImport();
+        expect(createDialog).toHaveBeenCalledWith(CreateServerDialog, { resumeImport: server });
+
+        vi.mocked(SpaceLayoutStore.instance.canEditLayout).mockReturnValue(false);
+        expect(create().getSnapshot().canFinishImport).toBe(false);
     });
 
     it("follows unread channels, the person's settings and the mute's end", () => {

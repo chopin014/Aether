@@ -1,14 +1,6 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import React, { type JSX, useState } from "react";
-import { Menu, MenuItem, Text } from "@vector-im/compound-web";
+import { CheckboxMenuItem, Menu, MenuItem, MenuTitle, Separator, Text } from "@vector-im/compound-web";
 import {
-    CheckIcon,
     ChevronDownIcon,
     PlusIcon,
     PublicIcon,
@@ -18,13 +10,19 @@ import {
 
 import { useViewModel } from "../../core/viewmodel";
 import { useI18n } from "../../core/i18n/i18nContext";
-import type { DiscoverSection, DiscoverViewModel } from "./DiscoverView";
+import type { DiscoverSection, DiscoverSourceKind, DiscoverViewModel } from "./DiscoverView";
 import styles from "./DiscoverView.module.css";
 
-/** Sidebar of the Discover page: Spaces or rooms, and which directory to browse. */
+/** Sidebar of the Discover page: Spaces or rooms, the directories to read, and the ban lists to follow. */
 export function DiscoverNavigationView({ vm }: { vm: DiscoverViewModel }): JSX.Element {
-    const { section, server, servers } = useViewModel(vm);
+    const { section, sources, banLists } = useViewModel(vm);
     const { translate: _t } = useI18n();
+    const enabled = sources.filter((source) => source.enabled).length;
+    const sourceLabel = (kind: DiscoverSourceKind): string | undefined => {
+        if (kind === "home") return _t("desktop|discover|your_server");
+        if (kind === "crawler") return _t("desktop|discover|crawler");
+        return undefined;
+    };
     const [menuOpen, setMenuOpen] = useState(false);
     const sections: { id: DiscoverSection; label: string; description: string; icon: JSX.Element }[] = [
         {
@@ -72,12 +70,12 @@ export function DiscoverNavigationView({ vm }: { vm: DiscoverViewModel }): JSX.E
             </ul>
             <div className={styles.directory}>
                 <Text as="h3" size="xs" weight="semibold" className={styles.directoryLabel}>
-                    {_t("desktop|discover|directory")}
+                    {_t("desktop|discover|sources")}
                 </Text>
                 <Menu
                     open={menuOpen}
                     onOpenChange={setMenuOpen}
-                    title={_t("desktop|discover|directory")}
+                    title={_t("desktop|discover|sources")}
                     showTitle={false}
                     side="top"
                     align="start"
@@ -85,30 +83,28 @@ export function DiscoverNavigationView({ vm }: { vm: DiscoverViewModel }): JSX.E
                         <button
                             type="button"
                             className={styles.serverButton}
-                            aria-label={_t("desktop|discover|change_directory", { server })}
+                            aria-label={_t("desktop|discover|change_sources", { count: enabled })}
                         >
                             <PublicIcon />
                             <Text as="span" weight="medium" className={styles.serverName}>
-                                {server}
+                                {_t("desktop|discover|sources_count", { count: enabled, total: sources.length })}
                             </Text>
                             <ChevronDownIcon />
                         </button>
                     }
                 >
-                    {servers.map((option) => (
-                        <MenuItem
-                            key={option.name}
-                            Icon={option.name === server ? CheckIcon : PublicIcon}
-                            label={option.name}
-                            onSelect={() => vm.setServer(option.name)}
-                            hideChevron
-                        >
-                            {option.isHome && (
-                                <Text as="span" size="xs" className={styles.sectionDescription}>
-                                    {_t("desktop|discover|your_server")}
-                                </Text>
-                            )}
-                        </MenuItem>
+                    <MenuTitle title={_t("desktop|discover|sources")} />
+                    {sources.map((source) => (
+                        <CheckboxMenuItem
+                            key={source.id}
+                            label={sourceLabel(source.kind) ? `${source.id} · ${sourceLabel(source.kind)}` : source.id}
+                            checked={source.enabled}
+                            onSelect={(event) => {
+                                // Keep the menu open so several directories can be turned on or off.
+                                event.preventDefault();
+                                vm.toggleSource(source.id);
+                            }}
+                        />
                     ))}
                     <MenuItem
                         Icon={PlusIcon}
@@ -116,9 +112,27 @@ export function DiscoverNavigationView({ vm }: { vm: DiscoverViewModel }): JSX.E
                         onSelect={vm.addServer}
                         hideChevron
                     />
+                    {banLists.length > 0 && (
+                        <>
+                            <Separator />
+                            <MenuTitle title={_t("desktop|discover|ban_lists")} />
+                            {banLists.map((list) => (
+                                <CheckboxMenuItem
+                                    key={list.alias}
+                                    label={list.alias}
+                                    checked={list.inUse}
+                                    disabled={list.inUse}
+                                    onSelect={(event) => {
+                                        event.preventDefault();
+                                        if (!list.inUse) vm.followBanList(list.alias);
+                                    }}
+                                />
+                            ))}
+                        </>
+                    )}
                 </Menu>
                 <Text size="xs" className={styles.directoryHint}>
-                    {_t("desktop|discover|directory_hint")}
+                    {_t("desktop|discover|sources_hint")}
                 </Text>
             </div>
         </nav>

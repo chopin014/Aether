@@ -23,7 +23,7 @@ import {
     StickerIcon,
     TextFormattingIcon,
 } from "@vector-im/compound-design-tokens/assets/web/icons";
-import { LiveIcons, UploadButton, useViewModel } from "@element-hq/web-shared-components";
+import { type CustomEmoji, LiveIcons, UploadButton, useViewModel } from "@element-hq/web-shared-components";
 
 import { _t } from "../../../languageHandler";
 import { CollapsibleButton, OverflowMenuContext } from "./CollapsibleButton";
@@ -46,7 +46,7 @@ import { useScopedRoomContext } from "../../../contexts/ScopedRoomContext.tsx";
 import { useRoomUploadViewModel } from "../../../viewmodels/room/RoomUploadViewModel.tsx";
 
 interface IProps {
-    addEmoji: (emoji: string) => boolean;
+    addEmoji: (emoji: string, customEmoji?: CustomEmoji) => boolean;
     haveRecording: boolean;
     isMenuOpen: boolean;
     isStickerPickerOpen: boolean;
@@ -89,7 +89,7 @@ const MessageComposerButtons: React.FC<IProps> = (props: IProps) => {
                     onClick={props.onComposerModeClick}
                 />
             ) : (
-                emojiButton(props, <LiveIcons.ReactionIcon />)
+                emojiButton(props, room, !isWysiwygLabEnabled, <LiveIcons.ReactionIcon />)
             ),
             <CollapsibleButton
                 key="voice_message_send"
@@ -110,7 +110,7 @@ const MessageComposerButtons: React.FC<IProps> = (props: IProps) => {
                     onClick={props.onComposerModeClick}
                 />
             ) : (
-                emojiButton(props)
+                emojiButton(props, room, !isWysiwygLabEnabled)
             ),
         ];
         moreButtons = [
@@ -137,7 +137,7 @@ const MessageComposerButtons: React.FC<IProps> = (props: IProps) => {
                     onClick={props.onComposerModeClick}
                 />
             ) : (
-                emojiButton(props)
+                emojiButton(props, room, !isWysiwygLabEnabled)
             ),
             <UploadButton key="upload" vm={roomUploadVM} />,
         ];
@@ -186,11 +186,19 @@ const MessageComposerButtons: React.FC<IProps> = (props: IProps) => {
     );
 };
 
-function emojiButton(props: IProps, icon?: ReactNode): ReactElement {
+/**
+ * @param props - The composer buttons' props.
+ * @param room - The room, whose custom emoji the picker offers.
+ * @param showCustomEmoji - Whether the composer can hold custom emoji: the rich text one can't yet.
+ * @param icon - Replaces the default icon.
+ */
+function emojiButton(props: IProps, room: Room, showCustomEmoji: boolean, icon?: ReactNode): ReactElement {
     return (
         <EmojiButton
             key="emoji_button"
             addEmoji={props.addEmoji}
+            room={room}
+            showCustomEmoji={showCustomEmoji}
             menuPosition={props.menuPosition}
             className="mx_MessageComposer_button"
             icon={icon}

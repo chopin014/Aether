@@ -15,7 +15,8 @@ import { makeGenericPermalink } from "../utils/permalinks/Permalinks";
 import type EditorModel from "./model";
 import SettingsStore from "../settings/SettingsStore";
 import SdkConfig from "../SdkConfig";
-import { Type } from "./parts";
+import { type Part, Type } from "./parts";
+import { emoteHtml, isSafeEmoteUrl } from "../stores/image-packs/emoteHtml";
 
 export function mdSerialize(model: EditorModel): string {
     return model.parts.reduce((html, part) => {
@@ -42,8 +43,17 @@ export function mdSerialize(model: EditorModel): string {
                 const title = part.text.replace(/[[\\\]]/g, (c) => "\\" + c).replace(/\n/g, "<br>");
                 return html + `[${title}](${url})`;
             }
+            case Type.CustomEmoji:
+                // The Markdown step keeps exactly this tag as HTML (see Markdown.ts).
+                return html + (customEmojiHtml(part) ?? part.text);
         }
     }, "");
+}
+
+/** The HTML of a custom emoji part, or undefined if its URL can't be written safely. */
+function customEmojiHtml(part: Part): string | undefined {
+    const url = "resourceId" in part ? part.resourceId : "";
+    return url && isSafeEmoteUrl(url) ? emoteHtml(part.text.slice(1, -1), url) : undefined;
 }
 
 interface ISerializeOpts {
@@ -56,6 +66,16 @@ export function htmlSerializeIfNeeded(
     { forceHTML = false, useMarkdown = true }: ISerializeOpts = {},
 ): string | undefined {
     if (!useMarkdown) {
+        // Custom emoji need HTML even without Markdown: everything else is escaped text.
+        if (model.parts.some((part) => part.type === Type.CustomEmoji)) {
+            return model.parts
+                .map(
+                    (part) =>
+                        (part.type === Type.CustomEmoji && customEmojiHtml(part)) ||
+                        escapeHtml(partText(part)).replace(/\n/g, "<br/>"),
+                )
+                .join("");
+        }
         return escapeHtml(textSerialize(model)).replace(/\n/g, "<br/>");
     }
 
@@ -163,25 +183,30 @@ export function htmlSerializeFromMdIfNeeded(md: string, { forceHTML = false } = 
     }
 }
 
+/** A part as plain text. */
+function partText(part: Part): string {
+    switch (part.type) {
+        case Type.Newline:
+            return "\n";
+        case Type.Plain:
+        case Type.Emoji:
+        case Type.Command:
+        case Type.PillCandidate:
+        case Type.AtRoomPill:
+            return part.text;
+        case Type.RoomPill:
+            // Here we use the resourceId for compatibility with non-rich text clients
+            // See https://github.com/vector-im/element-web/issues/16660
+            return part.resourceId;
+        case Type.UserPill:
+        case Type.CustomEmoji:
+            // A custom emoji reads as its `:shortcode:`, as the spec asks for apps that can't show it.
+            return part.text;
+    }
+}
+
 export function textSerialize(model: EditorModel): string {
-    return model.parts.reduce((text, part) => {
-        switch (part.type) {
-            case Type.Newline:
-                return text + "\n";
-            case Type.Plain:
-            case Type.Emoji:
-            case Type.Command:
-            case Type.PillCandidate:
-            case Type.AtRoomPill:
-                return text + part.text;
-            case Type.RoomPill:
-                // Here we use the resourceId for compatibility with non-rich text clients
-                // See https://github.com/vector-im/element-web/issues/16660
-                return text + part.resourceId;
-            case Type.UserPill:
-                return text + part.text;
-        }
-    }, "");
+    return model.parts.reduce((text, part) => text + partText(part), "");
 }
 
 export function containsEmote(model: EditorModel): boolean {

@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 .surface {
     position: relative;
     isolation: isolate;
@@ -343,10 +336,50 @@ Please see LICENSE in the repository root for full details.
     font: var(--cpd-font-body-xs-medium);
 }
 .roleDot {
-    width: var(--cpd-space-2x);
-    height: var(--cpd-space-2x);
+    width: var(--cpd-space-3x);
+    height: var(--cpd-space-3x);
+}
+/* The dot of a role the viewer may take away turns into a "×" when pointed at, as in Discord. */
+.roleRemove {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    cursor: pointer;
+}
+.roleRemoveIcon {
+    position: absolute;
+    width: var(--cpd-space-3x);
+    height: var(--cpd-space-3x);
     border-radius: 50%;
-    background: var(--cpd-color-icon-accent-primary);
+    color: var(--cpd-color-icon-on-solid-primary);
+    background: var(--cpd-color-icon-secondary);
+    opacity: 0;
+}
+.roleRemove:hover .roleRemoveIcon,
+.roleRemove:focus-visible .roleRemoveIcon {
+    opacity: 1;
+}
+.roleRemove:focus-visible {
+    outline: 2px solid var(--cpd-color-border-focused);
+    border-radius: 50%;
+}
+.roleAdd {
+    border: 0;
+    cursor: pointer;
+    min-height: 22px;
+}
+.roleAdd svg {
+    width: var(--cpd-space-4x);
+    height: var(--cpd-space-4x);
+    color: var(--cpd-color-icon-secondary);
+}
+.roleAdd:hover svg {
+    color: var(--cpd-color-icon-primary);
 }
 .bio {
     display: flex;

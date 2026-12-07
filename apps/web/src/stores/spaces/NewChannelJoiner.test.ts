@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 // @vitest-environment happy-dom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -25,7 +18,7 @@ import { createTestClient } from "test-utils";
 
 import { KNOWN_CHANNELS_ACCOUNT_DATA_TYPE, NewChannelJoiner } from "./NewChannelJoiner";
 import { SPACE_CHILD_JOINABLE_FIELD } from "./joinableChild";
-import { JoinRateLimit, listJoinableChannels, type ServerChannel } from "../../utils/servers/serverChannels";
+import { RateLimitHold, listJoinableChannels, type ServerChannel } from "../../utils/servers/serverChannels";
 import SettingsStore from "../../settings/SettingsStore";
 
 // Each test gets a fresh rate limit, so a wait one test leaves behind doesn't hold back the next.
@@ -34,7 +27,7 @@ vi.mock("../../utils/servers/serverChannels", async (importOriginal) => {
     const actual = await importOriginal<typeof import("../../utils/servers/serverChannels")>();
     return {
         listJoinableChannels: vi.fn(),
-        JoinRateLimit: actual.JoinRateLimit,
+        RateLimitHold: actual.RateLimitHold,
         get joinRateLimit() {
             return rateLimit.current;
         },
@@ -121,7 +114,7 @@ describe("NewChannelJoiner", () => {
 
     beforeEach(() => {
         ts = 1000;
-        rateLimit.current = new JoinRateLimit();
+        rateLimit.current = new RateLimitHold();
         rooms = new Map();
         client = createTestClient();
         vi.mocked(client.getRoom).mockImplementation((roomId) => rooms.get(roomId!) ?? null);

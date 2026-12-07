@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 /**
  * Sort keys for a server's channels and categories. A key is a string of ASCII letters and digits compared character
  * by character, so a new key can always be made between two others without renumbering anything else. Keys never end

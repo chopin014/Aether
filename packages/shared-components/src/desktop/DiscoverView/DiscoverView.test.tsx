@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@test-utils";
@@ -21,11 +14,18 @@ function makeVm(snapshot: Partial<DiscoverViewSnapshot> = {}) {
             section: "spaces",
             category: "home",
             query: "",
-            server: "example.org",
-            servers: [
-                { name: "example.org", isHome: true },
-                { name: "other.example", isHome: false },
+            language: "",
+            languages: ["en", "pt"],
+            sources: [
+                { id: "example.org", kind: "home", enabled: true },
+                { id: "other.example", kind: "directory", enabled: false },
+                { id: "matrixrooms.info", kind: "crawler", enabled: true },
             ],
+            banLists: [
+                { alias: "#used:example.org", inUse: true },
+                { alias: "#unused:example.org", inUse: false },
+            ],
+            featured: [],
             entries: [
                 {
                     roomId: "!games:example.org",
@@ -34,6 +34,7 @@ function makeVm(snapshot: Partial<DiscoverViewSnapshot> = {}) {
                     avatarUrl: "https://example.org/avatar.png",
                     memberCount: 3230,
                     joined: false,
+                    origin: "games.example",
                 },
                 { roomId: "!home:example.org", name: "Home Space", memberCount: 1, joined: true },
             ],
@@ -46,8 +47,10 @@ function makeVm(snapshot: Partial<DiscoverViewSnapshot> = {}) {
             setSection: vi.fn(),
             setCategory: vi.fn(),
             setQuery: vi.fn(),
-            setServer: vi.fn(),
+            setLanguage: vi.fn(),
+            toggleSource: vi.fn(),
             addServer: vi.fn(),
+            followBanList: vi.fn(),
             loadMore: vi.fn(),
             retry: vi.fn(),
             open: vi.fn(),
@@ -62,6 +65,7 @@ describe("DiscoverView", () => {
         expect(within(games).getByText("All things games")).toBeInTheDocument();
         expect(within(games).getByText("3,230 members")).toBeInTheDocument();
         expect(within(games).queryByText("Joined")).not.toBeInTheDocument();
+        expect(within(games).getByText("games.example")).toBeInTheDocument();
         const home = screen.getByRole("button", { name: "Home Space" });
         expect(within(home).getByText("1 member")).toBeInTheDocument();
         expect(within(home).getByText("Joined")).toBeInTheDocument();
@@ -124,9 +128,49 @@ describe("DiscoverView", () => {
     it("lets the user retry after an error", async () => {
         const vm = makeVm({ status: "error", entries: [] });
         render(<DiscoverView vm={vm} />);
-        expect(within(screen.getByRole("alert")).getByText(/example\.org/)).toHaveClass(styles.stateTitle);
+        expect(within(screen.getByRole("alert")).getByText("Couldn't load public communities")).toHaveClass(
+            styles.stateTitle,
+        );
         await userEvent.click(screen.getByRole("button", { name: "Try again" }));
         expect(vm.retry).toHaveBeenCalled();
+    });
+});
+
+describe("DiscoverView featured and language", () => {
+    const featured = {
+        roomId: "!pick:example.org",
+        name: "Comunidade",
+        memberCount: 10,
+        joined: false,
+        language: "pt",
+    };
+
+    it("shows featured communities above the listing", async () => {
+        const vm = makeVm({ featured: [featured] });
+        render(<DiscoverView vm={vm} />);
+        expect(screen.getByRole("heading", { name: "Featured" })).toBeInTheDocument();
+        const card = screen.getByRole("button", { name: "Comunidade" });
+        expect(within(card).getByText("PT")).toBeInTheDocument();
+        await userEvent.click(card);
+        expect(vm.open).toHaveBeenCalledWith("!pick:example.org");
+    });
+
+    it("hides the featured row when there is nothing to feature", () => {
+        render(<DiscoverView vm={makeVm()} />);
+        expect(screen.queryByRole("heading", { name: "Featured" })).not.toBeInTheDocument();
+    });
+
+    it("searches in one language", async () => {
+        const vm = makeVm();
+        render(<DiscoverView vm={vm} />);
+        await userEvent.click(screen.getByRole("button", { name: "Language: All languages. Change language" }));
+        await userEvent.click(screen.getByRole("menuitem", { name: "Portuguese" }));
+        expect(vm.setLanguage).toHaveBeenCalledWith("pt");
+    });
+
+    it("names the chosen language", () => {
+        render(<DiscoverView vm={makeVm({ language: "pt" })} />);
+        expect(screen.getByRole("button", { name: "Language: Portuguese. Change language" })).toBeInTheDocument();
     });
 });
 
@@ -139,14 +183,27 @@ describe("DiscoverNavigationView", () => {
         expect(vm.setSection).toHaveBeenCalledWith("rooms");
     });
 
-    it("changes and adds directories", async () => {
+    it("turns directories on and off and adds new ones", async () => {
         const vm = makeVm();
         render(<DiscoverNavigationView vm={vm} />);
-        await userEvent.click(screen.getByRole("button", { name: "Directory: example.org. Change directory" }));
-        await userEvent.click(screen.getByRole("menuitem", { name: "other.example" }));
-        expect(vm.setServer).toHaveBeenCalledWith("other.example");
-        await userEvent.click(screen.getByRole("button", { name: "Directory: example.org. Change directory" }));
+        const trigger = screen.getByRole("button", { name: "Sources: 2 directories on. Change sources" });
+        expect(trigger).toHaveTextContent("2 of 3 directories");
+        await userEvent.click(trigger);
+        const other = screen.getByRole("menuitemcheckbox", { name: "other.example" });
+        expect(other).not.toBeChecked();
+        expect(screen.getByRole("menuitemcheckbox", { name: "matrixrooms.info · all public servers" })).toBeChecked();
+        await userEvent.click(other);
+        expect(vm.toggleSource).toHaveBeenCalledWith("other.example");
         await userEvent.click(screen.getByRole("menuitem", { name: "Add a server…" }));
         expect(vm.addServer).toHaveBeenCalled();
+    });
+
+    it("offers to follow ban lists the user has not joined", async () => {
+        const vm = makeVm();
+        render(<DiscoverNavigationView vm={vm} />);
+        await userEvent.click(screen.getByRole("button", { name: "Sources: 2 directories on. Change sources" }));
+        expect(screen.getByRole("menuitemcheckbox", { name: "#used:example.org" })).toBeChecked();
+        await userEvent.click(screen.getByRole("menuitemcheckbox", { name: "#unused:example.org" }));
+        expect(vm.followBanList).toHaveBeenCalledWith("#unused:example.org");
     });
 });

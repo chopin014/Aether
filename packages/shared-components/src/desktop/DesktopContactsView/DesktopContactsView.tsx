@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import React, { type JSX, useState } from "react";
 import { Avatar, Button, Form, IconButton, Menu, MenuItem, Search, Text } from "@vector-im/compound-web";
 import {
@@ -15,6 +8,7 @@ import {
     OverflowHorizontalIcon,
     PlusIcon,
     SearchIcon,
+    UserAddSolidIcon,
 } from "@vector-im/compound-design-tokens/assets/web/icons";
 import classNames from "classnames";
 
@@ -124,8 +118,8 @@ export function DesktopContactsView({ vm }: { vm: DesktopContactsViewModel }): J
                             )}
                         </button>
                     ))}
-                    <Button className={styles.addFriend} size="md" onClick={vm.startChat}>
-                        {_t("desktop|contacts|add_friend")}
+                    <Button className={styles.addFriend} size="md" Icon={UserAddSolidIcon} onClick={vm.startChat}>
+                        <span className={styles.addFriendLabel}>{_t("desktop|contacts|add_friend")}</span>
                     </Button>
                 </nav>
                 <IconButton tooltip={_t("desktop|contacts|new_message")} onClick={vm.startChat}>

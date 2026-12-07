@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import {
     BaseViewModel,
     type DesktopFullProfileViewActions,
@@ -39,7 +32,7 @@ import Presence from "../../Presence";
 import { mediaFromMxc } from "../../customisations/Media";
 import { getPowerLevelRole } from "../../Roles";
 import { fetchUserStatus } from "../../utils/userStatus";
-import { formatFullDateNoTime } from "../../DateUtils";
+import { formatDate, formatFullDateNoTime } from "../../DateUtils";
 import DMRoomMap from "../../utils/DMRoomMap";
 import SettingsStore from "../../settings/SettingsStore";
 import defaultDispatcher from "../../dispatcher/dispatcher";
@@ -72,6 +65,12 @@ import { getUserNote, setUserNote } from "../../profile/userNotes";
 import { VoiceActivityIndex, voiceActivity } from "../../profile/voiceActivity";
 import { mayChangeNickname, serverOfRoom } from "../../utils/serverNickname";
 import { showServerNicknameDialog } from "../../components/views/desktop/DesktopServerNicknameDialog";
+import { RoleStore, RoleStoreEvent } from "../../roles/RoleStore";
+import { type ServerRoles } from "../../roles/ServerRoles";
+import { type Role } from "../../roles/roleEvents";
+import { roleIconValue } from "../../roles/useRoleAppearance";
+import { giveRole, setMemberTimeout } from "../../roles/applyRoles";
+import { showMemberTimeoutDialog } from "../../components/views/desktop/DesktopMemberTimeoutDialog";
 
 /** One snapshot serves both the popout card and the full profile. */
 export type DesktopProfileViewSnapshot = DesktopFullProfileViewSnapshot & DesktopProfilePopoutViewSnapshot;
@@ -126,6 +125,7 @@ export class DesktopProfileViewModel
             this.disposables.trackListener(client, event, this.refresh);
         }
         this.disposables.trackListener(client, ClientEvent.Event, this.onEvent);
+        this.disposables.trackListener(RoleStore.instance, RoleStoreEvent.Changed, this.refresh);
         const store = RichProfileStore.forClient(client);
         this.disposables.track(store.subscribe(props.member.userId, this.refresh));
         this.disposables.track(VoiceActivityIndex.instance.subscribe(this.refresh));
@@ -165,6 +165,38 @@ export class DesktopProfileViewModel
         };
     }
 
+    /** The server whose roles the profile shows and edits, when it has any. */
+    private static serverRoles(props: DesktopProfileViewModelProps): { space: Room; roles: ServerRoles } | undefined {
+        const { client, room, roleSpace } = props;
+        if (!room || new DMRoomMap(client).getUserIdForRoomId(room.roomId)) return undefined;
+        const space = roleSpace ?? serverOfRoom(client, room);
+        if (!space) return undefined;
+        const roles = RoleStore.instance.rolesOf(space);
+        return roles.hasRoles ? { space, roles } : undefined;
+    }
+
+    private static roleChip(client: MatrixClient, role: Role, removable: boolean): DesktopProfileRole {
+        return {
+            key: role.id,
+            label: role.name,
+            colours: role.colours,
+            icon: role.icon ? roleIconValue(client, role.icon) : undefined,
+            removable,
+        };
+    }
+
+    /** The roles of the server the viewer may give the person. */
+    private static assignableRoles(props: DesktopProfileViewModelProps, userId: string): DesktopProfileRole[] {
+        const server = DesktopProfileViewModel.serverRoles(props);
+        if (!server) return [];
+        const { roles } = server;
+        const me = props.client.getSafeUserId();
+        const held = new Set(roles.rolesOf(userId).map((role) => role.id));
+        return roles.roles
+            .filter((role) => !held.has(role.id) && roles.canManageRole(me, role))
+            .map((role) => DesktopProfileViewModel.roleChip(props.client, role, false));
+    }
+
     private static roles(
         props: DesktopProfileViewModelProps,
         userId: string,
@@ -173,6 +205,14 @@ export class DesktopProfileViewModel
         const { client, room, roleSpace } = props;
         // A direct conversation has no roles worth showing: its creator simply holds the top level.
         if (!room || new DMRoomMap(client).getUserIdForRoomId(room.roomId)) return [];
+        // A server with roles shows them, as Discord does, in place of Matrix's power levels.
+        const server = DesktopProfileViewModel.serverRoles(props);
+        if (server) {
+            const me = client.getSafeUserId();
+            return server.roles
+                .rolesOf(userId)
+                .map((role) => DesktopProfileViewModel.roleChip(client, role, server.roles.canManageRole(me, role)));
+        }
         const roles: DesktopProfileRole[] = [];
         if (roleSpace) {
             const spaceMember = roleSpace.getMember(userId);
@@ -230,6 +270,7 @@ export class DesktopProfileViewModel
             avatarPreviewUrl: mxc ? props.avatarPreviewUrls?.find((url) => showsMedia(url, mxc)) : undefined,
             presence: shownPresence,
             roles: DesktopProfileViewModel.roles(props, userId, member),
+            assignableRoles: DesktopProfileViewModel.assignableRoles(props, userId),
             status: extra.status ?? rich?.status,
             appearance: rich && appearanceFromRichProfile(rich, mxc),
             pronouns: rich?.pronouns,
@@ -258,6 +299,7 @@ export class DesktopProfileViewModel
             isIgnored: client.isUserIgnored(userId),
             canModerate,
             canChangeNickname: DesktopProfileViewModel.canChangeNickname(client, room, userId),
+            ...DesktopProfileViewModel.timeoutState(props, userId),
             busy: extra.busy ?? false,
             error: extra.error ?? false,
             memberSince,
@@ -483,6 +525,54 @@ export class DesktopProfileViewModel
         ]);
         this.props.onClose();
     };
+
+    /** Give the person a role, or take it away, and carry the change into the server's rooms. */
+    private setRole(roleId: string, held: boolean): void {
+        const server = DesktopProfileViewModel.serverRoles(this.props);
+        const role = server?.roles.role(roleId);
+        const { client, member } = this.props;
+        if (!server || !role || !server.roles.canManageRole(client.getSafeUserId(), role)) return;
+        giveRole(client, server.space, server.roles, roleId, member.userId, held).then(
+            (result) => {
+                if (result.failed.length) logger.warn("Some channels did not take the role change", result.failed);
+            },
+            (error) => logger.warn("Could not change the person's roles", error),
+        );
+    }
+
+    /** Whether the viewer may time the person out in the server, and until when they are timed out. */
+    private static timeoutState(
+        props: DesktopProfileViewModelProps,
+        userId: string,
+    ): { canTimeout: boolean; timedOutUntil?: string } {
+        const server = DesktopProfileViewModel.serverRoles(props);
+        if (!server) return { canTimeout: false };
+        const until = server.roles.timedOutUntil(userId, Date.now());
+        return {
+            canTimeout: server.roles.canTimeout(props.client.getSafeUserId(), userId),
+            timedOutUntil: until === undefined ? undefined : formatDate(new Date(until)),
+        };
+    }
+
+    public timeout = (): void => {
+        const server = DesktopProfileViewModel.serverRoles(this.props);
+        if (server) showMemberTimeoutDialog(this.props.client, server.space, this.props.member.userId);
+    };
+
+    public removeTimeout = (): void => {
+        const server = DesktopProfileViewModel.serverRoles(this.props);
+        const { client, member } = this.props;
+        if (!server || !server.roles.canTimeout(client.getSafeUserId(), member.userId)) return;
+        setMemberTimeout(client, server.space, server.roles, member.userId, undefined).then(
+            (result) => {
+                if (result.failed.length) logger.warn("Some channels did not take the lifted timeout", result.failed);
+            },
+            (error) => logger.warn("Could not lift the timeout", error),
+        );
+    };
+
+    public addRole = (roleId: string): void => this.setRole(roleId, true);
+    public removeRole = (roleId: string): void => this.setRole(roleId, false);
 
     public openFullProfile = (): void => this.props.onOpenFull();
     public close = (): void => this.props.onClose();

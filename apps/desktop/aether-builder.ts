@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import base from "./electron-builder.ts";
 import desktopPackageJson from "./package.json" with { type: "json" };
 
@@ -38,7 +31,7 @@ const config = {
         // Sign-in callbacks must use the reverse of the client URI's domain, aetherspace.im.
         electron_protocol: "im.aetherspace.desktop",
         homepage: "https://chopin014.github.io/Aether/",
-        author: "Gabriel",
+        author: "Aether contributors",
         repository: { type: "git", url: "https://github.com/chopin014/Aether" },
     },
     extraResources: [{ from: "aether", to: "build", filter: ["icon.*"] }, "webapp.asar"],

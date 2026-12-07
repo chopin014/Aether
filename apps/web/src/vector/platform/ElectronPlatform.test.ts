@@ -521,6 +521,19 @@ describe("ElectronPlatform", () => {
         await expect(dnd).resolves.toBe(expected);
     });
 
+    it("fetches Discord templates through the desktop host", async () => {
+        const platform = new ElectronPlatform();
+        mockElectron.send.mockClear();
+        const template = platform.fetchDiscordTemplate("abc");
+        const [channel, { id, name, args }] = mockElectron.send.mock.calls[0];
+        expect(channel).toBe("ipcCall");
+        expect(name).toBe("fetchDiscordTemplate");
+        expect(args).toEqual(["abc"]);
+        const [, reply] = getElectronEventHandlerCall("ipcReply")!;
+        reply({}, { id, reply: { status: 200, body: { code: "abc" } } });
+        await expect(template).resolves.toEqual({ status: 200, body: { code: "abc" } });
+    });
+
     it("keeps notification sounds when an older desktop host cannot read Do Not Disturb", async () => {
         const platform = new ElectronPlatform();
         mockElectron.send.mockClear();

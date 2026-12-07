@@ -44,6 +44,12 @@ import { SDKContext } from "../../../contexts/SDKContext.ts";
 import { SDKContextClass } from "../../../contexts/SDKContextClass.ts";
 import DMRoomMap from "../../../utils/DMRoomMap";
 
+const { myTimeoutEnd } = vi.hoisted(() => ({ myTimeoutEnd: vi.fn<() => number | undefined>() }));
+vi.mock("../../../roles/RoleStore", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../../../roles/RoleStore")>()),
+    myTimeoutEnd,
+}));
+
 const openStickerPicker = async (): Promise<void> => {
     await userEvent.click(screen.getByLabelText("More options"));
     await userEvent.click(screen.getByLabelText("Sticker"));
@@ -141,6 +147,13 @@ describe("MessageComposer", () => {
             wrapAndRender({ room }, false);
             expect(screen.queryByLabelText("Send an unencrypted message…")).not.toBeInTheDocument();
             expect(screen.getByText("You do not have permission to post to this room")).toBeInTheDocument();
+        });
+
+        it("Tells a timed-out member until when they can't post", () => {
+            myTimeoutEnd.mockReturnValue(new Date(2030, 0, 1, 15, 30).getTime());
+            wrapAndRender({ room }, false);
+            myTimeoutEnd.mockReturnValue(undefined);
+            expect(screen.getByText(/^You're in timeout until .+\. You can read this server/)).toBeInTheDocument();
         });
 
         it("Does not render a SendMessageComposer or MessageComposerButtons when room is tombstoned", () => {
