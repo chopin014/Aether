@@ -93,6 +93,8 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
     private starting = false;
     private stopPadEvents?: () => void;
     private joinTarget: string | null = null;
+    /** The remote screen shares the stage shows with their overlay; a button press only joins one of these. */
+    private shownShares: ReadonlySet<string> = new Set();
     private endedTimer?: ReturnType<typeof setTimeout>;
     private lastGuestPhase?: GuestPhase;
     private readonly notifications = new Map<string, Notification>();
@@ -228,7 +230,9 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
     private guestStates(): Record<string, RemotePlayGuestState> {
         const states: Record<string, RemotePlayGuestState> = {};
         const hasController = this.guest.hasController;
-        const joinable = this.guest.phase.kind === "idle" ? this.joinableOffers() : [];
+        const phase = this.guest.phase;
+        const busy = phase.kind === "requesting" || phase.kind === "playing";
+        const joinable = phase.kind === "idle" ? this.joinableOffers() : [];
         const pressTarget = hasController && joinable.length === 1 ? joinable[0].identity : null;
         for (const offer of this.visibleOffers()) {
             states[offer.identity] = {
@@ -237,9 +241,9 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
                 full: offer.players.length + 1 >= offer.seats,
                 hasController,
                 pressToJoin: offer.identity === pressTarget,
+                busy,
             };
         }
-        const phase = this.guest.phase;
         switch (phase.kind) {
             case "requesting":
                 states[this.shareOf(phase.host)] = {
@@ -289,14 +293,22 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         this.updateJoinGesture();
     };
 
-    /** Offers that a button press would ask to join. */
+    /** Offers that a button press would ask to join: open, with a free seat, and shown on the stage. */
     private joinableOffers(): HostOffer[] {
-        return this.visibleOffers().filter((offer) => offer.open && offer.players.length + 1 < offer.seats);
+        return this.visibleOffers().filter(
+            (offer) => offer.open && offer.players.length + 1 < offer.seats && this.shownShares.has(offer.identity),
+        );
     }
 
+    public setShownShares = (shares: readonly string[]): void => {
+        this.shownShares = new Set(shares);
+        this.refresh();
+    };
+
     /**
-     * While exactly one sharer takes players and this device is not playing, any button pressed on a controller asks
-     * that sharer to play. With several, the person picks one with its button.
+     * While exactly one sharer on the stage takes players and this device is not playing, any button pressed on a
+     * controller asks that sharer to play. With several, the person picks one with its button; with none shown, a
+     * press asks nobody.
      */
     private updateJoinGesture(): void {
         const joinable = this.guest.phase.kind === "idle" ? this.joinableOffers() : [];

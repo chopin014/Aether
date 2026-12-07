@@ -32,6 +32,7 @@ function makeVm(overrides: Partial<RemotePlayViewSnapshot> = {}) {
         decline: vi.fn(),
         removePlayer: vi.fn(),
         requestToPlay: vi.fn(),
+        setShownShares: vi.fn(),
         cancelRequest: vi.fn(),
         leaveGame: vi.fn(),
         dismiss: vi.fn(),
@@ -144,7 +145,14 @@ describe("RemotePlayTileOverlay on someone else's share", () => {
 
     it("invites a guest with a controller to press a button, or ask", async () => {
         const vm = renderGuest({
-            [bob.userId]: { kind: "offer", open: true, full: false, hasController: true, pressToJoin: true },
+            [bob.userId]: {
+                kind: "offer",
+                open: true,
+                full: false,
+                hasController: true,
+                pressToJoin: true,
+                busy: false,
+            },
         });
         expect(screen.getByText("Press any button on your controller to play")).toBeInTheDocument();
         await userEvent.click(screen.getByRole("button", { name: "Ask to play" }));
@@ -153,22 +161,58 @@ describe("RemotePlayTileOverlay on someone else's share", () => {
 
     it("does not promise that a button press joins when another game is on offer too", () => {
         renderGuest({
-            [bob.userId]: { kind: "offer", open: true, full: false, hasController: true, pressToJoin: false },
+            [bob.userId]: {
+                kind: "offer",
+                open: true,
+                full: false,
+                hasController: true,
+                pressToJoin: false,
+                busy: false,
+            },
         });
         expect(screen.queryByText("Press any button on your controller to play")).not.toBeInTheDocument();
         expect(screen.getByText("Play Bob's game with your controller")).toBeInTheDocument();
     });
 
+    it("offers no button while this device asks to play, or plays, another game", () => {
+        renderGuest({
+            [bob.userId]: {
+                kind: "offer",
+                open: true,
+                full: false,
+                hasController: true,
+                pressToJoin: false,
+                busy: true,
+            },
+        });
+        expect(screen.getByText("Bob is taking players too")).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Ask to play" })).not.toBeInTheDocument();
+    });
+
     it("asks for a controller when none is connected", () => {
         renderGuest({
-            [bob.userId]: { kind: "offer", open: true, full: false, hasController: false, pressToJoin: false },
+            [bob.userId]: {
+                kind: "offer",
+                open: true,
+                full: false,
+                hasController: false,
+                pressToJoin: false,
+                busy: false,
+            },
         });
         expect(screen.getByText("Connect a controller to play with Bob")).toBeInTheDocument();
     });
 
     it("shows nothing for a closed game", () => {
         renderGuest({
-            [bob.userId]: { kind: "offer", open: false, full: false, hasController: true, pressToJoin: true },
+            [bob.userId]: {
+                kind: "offer",
+                open: false,
+                full: false,
+                hasController: true,
+                pressToJoin: true,
+                busy: false,
+            },
         });
         expect(screen.queryByTestId("remote-play-offer")).not.toBeInTheDocument();
     });
@@ -267,7 +311,14 @@ describe("RemotePlayDetachedStatus", () => {
         const vm = makeVm({
             guests: {
                 [bob.userId]: playing,
-                [carol.userId]: { kind: "offer", open: true, full: false, hasController: true, pressToJoin: true },
+                [carol.userId]: {
+                    kind: "offer",
+                    open: true,
+                    full: false,
+                    hasController: true,
+                    pressToJoin: true,
+                    busy: false,
+                },
             },
         });
         render(<RemotePlayDetachedStatus vm={vm} shares={[bob.userId]} />);

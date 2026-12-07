@@ -1095,6 +1095,18 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
         };
     }, [snapshot.isFullscreen]);
 
+    // Remote play overlays show on every remote share in the grid, or on the spotlight's share alone.
+    const remotePlayVm = snapshot.remotePlay;
+    const shownShares = (hasSpotlight ? (spotlightShare ? [spotlightShare] : []) : allScreenShares)
+        .filter((tile) => !tile.local)
+        .map((tile) => tile.sharerIdentity ?? tile.userId);
+    const shownSharesKey = shownShares.join("\n");
+    useEffect(() => {
+        if (!remotePlayVm) return;
+        remotePlayVm.setShownShares(shownSharesKey ? shownSharesKey.split("\n") : []);
+        return () => remotePlayVm.setShownShares([]);
+    }, [remotePlayVm, shownSharesKey]);
+
     // A playable link pasted while the call is focused goes straight to the shared player.
     const watchTogetherVm = snapshot.watchTogether;
     const canPasteLinks = !!watchTogetherVm && snapshot.connected && snapshot.phase === "in_call";
@@ -1130,14 +1142,7 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
             data-testid="aether-call-stage"
         >
             {snapshot.remotePlay && <RemotePlayRequests vm={snapshot.remotePlay} />}
-            {snapshot.remotePlay && (
-                <RemotePlayDetachedStatus
-                    vm={snapshot.remotePlay}
-                    shares={(hasSpotlight ? (spotlightShare ? [spotlightShare] : []) : allScreenShares)
-                        .filter((tile) => !tile.local)
-                        .map((tile) => tile.sharerIdentity ?? tile.userId)}
-                />
-            )}
+            {remotePlayVm && <RemotePlayDetachedStatus vm={remotePlayVm} shares={shownShares} />}
             {/* Preserve MatrixAudioRenderer + Ringing audio (validIdentities filtering, multiple rooms, global deafen/output) */}
 
             {snapshot.phase === "lobby" && !snapshot.fatalError && (

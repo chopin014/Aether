@@ -208,10 +208,18 @@ describe("RemotePlayViewModel", () => {
         const host = network.join(alice);
         create();
         call.remoteShare(alice, true);
+        vm.setShownShares([aliceShare]);
         await host.transport.sendOffer(encodeOffer({ session: "aliceSession1", open: true, seats: 4, players: [] }));
         await settle();
         expect(vm.getSnapshot().guests).toEqual({
-            [aliceShare]: { kind: "offer", open: true, full: false, hasController: false, pressToJoin: false },
+            [aliceShare]: {
+                kind: "offer",
+                open: true,
+                full: false,
+                hasController: false,
+                pressToJoin: false,
+                busy: false,
+            },
         });
 
         const pad = new FakeGamepad();
@@ -279,6 +287,7 @@ describe("RemotePlayViewModel", () => {
         create();
         call.remoteShare(alice, true);
         call.remoteShare(alicePhone, true);
+        vm.setShownShares([aliceShare, FakeCall.identityOf(alicePhone)]);
         await host.transport.sendOffer(encodeOffer({ session: "aliceSession1", open: true, seats: 4, players: [] }));
         await phone.transport.sendOffer(encodeOffer({ session: "phoneSession1", open: true, seats: 4, players: [] }));
         await settle();
@@ -306,6 +315,53 @@ describe("RemotePlayViewModel", () => {
                 }),
             ),
         );
+    });
+
+    it("does not join a game on a button press while its share is not on the stage", async () => {
+        const host = network.join(alice);
+        create();
+        call.remoteShare(alice, true);
+        await host.transport.sendOffer(encodeOffer({ session: "aliceSession1", open: true, seats: 4, players: [] }));
+        await settle();
+        const pad = new FakeGamepad();
+        gamepads = [pad];
+        window.dispatchEvent(new Event("gamepadconnected"));
+        // Someone else is in the spotlight: the offer's tile is not shown, so a press asks nobody.
+        vm.setShownShares([]);
+        expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ kind: "offer", pressToJoin: false });
+        queueToDevice.mockClear();
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        pad.press(0);
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        expect(queueToDevice).not.toHaveBeenCalled();
+        pad.press(0, false);
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        // Once it is shown, the press joins.
+        vm.setShownShares([aliceShare]);
+        expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ pressToJoin: true });
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        pad.press(0);
+        await vi.waitFor(() => expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ kind: "requesting" }));
+    });
+
+    it("does not offer another game while this device asks to play one", async () => {
+        const bobDevice = { userId: "@bob:example.org", deviceId: "BOB" };
+        const bobShare = FakeCall.identityOf(bobDevice);
+        const host = network.join(alice);
+        const bob = network.join(bobDevice);
+        create();
+        call.remoteShare(alice, true);
+        call.remoteShare(bobDevice, true);
+        vm.setShownShares([aliceShare, bobShare]);
+        await host.transport.sendOffer(encodeOffer({ session: "aliceSession1", open: true, seats: 4, players: [] }));
+        await bob.transport.sendOffer(encodeOffer({ session: "bobSession1", open: true, seats: 4, players: [] }));
+        await settle();
+        expect(vm.getSnapshot().guests[bobShare]).toMatchObject({ kind: "offer", busy: false });
+        vm.requestToPlay(aliceShare);
+        await vi.waitFor(() => expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ kind: "requesting" }));
+        expect(vm.getSnapshot().guests[bobShare]).toMatchObject({ kind: "offer", busy: true });
+        vm.cancelRequest();
+        expect(vm.getSnapshot().guests[bobShare]).toMatchObject({ kind: "offer", busy: false });
     });
 
     it("does not show one device's offer on the share of another device of the same person", async () => {

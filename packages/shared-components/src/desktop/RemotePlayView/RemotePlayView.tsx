@@ -95,6 +95,8 @@ export type RemotePlayGuestState =
           readonly hasController: boolean;
           /** Whether pressing a button on a controller asks to play this game: it is the only one on offer. */
           readonly pressToJoin: boolean;
+          /** Whether this device is already asking to play, or playing, another game, so it cannot ask this one. */
+          readonly busy: boolean;
       }
     | { readonly kind: "requesting"; readonly hostName: string }
     | {
@@ -134,6 +136,11 @@ export interface RemotePlayViewActions {
     removePlayer(grantId: string): void;
     /** Asks the device behind a screen share to play. */
     requestToPlay(share: string): void;
+    /**
+     * Says which remote screen shares the stage shows with their remote play overlay, by media identity. A button
+     * press only asks to join a game shown here.
+     */
+    setShownShares(shares: readonly string[]): void;
     cancelRequest(): void;
     leaveGame(): void;
     dismiss(share: string): void;
@@ -450,11 +457,15 @@ function GuestStatus({ vm, share, displayName }: RemotePlayTileOverlayProps): JS
     switch (state.kind) {
         case "offer":
             if (!state.open) return null;
-            if (state.full) {
+            if (state.full || state.busy) {
                 return (
-                    <div className={styles.guestBar}>
+                    <div className={styles.guestBar} data-testid="remote-play-offer-unavailable">
                         <GamepadIcon width={16} height={16} aria-hidden="true" />
-                        <Text size="sm">{_t("desktop|remote_play|offer_full", { name: displayName })}</Text>
+                        <Text size="sm">
+                            {state.full
+                                ? _t("desktop|remote_play|offer_full", { name: displayName })
+                                : _t("desktop|remote_play|offer_busy", { name: displayName })}
+                        </Text>
                     </div>
                 );
             }

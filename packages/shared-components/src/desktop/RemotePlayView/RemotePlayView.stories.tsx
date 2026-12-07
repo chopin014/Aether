@@ -21,6 +21,7 @@ const actions = {
     decline: fn(),
     removePlayer: fn(),
     requestToPlay: fn(),
+    setShownShares: fn(),
     cancelRequest: fn(),
     leaveGame: fn(),
     dismiss: fn(),
@@ -95,13 +96,31 @@ export const HostWithRequests: Story = {
 
 export const GuestInvited: Story = {
     args: {
-        guests: { [bob.userId]: { kind: "offer", open: true, full: false, hasController: true, pressToJoin: true } },
+        guests: {
+            [bob.userId]: {
+                kind: "offer",
+                open: true,
+                full: false,
+                hasController: true,
+                pressToJoin: true,
+                busy: false,
+            },
+        },
     },
 };
 
 export const GuestNoController: Story = {
     args: {
-        guests: { [bob.userId]: { kind: "offer", open: true, full: false, hasController: false, pressToJoin: false } },
+        guests: {
+            [bob.userId]: {
+                kind: "offer",
+                open: true,
+                full: false,
+                hasController: false,
+                pressToJoin: false,
+                busy: false,
+            },
+        },
     },
 };
 
