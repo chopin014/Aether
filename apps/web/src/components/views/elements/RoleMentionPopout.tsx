@@ -7,7 +7,7 @@ import { RoleIcon } from "@element-hq/web-shared-components";
 import { useTypedEventEmitter } from "../../../hooks/useEventEmitter";
 import { RoleStore, RoleStoreEvent } from "../../../roles/RoleStore";
 import { roleIconValue } from "../../../roles/useRoleAppearance";
-import { type Role } from "../../../roles/ServerRoles";
+import { type Role } from "../../../roles/roleEvents";
 import { serverOfRoom } from "../../../utils/serverNickname";
 import { sdkRoomMemberToRoomMember } from "../../viewmodels/memberlist/MemberListViewModel";
 import UIStore from "../../../stores/UIStore";

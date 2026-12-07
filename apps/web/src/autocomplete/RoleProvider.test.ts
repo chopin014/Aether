@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type React from "react";
 import { type Room } from "matrix-js-sdk/src/matrix";
 
 import { stubClient, mkStubRoom } from "test-utils";
 import RoleProvider from "./RoleProvider";
+import { type PillCompletion } from "./Components";
 import SettingsStore from "../settings/SettingsStore";
 import { mentionableRoles } from "../roles/roleMentions";
 import { type Role } from "../roles/roleEvents";
@@ -60,8 +62,13 @@ describe("RoleProvider", () => {
             ["@Raid Team", "raid", "role"],
         ]);
         // As in Discord: "@Name" in the role's colours, then what mentioning it does.
-        const { title, description } = all[0].component.props;
-        expect(title.props).toMatchObject({ colours: { primary: "#ff0000" }, children: "@Mods" });
+        const { title, description } = (
+            all[0].component as React.ReactElement<React.ComponentProps<typeof PillCompletion>>
+        ).props;
+        expect((title as React.ReactElement).props).toMatchObject({
+            colours: { primary: "#ff0000" },
+            children: "@Mods",
+        });
         expect(description).toBe("Notify users with this role who have permission to view this channel.");
 
         const narrowed = await complete("@tea");
