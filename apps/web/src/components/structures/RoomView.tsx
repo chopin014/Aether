@@ -158,6 +158,8 @@ import { RoomUploadContextProvider } from "../../viewmodels/room/RoomUploadViewM
 import { EventPresentationContextProvider } from "../../utils/EventPresentationContextProvider";
 import { markRoomSwitch } from "../../performance/RoomSwitchPerformance";
 import { myTimeoutEnd, RoleStore, RoleStoreEvent } from "../../roles/RoleStore";
+import { viewedAsPermissions, ViewAsRoleStore, ViewAsRoleStoreEvent } from "../../roles/ViewAsRoleStore";
+import { ViewAsRoleBar } from "../views/rooms/ViewAsRoleBar";
 
 const DEBUG = false;
 const PREVENT_MULTIPLE_JITSI_WITHIN = 30_000;
@@ -1138,6 +1140,7 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
             this.context.client.on(RoomStateEvent.Update, this.onRoomStateUpdate);
             this.context.client.on(RoomEvent.MyMembership, this.onMyMembership);
             RoleStore.instance.on(RoleStoreEvent.Changed, this.onServerRolesChanged);
+            ViewAsRoleStore.instance.on(ViewAsRoleStoreEvent.Changed, this.onServerRolesChanged);
             this.context.client.on(CryptoEvent.KeyBackupStatus, this.onKeyBackupStatus);
             this.context.client.on(CryptoEvent.UserTrustStatusChanged, this.onUserVerificationChanged);
             this.context.client.on(CryptoEvent.KeysChanged, this.onCrossSigningKeysChanged);
@@ -1254,6 +1257,7 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
             this.context.client.removeListener(RoomEvent.MyMembership, this.onMyMembership);
             this.context.client.removeListener(RoomStateEvent.Update, this.onRoomStateUpdate);
             RoleStore.instance.off(RoleStoreEvent.Changed, this.onServerRolesChanged);
+            ViewAsRoleStore.instance.off(ViewAsRoleStoreEvent.Changed, this.onServerRolesChanged);
             window.clearTimeout(this.timeoutEndTimer);
             this.context.client.removeListener(CryptoEvent.KeyBackupStatus, this.onKeyBackupStatus);
             this.context.client.removeListener(CryptoEvent.UserTrustStatusChanged, this.onUserVerificationChanged);
@@ -1931,11 +1935,14 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
                 );
             }
             const timedOut = timeoutEnd !== undefined;
+            // Viewing the server as some roles, the room also holds back what those roles may not do.
+            const viewedAs = viewedAsPermissions(this.context.client, room);
             const canReact =
                 !timedOut &&
+                (!viewedAs || viewedAs.has("add_reactions")) &&
                 room.getMyMembership() === KnownMembership.Join &&
                 room.currentState.maySendEvent(EventType.Reaction, me);
-            const canSendMessages = !timedOut && room.maySendMessage();
+            const canSendMessages = !timedOut && (!viewedAs || viewedAs.has("send_messages")) && room.maySendMessage();
             const canSelfRedact = room.currentState.maySendEvent(EventType.RoomRedaction, me);
 
             this.setState({
@@ -3192,6 +3199,7 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
                         {desktopShell && !this.props.hideHeader && (
                             <RoomHeader room={this.state.room} extraButtons={headerButtons} />
                         )}
+                        {desktopShell && <ViewAsRoleBar room={this.state.room} />}
                         <MainSplit
                             panel={rightPanel}
                             sizeKey={sizeKey}

@@ -1,0 +1,74 @@
+/* An accent bar across the channel, so it is always clear the server is seen as someone else would see it. */
+.bar {
+    display: flex;
+    flex-wrap: wrap;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: var(--cpd-space-2x);
+    min-height: 40px;
+    padding: var(--cpd-space-1x) var(--cpd-space-3x) var(--cpd-space-1x) var(--cpd-space-4x);
+    box-sizing: border-box;
+    color: var(--cpd-color-text-primary);
+    background: color-mix(in srgb, var(--cpd-color-bg-accent-rest) 18%, var(--cpd-color-bg-canvas-default));
+    border-bottom: 1px solid color-mix(in srgb, var(--cpd-color-bg-accent-rest) 45%, transparent);
+}
+
+.icon {
+    flex: 0 0 auto;
+    width: 20px;
+    height: 20px;
+    color: var(--cpd-color-icon-accent-primary);
+}
+
+.text {
+    white-space: nowrap;
+}
+
+.roles {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--cpd-space-1x);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.role {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--cpd-space-1-5x);
+    padding: 2px var(--cpd-space-2x);
+    border-radius: 4px;
+    background: var(--cpd-color-bg-canvas-default);
+    border: 1px solid var(--cpd-color-border-interactive-secondary);
+}
+
+.change {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--cpd-space-1x);
+    padding: 2px var(--cpd-space-2x);
+    border: 0;
+    border-radius: 4px;
+    color: var(--cpd-color-text-action-accent);
+    background: transparent;
+    cursor: pointer;
+
+    svg {
+        width: 16px;
+        height: 16px;
+    }
+
+    &:hover,
+    &:focus-visible {
+        background: color-mix(in srgb, var(--cpd-color-bg-accent-rest) 18%, transparent);
+    }
+}
+
+.spacer {
+    flex: 1 1 0;
+}
+
+.back {
+    white-space: nowrap;
+}

@@ -1310,6 +1310,15 @@
             "unsupported_platform": "Automatic updates aren't available on this platform.",
             "version_unknown": "Unknown"
         },
+        "view_as_role": {
+            "back": "Back to Roles",
+            "change": "Change roles",
+            "everyone": "@everyone",
+            "exit": "Stop viewing as role",
+            "label": "Viewing the server as a role",
+            "roles": "Roles",
+            "viewing": "Viewing %(server)s as"
+        },
         "voice": {
             "average_ping": "Average ping",
             "camera_off": "Turn off camera",
