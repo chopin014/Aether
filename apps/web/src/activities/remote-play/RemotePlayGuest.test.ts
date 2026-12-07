@@ -81,6 +81,27 @@ describe("RemotePlayGuest", () => {
         expect(onPress).toHaveBeenCalledTimes(1);
     });
 
+    it("asks to play when another button is pressed on a controller already in use", async () => {
+        pads[0]!.press(A);
+        const onPress = vi.fn();
+        guest.watchForJoin(true, onPress);
+        await advance(200);
+        // Still holding A, then let go of it and press B between two looks.
+        pads[0]!.press(B);
+        await advance(60);
+        expect(onPress).toHaveBeenCalledExactlyOnceWith(0);
+
+        onPress.mockClear();
+        pads[0]!.press(B, false);
+        guest.watchForJoin(true, onPress);
+        await advance(60);
+        pads[0]!.press(A, false);
+        pads[0]!.press(B);
+        await advance(60);
+        expect(onPress).toHaveBeenCalledExactlyOnceWith(0);
+        guest.watchForJoin(false);
+    });
+
     it("plays with the controller that asked", async () => {
         await play(1);
         pads[0]!.press(A);

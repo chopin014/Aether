@@ -11,10 +11,10 @@ import { logger } from "matrix-js-sdk/src/logger";
 import { PacketKind, RemotePlayChannel, type SeatStatus } from "./RemotePlayChannel";
 import { ControlEvent, type ControlLink } from "./RemotePlayControl";
 import {
-    isPadActive,
     isPadResting,
     NEUTRAL_PAD,
     padStateFromGamepad,
+    pressedControls,
     samePadState,
     type GamepadLike,
     type PadState,
@@ -140,7 +140,8 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
     private granting: { readonly grantId: string; readonly host: Device; revoked?: GuestEndReason } | null = null;
     private pollTimer?: ReturnType<typeof setInterval>;
     private joinTimer?: ReturnType<typeof setInterval>;
-    private joinActive = new Set<number>();
+    /** What was pressed on each controller at the join watch's last look. */
+    private joinPressed = new Map<number, number>();
     private focused = true;
     private disposed = false;
     private readonly now: () => number;
@@ -493,33 +494,35 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
 
     /**
      * While enabled, calls `onPress` with a controller's index when a button is pressed on it: the gesture that asks
-     * to play. Only a new press counts, not a button already held when watching starts.
+     * to play. Only a new press counts, not a button already held when watching starts, though another button pressed
+     * while that one is held does.
      */
     public watchForJoin(enabled: boolean, onPress?: (padIndex: number) => void): void {
         clearInterval(this.joinTimer);
         this.joinTimer = undefined;
         if (!enabled || !onPress) return;
-        this.joinActive = this.activePads();
+        this.joinPressed = this.pressedByPad();
         this.joinTimer = setInterval(() => {
-            const active = this.activePads();
-            for (const index of active) {
-                if (!this.joinActive.has(index)) {
-                    this.joinActive = active;
+            const previous = this.joinPressed;
+            this.joinPressed = this.pressedByPad();
+            for (const [index, pressed] of this.joinPressed) {
+                // A controller connected since the last look has nothing to compare with: wait for its next press.
+                if (!previous.has(index)) continue;
+                if (pressed & ~previous.get(index)!) {
                     onPress(index);
                     return;
                 }
             }
-            this.joinActive = active;
         }, JOIN_WATCH_MS);
     }
 
-    private activePads(): Set<number> {
-        const active = new Set<number>();
+    private pressedByPad(): Map<number, number> {
+        const pressed = new Map<number, number>();
         this.deps.gamepads().forEach((pad, index) => {
             const state = pad && padStateFromGamepad(pad);
-            if (state && isPadActive(state)) active.add(index);
+            if (state) pressed.set(index, pressedControls(state));
         });
-        return active;
+        return pressed;
     }
 
     /** Whether any controller this app can use is connected. */

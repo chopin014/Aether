@@ -8,11 +8,11 @@ Please see LICENSE in the repository root for full details.
 import { describe, expect, it } from "vitest";
 
 import {
-    isPadActive,
     NEUTRAL_PAD,
     PAD_STATE_BYTES,
     PadButton,
     padStateFromGamepad,
+    pressedControls,
     readPadState,
     samePadState,
     writePadState,
@@ -89,11 +89,15 @@ describe("RemotePlayPad", () => {
     });
 
     it("tells resting controllers from ones in use", () => {
-        expect(isPadActive(NEUTRAL_PAD)).toBe(false);
-        expect(isPadActive({ ...NEUTRAL_PAD, lx: 3000 })).toBe(false);
-        expect(isPadActive({ ...NEUTRAL_PAD, lx: 30000 })).toBe(true);
-        expect(isPadActive({ ...NEUTRAL_PAD, buttons: PadButton.B })).toBe(true);
-        expect(isPadActive({ ...NEUTRAL_PAD, rt: 200 })).toBe(true);
+        expect(pressedControls(NEUTRAL_PAD)).toBe(0);
+        // A pushed stick is not a press.
+        expect(pressedControls({ ...NEUTRAL_PAD, lx: 30000 })).toBe(0);
+        expect(pressedControls({ ...NEUTRAL_PAD, buttons: PadButton.B })).toBe(PadButton.B);
+        expect(pressedControls({ ...NEUTRAL_PAD, rt: 50 })).toBe(0);
+        // Each trigger and button is told apart.
+        const both = pressedControls({ ...NEUTRAL_PAD, buttons: PadButton.A, lt: 200, rt: 200 });
+        expect(both & PadButton.A).toBeTruthy();
+        expect(new Set([both, pressedControls({ ...NEUTRAL_PAD, buttons: PadButton.A, lt: 200 })]).size).toBe(2);
         expect(samePadState(NEUTRAL_PAD, { ...NEUTRAL_PAD })).toBe(true);
     });
 });
