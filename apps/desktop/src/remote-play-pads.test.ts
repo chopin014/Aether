@@ -124,13 +124,11 @@ describe("RemotePlayPads", () => {
         ]);
         expect(helpers[0].frames[1].slice(2)).toEqual([...STATE]);
 
+        // Answers about a seat closed since, or never opened, are not passed on.
         helpers[0].reply(1, 2);
         helpers[0].reply(2, 3);
         await settle();
-        expect(events).toEqual([
-            { type: "opened", seat: 2 },
-            { type: "failed", seat: 3 },
-        ]);
+        expect(events).toEqual([]);
     });
 
     it("does not renew when no controller is open", async () => {
@@ -210,6 +208,37 @@ describe("RemotePlayPads", () => {
         await settle();
         expect(events).not.toContainEqual({ type: "failed", seat: 2 });
         expect(helpers[1].frames.map((frame) => frame.slice(0, 2))).toEqual([[1, 2]]);
+    });
+
+    it("matches each answer to the open that asked for it", async () => {
+        const { pads, helpers, events } = fixture();
+        const status = pads.status();
+        helpers[0].reply(0, 0, 0);
+        await status;
+        // A seat is opened, closed and opened again before the helper answers the first open: it failed.
+        pads.openSeat(2);
+        pads.closeSeat(2);
+        pads.openSeat(2);
+        helpers[0].reply(2, 2);
+        await settle();
+        expect(events).toEqual([]);
+        pads.apply(2, STATE);
+        helpers[0].reply(1, 2);
+        await settle();
+        expect(events).toEqual([{ type: "opened", seat: 2 }]);
+        expect(helpers[0].frames.map((frame) => frame.slice(0, 2)).at(-1)).toEqual([2, 2]);
+    });
+
+    it("fails a seat waiting on a helper that never became ready", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+            const { pads, events } = fixture();
+            pads.openSeat(2);
+            await vi.advanceTimersByTimeAsync(5000);
+            expect(events).toEqual([{ type: "failed", seat: 2 }]);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it("does not let a helper that never answered stop the one after it", async () => {

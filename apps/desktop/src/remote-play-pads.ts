@@ -61,6 +61,11 @@ export class RemotePlayPads {
     private available = false;
     /** Seats opened or being opened, each with the reservation that opened it. */
     private readonly open = new Map<number, symbol>();
+    /**
+     * Opens sent to the running helper and not yet answered, oldest first, per seat. The helper answers in order, so
+     * each answer belongs to the oldest: an answer for a seat closed and opened again since must not touch the new one.
+     */
+    private awaiting = new Map<number, symbol[]>();
 
     public constructor(
         private readonly emit: (event: RemotePlayPadEvent) => void,
@@ -98,7 +103,13 @@ export class RemotePlayPads {
             const timer = setTimeout(() => {
                 settle({ available: false, problem: "helper_failed" });
                 if (!helper) return;
-                if (this.helper === helper) this.reset();
+                if (this.helper === helper) {
+                    // Keep the seats' reservations: each seat waiting on this helper reports its own failure.
+                    this.helper = undefined;
+                    this.ready = undefined;
+                    this.available = false;
+                    this.awaiting = new Map();
+                }
                 RemotePlayPads.terminate(helper);
             }, READY_TIMEOUT_MS);
             try {
@@ -136,11 +147,11 @@ export class RemotePlayPads {
                         );
                     } else if (this.helper !== started) {
                         // A replaced helper's controllers are gone; what it says about them no longer matters.
-                    } else if (kind === Reply.Opened) {
-                        this.emit({ type: "opened", seat });
-                    } else if (kind === Reply.Failed) {
-                        this.open.delete(seat);
-                        this.emit({ type: "failed", seat });
+                    } else if (kind === Reply.Opened || kind === Reply.Failed) {
+                        const reservation = this.awaiting.get(seat)?.shift();
+                        if (!reservation || this.open.get(seat) !== reservation) continue;
+                        if (kind === Reply.Failed) this.open.delete(seat);
+                        this.emit({ type: kind === Reply.Opened ? "opened" : "failed", seat });
                     }
                 }
             });
@@ -153,20 +164,29 @@ export class RemotePlayPads {
         this.helper = undefined;
         this.ready = undefined;
         this.available = false;
+        this.awaiting = new Map();
         if (this.open.size > 0) {
             this.open.clear();
             this.emit({ type: "lost" });
         }
     }
 
-    private send(op: Op, seat: number, state?: Uint8Array): void {
+    private send(op: Op, seat: number, state?: Uint8Array): boolean {
         const helper = this.helper;
-        if (!helper || helper.stdin.destroyed) return;
+        if (!helper || helper.stdin.destroyed) return false;
         const frame = Buffer.alloc(FRAME_BYTES);
         frame[0] = op;
         frame[1] = seat;
         if (state) frame.set(state, 2);
         helper.stdin.write(frame);
+        return true;
+    }
+
+    private sendOpen(seat: number, reservation: symbol): void {
+        if (!this.send(Op.Open, seat)) return;
+        const queue = this.awaiting.get(seat) ?? [];
+        queue.push(reservation);
+        this.awaiting.set(seat, queue);
     }
 
     public openSeat(seat: unknown): void {
@@ -175,7 +195,7 @@ export class RemotePlayPads {
         this.open.set(seat, reservation);
         // Usually the host checked the status before seating anyone: open at once, so the first state follows it.
         if (this.available) {
-            this.send(Op.Open, seat);
+            this.sendOpen(seat, reservation);
             return;
         }
         void this.status().then((status) => {
@@ -186,7 +206,7 @@ export class RemotePlayPads {
                 this.emit({ type: "failed", seat });
                 return;
             }
-            this.send(Op.Open, seat);
+            this.sendOpen(seat, reservation);
         });
     }
 
@@ -213,6 +233,7 @@ export class RemotePlayPads {
     };
 
     private reset(): void {
+        this.awaiting = new Map();
         this.helper = undefined;
         this.ready = undefined;
         this.available = false;
