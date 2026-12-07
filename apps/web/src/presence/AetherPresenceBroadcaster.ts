@@ -58,7 +58,7 @@ export class AetherPresenceBroadcaster {
     private failures = 0;
     private emptyChecks = 0;
     private lastSent?: AetherPresenceState;
-    /** The devices of each recipient that got the last send. */
+    /** Each recipient of the last send, with their devices that got it. */
     private reached = new Map<string, Set<string>>();
     private readonly devicesChanged = new Set<string>();
     private newDeviceTimer?: ReturnType<typeof setTimeout>;
@@ -211,10 +211,10 @@ export class AetherPresenceBroadcaster {
             if (!batch.batch.length) return false;
             // The SDK queue splits large batches and retries with its own back-off, including after 429.
             await this.client.queueToDevice(batch);
-            this.reached = new Map();
-            for (const { userId, deviceId } of batch.batch) {
-                this.reached.set(userId, (this.reached.get(userId) ?? new Set()).add(deviceId));
-            }
+            // Everyone sent to, including people none of whose devices could be reached: a device they sign in on
+            // next is new and hears the status at once.
+            this.reached = new Map([...deviceMap.keys()].map((userId) => [userId, new Set<string>()]));
+            for (const { userId, deviceId } of batch.batch) this.reached.get(userId)?.add(deviceId);
         }
         this.lastSent = state;
         return true;

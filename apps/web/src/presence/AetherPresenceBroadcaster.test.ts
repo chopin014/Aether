@@ -133,6 +133,25 @@ describe("AetherPresenceBroadcaster", () => {
         expect(client.queueToDevice).toHaveBeenCalledTimes(3);
     });
 
+    it("tells the new device of someone none of whose old devices could be reached", async () => {
+        const devices: Record<string, string[]> = { "@bob:example.org": ["DEAD"], "@carol:example.org": ["C"] };
+        const crypto = makeFakeCrypto(devices);
+        const encrypt = crypto.encryptToDeviceMessages.getMockImplementation()!;
+        crypto.encryptToDeviceMessages.mockImplementation(async (type, targets, payload) => {
+            if (targets.some((d) => d.deviceId === "DEAD")) throw new Error("no valid Olm session");
+            return encrypt(type, targets, payload);
+        });
+        const { client, broadcaster } = setup(crypto);
+        broadcaster.start(SetPresence.Online);
+        await flush();
+        devices["@bob:example.org"] = ["DEAD", "NEW"];
+        client.emit(CryptoEvent.DevicesUpdated, ["@bob:example.org"], false);
+        await vi.advanceTimersByTimeAsync(2_000);
+        const [batch] = vi.mocked(client.queueToDevice).mock.calls[1];
+        expect(batch.batch.map(({ deviceId }) => deviceId)).toEqual(["NEW"]);
+        broadcaster.stop();
+    });
+
     it("never sends in plaintext when crypto is unavailable", async () => {
         const { client, broadcaster } = setup(null);
         broadcaster.start(SetPresence.Online);
