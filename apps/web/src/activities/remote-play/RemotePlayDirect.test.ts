@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { advance, FakeCall, FakeGamepad, RecordingSink, settle } from "./remote-play-mocks";
 import { FAKE_PICTURE, FAKE_SOUND, fakeDirect, FakeGuestStream, FakeHostStream } from "./remote-play-stream-mocks";
 import { GuestEvent, RemotePlayGuest } from "./RemotePlayGuest";
-import { REOPEN_MS, RESTART_MS, RemotePlayHost } from "./RemotePlayHost";
+import { FOLLOW_MS, REOPEN_MS, RESTART_MS, RemotePlayHost } from "./RemotePlayHost";
 import { PadButton } from "./RemotePlayPad";
 import type { Device } from "./RemotePlaySeats";
 
@@ -253,6 +253,34 @@ describe("direct game connections", () => {
         expect(offers()).toBe(4);
         expect(host.isDirect(grantId)).toBe(true);
         expect(guest.directPicture).toBe(FAKE_PICTURE);
+        guest.dispose();
+    });
+
+    it("follows the share to another window over the same connection", async () => {
+        const { guest } = startGuest();
+        const grantId = await play(guest);
+        const [hostEnd] = fakeDirect.hosts.values();
+        const otherWindow = { kind: "video", readyState: "live" } as MediaStreamTrack;
+        tracks = [otherWindow];
+        await advance(FOLLOW_MS + 100);
+        expect(hostEnd.tracks).toEqual([otherWindow]);
+        expect(hostEnd.isClosed).toBe(false);
+        expect(host.isDirect(grantId)).toBe(true);
+        guest.dispose();
+    });
+
+    it("makes the connection again when the share gains sound, so the sound comes straight too", async () => {
+        const { guest, transport } = startGuest();
+        const grantId = await play(guest);
+        const [hostEnd] = fakeDirect.hosts.values();
+        expect(guest.directSound).toBeNull();
+        tracks = [VIDEO, AUDIO];
+        await advance(FOLLOW_MS + 100);
+        expect(hostEnd.isClosed).toBe(true);
+        await advance(REOPEN_MS + 100);
+        expect(host.isDirect(grantId)).toBe(true);
+        expect(guest.directSound).toBe(FAKE_SOUND);
+        expect([...transport.quietSound]).toEqual([FakeCall.identityOf(alice)]);
         guest.dispose();
     });
 

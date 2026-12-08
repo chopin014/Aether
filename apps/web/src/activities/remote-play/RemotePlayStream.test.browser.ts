@@ -223,6 +223,40 @@ describe("RemotePlayStream", () => {
         await expect.poll(() => host.ready && guest.ready, { timeout: 10_000 }).toBe(true);
     });
 
+    it("follows the share to another window on the same connection, and asks for a new one to add sound", async () => {
+        const first = shareCanvas();
+        const second = shareCanvas();
+        const sound = await shareSound();
+        cleanups.push(first.stop, second.stop, sound.stop);
+        const hosts: RTCPeerConnection[] = [];
+        const offered = await HostStream.offer([first.track], { ...OPTIONS, createPeer: recordPeers(hosts) });
+        const answered = await GuestStream.answer(offered.sdp, OPTIONS);
+        await offered.stream.accept(answered.sdp);
+        const host = offered.stream;
+        const guest = answered.stream;
+        cleanups.push(
+            () => host.close(),
+            () => guest.close(),
+        );
+        await expect.poll(() => guest.picture, { timeout: 10_000 }).not.toBeNull();
+        const sender = hosts[0].getSenders().find((s) => s.track?.kind === "video")!;
+        const firstCopy = sender.track!;
+
+        expect(await host.useTracks([second.track])).toBe(true);
+        expect(sender.track).not.toBe(firstCopy);
+        expect(sender.track).not.toBe(second.track);
+        expect(sender.track?.contentHint).toBe("motion");
+        expect(firstCopy.readyState).toBe("ended");
+        expect(first.track.readyState).toBe("live");
+        // The same tracks again change nothing.
+        const secondCopy = sender.track;
+        expect(await host.useTracks([second.track])).toBe(true);
+        expect(sender.track).toBe(secondCopy);
+        await expect.poll(() => guest.picture, { timeout: 5_000 }).not.toBeNull();
+
+        expect(await host.useTracks([second.track, sound.track])).toBe(false);
+    });
+
     it("refuses a description that is not one", async () => {
         await expect(GuestStream.answer("not a description", OPTIONS)).rejects.toThrow(/./);
     });

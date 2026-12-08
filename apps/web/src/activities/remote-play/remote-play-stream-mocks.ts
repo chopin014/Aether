@@ -105,6 +105,7 @@ abstract class FakeLink extends TypedEventEmitter<keyof Events, Events> {
 export class FakeHostStream extends FakeLink {
     private static count = 0;
     public tracks: readonly MediaStreamTrack[] = [];
+    private offeredWithoutSound = true;
 
     public static async offer(
         tracks: readonly MediaStreamTrack[],
@@ -112,9 +113,23 @@ export class FakeHostStream extends FakeLink {
     ): Promise<{ stream: FakeHostStream; sdp: string }> {
         const stream = new FakeHostStream();
         stream.tracks = tracks;
+        stream.offeredWithoutSound = !tracks.some((track) => track.kind === "audio");
         const sdp = `offer-${++FakeHostStream.count}`;
         fakeDirect.hosts.set(sdp, stream);
         return { stream, sdp };
+    }
+
+    /**
+     * Takes the share's tracks as they are now. Like the real one, sound added to a connection made without any needs
+     * a new connection.
+     */
+    public async useTracks(tracks: readonly MediaStreamTrack[]): Promise<boolean> {
+        if (this.isClosed) return true;
+        const had = this.tracks.some((track) => track.kind === "audio");
+        const has = tracks.some((track) => track.kind === "audio");
+        if (has && !had && this.offeredWithoutSound) return false;
+        this.tracks = tracks;
+        return true;
     }
 
     /** Every route restart this end offered. */

@@ -39,6 +39,8 @@ export const RESTART_MS = 2000;
 /** How long after a working direct connection closed a new one is first offered; doubled each time, up to a cap. */
 export const REOPEN_MS = 1000;
 const MAX_REOPEN_MS = 30_000;
+/** How often direct connections are checked against the share, which can change to another window or gain sound. */
+export const FOLLOW_MS = 1000;
 
 export enum HostEvent {
     Changed = "changed",
@@ -112,6 +114,8 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
     private unsubscribe?: () => void;
     private offerTimer?: ReturnType<typeof setInterval>;
     private watchdog?: ReturnType<typeof setInterval>;
+    private followTimer?: ReturnType<typeof setInterval>;
+    private following = false;
     private open = true;
     private stopped = false;
     private readonly now: () => number;
@@ -125,6 +129,27 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
         deps.control.on(ControlEvent.Message, this.onControl);
         this.watchdog = setInterval(this.tick, WATCHDOG_MS);
         this.offerTimer = setInterval(() => void this.announce(), OFFER_INTERVAL_MS);
+        if (deps.stream) this.followTimer = setInterval(() => void this.followShare(), FOLLOW_MS);
+    }
+
+    /**
+     * Sends players the share as it is now: another window, or its sound turned on or off, goes over their direct
+     * connections as it does through the call. A connection that cannot take the change is made again.
+     */
+    private async followShare(): Promise<void> {
+        const deps = this.deps.stream;
+        if (!deps || this.following || this.stopped) return;
+        this.following = true;
+        try {
+            const tracks = deps.tracks();
+            for (const entry of this.direct.values()) {
+                const stream = entry.stream;
+                if (!stream || stream.isClosed) continue;
+                if (!(await stream.useTracks(tracks))) stream.close();
+            }
+        } finally {
+            this.following = false;
+        }
     }
 
     private readonly changed = (): void => {
@@ -619,6 +644,7 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
         this.open = false;
         clearInterval(this.watchdog);
         clearInterval(this.offerTimer);
+        clearInterval(this.followTimer);
         for (const ended of this.seats.endAll()) void this.tell(ended, "stopped");
         for (const request of this.requests) void this.refuse(request.requestId, request.from, "closed");
         for (const [requestId, device] of this.checking) void this.refuse(requestId, device, "closed");

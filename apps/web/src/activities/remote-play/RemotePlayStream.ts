@@ -308,12 +308,61 @@ abstract class DirectLink extends TypedEventEmitter<StreamEvent, Events> {
  * tuning them for play leaves the call's share as it is, and closing this connection stops only the copies.
  */
 export class HostStream extends DirectLink {
-    private readonly copies: MediaStreamTrack[];
+    /** The share's tracks being sent, by kind, and the tuned copies that go. */
+    private readonly sent = new Map<string, { source: MediaStreamTrack; copy: MediaStreamTrack }>();
+    /** The senders made for each kind of track, which keep their place when the tracks change. */
+    private readonly senders = new Map<string, RTCRtpSender>();
 
-    private constructor(pc: RTCPeerConnection, copies: MediaStreamTrack[]) {
+    private constructor(pc: RTCPeerConnection) {
         super(pc);
-        this.copies = copies;
         this.useChannel(pc.createDataChannel(INPUT_LABEL, { ordered: false, maxRetransmits: 0 }));
+    }
+
+    /** Copies the share's picture for play: smooth motion at the full frame rate. */
+    private static async tunedPicture(source: MediaStreamTrack): Promise<MediaStreamTrack> {
+        const video = source.clone();
+        // Smooth motion over sharp detail: the encoder keeps the frame rate and gives up resolution first.
+        video.contentHint = "motion";
+        // The copy keeps the share's own frame rate cap, which the call may have set lower for watching.
+        await video
+            .applyConstraints({ ...video.getConstraints(), frameRate: { ideal: STREAM_FPS } })
+            .catch((error) => logger.debug("Remote play: frame rate not raised", error));
+        return video;
+    }
+
+    /**
+     * Follows the share when it changes, say to another window or with its sound turned on or off: the new tracks go
+     * over the same connection. False when they cannot without a new connection: sound added to one made without it.
+     */
+    public async useTracks(tracks: readonly MediaStreamTrack[]): Promise<boolean> {
+        if (this.isClosed) return true;
+        for (const kind of ["video", "audio"]) {
+            const source = tracks.find((track) => track.kind === kind && track.readyState === "live");
+            const current = this.sent.get(kind);
+            if (current?.source === source) continue;
+            const sender = this.senders.get(kind);
+            if (!sender) {
+                if (source) return false;
+                continue;
+            }
+            const copy = source ? (kind === "video" ? await HostStream.tunedPicture(source) : source.clone()) : null;
+            if (this.isClosed) {
+                copy?.stop();
+                return true;
+            }
+            try {
+                await sender.replaceTrack(copy);
+            } catch (error) {
+                logger.warn("Remote play: could not follow the share", error);
+                copy?.stop();
+                return false;
+            }
+            current?.copy.stop();
+            if (source && copy) this.sent.set(kind, { source, copy });
+            else this.sent.delete(kind);
+            if (kind === "video" && copy) await this.fitBitrate(sender, copy);
+        }
+        return true;
     }
 
     /** Makes the connection and the description to send to the player. */
@@ -324,21 +373,14 @@ export class HostStream extends DirectLink {
         const pc = (options.createPeer ?? defaultPeer)({ iceServers: options.iceServers, bundlePolicy: "max-bundle" });
         const live = (kind: string): MediaStreamTrack | undefined =>
             tracks.find((track) => track.kind === kind && track.readyState === "live");
-        const video = live("video")?.clone();
+        const stream = new HostStream(pc);
+        const picture = live("video");
         // No sound without a picture: the connection is for playing, and the call still carries the share's sound.
-        const sound = video ? live("audio")?.clone() : undefined;
-        const stream = new HostStream(
-            pc,
-            [video, sound].filter((copy) => copy !== undefined),
-        );
+        const sound = picture ? live("audio") : undefined;
         try {
-            if (video) {
-                // Smooth motion over sharp detail: the encoder keeps the frame rate and gives up resolution first.
-                video.contentHint = "motion";
-                // The copy keeps the share's own frame rate cap, which the call may have set lower for watching.
-                await video
-                    .applyConstraints({ ...video.getConstraints(), frameRate: { ideal: STREAM_FPS } })
-                    .catch((error) => logger.debug("Remote play: frame rate not raised", error));
+            if (picture) {
+                const video = await HostStream.tunedPicture(picture);
+                stream.sent.set("video", { source: picture, copy: video });
                 const { width = 1920, height = 1080 } = video.getSettings();
                 const transceiver = pc.addTransceiver(video, {
                     direction: "sendonly",
@@ -351,14 +393,18 @@ export class HostStream extends DirectLink {
                         },
                     ],
                 });
+                stream.senders.set("video", transceiver.sender);
                 preferCodecs(transceiver);
             }
             if (sound) {
+                const copy = sound.clone();
+                stream.sent.set("audio", { source: sound, copy });
                 // Without a shared stream, the player does not hold the picture back to line it up with the sound.
-                pc.addTransceiver(sound, {
+                const transceiver = pc.addTransceiver(copy, {
                     direction: "sendonly",
                     sendEncodings: [{ maxBitrate: SOUND_BITRATE, priority: "high", networkPriority: "high" }],
                 });
+                stream.senders.set("audio", transceiver.sender);
             }
             await pc.setLocalDescription(await pc.createOffer());
             await stream.keepFrameRate();
@@ -367,6 +413,15 @@ export class HostStream extends DirectLink {
             stream.close();
             throw error;
         }
+    }
+
+    /** Gives a new picture the bitrate its size needs. */
+    private async fitBitrate(sender: RTCRtpSender, video: MediaStreamTrack): Promise<void> {
+        const { width = 1920, height = 1080 } = video.getSettings();
+        const parameters = sender.getParameters();
+        if (!parameters.encodings?.[0]) return;
+        parameters.encodings[0].maxBitrate = streamBitrate(width, height);
+        await sender.setParameters(parameters).catch((error) => logger.debug("Remote play: bitrate not set", error));
     }
 
     /** Under pressure the encoder lowers resolution, never the frame rate: a choppy game is worse than a soft one. */
@@ -401,7 +456,8 @@ export class HostStream extends DirectLink {
     }
 
     protected onClose(): void {
-        for (const copy of this.copies) copy.stop();
+        for (const { copy } of this.sent.values()) copy.stop();
+        this.sent.clear();
     }
 }
 
