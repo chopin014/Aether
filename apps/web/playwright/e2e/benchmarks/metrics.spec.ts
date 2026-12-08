@@ -1,10 +1,3 @@
-/*
-Copyright 2026 chopin014
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 // The benchmark's arithmetic, checked on its own: no page or homeserver is needed.
 import { expect, test } from "@playwright/test";
 

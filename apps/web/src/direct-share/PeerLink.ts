@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import { decodeFrame, encodeFrame, FRAME_HEADER, type Frame, MAX_FRAME_DATA } from "./wire";
 
 /** How long ICE candidates are gathered before an offer or answer is sent with what was found. */

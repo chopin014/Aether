@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 /**
  * Everything a profile may ask to be drawn with. A profile stores only these identifiers: the art itself ships with
  * Aether, so another person's profile can never run markup, styles or scripts of their choosing.

@@ -1,11 +1,4 @@
 /*
-Copyright 2026 chopin014
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
-/*
  * What the count engine publishes besides the numbers it sets on rooms: which counts are not exact, and which
  * rooms' counts changed.
  */

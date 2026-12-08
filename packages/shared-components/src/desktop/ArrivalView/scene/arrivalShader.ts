@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 /**
  * The arrival sky, drawn in one full-window pass: the Aether planet with the two rings of its logo, the sun, an
  * atmosphere, stars, a faint nebula and a satellite. Everything is traced per pixel, so there are no meshes,

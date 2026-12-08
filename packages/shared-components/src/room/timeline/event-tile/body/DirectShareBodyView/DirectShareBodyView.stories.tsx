@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import React, { type ReactNode } from "react";
 import { fn } from "storybook/test";
 
@@ -60,7 +53,7 @@ const meta = {
         size: 1.21 * GB,
         fileCount: 312,
         mine: false,
-        sharerName: "Gabriel",
+        sharerName: "Caio",
         peopleWithIt: 0,
         helping: false,
         state: { kind: "ready" },
@@ -98,7 +91,7 @@ export const Downloading: Story = {
             done: 0.41 * GB,
             rate: 12.4 * MB,
             eta: 68,
-            sources: ["Gabriel"],
+            sources: ["Caio"],
             localNetwork: false,
         },
     },
@@ -111,7 +104,7 @@ export const DownloadingFromSeveralAtHome: Story = {
             done: 0.83 * GB,
             rate: 94 * MB,
             eta: 4,
-            sources: ["Gabriel", "Ana", "Bia"],
+            sources: ["Caio", "Ana", "Bia"],
             localNetwork: true,
         },
     },

@@ -1,7 +1,8 @@
 # Aether code style guide
 
-Keep existing copyright headers unchanged. For new files, use the current year and your own name or organization
-as the copyright holder, with the applicable project license identifier. See [upstream notices](NOTICE.md).
+Keep the copyright headers on files from upstream unchanged, including on code moved or split out of them. New
+files get no copyright header: the licence files in the repository root cover them. See
+[upstream notices](NOTICE.md).
 
 This style guide applies to Aether and its workspace packages.
 
