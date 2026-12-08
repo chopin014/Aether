@@ -52,6 +52,7 @@ export class FakeCall {
     public readonly sent: { from: Device; to: Device; body: ControlBody }[] = [];
     /** When set, the media room drops controller packets matching it. */
     public dropInput?: (from: string, to: string) => boolean;
+    public dropControl?: (body: ControlBody) => boolean;
     private readonly controls: FakeControl[] = [];
     private readonly transports = new Map<string, FakeTransport>();
 
@@ -80,6 +81,7 @@ export class FakeCall {
         this.sent.push({ from, to, body });
         const parsed = parseControl(controlContent(ROOM, body, Date.now()), Date.now());
         if (!parsed) throw new Error(`Invalid control message ${JSON.stringify(body)}`);
+        if (this.dropControl?.(body)) return;
         const target = this.controls.find((control) => sameDevice(control.self, to));
         if (target && this.members.some((member) => sameDevice(member, from))) {
             queueMicrotask(() => target.emit(ControlEvent.Message, parsed, from));

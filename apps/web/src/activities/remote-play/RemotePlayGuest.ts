@@ -1,3 +1,4 @@
+import type { RemotePlayCursor, RemotePlayCursorShape } from "shared-types";
 import { decodeBase64, TypedEventEmitter } from "matrix-js-sdk/src/matrix";
 import { logger } from "matrix-js-sdk/src/logger";
 import type { RemotePlayClipboardValue, RemotePlayPadType, RemotePlayPermissions } from "shared-types";
@@ -30,6 +31,8 @@ import {
     OFFER_EXPIRY_MS,
     OFFER_INTERVAL_MS,
     parseOffer,
+    parseCursorUpdate,
+    type CursorUpdate,
     randomId,
     type ControlMessage,
     type DenyReason,
@@ -90,6 +93,7 @@ export type GuestPhase =
           readonly captured: boolean;
           readonly permissions?: RemotePlayPermissions;
           readonly clipboardEnabled?: boolean;
+          readonly cursor?: RemotePlayCursor;
       }
     | { readonly kind: "ended"; readonly host: Device; readonly reason: GuestEndReason };
 
@@ -218,6 +222,9 @@ interface DeskStream {
     current: DeskState;
     /** Whether the stage has the keyboard and mouse; nothing new is held while it does not. */
     captured: boolean;
+    cursor?: RemotePlayCursor;
+    cursorRevision: number;
+    readonly cursorShapes: Map<string, RemotePlayCursorShape>;
     lastSent: DeskState;
     lastHanded: DeskState;
     handOrder: number;
@@ -649,9 +656,18 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         if (!desk || (dx === 0 && dy === 0)) return;
         desk.current = {
             ...desk.current,
+            absolute: undefined,
             x: (desk.current.x + Math.round(dx)) | 0,
             y: (desk.current.y + Math.round(dy)) | 0,
         };
+        if (this.now() - desk.lastSentAt >= MOTION_INTERVAL_MS) this.flushDesk(desk);
+    }
+
+    /** Updates or clears the absolute position without changing the running relative totals. */
+    public deskPoint(point: DeskState["absolute"]): void {
+        const desk = this.capturedDesk(!!point);
+        if (!desk) return;
+        desk.current = { ...desk.current, absolute: point };
         if (this.now() - desk.lastSentAt >= MOTION_INTERVAL_MS) this.flushDesk(desk);
     }
 
@@ -693,7 +709,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             desk.captured = false;
             if (publish) this.publishPlaying();
         }
-        desk.current = releasedDesk(desk.current);
+        desk.current = releasedDesk({ ...desk.current, absolute: undefined });
         desk.repeats = REPEATS + 1 - copies;
         for (let i = 0; i < copies; i++) void this.sendDesk(this.playing, desk, desk.current, true);
     }
@@ -843,6 +859,8 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         return {
             current: NEUTRAL_DESK,
             captured: false,
+            cursorRevision: 0,
+            cursorShapes: new Map(),
             lastSent: NEUTRAL_DESK,
             lastHanded: NEUTRAL_DESK,
             handOrder: 0,
@@ -856,7 +874,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
     private readonly onControl = (message: ControlMessage, from: Device): void => {
         if (this.disposed) return;
         const phase = this._phase;
-        if (message.op === "permissions" || message.op === "clipboard") {
+        if (message.op === "permissions" || message.op === "clipboard" || message.op === "cursor") {
             const playing = this.playing;
             if (
                 playing?.grantId === message.grant_id &&
@@ -865,7 +883,8 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
                 this.deps.control.isMember(from)
             ) {
                 if (message.op === "permissions") this.applyPermissions(playing, message);
-                else void this.receiveClipboard(playing, message);
+                else if (message.op === "clipboard") void this.receiveClipboard(playing, message);
+                else this.takeCursor(playing, message.cursor);
             } else if (
                 message.op === "permissions" &&
                 phase.kind === "requesting" &&
@@ -1055,6 +1074,15 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         stream.on(StreamEvent.Packet, (packet) => {
             if (this.playing === playing && playing.direct === stream) void this.openHostPacket(playing, packet);
         });
+        stream.on(StreamEvent.Cursor, (message) => {
+            if (this.playing !== playing || playing.direct !== stream) return;
+            try {
+                const cursor = parseCursorUpdate(JSON.parse(message));
+                if (cursor) this.takeCursor(playing, cursor);
+            } catch {
+                // Ignore malformed messages.
+            }
+        });
         stream.on(StreamEvent.Changed, () => {
             if (this.playing !== playing) return;
             this.updateQuiet();
@@ -1168,6 +1196,18 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         this.transport.setLowLatency?.(identity, true);
     }
 
+    private takeCursor(playing: Playing, update: CursorUpdate): void {
+        const desk = playing.desk;
+        if (!desk) return;
+        if (update.shape && desk.cursorShapes.size < 128) desk.cursorShapes.set(update.shape.hash, update.shape);
+        if (update.revision < desk.cursorRevision) return;
+        const shape = update.shape ?? (update.hash ? desk.cursorShapes.get(update.hash) : undefined);
+        desk.cursorRevision = update.revision;
+        if (desk.cursor?.status === update.status && desk.cursor.shape?.hash === shape?.hash) return;
+        desk.cursor = { status: update.status, shape };
+        this.publishPlaying();
+    }
+
     private publishPlaying(): void {
         const playing = this.playing;
         if (!playing) return;
@@ -1191,6 +1231,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
                 permissions: playing.permissions,
                 clipboardEnabled: playing.clipboardEnabled,
             }),
+            ...(playing.desk?.cursor && { cursor: playing.desk.cursor }),
         });
     }
 

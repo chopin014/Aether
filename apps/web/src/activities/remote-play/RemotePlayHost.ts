@@ -1,3 +1,4 @@
+import type { RemotePlayCursor } from "shared-types";
 import { TypedEventEmitter } from "matrix-js-sdk/src/matrix";
 import { logger } from "matrix-js-sdk/src/logger";
 import type { RemotePlayClipboardValue, RemotePlayPadType, RemotePlayPermissions } from "shared-types";
@@ -11,6 +12,7 @@ import {
     OFFER_INTERVAL_MS,
     randomId,
     type ControlMessage,
+    type CursorUpdate,
     type EndReason,
 } from "./RemotePlayProtocol";
 import { RemotePlaySeats, sameDevice, SeatsEvent, type Device, type PadSink, type SeatInfo } from "./RemotePlaySeats";
@@ -94,6 +96,16 @@ export interface HostStreamDeps {
 }
 
 /** A player's direct connection; null while it is being made. */
+interface CursorDelivery {
+    readonly seat: SeatInfo;
+    readonly olmShapes: Set<string>;
+    readonly directShapes: Set<string>;
+    direct: HostStream | null;
+    update: CursorUpdate;
+    lastSent: number;
+    inFlight: boolean;
+}
+
 interface DirectEntry {
     readonly holder: Device;
     stream: HostStream | null;
@@ -134,6 +146,8 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
     private clipboardSequence = 0;
     private readonly receivedClipboard = new Map<string, number>();
     private readonly retryPermissions = new Set<string>();
+    private cursor?: CursorDelivery;
+    private cursorRevision = 0;
     private transport: RemotePlayTransport | null = null;
     /** Changes with every new or lost connection to the media room, and whenever someone leaves it. */
     private transportGeneration = 0;
@@ -742,6 +756,71 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
         if (holder) this.changePermissions(holder.grantId, { keyboard: false, mouse: false });
     }
 
+    /** Publishes the host cursor to the device currently granted keyboard and mouse control. */
+    public updateCursor(cursor: RemotePlayCursor): void {
+        const seat = this.seats.controlHolder;
+        if (!seat) return;
+        const update = { ...cursor, hash: cursor.shape?.hash, revision: ++this.cursorRevision };
+        if (this.cursor?.seat.grantId === seat.grantId) {
+            this.cursor.update = update;
+            this.cursor.lastSent = -Infinity;
+        } else {
+            this.cursor = {
+                seat,
+                update,
+                olmShapes: new Set(),
+                directShapes: new Set(),
+                direct: null,
+                lastSent: -Infinity,
+                inFlight: false,
+            };
+        }
+        this.sendCursor();
+    }
+
+    private sendCursor(): void {
+        const cursor = this.cursor;
+        if (!cursor) return;
+        if (this.seats.controlHolder?.grantId !== cursor.seat.grantId) {
+            this.cursor = undefined;
+            return;
+        }
+        const direct = this.direct.get(cursor.seat.grantId)?.stream ?? null;
+        if (direct !== cursor.direct) {
+            cursor.direct = direct;
+            cursor.directShapes.clear();
+            cursor.lastSent = -Infinity;
+        }
+        if (this.now() - cursor.lastSent < 1000) return;
+        const { update } = cursor;
+        const withShape = (shapes: Set<string>): CursorUpdate =>
+            update.hash && shapes.has(update.hash) ? { ...update, shape: undefined } : update;
+        if (direct?.sendCursor(JSON.stringify(withShape(cursor.directShapes)))) {
+            cursor.lastSent = this.now();
+            if (update.hash) cursor.directShapes.add(update.hash);
+            return;
+        }
+        if (cursor.inFlight) return;
+        cursor.inFlight = true;
+        cursor.lastSent = this.now();
+        void this.deps.control
+            .send(cursor.seat.holder, {
+                op: "cursor",
+                session: this.sessionId,
+                grant_id: cursor.seat.grantId,
+                cursor: withShape(cursor.olmShapes),
+            })
+            .then(
+                () => {
+                    if (update.hash) cursor.olmShapes.add(update.hash);
+                },
+                (error: unknown) => logger.debug("Remote play: cursor update could not be sent", error),
+            )
+            .finally(() => {
+                cursor.inFlight = false;
+            });
+    }
+
     /** The desktop app let go of the keyboard and mouse by itself: the guest's next state is applied again. */
     public deskRested(): void {
         this.seats.deskRested();
@@ -798,6 +877,7 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
     private readonly tick = (): void => {
         this.seats.tick();
         this.seats.sendRumble(this.sendRumble);
+        this.sendCursor();
         const now = this.now();
         let changed = false;
         for (const request of this.requests) {

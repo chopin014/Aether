@@ -80,6 +80,7 @@ describe("direct game connections", () => {
             routes,
             sink,
             trustOf: async () => "signed",
+            allowsControl: true,
             stream: { tracks: () => tracks, options: () => OPTIONS, settings: () => settings },
             now: () => Date.now(),
         });
@@ -91,6 +92,34 @@ describe("direct game connections", () => {
         host.stop();
         vi.restoreAllMocks();
         vi.useRealTimers();
+    });
+
+    it("sends and caches cursor shapes on the direct reliable channel", async () => {
+        const { guest } = startGuest();
+        await settle();
+        await guest.request(alice, 0, true);
+        await settle();
+        await host.allow(host.requests[0].requestId, true);
+        await advance(100);
+        const shape = {
+            hash: "b".repeat(64),
+            png: "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAATklEQVR4nK3RQQoAIAhE0bn/pSdaCFEqjvahnT4CAYAYxinC3QSh1UV41kF4pyIPoCIuoCAhUEVSoIJ4w9GLARtqXeFa0K+Q/KjdH6QCLMaR2Sez4kx0AAAAAElFTkSuQmCC",
+            x: 4,
+            y: 5,
+        };
+        host.updateCursor({ status: "visible", shape });
+        await settle();
+        expect(guest.phase).toMatchObject({ cursor: { status: "visible", shape } });
+        expect(call.lastTo(bob, "cursor")).toBeUndefined();
+        const stream = [...fakeDirect.hosts.values()][0];
+        const first = stream.cursorUpdates[0];
+        await advance(1050);
+        expect(stream.cursorUpdates.at(-1)).not.toContain("png");
+        host.updateCursor({ status: "hidden" });
+        await settle();
+        stream.peer?.emit("cursor", first);
+        expect(guest.phase).toMatchObject({ cursor: { status: "hidden" } });
+        guest.dispose();
     });
 
     it("sends the game straight to a granted player, and takes its input and answers that way", async () => {

@@ -18,6 +18,7 @@ export type { StreamStats } from "./RemotePlayStreamStats";
 
 /** The label of the input channel, which the host opens. */
 const INPUT_LABEL = "io.aether.remote_play.input";
+const CURSOR_LABEL = "io.aether.remote_play.cursor";
 /** A connection description longer than this is refused. */
 export const MAX_SDP_LENGTH = 24_000;
 /** How long to collect network routes before sending a description; it goes with whatever was found by then. */
@@ -100,6 +101,8 @@ export enum StreamEvent {
     Changed = "changed",
     /** A packet arrived on the input channel. */
     Packet = "packet",
+    /** Cursor state arrived on the reliable channel. */
+    Cursor = "cursor",
     /** The connection failed or was closed; it will not come back. */
     Closed = "closed",
 }
@@ -107,6 +110,7 @@ export enum StreamEvent {
 type Events = {
     [StreamEvent.Changed]: () => void;
     [StreamEvent.Packet]: (packet: Uint8Array) => void;
+    [StreamEvent.Cursor]: (message: string) => void;
     [StreamEvent.Closed]: () => void;
 };
 
@@ -238,6 +242,7 @@ function preferCodecs(transceiver: RTCRtpTransceiver, first: string | null): voi
 /** What both ends share: the connection, its input channel and its end. */
 abstract class DirectLink extends TypedEventEmitter<StreamEvent, Events> {
     protected channel: RTCDataChannel | null = null;
+    private cursorChannel: RTCDataChannel | null = null;
     private closed = false;
     private connectedOnce = false;
     private giveUpTimer?: ReturnType<typeof setTimeout>;
@@ -300,6 +305,15 @@ abstract class DirectLink extends TypedEventEmitter<StreamEvent, Events> {
     }
 
     protected useChannel(channel: RTCDataChannel): void {
+        if (channel.label === CURSOR_LABEL && !this.cursorChannel) {
+            this.cursorChannel = channel;
+            channel.addEventListener("message", (event: MessageEvent) => {
+                if (!this.closed && typeof event.data === "string" && event.data.length <= 25_000) {
+                    this.emit(StreamEvent.Cursor, event.data);
+                }
+            });
+            return;
+        }
         if (channel.label !== INPUT_LABEL || this.channel) return;
         this.channel = channel;
         channel.binaryType = "arraybuffer";
@@ -333,6 +347,18 @@ abstract class DirectLink extends TypedEventEmitter<StreamEvent, Events> {
         }
     }
 
+    /** Uses a reliable channel so a shape can be cached after one send. */
+    public sendCursor(message: string): boolean {
+        const channel = this.cursorChannel;
+        if (this.closed || channel?.readyState !== "open" || channel.bufferedAmount > MAX_QUEUED_BYTES) return false;
+        try {
+            channel.send(message);
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
     public close(): void {
         if (this.closed) return;
         this.closed = true;
@@ -342,6 +368,7 @@ abstract class DirectLink extends TypedEventEmitter<StreamEvent, Events> {
         this.onClose();
         try {
             this.channel?.close();
+            this.cursorChannel?.close();
             this.pc.close();
         } catch {
             // Already closed.
@@ -366,6 +393,7 @@ export class HostStream extends DirectLink {
     private constructor(pc: RTCPeerConnection) {
         super(pc, "host");
         this.useChannel(pc.createDataChannel(INPUT_LABEL, { ordered: false, maxRetransmits: 0 }));
+        this.useChannel(pc.createDataChannel(CURSOR_LABEL));
     }
 
     private settings: StreamSettings = DEFAULT_STREAM_SETTINGS;

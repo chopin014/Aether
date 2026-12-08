@@ -91,6 +91,10 @@ describe("RemotePlayStream", () => {
         expect(host.send(new Uint8Array([4, 5]))).toBe(true);
         expect([...(await atGuest)]).toEqual([4, 5]);
 
+        const cursorAtGuest = new Promise<string>((resolve) => guest.once(StreamEvent.Cursor, resolve));
+        await expect.poll(() => host.sendCursor('{"status":"visible"}'), { timeout: 10_000 }).toBe(true);
+        expect(await cursorAtGuest).toBe('{"status":"visible"}');
+
         // The player sees how it goes, about once a second.
         await expect.poll(() => guest.stats?.fps ?? 0, { timeout: 5_000 }).toBeGreaterThan(0);
         const preferred = ["H264", "AV1", "VP8"].find((codec) =>

@@ -1,3 +1,4 @@
+import type { RemotePlayCursorShape, RemotePlayCursorStatus } from "shared-types";
 import { decodeBase64, encodeUnpaddedBase64 } from "matrix-js-sdk/src/matrix";
 import type { RemotePlayPadType, RemotePlayPermissions } from "shared-types";
 
@@ -170,6 +171,47 @@ export interface StreamMessage extends Base {
     readonly restart?: boolean;
 }
 
+/** Cursor state on either transport. Shapes can be referenced after their first delivery. */
+export interface CursorUpdate {
+    readonly revision: number;
+    readonly status: RemotePlayCursorStatus;
+    readonly hash?: string;
+    readonly shape?: RemotePlayCursorShape;
+}
+
+interface CursorMessage extends Base {
+    readonly op: "cursor";
+    readonly grant_id: string;
+    readonly cursor: CursorUpdate;
+}
+
+const CURSOR_HASH = /^[a-f0-9]{64}$/;
+const CURSOR_PNG = /^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/;
+
+/** Bounds cursor data before it can be cached or displayed, for both RTC and Olm. */
+export function parseCursorUpdate(value: unknown): CursorUpdate | null {
+    if (!value || typeof value !== "object") return null;
+    const { revision, status, hash, shape } = value as Partial<CursorUpdate>;
+    if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 1) return null;
+    if (status !== "visible" && status !== "hidden" && status !== "wayland" && status !== "unavailable") return null;
+    if (hash !== undefined && (typeof hash !== "string" || !CURSOR_HASH.test(hash))) return null;
+    if (shape !== undefined) {
+        if (!shape || shape.hash !== hash || hash === undefined || typeof shape.png !== "string") return null;
+        if (shape.png.length < 32 || shape.png.length > 24_000 || !CURSOR_PNG.test(shape.png)) return null;
+        // Check the PNG header before the browser sees it, so decoding yields at most a cursor-sized image.
+        const header = decodeBase64(shape.png.slice(0, 32));
+        if (header.length !== 24) return null;
+        const dimensions = new DataView(header.buffer, header.byteOffset, header.byteLength);
+        if (dimensions.getUint32(8) !== 13 || dimensions.getUint32(12) !== 0x49484452) return null;
+        const width = dimensions.getUint32(16);
+        const height = dimensions.getUint32(20);
+        if (!width || !height || width > 64 || height > 64) return null;
+        if (!Number.isInteger(shape.x) || shape.x < 0 || shape.x >= width) return null;
+        if (!Number.isInteger(shape.y) || shape.y < 0 || shape.y >= height) return null;
+    }
+    return { revision, status, hash, shape };
+}
+
 export type ControlMessage =
     | RequestMessage
     | CancelMessage
@@ -179,7 +221,8 @@ export type ControlMessage =
     | LeaveMessage
     | StreamMessage
     | PermissionsMessage
-    | ClipboardMessage;
+    | ClipboardMessage
+    | CursorMessage;
 
 /** A player in a host's announcement. */
 export interface OfferPlayer {
@@ -322,6 +365,11 @@ export function parseControl(content: unknown, now = Date.now()): ControlMessage
         case "leave":
             if (!decodeExact(raw.grant_id, GRANT_ID_BYTES)) return null;
             return { ...base, op: "leave", grant_id: raw.grant_id as string };
+        case "cursor": {
+            if (!decodeExact(raw.grant_id, GRANT_ID_BYTES)) return null;
+            const cursor = parseCursorUpdate(raw.cursor);
+            return cursor ? { ...base, op: "cursor", grant_id: raw.grant_id as string, cursor } : null;
+        }
         case "stream":
             if (!decodeExact(raw.grant_id, GRANT_ID_BYTES)) return null;
             if (raw.sdp_type !== "offer" && raw.sdp_type !== "answer") return null;

@@ -724,6 +724,52 @@ describe("RemotePlayHost", () => {
             guest.dispose();
         });
 
+        it("caches cursor shapes over Olm and recovers a missed visibility update", async () => {
+            const guest = await askForControl();
+            await host.allow(host.requests[0].requestId, true);
+            await advance(70);
+            const shape = {
+                hash: "a".repeat(64),
+                png: "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAATklEQVR4nK3RQQoAIAhE0bn/pSdaCFEqjvahnT4CAYAYxinC3QSh1UV41kF4pyIPoCIuoCAhUEVSoIJ4w9GLARtqXeFa0K+Q/KjdH6QCLMaR2Sez4kx0AAAAAElFTkSuQmCC",
+                x: 2,
+                y: 3,
+            };
+            host.updateCursor({ status: "visible", shape });
+            await settle();
+            expect(guest.phase).toMatchObject({ cursor: { status: "visible", shape } });
+            call.dropControl = (message) => message.op === "cursor";
+            host.updateCursor({ status: "hidden" });
+            await settle();
+            expect(guest.phase).toMatchObject({ cursor: { status: "visible" } });
+            call.dropControl = undefined;
+            await advance(1050);
+            expect(guest.phase).toMatchObject({ cursor: { status: "hidden" } });
+            host.updateCursor({ status: "visible", shape });
+            await settle();
+            expect(guest.phase).toMatchObject({ cursor: { status: "visible", shape } });
+            const sent = call.lastTo(bob, "cursor");
+            expect(sent).toMatchObject({ cursor: { status: "visible", hash: shape.hash } });
+            expect(sent).not.toHaveProperty("cursor.shape.png");
+            await advance(1050);
+            expect(call.lastTo(bob, "cursor")).not.toBe(sent);
+            guest.dispose();
+        });
+
+        it("delivers absolute movement without treating it as a relative delta", async () => {
+            const guest = await askForControl();
+            await host.allow(host.requests[0].requestId, true);
+            await advance(100);
+            guest.setCaptured(true);
+            guest.deskPoint({ x: 9600, y: 4800 });
+            await advance(50);
+            expect(sink.frames.at(-1)).toMatchObject({ absolute: { x: 9600, y: 4800 }, dx: 0, dy: 0 });
+            guest.deskMove(3, -4);
+            await advance(50);
+            expect(sink.frames.at(-1)).toMatchObject({ dx: 3, dy: -4 });
+            expect(sink.frames.at(-1)?.absolute).toBeUndefined();
+            guest.dispose();
+        });
+
         it("lets go of every key when this device loses focus", async () => {
             const guest = await askForControl();
             await host.allow(host.requests[0].requestId, true);

@@ -8,6 +8,7 @@ import type { StreamOptions, StreamSettings, StreamStats } from "./RemotePlayStr
 type Events = {
     changed: () => void;
     packet: (packet: Uint8Array) => void;
+    cursor: (message: string) => void;
     closed: () => void;
 };
 
@@ -97,6 +98,18 @@ abstract class FakeLink extends TypedEventEmitter<keyof Events, Events> {
         this.sent.push(packet);
         queueMicrotask(() => {
             if (!peer.isClosed) peer.emit("packet", packet);
+        });
+        return true;
+    }
+
+    public readonly cursorUpdates: string[] = [];
+
+    public sendCursor(message: string): boolean {
+        const peer = this.peer;
+        if (!this.ready || !peer) return false;
+        this.cursorUpdates.push(message);
+        queueMicrotask(() => {
+            if (!peer.isClosed) peer.emit("cursor", message);
         });
         return true;
     }
