@@ -1,10 +1,18 @@
 import { TypedEventEmitter } from "matrix-js-sdk/src/matrix";
 import { logger } from "matrix-js-sdk/src/logger";
-import type { RemotePlayPadType } from "shared-types";
+import type { RemotePlayClipboardValue, RemotePlayPadType, RemotePlayPermissions } from "shared-types";
 
 import type { RumbleState } from "./RemotePlayChannel";
 import { ControlEvent, type ControlLink } from "./RemotePlayControl";
-import { encodeOffer, OFFER_INTERVAL_MS, randomId, type ControlMessage, type EndReason } from "./RemotePlayProtocol";
+import {
+    defaultPermissions,
+    encodeOffer,
+    fitsClipboard,
+    OFFER_INTERVAL_MS,
+    randomId,
+    type ControlMessage,
+    type EndReason,
+} from "./RemotePlayProtocol";
 import { RemotePlaySeats, sameDevice, SeatsEvent, type Device, type PadSink, type SeatInfo } from "./RemotePlaySeats";
 import { HostStream, StreamEvent, type StreamOptions, type StreamSettings } from "./RemotePlayStream";
 import { NO_STATS, type StreamStats } from "./RemotePlayStreamStats";
@@ -28,6 +36,7 @@ export interface PendingRequest {
     readonly trust: DeviceTrust;
     /** Whether they ask to use the keyboard and mouse too. */
     readonly control: boolean;
+    readonly granular?: boolean;
     /** When it arrived, by this device's clock. */
     readonly at: number;
 }
@@ -68,6 +77,11 @@ export interface HostDeps {
     /** Direct connections to players for the game; without it, games go through the call only. */
     stream?: HostStreamDeps;
     now?: () => number;
+    clipboard?: {
+        watch: (grantId: string, enabled: boolean) => void;
+        write: (grantId: string, text: string) => Promise<boolean>;
+        notice: (notice: "received" | "too_large") => void;
+    };
 }
 
 /** What the host needs to stream its game straight to a player. */
@@ -115,6 +129,11 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
     private readonly direct = new Map<string, DirectEntry>();
     /** Seats whose direct connection closed after working, and is made again: when, and how long the next wait is. */
     private readonly reopening = new Map<string, { timer?: ReturnType<typeof setTimeout>; delay: number }>();
+    private readonly trusted = new Set<string>();
+    private readonly clipboardGrants = new Set<string>();
+    private clipboardSequence = 0;
+    private readonly receivedClipboard = new Map<string, number>();
+    private readonly retryPermissions = new Set<string>();
     private transport: RemotePlayTransport | null = null;
     /** Changes with every new or lost connection to the media room, and whenever someone leaves it. */
     private transportGeneration = 0;
@@ -135,7 +154,12 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
         this.seats.on(SeatsEvent.Lost, (seat) => void this.tell(seat, "lost"));
         deps.control.on(ControlEvent.Message, this.onControl);
         this.watchdog = setInterval(this.tick, WATCHDOG_MS);
-        this.offerTimer = setInterval(() => void this.announce(), OFFER_INTERVAL_MS);
+        this.offerTimer = setInterval(() => {
+            for (const seat of this.seats.list) {
+                if (this.retryPermissions.has(seat.grantId)) this.sendPermissions(seat);
+            }
+            void this.announce();
+        }, OFFER_INTERVAL_MS);
         if (deps.stream) this.followTimer = setInterval(() => void this.followShare(), FOLLOW_MS);
     }
 
@@ -161,6 +185,25 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
 
     private readonly changed = (): void => {
         this.closeEndedStreams();
+        const seats = this.seats.list;
+        for (const id of this.trusted) if (!seats.some((seat) => seat.grantId === id)) this.trusted.delete(id);
+        for (const id of this.retryPermissions)
+            if (!seats.some((seat) => seat.grantId === id)) this.retryPermissions.delete(id);
+        for (const id of this.receivedClipboard.keys()) {
+            if (!seats.some((seat) => seat.grantId === id)) this.receivedClipboard.delete(id);
+        }
+        if (this.deps.clipboard) {
+            for (const id of this.clipboardGrants) {
+                if (seats.some((seat) => seat.grantId === id && seat.permissions.clipboard)) continue;
+                this.clipboardGrants.delete(id);
+                this.deps.clipboard.watch(id, false);
+            }
+            for (const seat of seats) {
+                if (!seat.permissions.clipboard || this.clipboardGrants.has(seat.grantId)) continue;
+                this.clipboardGrants.add(seat.grantId);
+                this.deps.clipboard.watch(seat.grantId, true);
+            }
+        }
         this.emit(HostEvent.Changed);
     };
 
@@ -430,7 +473,7 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
         if (this.stopped || message.session !== this.sessionId) return;
         switch (message.op) {
             case "request":
-                void this.takeRequest(message.request_id, from, message.control, message.pad_type);
+                void this.takeRequest(message.request_id, from, message.control, message.pad_type, message.granular);
                 return;
             case "cancel": {
                 this.cancelled.add(message.request_id);
@@ -460,6 +503,28 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
                 }
                 return;
             }
+            case "clipboard": {
+                const seat = this.seats.holderOf(from);
+                const clipboard = this.deps.clipboard;
+                if (
+                    !clipboard ||
+                    !seat?.permissions.clipboard ||
+                    seat.grantId !== message.grant_id ||
+                    seat.revision !== message.revision ||
+                    !this.deps.control.isMember(from) ||
+                    message.sequence <= (this.receivedClipboard.get(seat.grantId) ?? 0)
+                )
+                    return;
+                this.receivedClipboard.set(seat.grantId, message.sequence);
+                void clipboard
+                    .write(seat.grantId, message.text)
+                    .then((written) => {
+                        if (written && this.seats.holderOf(from)?.grantId === seat.grantId)
+                            clipboard.notice("received");
+                    })
+                    .catch(() => logger.debug("Remote play: could not write clipboard"));
+                return;
+            }
             case "stream": {
                 const entry = this.direct.get(message.grant_id);
                 if (message.sdp_type !== "answer" || !entry?.stream || !sameDevice(entry.holder, from)) return;
@@ -484,6 +549,7 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
         from: Device,
         control: boolean,
         padType?: RemotePlayPadType,
+        granular?: boolean,
     ): Promise<void> {
         if (this.cancelled.has(requestId)) return;
         // A device asks again (it may have missed the answer): its newest request replaces the old one.
@@ -508,7 +574,7 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
         if (!this.checking.delete(requestId) || this.stopped || !this.deps.control.isMember(from)) return;
         const late = this.refusalFor(from);
         if (late) return this.refuse(requestId, from, late);
-        const request: PendingRequest = { requestId, from, trust, control, padType, at: this.now() };
+        const request: PendingRequest = { requestId, from, trust, control, padType, granular, at: this.now() };
         this.pending.set(requestId, request);
         this.changed();
         this.emit(HostEvent.Requested, request);
@@ -537,14 +603,23 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
      * The host lets a request's device play, and with `control` use the keyboard and mouse as well, where
      * {@link canGrantControl} allows. Resolves to its seat, or null if it could not be seated.
      */
-    public async allow(requestId: string, control = false): Promise<SeatInfo | null> {
+    public async allow(
+        requestId: string,
+        control = false,
+        stillConfirmed = (): boolean => true,
+    ): Promise<SeatInfo | null> {
         const withControl = control && this.canGrantControl(requestId);
         const request = this.pending.get(requestId);
         if (!request || this.stopped) return null;
         this.pending.delete(requestId);
         this.changed();
         if (!this.deps.control.isMember(request.from)) return null;
-        const grant = await this.seats.grant(request.from, withControl, request.padType);
+        const grant = await this.seats.grant(
+            request.from,
+            () => withControl && stillConfirmed(),
+            request.padType,
+            request.granular,
+        );
         if (!grant) {
             void this.refuse(requestId, request.from, "full");
             return null;
@@ -554,6 +629,7 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
             this.seats.end(grant.grantId);
             return null;
         }
+        if (mayControl(request.trust)) this.trusted.add(grant.grantId);
         // Recorded before sending, so a cancel that arrives while the grant is on its way frees the seat at once.
         this.granted.set(requestId, { grantId: grant.grantId, to: request.from });
         if (this.granted.size > MAX_CANCELLED) this.granted.delete(this.granted.keys().next().value!);
@@ -567,6 +643,7 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
                 seat: grant.seat,
                 pad_type: request.padType === "dualshock4" ? request.padType : undefined,
                 control: grant.control,
+                ...(request.granular && { permissions: defaultPermissions(grant.control) }),
             });
         } catch (error) {
             logger.warn("Remote play: could not send a grant", error);
@@ -600,10 +677,69 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
         void this.announce();
     }
 
-    /** The host took back their keyboard and mouse: the seat that had them ends, and its guest is told why. */
+    /** Whether this seat can take native desktop input after the host confirms. */
+    public canChangeDesktopInput(grantId: string): boolean {
+        const holder = this.seats.controlHolder;
+        return !!this.deps.allowsControl && this.trusted.has(grantId) && (!holder || holder.grantId === grantId);
+    }
+
+    /** Changes a seat's permissions. The caller confirms with the desktop before enabling native input. */
+    public changePermissions(grantId: string, changes: Partial<RemotePlayPermissions>): boolean {
+        const current = this.seats.list.find((seat) => seat.grantId === grantId);
+        if (!current || this.stopped) return false;
+        if ((changes.keyboard || changes.mouse) && !this.canChangeDesktopInput(grantId)) return false;
+        if (changes.clipboard && (!current.granular || !this.deps.clipboard)) return false;
+        const seat = this.seats.setPermissions(grantId, { ...current.permissions, ...changes });
+        if (!seat) return false;
+        if (seat.granular) this.sendPermissions(seat);
+        void this.announce();
+        return true;
+    }
+
+    private sendPermissions(seat: SeatInfo): void {
+        this.retryPermissions.delete(seat.grantId);
+        void this.deps.control
+            .send(seat.holder, {
+                op: "permissions",
+                session: this.sessionId,
+                grant_id: seat.grantId,
+                revision: seat.revision,
+                permissions: seat.permissions,
+            })
+            .catch((error) => {
+                const current = this.seats.holderOf(seat.holder);
+                if (current?.grantId === seat.grantId && current.revision === seat.revision) {
+                    this.retryPermissions.add(seat.grantId);
+                }
+                logger.warn("Remote play: could not send permission change", error);
+            });
+    }
+
+    /** Shares a changed host clipboard with the device whose watcher reported it. */
+    public shareClipboard(grantId: string, value: RemotePlayClipboardValue): void {
+        if (!this.clipboardGrants.has(grantId) || this.stopped || (!value.tooLarge && value.text === "")) return;
+        const seat = this.seats.list.find((entry) => entry.grantId === grantId);
+        if (!seat?.permissions.clipboard || !this.deps.control.isMember(seat.holder)) return;
+        if (value.tooLarge || !fitsClipboard(value.text)) {
+            this.deps.clipboard?.notice("too_large");
+            return;
+        }
+        void this.deps.control
+            .send(seat.holder, {
+                op: "clipboard",
+                session: this.sessionId,
+                grant_id: grantId,
+                revision: seat.revision,
+                sequence: ++this.clipboardSequence,
+                text: value.text,
+            })
+            .catch(() => logger.warn("Remote play: could not send clipboard"));
+    }
+
+    /** The host took back their keyboard and mouse. The guest keeps the seat. */
     public reclaimControl(): void {
         const holder = this.seats.controlHolder;
-        if (holder) this.remove(holder.grantId, "reclaimed");
+        if (holder) this.changePermissions(holder.grantId, { keyboard: false, mouse: false });
     }
 
     /** The desktop app let go of the keyboard and mouse by itself: the guest's next state is applied again. */

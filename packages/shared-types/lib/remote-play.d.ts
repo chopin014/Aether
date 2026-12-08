@@ -1,3 +1,14 @@
+/** Input and clipboard grants for a seated guest. */
+export interface RemotePlayPermissions {
+    readonly controller: boolean;
+    readonly keyboard: boolean;
+    readonly mouse: boolean;
+    readonly clipboard: boolean;
+}
+
+/** One permission a host can change. */
+export type RemotePlayPermission = keyof RemotePlayPermissions;
+
 /** Why this computer cannot give guests virtual controllers. */
 export type RemotePlayPadProblem =
     /** No virtual controller support exists for this operating system yet. */

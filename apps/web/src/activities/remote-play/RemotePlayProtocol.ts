@@ -1,5 +1,5 @@
 import { decodeBase64, encodeUnpaddedBase64 } from "matrix-js-sdk/src/matrix";
-import type { RemotePlayPadType } from "shared-types";
+import type { RemotePlayPadType, RemotePlayPermissions } from "shared-types";
 
 import { GRANT_ID_BYTES, GRANT_SECRET_BYTES } from "./RemotePlayChannel";
 import { MAX_SDP_LENGTH } from "./RemotePlayStream";
@@ -33,6 +33,35 @@ export const OFFER_EXPIRY_MS = 3 * OFFER_INTERVAL_MS + 1_000;
 /** The call data transport drops larger announcements. */
 export const MAX_OFFER_BYTES = 4096;
 
+/** Returns whether the value fits after JSON escaping, before Olm and transport overhead. */
+export function fitsClipboard(text: string): boolean {
+    return text.length <= 16_384 && encoder.encode(JSON.stringify(text)).byteLength <= 16_384 + 2;
+}
+
+/** Grants start at revision zero. The host increments it on every permission change. */
+export const defaultPermissions = (control = false): RemotePlayPermissions => ({
+    controller: true,
+    keyboard: control,
+    mouse: control,
+    clipboard: false,
+});
+
+function parsePermissions(value: unknown): RemotePlayPermissions | null {
+    if (!value || typeof value !== "object") return null;
+    const { controller, keyboard, mouse, clipboard } = value as Record<string, unknown>;
+    if (
+        typeof controller !== "boolean" ||
+        typeof keyboard !== "boolean" ||
+        typeof mouse !== "boolean" ||
+        typeof clipboard !== "boolean"
+    )
+        return null;
+    return { controller, keyboard, mouse, clipboard };
+}
+
+const isRevision = (value: unknown): value is number =>
+    typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
+
 const MAX_ID = 64;
 const ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
 
@@ -63,6 +92,7 @@ export interface RequestMessage extends Base {
     readonly pad_type?: RemotePlayPadType;
     /** Whether the guest asks for control of the host's keyboard and mouse. Hosts that predate it ignore it. */
     readonly control: boolean;
+    readonly granular?: boolean;
 }
 
 /** Guest to host: never mind the request. */
@@ -84,6 +114,24 @@ export interface GrantMessage extends Base {
     readonly seat: number;
     /** Whether the guest may use the host's keyboard and mouse too, not just a controller. */
     readonly control: boolean;
+    readonly permissions?: RemotePlayPermissions;
+}
+
+/** Host to guest: the current permissions for an existing seat. */
+export interface PermissionsMessage extends Base {
+    readonly op: "permissions";
+    readonly grant_id: string;
+    readonly revision: number;
+    readonly permissions: RemotePlayPermissions;
+}
+
+/** Between the host and the granted device, with a sequence local to the sending side. */
+export interface ClipboardMessage extends Base {
+    readonly op: "clipboard";
+    readonly grant_id: string;
+    readonly revision: number;
+    readonly sequence: number;
+    readonly text: string;
 }
 
 /** Host to guest: the request was refused. */
@@ -129,7 +177,9 @@ export type ControlMessage =
     | DenyMessage
     | RevokeMessage
     | LeaveMessage
-    | StreamMessage;
+    | StreamMessage
+    | PermissionsMessage
+    | ClipboardMessage;
 
 /** A player in a host's announcement. */
 export interface OfferPlayer {
@@ -197,13 +247,22 @@ export function parseControl(content: unknown, now = Date.now()): ControlMessage
     switch (raw.op) {
         case "request":
             return isId(raw.request_id)
-                ? { ...base, ...padType, op: "request", request_id: raw.request_id, control: raw.control === true }
+                ? {
+                      ...base,
+                      ...padType,
+                      op: "request",
+                      request_id: raw.request_id,
+                      control: raw.control === true,
+                      ...(raw.granular === true && { granular: true }),
+                  }
                 : null;
         case "cancel":
             return isId(raw.request_id) ? { ...base, op: "cancel", request_id: raw.request_id } : null;
-        case "grant":
+        case "grant": {
             if (!isId(raw.request_id) || !isSeat(raw.seat)) return null;
             if (!decodeExact(raw.grant_id, GRANT_ID_BYTES) || !decodeExact(raw.secret, GRANT_SECRET_BYTES)) return null;
+            const permissions = parsePermissions(raw.permissions);
+            if (raw.permissions !== undefined && !permissions) return null;
             return {
                 ...base,
                 ...padType,
@@ -213,6 +272,44 @@ export function parseControl(content: unknown, now = Date.now()): ControlMessage
                 secret: raw.secret as string,
                 seat: raw.seat,
                 control: raw.control === true,
+                ...(permissions && { permissions }),
+            };
+        }
+        case "permissions": {
+            const permissions = parsePermissions(raw.permissions);
+            if (
+                !permissions ||
+                !isRevision(raw.revision) ||
+                !raw.revision ||
+                !decodeExact(raw.grant_id, GRANT_ID_BYTES)
+            )
+                return null;
+            return {
+                ...base,
+                op: "permissions",
+                grant_id: raw.grant_id as string,
+                revision: raw.revision,
+                permissions,
+            };
+        }
+        case "clipboard":
+            if (
+                !decodeExact(raw.grant_id, GRANT_ID_BYTES) ||
+                !isRevision(raw.revision) ||
+                !isRevision(raw.sequence) ||
+                !raw.sequence ||
+                typeof raw.text !== "string" ||
+                !fitsClipboard(raw.text)
+            ) {
+                return null;
+            }
+            return {
+                ...base,
+                op: "clipboard",
+                grant_id: raw.grant_id as string,
+                revision: raw.revision,
+                sequence: raw.sequence,
+                text: raw.text,
             };
         case "deny":
             if (!isId(raw.request_id) || !DENY_REASONS.includes(raw.reason as DenyReason)) return null;

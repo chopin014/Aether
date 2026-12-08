@@ -6,7 +6,7 @@ import { ACK_TIMEOUT_MS, RemotePlayGuest } from "./RemotePlayGuest";
 import { HostEvent, REQUEST_TIMEOUT_MS, RemotePlayHost, type DeviceTrust } from "./RemotePlayHost";
 import { DeskButton, hasKey, usageOfCode } from "./RemotePlayDesk";
 import { PadButton } from "./RemotePlayPad";
-import { type ControlBody } from "./RemotePlayProtocol";
+import { defaultPermissions, type ControlBody } from "./RemotePlayProtocol";
 import { LOST_SEAT_MS, sameDevice, type Device } from "./RemotePlaySeats";
 
 const alice = { userId: "@alice:example.org", deviceId: "ALICE" };
@@ -23,17 +23,29 @@ describe("RemotePlayHost", () => {
     let trust: Map<string, DeviceTrust>;
     /** While set, checking a device waits for it. */
     let trustGate: Promise<void> | undefined;
+    const hostClipboard = { watch: vi.fn(), write: vi.fn(async () => true), notice: vi.fn() };
 
-    function startGuest(device = bob): { guest: RemotePlayGuest; pad: FakeGamepad } {
+    function startGuest(
+        device = bob,
+        clipboard?: ConstructorParameters<typeof RemotePlayGuest>[0]["clipboard"],
+    ): { guest: RemotePlayGuest; pad: FakeGamepad } {
         const { control, transport, routes, self } = call.join(device);
         const pad = new FakeGamepad();
-        const guest = new RemotePlayGuest({ control, routes, self, gamepads: () => [pad], now: () => Date.now() });
+        const guest = new RemotePlayGuest({
+            control,
+            routes,
+            self,
+            gamepads: () => [pad],
+            now: () => Date.now(),
+            clipboard,
+        });
         guest.setTransport(transport);
         return { guest, pad };
     }
 
     beforeEach(async () => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+        vi.clearAllMocks();
         call = new FakeCall();
         sink = new RecordingSink();
         trust = new Map();
@@ -48,6 +60,7 @@ describe("RemotePlayHost", () => {
                 return trust.get(device.deviceId) ?? "signed";
             },
             allowsControl: true,
+            clipboard: hostClipboard,
             now: () => Date.now(),
         });
         host.setTransport(transport);
@@ -518,6 +531,152 @@ describe("RemotePlayHost", () => {
         guest.dispose();
     });
 
+    it("sends only the granted inputs and keeps the guest watching after taking back the controller", async () => {
+        const { guest, pad } = await playing();
+        const { grantId } = host.seats.list[0];
+        const packets = vi.spyOn(RemotePlayChannel.prototype, "sealPad");
+        const desk = vi.spyOn(RemotePlayChannel.prototype, "sealDesk");
+        const heartbeat = vi.spyOn(RemotePlayChannel.prototype, "sealHeartbeat");
+        host.changePermissions(grantId, { controller: false, mouse: true });
+        await advance(160);
+        guest.setCaptured(true);
+        await advance(60);
+        desk.mockClear();
+        packets.mockClear();
+        guest.deskKey(usageOfCode("KeyW")!, true);
+        expect(desk).not.toHaveBeenCalled();
+        guest.deskButton(DeskButton.Left, true);
+        expect(desk).toHaveBeenCalledWith(
+            expect.objectContaining({
+                state: expect.objectContaining({ buttons: DeskButton.Left, keys: new Uint8Array(32) }),
+            }),
+        );
+        pad.press(B);
+        await advance(1200);
+        expect(packets).not.toHaveBeenCalled();
+        expect(heartbeat).toHaveBeenCalled();
+        expect(guest.phase).toMatchObject({
+            kind: "playing",
+            stalled: false,
+            permissions: { mouse: true, keyboard: false },
+        });
+
+        // An older message arriving through the slower route cannot restore a withdrawn permission.
+        host.changePermissions(grantId, { mouse: false, keyboard: true });
+        call.deliverControl(alice, bob, {
+            op: "permissions",
+            session: host.sessionId,
+            grant_id: grantId,
+            revision: 1,
+            permissions: { ...defaultPermissions(), mouse: true },
+        });
+        await advance(100);
+        desk.mockClear();
+        guest.deskButton(DeskButton.Left, true);
+        guest.deskMove(12, 4);
+        guest.deskWheel(30, 0);
+        expect(desk).not.toHaveBeenCalled();
+        guest.deskKey(usageOfCode("KeyW")!, true);
+        expect(desk).toHaveBeenCalledWith(
+            expect.objectContaining({
+                state: expect.objectContaining({ buttons: 0, x: 0, y: 0, wheel: 0 }),
+            }),
+        );
+        expect(guest.phase).toMatchObject({
+            kind: "playing",
+            permissions: { controller: false, mouse: false, keyboard: true },
+        });
+        guest.dispose();
+    });
+
+    it("shares clipboard only with opted-in devices and does not send received text back", async () => {
+        let text = "already there";
+        const clipboard = {
+            access: vi.fn(),
+            read: vi.fn(async () => ({ text })),
+            write: vi.fn((_id: string, value: string) => {
+                text = value;
+                return true;
+            }),
+            notice: vi.fn(),
+        };
+        const { guest } = startGuest(bob, clipboard);
+        const other = startGuest(carol);
+        await settle();
+        await guest.request(alice);
+        await settle();
+        const { grantId } = (await host.allow(host.requests[0].requestId))!;
+        await other.guest.request(alice);
+        await settle();
+        await host.allow(host.requests[0].requestId);
+        await advance(80);
+
+        guest.setClipboardEnabled(true);
+        await guest.readClipboard();
+        host.shareClipboard(grantId, { text: "private" });
+        expect(hostClipboard.watch).not.toHaveBeenCalled();
+        expect(clipboard.read).not.toHaveBeenCalled();
+        expect(call.lastTo(bob, "clipboard")).toBeUndefined();
+
+        host.changePermissions(grantId, { clipboard: true });
+        await settle();
+        host.shareClipboard(grantId, { text: "before guest agreed" });
+        expect(call.lastTo(carol, "clipboard")).toBeUndefined();
+        expect(clipboard.write).not.toHaveBeenCalled();
+        expect(hostClipboard.watch).toHaveBeenCalledWith(grantId, true);
+        guest.setClipboardEnabled(true);
+        await settle();
+        expect(call.lastTo(alice, "clipboard")).toBeUndefined();
+
+        host.shareClipboard(grantId, { text: "from host" });
+        await settle();
+        expect(clipboard.write).toHaveBeenCalledWith(grantId, "from host");
+        expect(clipboard.notice).toHaveBeenCalledWith("received");
+        await guest.readClipboard();
+        expect(hostClipboard.write).not.toHaveBeenCalled();
+
+        text = "é".repeat(8193);
+        await guest.readClipboard();
+        expect(clipboard.notice).toHaveBeenLastCalledWith("too_large");
+        expect(hostClipboard.write).not.toHaveBeenCalled();
+        host.shareClipboard(grantId, { tooLarge: true });
+        expect(hostClipboard.notice).toHaveBeenLastCalledWith("too_large");
+
+        text = "from guest";
+        await guest.readClipboard();
+        expect(hostClipboard.write).toHaveBeenCalledExactlyOnceWith(grantId, "from guest");
+        const sent = call.lastTo(alice, "clipboard");
+        if (sent?.op !== "clipboard") throw new Error("The guest did not send clipboard text");
+        call.deliverControl(bob, alice, sent);
+        call.deliverControl(carol, alice, { ...sent, text: "from wrong device" });
+        expect(hostClipboard.write).toHaveBeenCalledOnce();
+
+        const pendingRead = Promise.withResolvers<{ text: string }>();
+        clipboard.read.mockReturnValueOnce(pendingRead.promise);
+        const reading = guest.readClipboard();
+        host.changePermissions(grantId, { clipboard: false });
+        call.deliverControl(bob, alice, {
+            op: "clipboard",
+            session: host.sessionId,
+            grant_id: grantId,
+            revision: 1,
+            sequence: 2,
+            text: "delayed",
+        });
+        await settle();
+        expect(hostClipboard.watch).toHaveBeenLastCalledWith(grantId, false);
+        expect(hostClipboard.write).toHaveBeenCalledOnce();
+        expect(clipboard.access).toHaveBeenLastCalledWith(grantId, false);
+        pendingRead.resolve({ text: "copied during withdrawal" });
+        await reading;
+        expect(hostClipboard.write).toHaveBeenCalledOnce();
+        expect(call.sent.some(({ body }) => body.op === "clipboard" && body.text === "copied during withdrawal")).toBe(
+            false,
+        );
+        guest.dispose();
+        other.guest.dispose();
+    });
+
     describe("control of the keyboard and mouse", () => {
         const W = usageOfCode("KeyW")!;
 
@@ -619,7 +778,7 @@ describe("RemotePlayHost", () => {
             carolGuest.dispose();
         });
 
-        it("ends the guest's game when the host takes back control, and tells them why", async () => {
+        it("releases both native grants when the host takes back control and keeps the seat", async () => {
             const guest = await askForControl();
             await host.allow(host.requests[0].requestId, true);
             await advance(100);
@@ -628,7 +787,7 @@ describe("RemotePlayHost", () => {
             host.reclaimControl();
             expect(sink.log.slice(-2)).toEqual(["desk 0 0,0", "close desk"]);
             await settle();
-            expect(guest.phase).toMatchObject({ kind: "ended", reason: "reclaimed" });
+            expect(guest.phase).toMatchObject({ kind: "playing", control: false, permissions: defaultPermissions() });
             expect(host.controlOffered).toBe(true);
             guest.dispose();
         });

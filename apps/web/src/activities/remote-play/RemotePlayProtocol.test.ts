@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
     controlContent,
+    defaultPermissions,
     encodeOffer,
     parseControl,
     parseOffer,
@@ -55,6 +56,33 @@ describe("RemotePlayProtocol", () => {
         expect(parseControl(request, NOW)).not.toHaveProperty("pad_type");
         expect(parseControl({ ...request, pad_type: "future-pad" }, NOW)).not.toHaveProperty("pad_type");
         expect(parseControl({ ...request, pad_type: "xbox360" }, NOW)).toMatchObject({ pad_type: "xbox360" });
+    });
+
+    it("validates permission revisions and caps escaped clipboard text", () => {
+        const session = randomId();
+        const grant_id = randomBase64(16);
+        const permissions = { ...defaultPermissions(), controller: false, mouse: true };
+        const change = controlContent(ROOM, { op: "permissions", session, grant_id, revision: 2, permissions }, NOW);
+        expect(parseControl(change, NOW)).toMatchObject({ permissions, revision: 2 });
+        expect(parseControl({ ...change, revision: 0 }, NOW)).toBeNull();
+        expect(parseControl({ ...change, revision: 1.2 }, NOW)).toBeNull();
+        expect(parseControl({ ...change, revision: 2 ** 32 }, NOW)).toBeNull();
+        expect(parseControl({ ...change, permissions: { ...permissions, keyboard: "true" } }, NOW)).toBeNull();
+        expect(parseControl({ ...change, permissions: {} }, NOW)).toBeNull();
+        expect(parseControl(change, NOW + 61_000)).toBeNull();
+
+        const copy = controlContent(
+            ROOM,
+            { op: "clipboard", session, grant_id, revision: 2, sequence: 1, text: "" },
+            NOW,
+        );
+        expect(parseControl(copy, NOW)).toMatchObject({ op: "clipboard", text: "" });
+        expect(parseControl({ ...copy, text: "é".repeat(8192) }, NOW)).not.toBeNull();
+        expect(parseControl({ ...copy, text: "é".repeat(8193) }, NOW)).toBeNull();
+        expect(parseControl({ ...copy, text: "\u0000".repeat(3000) }, NOW)).toBeNull();
+        expect(parseControl({ ...copy, text: null }, NOW)).toBeNull();
+        expect(parseControl({ ...copy, sequence: 0 }, NOW)).toBeNull();
+        expect(parseControl({ ...copy, grant_id: randomBase64(15) }, NOW)).toBeNull();
     });
 
     it("reads requests and grants from apps without control as asking and giving none", () => {

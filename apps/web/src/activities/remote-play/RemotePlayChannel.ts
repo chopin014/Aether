@@ -27,6 +27,8 @@ export enum PacketKind {
     DeskState = 3,
     /** Host to guest: current motor magnitudes. */
     Rumble = 4,
+    /** Guest to host: keeps a seat alive while the controller is disabled. */
+    Heartbeat = 5,
 }
 
 /** The bytes of a grant id. */
@@ -51,12 +53,14 @@ export type Role = "host" | "guest";
 export interface PadPacket {
     readonly sentAt: number;
     readonly state: PadState;
+    readonly revision?: number;
 }
 
 /** A keyboard and mouse state as sent; `sentAt` as for {@link PadPacket}. */
 export interface DeskPacket {
     readonly sentAt: number;
     readonly state: DeskState;
+    readonly revision?: number;
 }
 
 /** What the host last took from a guest. */
@@ -90,10 +94,11 @@ export type OpenedPacket =
     | { kind: PacketKind.PadState; seq: number; pad: PadPacket }
     | { kind: PacketKind.DeskState; seq: number; desk: DeskPacket }
     | { kind: PacketKind.Rumble; seq: number; rumble: RumbleState }
+    | { kind: PacketKind.Heartbeat; seq: number; sentAt: number }
     | { kind: PacketKind.Ack; seq: number; ack: AckPacket };
 
 const SENDS: Record<Role, readonly PacketKind[]> = {
-    guest: [PacketKind.PadState, PacketKind.DeskState],
+    guest: [PacketKind.PadState, PacketKind.DeskState, PacketKind.Heartbeat],
     host: [PacketKind.Ack, PacketKind.Rumble],
 };
 
@@ -174,20 +179,29 @@ export class RemotePlayChannel {
 
     /** Seals a controller state. Guests only. */
     public sealPad(pad: PadPacket): Promise<Uint8Array> {
-        const plaintext = new Uint8Array(PAD_PLAINTEXT_BYTES);
+        const plaintext = new Uint8Array(PAD_PLAINTEXT_BYTES + (pad.revision === undefined ? 0 : 4));
         const view = new DataView(plaintext.buffer);
         view.setUint32(0, pad.sentAt >>> 0, false);
         writePadState(view, 4, pad.state);
+        if (pad.revision !== undefined) view.setUint32(PAD_PLAINTEXT_BYTES, pad.revision, false);
         return this.seal(PacketKind.PadState, plaintext);
     }
 
     /** Seals a keyboard and mouse state. Guests only. */
     public sealDesk(desk: DeskPacket): Promise<Uint8Array> {
-        const plaintext = new Uint8Array(DESK_PLAINTEXT_BYTES);
+        const plaintext = new Uint8Array(DESK_PLAINTEXT_BYTES + (desk.revision === undefined ? 0 : 4));
         const view = new DataView(plaintext.buffer);
         view.setUint32(0, desk.sentAt >>> 0, false);
         writeDeskState(view, 4, desk.state);
+        if (desk.revision !== undefined) view.setUint32(DESK_PLAINTEXT_BYTES, desk.revision, false);
         return this.seal(PacketKind.DeskState, plaintext);
+    }
+
+    /** Seals a keepalive with no input. Guests only. */
+    public sealHeartbeat(sentAt: number): Promise<Uint8Array> {
+        const plaintext = new Uint8Array(4);
+        new DataView(plaintext.buffer).setUint32(0, sentAt, false);
+        return this.seal(PacketKind.Heartbeat, plaintext);
     }
 
     /** Seals an acknowledgement. Hosts only. */
@@ -256,18 +270,45 @@ export class RemotePlayChannel {
         if (seq <= (this.receivedSeq.get(kind) ?? 0)) return null;
         const view = new DataView(plaintext.buffer, plaintext.byteOffset, plaintext.byteLength);
         if (kind === PacketKind.PadState) {
-            if (plaintext.byteLength !== PAD_PLAINTEXT_BYTES) return null;
+            if (plaintext.byteLength !== PAD_PLAINTEXT_BYTES && plaintext.byteLength !== PAD_PLAINTEXT_BYTES + 4)
+                return null;
             const state = readPadState(view, 4);
             if (!state) return null;
             this.receivedSeq.set(kind, seq);
-            return { kind, seq, pad: { sentAt: view.getUint32(0, false), state } };
+            return {
+                kind,
+                seq,
+                pad: {
+                    sentAt: view.getUint32(0, false),
+                    state,
+                    ...(plaintext.byteLength > PAD_PLAINTEXT_BYTES && {
+                        revision: view.getUint32(PAD_PLAINTEXT_BYTES, false),
+                    }),
+                },
+            };
         }
         if (kind === PacketKind.DeskState) {
-            if (plaintext.byteLength !== DESK_PLAINTEXT_BYTES) return null;
+            if (plaintext.byteLength !== DESK_PLAINTEXT_BYTES && plaintext.byteLength !== DESK_PLAINTEXT_BYTES + 4)
+                return null;
             const state = readDeskState(view, 4);
             if (!state) return null;
             this.receivedSeq.set(kind, seq);
-            return { kind, seq, desk: { sentAt: view.getUint32(0, false), state } };
+            return {
+                kind,
+                seq,
+                desk: {
+                    sentAt: view.getUint32(0, false),
+                    state,
+                    ...(plaintext.byteLength > DESK_PLAINTEXT_BYTES && {
+                        revision: view.getUint32(DESK_PLAINTEXT_BYTES, false),
+                    }),
+                },
+            };
+        }
+        if (kind === PacketKind.Heartbeat) {
+            if (plaintext.byteLength !== 4) return null;
+            this.receivedSeq.set(kind, seq);
+            return { kind, seq, sentAt: view.getUint32(0, false) };
         }
         if (kind === PacketKind.Rumble) {
             if (plaintext.byteLength !== 2) return null;

@@ -607,7 +607,16 @@ describe("RemotePlayViewModel", () => {
             at: 0,
             ...extra,
         });
-        const seat = { seat: 2, holder: bob, grantId: "g1", phase: "active" as const, control: "active" as const };
+        const seat: SeatInfo = {
+            seat: 2,
+            holder: bob,
+            grantId: "g1",
+            phase: "active",
+            control: "active",
+            permissions: { controller: true, keyboard: true, mouse: true, clipboard: false },
+            granular: true,
+            revision: 0,
+        };
         let host: RemotePlayHost;
         let holder: SeatInfo | undefined;
         let requests: PendingRequest[];

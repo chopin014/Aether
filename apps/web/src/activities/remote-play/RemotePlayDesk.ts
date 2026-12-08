@@ -1,3 +1,5 @@
+import type { RemotePlayPermissions } from "shared-types";
+
 /**
  * A guest's keyboard and mouse, for a guest the host let control their computer. Like a controller's state, a desk
  * state is absolute, so applying the newest one is always right and a lost packet never leaves a key held: it lists
@@ -143,6 +145,14 @@ const noKeys = (keys: Uint8Array): boolean => keys.every((byte) => byte === 0);
 /** Whether nothing is held: no key, no button. Movement does not count. */
 export function isDeskResting(state: DeskState): boolean {
     return state.buttons === 0 && noKeys(state.keys);
+}
+
+/** Removes keys, buttons and movement the guest cannot use. */
+export function permittedDesk(
+    state: DeskState,
+    { keyboard, mouse }: Pick<RemotePlayPermissions, "keyboard" | "mouse">,
+): DeskState {
+    return { ...(mouse ? state : NEUTRAL_DESK), keys: keyboard ? state.keys : NEUTRAL_DESK.keys };
 }
 
 export function sameDeskState(a: DeskState, b: DeskState): boolean {

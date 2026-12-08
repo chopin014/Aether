@@ -2,7 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { decodeBase64 } from "matrix-js-sdk/src/matrix";
 
 import { PacketKind, RemotePlayChannel } from "./RemotePlayChannel";
-import { DeskButton, NEUTRAL_DESK, usageOfCode, withKey, type DeskFrame, type DeskState } from "./RemotePlayDesk";
+import {
+    DeskButton,
+    hasKey,
+    NEUTRAL_DESK,
+    usageOfCode,
+    withKey,
+    type DeskFrame,
+    type DeskState,
+} from "./RemotePlayDesk";
 import { NEUTRAL_PAD, PadButton, type PadState } from "./RemotePlayPad";
 import {
     LOST_SEAT_MS,
@@ -127,6 +135,65 @@ describe("RemotePlaySeats", () => {
         // The rightful device still gets through with the same packet.
         await seats.take(packet, bob);
         expect(sink.log).toEqual(["open 2", "apply 2 0"]);
+    });
+
+    it("releases only withdrawn input and filters sealed packets from the current seat", async () => {
+        const grant = (await seats.grant(bob, true, true))!;
+        const guest = await guestFor(grant);
+        const w = usageOfCode("KeyW")!;
+        const held = { ...NEUTRAL_DESK, keys: withKey(NEUTRAL_DESK.keys, w, true), buttons: DeskButton.Left, x: 10 };
+        const desk = async (state: DeskState, revision: number): Promise<void> => {
+            await seats.take(await guest.sealDesk({ sentAt: now, state, revision }), bob);
+        };
+        await send(guest, NEUTRAL_PAD);
+        await send(guest, HOLD_A);
+        await desk(NEUTRAL_DESK, 0);
+        await desk(held, 0);
+        expect(sink.log).toContain(`apply 2 ${PadButton.A}`);
+        expect(hasKey(sink.frames.at(-1)!.keys, w)).toBe(true);
+
+        seats.setPermissions(grant.grantId, { controller: false, keyboard: false, mouse: true, clipboard: false });
+        expect(sink.log).toContain("apply 2 0");
+        expect(sink.frames.at(-1)).toMatchObject({ buttons: DeskButton.Left, dx: 0 });
+        expect(hasKey(sink.frames.at(-1)!.keys, w)).toBe(false);
+        const before = sink.log.length;
+        await seats.take(await guest.sealPad({ sentAt: now, state: HOLD_A, revision: 1 }), bob);
+        await desk(held, 1);
+        expect(sink.log).toHaveLength(before);
+        await desk({ ...held, x: 15 }, 1);
+        expect(sink.frames.at(-1)).toMatchObject({ buttons: DeskButton.Left, dx: 5 });
+        expect(hasKey(sink.frames.at(-1)!.keys, w)).toBe(false);
+
+        seats.setPermissions(grant.grantId, { controller: false, keyboard: true, mouse: false, clipboard: false });
+        expect(sink.frames.at(-1)).toMatchObject({ buttons: 0, dx: 0 });
+        const after = sink.log.length;
+        await desk(held, 1);
+        await desk(held, 2);
+        expect(sink.log).toHaveLength(after);
+        await desk(NEUTRAL_DESK, 2);
+        await desk(held, 2);
+        expect(sink.frames.at(-1)).toMatchObject({ buttons: 0, dx: 0 });
+        expect(hasKey(sink.frames.at(-1)!.keys, w)).toBe(true);
+
+        seats.setPermissions(grant.grantId, { controller: false, keyboard: false, mouse: false, clipboard: false });
+        expect(sink.log.at(-1)).toBe("close desk");
+        expect(hasKey(sink.frames.at(-1)!.keys, w)).toBe(false);
+        now += 1000;
+        const ack = await seats.take(await guest.sealHeartbeat(now), bob);
+        expect(await guest.open(ack!)).toMatchObject({ kind: PacketKind.Ack, ack: { echo: now } });
+        expect(seats.list[0]).toMatchObject({ grantId: grant.grantId, revision: 3 });
+    });
+
+    it("does not apply an authenticated input from an old permission revision", async () => {
+        const grant = (await seats.grant(bob, false, true))!;
+        const guest = await guestFor(grant);
+        await send(guest, NEUTRAL_PAD);
+        const stale = await guest.sealPad({ sentAt: now, state: HOLD_A, revision: 0 });
+        seats.setPermissions(grant.grantId, { controller: true, keyboard: false, mouse: false, clipboard: true });
+        await seats.take(stale, bob);
+        expect(sink.log).toEqual(["open 2", "apply 2 0"]);
+        await seats.take(await guest.sealPad({ sentAt: now, state: HOLD_A, revision: 1 }), bob);
+        expect(sink.log.at(-1)).toBe(`apply 2 ${PadButton.A}`);
     });
 
     it("puts a controller at rest when input stops, and wakes it with fresh input", async () => {
