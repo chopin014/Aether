@@ -32,6 +32,7 @@ const actions = {
     controlWheel: fn(),
     setVoiceOverlay: fn(),
     toggleStatsOverlay: fn(),
+    setStreamSettings: fn(),
     attachPicture: fn(),
     showShares: fn(() => () => {}),
     watchStageWindow: fn(() => () => {}),
@@ -128,6 +129,8 @@ const hostOn = (players: Extract<Args["host"], { kind: "on" }>["players"], tookB
     seats: 4,
     players,
     tookBackFrom,
+    stream: { frameRate: 60, maxHeight: null, maxKbps: null, codec: null },
+    codecs: ["H264", "H265", "AV1", "VP8", "VP9"],
 });
 
 const offer = (extra: Partial<Extract<RemotePlayGuestState, { kind: "offer" }>>): Args["guests"] => ({
@@ -269,6 +272,18 @@ export const HostPlayersConnections: Story = {
     },
     play: async ({ canvasElement }) => {
         await userEvent.click(within(canvasElement).getByTestId("remote-play-host-menu"));
+    },
+};
+
+/** The host's stream quality, unfolded. */
+export const HostStreamSettings: Story = {
+    args: {
+        local: true,
+        host: hostOn([{ ...bob, grantId: "g1", seat: 2, phase: "active", control: false, direct: SENDING }]),
+    },
+    play: async ({ canvasElement }) => {
+        await userEvent.click(within(canvasElement).getByTestId("remote-play-host-menu"));
+        await userEvent.click(within(canvasElement).getByRole("button", { name: "Stream quality" }));
     },
 };
 

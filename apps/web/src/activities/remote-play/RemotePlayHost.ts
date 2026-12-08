@@ -4,7 +4,7 @@ import { logger } from "matrix-js-sdk/src/logger";
 import { ControlEvent, type ControlLink } from "./RemotePlayControl";
 import { encodeOffer, OFFER_INTERVAL_MS, randomId, type ControlMessage, type EndReason } from "./RemotePlayProtocol";
 import { RemotePlaySeats, sameDevice, SeatsEvent, type Device, type PadSink, type SeatInfo } from "./RemotePlaySeats";
-import { HostStream, StreamEvent, type StreamOptions } from "./RemotePlayStream";
+import { HostStream, StreamEvent, type StreamOptions, type StreamSettings } from "./RemotePlayStream";
 import { NO_STATS, type StreamStats } from "./RemotePlayStreamStats";
 import type { RemotePlayTransport, Routes, TransportEventKind } from "./RemotePlayTransport";
 
@@ -71,6 +71,8 @@ export interface HostStreamDeps {
     /** The shared screen's tracks right now. */
     tracks: () => readonly MediaStreamTrack[];
     options: () => StreamOptions;
+    /** How the host sends the game now. */
+    settings?: () => StreamSettings;
 }
 
 /** A player's direct connection; null while it is being made. */
@@ -163,6 +165,20 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
         return !!this.direct.get(grantId)?.stream?.ready;
     }
 
+    /**
+     * Sends the game to every player as the host now set it. A change the connections cannot take on the way, such
+     * as another codec, makes them again: the call carries the game for that moment.
+     */
+    public async applySettings(): Promise<void> {
+        const settings = this.deps.stream?.settings?.();
+        if (!settings) return;
+        await Promise.all(
+            [...this.direct.values()].map(async ({ stream }) => {
+                if (stream && !stream.isClosed && !(await stream.applySettings(settings))) stream.close();
+            }),
+        );
+    }
+
     /** How the game goes straight to a player, while it does; null while it goes through the call. */
     public directStats(grantId: string): StreamStats | null {
         const stream = this.direct.get(grantId)?.stream;
@@ -179,7 +195,7 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
         this.direct.set(seat.grantId, entry);
         let made: Awaited<ReturnType<typeof HostStream.offer>>;
         try {
-            made = await HostStream.offer(tracks, deps.options());
+            made = await HostStream.offer(tracks, { ...deps.options(), settings: deps.settings?.() });
         } catch (error) {
             logger.warn("Remote play: could not make a direct connection", error);
             if (this.direct.get(seat.grantId) === entry) this.direct.delete(seat.grantId);

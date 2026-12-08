@@ -51,7 +51,33 @@ const SOUND_PTIME = 10;
 const SOUND_BITRATE = 192_000;
 
 /** Codecs in order of preference: hardware H.264 encodes and decodes fastest on most computers. */
-const CODEC_ORDER = ["video/H264", "video/AV1", "video/VP8", "video/VP9"];
+const CODEC_ORDER = ["video/H264", "video/H265", "video/AV1", "video/VP8", "video/VP9"];
+
+/** How the host sends its game, as the host sets it. */
+export interface StreamSettings {
+    /** Frames a second to send, as far as the screen capture gives them. */
+    readonly frameRate: number;
+    /** The tallest picture to send, scaled down to it; null sends it at the size shared. */
+    readonly maxHeight: number | null;
+    /** The bitrate ceiling, in kilobits a second; null fits it to the picture's size and frame rate. */
+    readonly maxKbps: number | null;
+    /** The codec to try first, such as "H264"; null picks the one fastest on most computers. */
+    readonly codec: string | null;
+}
+
+export const DEFAULT_STREAM_SETTINGS: StreamSettings = Object.freeze({
+    frameRate: STREAM_FPS,
+    maxHeight: null,
+    maxKbps: null,
+    codec: null,
+});
+
+/** The video codecs this device can send its game in, by name, most preferred first. */
+export function sendableCodecs(): string[] {
+    if (typeof RTCRtpSender === "undefined") return [];
+    const available = new Set(RTCRtpSender.getCapabilities?.("video")?.codecs.map((codec) => codec.mimeType));
+    return CODEC_ORDER.filter((mime) => available.has(mime)).map((mime) => mime.replace(/^video\//, ""));
+}
 
 /** The bitrate ceiling for a picture size and frame rate: about 0.18 bits a pixel, which keeps motion clean. */
 export function streamBitrate(width: number, height: number, fps = STREAM_FPS): number {
@@ -65,6 +91,8 @@ const defaultPeer: PeerFactory = (config) => new RTCPeerConnection(config);
 export interface StreamOptions {
     iceServers: RTCIceServer[];
     createPeer?: PeerFactory;
+    /** The host's: how to send the game. */
+    settings?: StreamSettings;
 }
 
 export enum StreamEvent {
@@ -188,13 +216,17 @@ export function withGameSound(sdp: string): string {
     return out.join("\r\n");
 }
 
-/** Puts the preferred codecs first, keeping the rest (retransmission and error correction among them). */
-function preferCodecs(transceiver: RTCRtpTransceiver): void {
+/**
+ * Puts the preferred codecs first, keeping the rest (retransmission and error correction among them). A codec the host
+ * chose goes before all others.
+ */
+function preferCodecs(transceiver: RTCRtpTransceiver, first: string | null): void {
     const capabilities = RTCRtpSender.getCapabilities?.("video")?.codecs;
     if (!capabilities || !transceiver.setCodecPreferences) return;
+    const order = first ? [`video/${first}`, ...CODEC_ORDER] : CODEC_ORDER;
     const rank = (codec: RTCRtpCodec): number => {
-        const index = CODEC_ORDER.indexOf(codec.mimeType);
-        return index < 0 ? CODEC_ORDER.length : index;
+        const index = order.indexOf(codec.mimeType);
+        return index < 0 ? order.length : index;
     };
     try {
         transceiver.setCodecPreferences([...capabilities].sort((a, b) => rank(a) - rank(b)));
@@ -336,16 +368,51 @@ export class HostStream extends DirectLink {
         this.useChannel(pc.createDataChannel(INPUT_LABEL, { ordered: false, maxRetransmits: 0 }));
     }
 
-    /** Copies the share's picture for play: smooth motion at the full frame rate. */
-    private static async tunedPicture(source: MediaStreamTrack): Promise<MediaStreamTrack> {
+    private settings: StreamSettings = DEFAULT_STREAM_SETTINGS;
+
+    /** Copies the share's picture for play: smooth motion at the host's frame rate. */
+    private static async tunedPicture(source: MediaStreamTrack, fps: number): Promise<MediaStreamTrack> {
         const video = source.clone();
         // Smooth motion over sharp detail: the encoder keeps the frame rate and gives up resolution first.
         video.contentHint = "motion";
-        // The copy keeps the share's own frame rate cap, which the call may have set lower for watching.
-        await video
-            .applyConstraints({ ...video.getConstraints(), frameRate: { ideal: STREAM_FPS } })
-            .catch((error) => logger.debug("Remote play: frame rate not raised", error));
+        await HostStream.raiseFrameRate(video, fps);
         return video;
+    }
+
+    /** The copy keeps the share's own frame rate cap, which the call may have set lower for watching. */
+    private static async raiseFrameRate(video: MediaStreamTrack, fps: number): Promise<void> {
+        await video
+            .applyConstraints({ ...video.getConstraints(), frameRate: { ideal: fps } })
+            .catch((error) => logger.debug("Remote play: frame rate not raised", error));
+    }
+
+    /** How the picture is encoded, from its size and the host's settings. */
+    private encodingFor(video: MediaStreamTrack): RTCRtpEncodingParameters {
+        const { frameRate, maxHeight, maxKbps } = this.settings;
+        const { width = 1920, height = 1080 } = video.getSettings();
+        const scale = maxHeight && height > maxHeight ? height / maxHeight : 1;
+        return {
+            maxFramerate: frameRate,
+            scaleResolutionDownBy: scale,
+            maxBitrate: maxKbps ? maxKbps * 1000 : streamBitrate(width / scale, height / scale, frameRate),
+        };
+    }
+
+    /**
+     * Takes new settings from the host. Frame rate, size and bitrate change on the way; false when they need a new
+     * connection, as another codec does.
+     */
+    public async applySettings(settings: StreamSettings): Promise<boolean> {
+        const previous = this.settings;
+        this.settings = settings;
+        if (this.isClosed) return true;
+        if (settings.codec !== previous.codec) return false;
+        const video = this.sent.get("video");
+        const sender = this.senders.get("video");
+        if (!video || !sender) return true;
+        if (settings.frameRate !== previous.frameRate) await HostStream.raiseFrameRate(video.copy, settings.frameRate);
+        await this.fitEncoding(sender, video.copy);
+        return true;
     }
 
     /**
@@ -363,7 +430,11 @@ export class HostStream extends DirectLink {
                 if (source) return false;
                 continue;
             }
-            const copy = source ? (kind === "video" ? await HostStream.tunedPicture(source) : source.clone()) : null;
+            const copy = source
+                ? kind === "video"
+                    ? await HostStream.tunedPicture(source, this.settings.frameRate)
+                    : source.clone()
+                : null;
             if (this.isClosed) {
                 copy?.stop();
                 return true;
@@ -378,7 +449,7 @@ export class HostStream extends DirectLink {
             current?.copy.stop();
             if (source && copy) this.sent.set(kind, { source, copy });
             else this.sent.delete(kind);
-            if (kind === "video" && copy) await this.fitBitrate(sender, copy);
+            if (kind === "video" && copy) await this.fitEncoding(sender, copy);
         }
         return true;
     }
@@ -392,27 +463,20 @@ export class HostStream extends DirectLink {
         const live = (kind: string): MediaStreamTrack | undefined =>
             tracks.find((track) => track.kind === kind && track.readyState === "live");
         const stream = new HostStream(pc);
+        stream.settings = options.settings ?? DEFAULT_STREAM_SETTINGS;
         const picture = live("video");
         // No sound without a picture: the connection is for playing, and the call still carries the share's sound.
         const sound = picture ? live("audio") : undefined;
         try {
             if (picture) {
-                const video = await HostStream.tunedPicture(picture);
+                const video = await HostStream.tunedPicture(picture, stream.settings.frameRate);
                 stream.sent.set("video", { source: picture, copy: video });
-                const { width = 1920, height = 1080 } = video.getSettings();
                 const transceiver = pc.addTransceiver(video, {
                     direction: "sendonly",
-                    sendEncodings: [
-                        {
-                            maxFramerate: STREAM_FPS,
-                            maxBitrate: streamBitrate(width, height),
-                            priority: "high",
-                            networkPriority: "high",
-                        },
-                    ],
+                    sendEncodings: [{ ...stream.encodingFor(video), priority: "high", networkPriority: "high" }],
                 });
                 stream.senders.set("video", transceiver.sender);
-                preferCodecs(transceiver);
+                preferCodecs(transceiver, stream.settings.codec);
             }
             if (sound) {
                 const copy = sound.clone();
@@ -433,13 +497,12 @@ export class HostStream extends DirectLink {
         }
     }
 
-    /** Gives a new picture the bitrate its size needs. */
-    private async fitBitrate(sender: RTCRtpSender, video: MediaStreamTrack): Promise<void> {
-        const { width = 1920, height = 1080 } = video.getSettings();
+    /** Encodes the picture as its size and the host's settings say, on the way. */
+    private async fitEncoding(sender: RTCRtpSender, video: MediaStreamTrack): Promise<void> {
         const parameters = sender.getParameters();
         if (!parameters.encodings?.[0]) return;
-        parameters.encodings[0].maxBitrate = streamBitrate(width, height);
-        await sender.setParameters(parameters).catch((error) => logger.debug("Remote play: bitrate not set", error));
+        Object.assign(parameters.encodings[0], this.encodingFor(video));
+        await sender.setParameters(parameters).catch((error) => logger.debug("Remote play: encoding not set", error));
     }
 
     /** Under pressure the encoder lowers resolution, never the frame rate: a choppy game is worse than a soft one. */

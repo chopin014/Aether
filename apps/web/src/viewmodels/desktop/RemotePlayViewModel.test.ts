@@ -167,6 +167,8 @@ describe("RemotePlayViewModel", () => {
             seats: 4,
             players: [],
             tookBackFrom: null,
+            stream: { frameRate: 60, maxHeight: null, maxKbps: null, codec: null },
+            codecs: [],
         });
         call.share(false);
         expect(vm.getSnapshot().host).toBeNull();
@@ -924,6 +926,39 @@ describe("RemotePlayViewModel", () => {
         vm.toggleStatsOverlay();
         expect(vm.getSnapshot().statsOverlay).toBe(false);
         localStorage.removeItem("aether_remote_play_stats_overlay");
+    });
+
+    it("sends games as the host sets them, remembering only settings this device can use", async () => {
+        create();
+        call.share(true);
+        await vm.startHosting();
+        const host = (vm as unknown as { host: { applySettings: () => Promise<void> } }).host;
+        const applied = vi.spyOn(host, "applySettings");
+        expect(vm.getSnapshot().host).toMatchObject({
+            kind: "on",
+            stream: { frameRate: 60, maxHeight: null, maxKbps: null, codec: null },
+        });
+
+        vm.setStreamSettings({ frameRate: 120, maxKbps: 30_000 });
+        expect(applied).toHaveBeenCalledTimes(1);
+        expect(vm.getSnapshot().host).toMatchObject({
+            stream: { frameRate: 120, maxHeight: null, maxKbps: 30_000, codec: null },
+        });
+        // Values the menu never offers, and codecs this device cannot send, are not taken.
+        vm.setStreamSettings({ frameRate: 1000, maxHeight: 333, codec: "NOT-A-CODEC" });
+        expect(vm.getSnapshot().host).toMatchObject({
+            stream: { frameRate: 60, maxHeight: null, maxKbps: 30_000, codec: null },
+        });
+        vm.setStreamSettings({ frameRate: 144, maxHeight: 720 });
+
+        release();
+        create();
+        call.share(true);
+        await vm.startHosting();
+        expect(vm.getSnapshot().host).toMatchObject({
+            stream: { frameRate: 144, maxHeight: 720, maxKbps: 30_000, codec: null },
+        });
+        localStorage.removeItem("aether_remote_play_stream");
     });
 
     it("is shared by every view of a call and disposed with the last", () => {

@@ -1,6 +1,11 @@
-import React, { type JSX, useId, useState } from "react";
+import React, { type JSX, useEffect, useId, useRef, useState } from "react";
 import { Text } from "@vector-im/compound-web";
-import { CloseIcon, ErrorSolidIcon, KeyboardIcon } from "@vector-im/compound-design-tokens/assets/web/icons";
+import {
+    ChevronDownIcon,
+    CloseIcon,
+    ErrorSolidIcon,
+    KeyboardIcon,
+} from "@vector-im/compound-design-tokens/assets/web/icons";
 
 import { type ViewModel, useViewModel } from "../../core/viewmodel";
 import { useI18n } from "../../core/i18n/i18nContext";
@@ -91,6 +96,10 @@ export type RemotePlayHostState =
           /** Seats, counting the host's. */
           readonly seats: number;
           readonly players: readonly RemotePlayPlayerEntry[];
+          /** How the game goes straight to players. */
+          readonly stream: RemotePlayStreamSettings;
+          /** The codecs this computer can send the game in, most preferred first. */
+          readonly codecs: readonly string[];
           /** Someone the host just took control back from, by name, until the message goes away. */
           readonly tookBackFrom: string | null;
       };
@@ -150,6 +159,25 @@ export type RemotePlayGuestState =
           readonly direct: RemotePlayDirect | null;
       }
     | { readonly kind: "ended"; readonly hostName: string; readonly reason: RemotePlayEndReason };
+
+/** How the host sends the game straight to players. */
+export interface RemotePlayStreamSettings {
+    /** Frames a second, as far as the screen capture gives them. */
+    readonly frameRate: number;
+    /** The tallest picture to send; null sends it at the size shared. */
+    readonly maxHeight: number | null;
+    /** The bitrate ceiling in kilobits a second; null fits it to the picture. */
+    readonly maxKbps: number | null;
+    /** The codec to try first, such as "H264"; null picks automatically. */
+    readonly codec: string | null;
+}
+
+/** The frame rates the host can pick. */
+export const REMOTE_PLAY_FRAME_RATES: readonly number[] = [30, 60, 120, 144];
+/** The picture heights the host can limit the game to; null is the size shared. */
+export const REMOTE_PLAY_HEIGHTS: readonly (number | null)[] = [null, 1440, 1080, 720];
+/** The bitrate ceilings the host can pick, in kilobits a second; null is automatic. */
+export const REMOTE_PLAY_BITRATES: readonly (number | null)[] = [null, 10_000, 20_000, 30_000, 50_000, 80_000];
 
 /** A direct game connection's figures, as either end sees them; each null until known or where it does not apply. */
 export interface RemotePlayDirect {
@@ -226,6 +254,8 @@ export interface RemotePlayViewActions {
     setVoiceOverlay(overlay: RemotePlayVoiceOverlay): void;
     /** Shows or hides the connection's figures over a game played here. */
     toggleStatsOverlay(): void;
+    /** Changes how the game is sent straight to players; remembered for next time. */
+    setStreamSettings(change: Partial<RemotePlayStreamSettings>): void;
     /** Shows the game coming straight from the sharer in this video element, or stops with null. */
     attachPicture(video: HTMLVideoElement | null): void;
     /**
@@ -688,6 +718,7 @@ function HostControls({ vm }: RemotePlayTileOverlayProps): JSX.Element | null {
                             );
                         })}
                     </ul>
+                    <StreamSettings vm={vm} host={host} />
                     <label className={styles.toggleRow}>
                         <input
                             type="checkbox"
@@ -718,6 +749,111 @@ function HostControls({ vm }: RemotePlayTileOverlayProps): JSX.Element | null {
                             {_t("desktop|remote_play|stop")}
                         </button>
                     </div>
+                </div>
+            )}
+        </div>
+    );
+}
+
+/** Values in a select are strings: an empty one stands for "automatic" or "as shared". */
+const optionValue = (value: number | string | null): string => (value === null ? "" : String(value));
+const numberOrNull = (value: string): number | null => (value === "" ? null : Number(value));
+
+/** How the game goes straight to players: frame rate, size, bitrate and codec, folded away until wanted. */
+function StreamSettings({
+    vm,
+    host,
+}: {
+    vm: RemotePlayViewModel;
+    host: Extract<RemotePlayHostState, { kind: "on" }>;
+}): JSX.Element {
+    const { translate: _t } = useI18n();
+    const [open, setOpen] = useState(false);
+    const panelId = useId();
+    const panel = useRef<HTMLDivElement>(null);
+    // The menu scrolls when it is taller than the tile: bring the settings into sight once unfolded.
+    useEffect(() => {
+        if (open) panel.current?.scrollIntoView?.({ block: "nearest" });
+    }, [open]);
+    const { stream } = host;
+    const select = (
+        label: string,
+        value: string,
+        options: { value: string; label: string }[],
+        onChange: (value: string) => void,
+    ): JSX.Element => (
+        <label className={styles.settingRow}>
+            <Text as="span" size="sm">
+                {label}
+            </Text>
+            <select className={styles.select} value={value} onChange={(event) => onChange(event.target.value)}>
+                {options.map((option) => (
+                    <option key={option.value} value={option.value}>
+                        {option.label}
+                    </option>
+                ))}
+            </select>
+        </label>
+    );
+    return (
+        <div className={styles.streamSettings}>
+            <button
+                type="button"
+                className={styles.disclosure}
+                aria-expanded={open}
+                aria-controls={open ? panelId : undefined}
+                onClick={() => setOpen(!open)}
+            >
+                {_t("desktop|remote_play|stream_settings")}
+                <ChevronDownIcon width={16} height={16} aria-hidden="true" className={styles.disclosureIcon} />
+            </button>
+            {open && (
+                <div id={panelId} ref={panel} className={styles.settingRows}>
+                    {select(
+                        _t("desktop|remote_play|stream_frame_rate"),
+                        optionValue(stream.frameRate),
+                        REMOTE_PLAY_FRAME_RATES.map((fps) => ({
+                            value: optionValue(fps),
+                            label: _t("desktop|remote_play|stats_fps", { fps }),
+                        })),
+                        (value) => vm.setStreamSettings({ frameRate: Number(value) }),
+                    )}
+                    {select(
+                        _t("desktop|remote_play|stream_resolution"),
+                        optionValue(stream.maxHeight),
+                        REMOTE_PLAY_HEIGHTS.map((height) => ({
+                            value: optionValue(height),
+                            label:
+                                height === null
+                                    ? _t("desktop|remote_play|stream_as_shared")
+                                    : _t("desktop|remote_play|stream_height", { height }),
+                        })),
+                        (value) => vm.setStreamSettings({ maxHeight: numberOrNull(value) }),
+                    )}
+                    {select(
+                        _t("desktop|remote_play|stream_bitrate"),
+                        optionValue(stream.maxKbps),
+                        REMOTE_PLAY_BITRATES.map((kbps) => ({
+                            value: optionValue(kbps),
+                            label:
+                                kbps === null
+                                    ? _t("desktop|remote_play|stream_automatic")
+                                    : _t("desktop|remote_play|stats_mbps", { mbps: kbps / 1000 }),
+                        })),
+                        (value) => vm.setStreamSettings({ maxKbps: numberOrNull(value) }),
+                    )}
+                    {select(
+                        _t("desktop|remote_play|stream_codec"),
+                        optionValue(stream.codec),
+                        [
+                            { value: "", label: _t("desktop|remote_play|stream_automatic") },
+                            ...host.codecs.map((codec) => ({ value: codec, label: codec })),
+                        ],
+                        (value) => vm.setStreamSettings({ codec: value === "" ? null : value }),
+                    )}
+                    <Text size="xs" className={styles.muted}>
+                        {_t("desktop|remote_play|stream_settings_note")}
+                    </Text>
                 </div>
             )}
         </div>

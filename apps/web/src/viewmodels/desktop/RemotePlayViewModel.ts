@@ -12,6 +12,10 @@ import {
     type RemotePlayViewActions,
     type RemotePlayViewSnapshot,
     type RemotePlayVoiceOverlay,
+    type RemotePlayStreamSettings,
+    REMOTE_PLAY_BITRATES,
+    REMOTE_PLAY_FRAME_RATES,
+    REMOTE_PLAY_HEIGHTS,
 } from "@element-hq/web-shared-components";
 import type { RemotePlayDriverInstallResult, RemotePlayPadApi, RemotePlayPadEvent } from "shared-types";
 
@@ -39,7 +43,12 @@ import { buttonOfMouseButton, usageOfCode } from "../../activities/remote-play/R
 import { padStateFromGamepad, type GamepadLike } from "../../activities/remote-play/RemotePlayPad";
 import type { Device } from "../../activities/remote-play/RemotePlaySeats";
 import { Routes } from "../../activities/remote-play/RemotePlayTransport";
-import type { StreamOptions } from "../../activities/remote-play/RemotePlayStream";
+import {
+    DEFAULT_STREAM_SETTINGS,
+    sendableCodecs,
+    type StreamOptions,
+    type StreamSettings,
+} from "../../activities/remote-play/RemotePlayStream";
 import { NO_STATS } from "../../activities/remote-play/RemotePlayStreamStats";
 import { RemotePlaySound, type SoundLevel } from "../../activities/remote-play/RemotePlaySound";
 
@@ -72,6 +81,31 @@ function storedStatsOverlay(): boolean {
         return localStorage.getItem(STATS_OVERLAY_KEY) === "on";
     } catch {
         return false;
+    }
+}
+
+/** Where this device remembers how it sends its games. */
+const STREAM_SETTINGS_KEY = "aether_remote_play_stream";
+
+/** Keeps only settings this device can use, falling back to the defaults for the rest. */
+function validStreamSettings(raw: Partial<Record<keyof StreamSettings, unknown>>): StreamSettings {
+    const pick = <T>(value: unknown, allowed: readonly T[], fallback: T): T =>
+        allowed.includes(value as T) ? (value as T) : fallback;
+    const defaults = DEFAULT_STREAM_SETTINGS;
+    return {
+        frameRate: pick(raw.frameRate, REMOTE_PLAY_FRAME_RATES, defaults.frameRate),
+        maxHeight: pick(raw.maxHeight, REMOTE_PLAY_HEIGHTS, defaults.maxHeight),
+        maxKbps: pick(raw.maxKbps, REMOTE_PLAY_BITRATES, defaults.maxKbps),
+        codec: pick(raw.codec, sendableCodecs(), defaults.codec),
+    };
+}
+
+function storedStreamSettings(): StreamSettings {
+    try {
+        const stored = JSON.parse(localStorage.getItem(STREAM_SETTINGS_KEY) ?? "{}");
+        return validStreamSettings(typeof stored === "object" && stored ? stored : {});
+    } catch {
+        return DEFAULT_STREAM_SETTINGS;
     }
 }
 
@@ -399,6 +433,8 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
                 direct: host.directStats(seat.grantId),
             })),
             tookBackFrom: this.tookBackFrom,
+            stream: this.streamSettings,
+            codecs: this.codecs,
         };
     }
 
@@ -685,6 +721,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
             stream: {
                 tracks: () => this.props.call.remotePlayTransport?.localShareTracks?.() ?? [],
                 options: this.streamOptions,
+                settings: () => this.streamSettings,
             },
         });
         host.on(HostEvent.Changed, this.onHostChanged);
@@ -834,6 +871,22 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
             // Without storage the choice lasts until the app restarts.
         }
         this.snapshot.merge({ voiceOverlay });
+    };
+
+    /** How this device sends its games straight to players. */
+    private streamSettings: StreamSettings = storedStreamSettings();
+    private readonly codecs: readonly string[] = sendableCodecs();
+
+    public setStreamSettings = (change: Partial<RemotePlayStreamSettings>): void => {
+        const next = validStreamSettings({ ...this.streamSettings, ...change });
+        this.streamSettings = next;
+        try {
+            localStorage.setItem(STREAM_SETTINGS_KEY, JSON.stringify(next));
+        } catch {
+            // Without storage the choice lasts until the app restarts.
+        }
+        void this.host?.applySettings();
+        this.refresh();
     };
 
     public toggleStatsOverlay = (): void => {

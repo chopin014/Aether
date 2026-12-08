@@ -3,7 +3,7 @@
 
 import { TypedEventEmitter } from "matrix-js-sdk/src/matrix";
 
-import type { StreamOptions, StreamStats } from "./RemotePlayStream";
+import type { StreamOptions, StreamSettings, StreamStats } from "./RemotePlayStream";
 
 type Events = {
     changed: () => void;
@@ -129,9 +129,10 @@ export class FakeHostStream extends FakeLink {
 
     public static async offer(
         tracks: readonly MediaStreamTrack[],
-        _options: StreamOptions,
+        options: StreamOptions,
     ): Promise<{ stream: FakeHostStream; sdp: string }> {
         const stream = new FakeHostStream();
+        stream.settings = options.settings;
         stream.tracks = tracks;
         stream.offeredWithoutSound = !tracks.some((track) => track.kind === "audio");
         const sdp = `offer-${++FakeHostStream.count}`;
@@ -150,6 +151,15 @@ export class FakeHostStream extends FakeLink {
         if (has && !had && this.offeredWithoutSound) return false;
         this.tracks = tracks;
         return true;
+    }
+
+    /** The settings this end sends with. */
+    public settings: StreamSettings | undefined;
+
+    public async applySettings(settings: StreamSettings): Promise<boolean> {
+        const codecChanged = settings.codec !== (this.settings?.codec ?? null);
+        this.settings = settings;
+        return !codecChanged;
     }
 
     /** Every route restart this end offered. */

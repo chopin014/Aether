@@ -12,6 +12,7 @@ import {
 import { GuestEvent, RemotePlayGuest } from "./RemotePlayGuest";
 import { FOLLOW_MS, REOPEN_MS, RESTART_MS, RemotePlayHost } from "./RemotePlayHost";
 import { PadButton } from "./RemotePlayPad";
+import { DEFAULT_STREAM_SETTINGS, type StreamSettings } from "./RemotePlayStream";
 import type { Device } from "./RemotePlaySeats";
 
 vi.mock("./RemotePlayStream", async (importOriginal) => {
@@ -37,6 +38,7 @@ describe("direct game connections", () => {
     let sink: RecordingSink;
     let host: RemotePlayHost;
     let tracks: MediaStreamTrack[];
+    let settings: StreamSettings;
 
     function startGuest(device: Device = bob, direct = true) {
         const { control, transport, routes, self } = call.join(device);
@@ -71,12 +73,13 @@ describe("direct game connections", () => {
         sink = new RecordingSink();
         tracks = [VIDEO];
         const { control, transport, routes } = call.join(alice);
+        settings = DEFAULT_STREAM_SETTINGS;
         host = new RemotePlayHost({
             control,
             routes,
             sink,
             trustOf: async () => "signed",
-            stream: { tracks: () => tracks, options: () => OPTIONS },
+            stream: { tracks: () => tracks, options: () => OPTIONS, settings: () => settings },
             now: () => Date.now(),
         });
         host.setTransport(transport);
@@ -290,6 +293,26 @@ describe("direct game connections", () => {
         expect(host.isDirect(grantId)).toBe(true);
         expect(guest.directSound).toBe(FAKE_SOUND);
         expect([...transport.quietSound]).toEqual([FakeCall.identityOf(alice)]);
+        guest.dispose();
+    });
+
+    it("sends the game as the host sets it, changing on the way, or with a new connection for another codec", async () => {
+        const { guest } = startGuest();
+        const grantId = await play(guest);
+        const [hostEnd] = fakeDirect.hosts.values();
+        expect(hostEnd.settings).toBe(DEFAULT_STREAM_SETTINGS);
+
+        settings = { ...settings, frameRate: 120, maxKbps: 30_000 };
+        await host.applySettings();
+        expect(hostEnd.settings).toBe(settings);
+        expect(hostEnd.isClosed).toBe(false);
+
+        settings = { ...settings, codec: "AV1" };
+        await host.applySettings();
+        expect(hostEnd.isClosed).toBe(true);
+        await advance(REOPEN_MS + 100);
+        expect(host.isDirect(grantId)).toBe(true);
+        expect([...fakeDirect.hosts.values()].at(-1)!.settings).toBe(settings);
         guest.dispose();
     });
 

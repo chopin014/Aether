@@ -63,6 +63,7 @@ function makeVm(overrides: Partial<RemotePlayViewSnapshot> = {}) {
         controlWheel: vi.fn(),
         setVoiceOverlay: vi.fn(),
         toggleStatsOverlay: vi.fn(),
+        setStreamSettings: vi.fn(),
         attachPicture: vi.fn(),
         showShares: vi.fn(() => () => {}),
         watchStageWindow: vi.fn(() => () => {}),
@@ -104,7 +105,17 @@ const hostOn = (
         { ...bob, grantId: "g1", seat: 2, phase: "active", control: false, direct: null },
     ],
     tookBackFrom: string | null = null,
-) => ({ kind: "on", open: true, paused: false, seats: 4, players, tookBackFrom }) as const;
+) =>
+    ({
+        kind: "on",
+        open: true,
+        paused: false,
+        seats: 4,
+        players,
+        tookBackFrom,
+        stream: { frameRate: 60, maxHeight: null, maxKbps: null, codec: null },
+        codecs: ["H264", "AV1", "VP8"],
+    }) as const;
 
 describe("RemotePlayRequests", () => {
     it("asks the host about each request and answers it", async () => {
@@ -248,6 +259,36 @@ describe("RemotePlayTileOverlay on the host's own share", () => {
             "title",
             "The game reaches Dave through the call server: a direct connection could not be made yet",
         );
+    });
+
+    it("lets the host set how the game is sent, folded away until wanted", async () => {
+        const vm = makeVm({ host: hostOn() });
+        render(<RemotePlayTileOverlay vm={vm} share="@alice:example.org:ALICE" displayName="Alice" local />);
+        await userEvent.click(screen.getByTestId("remote-play-host-menu"));
+        const disclosure = screen.getByRole("button", { name: "Stream quality" });
+        expect(disclosure).toHaveAttribute("aria-expanded", "false");
+        expect(screen.queryByRole("combobox", { name: "Frame rate" })).not.toBeInTheDocument();
+        await userEvent.click(disclosure);
+        expect(disclosure).toHaveAttribute("aria-expanded", "true");
+
+        const frameRate = screen.getByRole("combobox", { name: "Frame rate" });
+        expect(frameRate).toHaveValue("60");
+        await userEvent.selectOptions(frameRate, "120 fps");
+        expect(vm.setStreamSettings).toHaveBeenLastCalledWith({ frameRate: 120 });
+        await userEvent.selectOptions(screen.getByRole("combobox", { name: "Resolution" }), "720p");
+        expect(vm.setStreamSettings).toHaveBeenLastCalledWith({ maxHeight: 720 });
+        await userEvent.selectOptions(screen.getByRole("combobox", { name: "Bitrate" }), "30 Mbps");
+        expect(vm.setStreamSettings).toHaveBeenLastCalledWith({ maxKbps: 30_000 });
+        const codec = screen.getByRole("combobox", { name: "Codec" });
+        expect(
+            within(codec)
+                .getAllByRole("option")
+                .map((option) => option.textContent),
+        ).toEqual(["Automatic", "H264", "AV1", "VP8"]);
+        await userEvent.selectOptions(codec, "AV1");
+        expect(vm.setStreamSettings).toHaveBeenLastCalledWith({ codec: "AV1" });
+        await userEvent.selectOptions(codec, "Automatic");
+        expect(vm.setStreamSettings).toHaveBeenLastCalledWith({ codec: null });
     });
 
     it("lists seats and lets the host remove, pause, close and stop", async () => {

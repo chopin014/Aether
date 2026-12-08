@@ -1,7 +1,15 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { userEvent } from "vitest/browser";
 
-import { GuestStream, HostStream, STREAM_FPS, StreamEvent, streamBitrate } from "./RemotePlayStream";
+import {
+    DEFAULT_STREAM_SETTINGS,
+    GuestStream,
+    HostStream,
+    sendableCodecs,
+    STREAM_FPS,
+    StreamEvent,
+    streamBitrate,
+} from "./RemotePlayStream";
 
 const OPTIONS = { iceServers: [] };
 
@@ -260,6 +268,48 @@ describe("RemotePlayStream", () => {
         await expect.poll(() => guest.picture, { timeout: 5_000 }).not.toBeNull();
 
         expect(await host.useTracks([second.track, sound.track])).toBe(false);
+    });
+
+    it("sends the game as the host sets it, changing what it can on the way", async () => {
+        const share = shareCanvas();
+        cleanups.push(share.stop);
+        const hosts: RTCPeerConnection[] = [];
+        // A codec other than the usual first choice, where this browser has one.
+        const codec = sendableCodecs().find((name) => name === "VP8") ?? sendableCodecs()[0];
+        const settings = { ...DEFAULT_STREAM_SETTINGS, frameRate: 30, maxHeight: 180, codec };
+        const offered = await HostStream.offer([share.track], {
+            ...OPTIONS,
+            settings,
+            createPeer: recordPeers(hosts),
+        });
+        const answered = await GuestStream.answer(offered.sdp, OPTIONS);
+        await offered.stream.accept(answered.sdp);
+        cleanups.push(
+            () => offered.stream.close(),
+            () => answered.stream.close(),
+        );
+        const sender = hosts[0].getSenders().find((s) => s.track?.kind === "video")!;
+        expect(sender.getParameters().encodings[0]).toMatchObject({
+            maxFramerate: 30,
+            scaleResolutionDownBy: 2,
+            maxBitrate: streamBitrate(320, 180, 30),
+        });
+        expect(sender.track?.getSettings().frameRate).toBe(30);
+        await expect.poll(() => answered.stream.stats?.codec ?? null, { timeout: 10_000 }).toBe(codec);
+        await expect.poll(() => answered.stream.stats?.height ?? null, { timeout: 10_000 }).toBe(180);
+
+        // Frame rate, size and bitrate change on the way.
+        expect(
+            await offered.stream.applySettings({ ...settings, frameRate: 60, maxHeight: null, maxKbps: 25_000 }),
+        ).toBe(true);
+        expect(sender.getParameters().encodings[0]).toMatchObject({
+            maxFramerate: 60,
+            scaleResolutionDownBy: 1,
+            maxBitrate: 25_000_000,
+        });
+        expect(sender.track?.getSettings().frameRate).toBe(60);
+        // Another codec needs a new connection.
+        expect(await offered.stream.applySettings({ ...settings, codec: "H264" })).toBe(codec === "H264");
     });
 
     it("refuses a description that is not one", async () => {
