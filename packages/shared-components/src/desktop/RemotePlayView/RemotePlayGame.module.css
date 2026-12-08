@@ -208,7 +208,7 @@
     color: var(--cpd-color-text-primary);
     cursor: pointer;
 }
-.captureLayer[data-captured="true"] {
+.captureLayer[data-pointer="true"][data-captured="true"] {
     cursor: none;
 }
 .capturePrompt {
@@ -513,4 +513,16 @@
     .chevron {
         transition: none;
     }
+}
+
+.clipboardNotice {
+    position: absolute;
+    inset-block-start: var(--cpd-space-2x);
+    inset-inline-end: var(--cpd-space-2x);
+    z-index: 2;
+    padding: var(--cpd-space-2x);
+    border-radius: var(--cpd-space-2x);
+    color: var(--cpd-color-text-primary);
+    background: var(--cpd-color-bg-canvas-default);
+    pointer-events: none;
 }

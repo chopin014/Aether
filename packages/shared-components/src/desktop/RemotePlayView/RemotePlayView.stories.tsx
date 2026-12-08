@@ -22,6 +22,8 @@ const actions = {
     allow: fn(),
     decline: fn(),
     removePlayer: fn(),
+    setPlayerPermission: fn(),
+    setClipboardEnabled: fn(),
     takeBackControl: fn(),
     requestToPlay: fn(),
     requestControl: fn(),
@@ -378,4 +380,34 @@ export const GuestEnded: Story = {
 
 export const GuestControlReclaimed: Story = {
     args: { guests: { [bob.userId]: { kind: "ended", hostName: "Bob", reason: "reclaimed" } } },
+};
+
+export const HostWithGuestPermissions: Story = {
+    args: {
+        local: true,
+        host: hostOn([
+            {
+                ...bob,
+                grantId: "g1",
+                seat: 2,
+                phase: "waiting",
+                control: true,
+                permissions: { controller: false, keyboard: false, mouse: true, clipboard: true },
+                canChangeControl: true,
+                canShareClipboard: true,
+            },
+        ]),
+    },
+    play: async ({ canvasElement }) => {
+        await userEvent.click(within(canvasElement).getByRole("button", { name: "Players 2/4" }));
+    },
+};
+
+export const WatchingWithClipboard: Story = {
+    args: {
+        guests: playing({
+            permissions: { controller: false, keyboard: false, mouse: false, clipboard: true },
+            canShareClipboard: true,
+        }),
+    },
 };

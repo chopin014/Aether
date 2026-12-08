@@ -57,7 +57,7 @@
         "control_detail": "They can do anything you can on this computer, including opening apps and files. Take back control at any time with %(stopKey)s, from the tray menu, or by locking your screen.",
         "control_ended_body": "%(name)s no longer controls your keyboard and mouse.",
         "control_ended_title": "Remote control ended",
-        "control_message": "%(name)s (%(userId)s) will be able to use your keyboard and mouse.",
+        "control_message": "Remote play can give %(name)s (%(userId)s) access to your keyboard, mouse, or both.",
         "control_started_body": "Press %(stopKey)s at any time to take back control.",
         "control_started_title": "%(name)s is controlling this computer",
         "control_title": "Let %(name)s control this computer?",

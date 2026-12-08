@@ -53,6 +53,8 @@ function makeVm(overrides: Partial<RemotePlayViewSnapshot> = {}) {
         allow: vi.fn(),
         decline: vi.fn(),
         removePlayer: vi.fn(),
+        setPlayerPermission: vi.fn(),
+        setClipboardEnabled: vi.fn(),
         takeBackControl: vi.fn(),
         requestToPlay: vi.fn(),
         setPadType: vi.fn(),
@@ -310,6 +312,38 @@ describe("RemotePlayTileOverlay on the host's own share", () => {
         expect(vm.setOpen).toHaveBeenCalledWith(false);
         await userEvent.click(screen.getByRole("button", { name: "Stop" }));
         expect(vm.stopHosting).toHaveBeenCalled();
+    });
+
+    it("lets the host change each guest permission with the keyboard", async () => {
+        const user = userEvent.setup();
+        const vm = makeVm({
+            host: hostOn([
+                {
+                    ...bob,
+                    grantId: "g1",
+                    seat: 2,
+                    phase: "active",
+                    control: true,
+                    permissions: { controller: true, keyboard: false, mouse: true, clipboard: false },
+                    canChangeControl: true,
+                    canShareClipboard: true,
+                },
+            ]),
+        });
+        render(<RemotePlayTileOverlay vm={vm} share="host" displayName="Alice" local />);
+        await user.click(screen.getByRole("button", { name: "Players 2/4" }));
+        const group = within(screen.getByRole("group", { name: "Permissions for Bob" }));
+        const pad = group.getByRole("switch", { name: "Controller" });
+        expect(pad).toBeChecked();
+        expect(group.getByRole("switch", { name: "Mouse" })).toBeChecked();
+        expect(group.getByRole("switch", { name: "Keyboard" })).not.toBeChecked();
+        expect(group.getByRole("switch", { name: "Clipboard" })).not.toBeChecked();
+        pad.focus();
+        await user.keyboard("[Space]");
+        await user.tab();
+        await user.keyboard("[Space]");
+        expect(vm.setPlayerPermission).toHaveBeenNthCalledWith(1, "g1", "controller", false);
+        expect(vm.setPlayerPermission).toHaveBeenNthCalledWith(2, "g1", "keyboard", true);
     });
 
     it("shows nothing unless sharing", () => {
@@ -672,6 +706,22 @@ describe("keyboard and mouse control, for a guest", () => {
         expect(vm.requestToPlay).toHaveBeenCalledWith(bob.userId);
     });
 
+    it("lets a watching guest opt into clipboard sharing on their device", async () => {
+        const { vm } = renderGuest(
+            playing({
+                control: false,
+                controllerConnected: false,
+                permissions: { controller: false, keyboard: false, mouse: false, clipboard: true },
+                canShareClipboard: true,
+            }),
+        );
+        expect(screen.getByText("Watching")).toBeInTheDocument();
+        const clipboard = screen.getByRole("button", { name: "Share my clipboard" });
+        expect(clipboard).toHaveAttribute("aria-pressed", "false");
+        await userEvent.click(clipboard);
+        expect(vm.setClipboardEnabled).toHaveBeenCalledExactlyOnceWith(true);
+    });
+
     it("offers to ask for control next to asking to play, saying who decides", async () => {
         const { vm } = renderGuest(offer());
         const button = screen.getByRole("button", { name: "Ask for control" });
@@ -766,6 +816,25 @@ describe("keyboard and mouse control, for a guest", () => {
             expect(vm.setControlCaptured).toHaveBeenLastCalledWith(false);
             fireEvent.keyDown(document, { code: "KeyA" });
             expect(vm.controlKey).not.toHaveBeenCalledWith("KeyA", true);
+        });
+
+        it("captures only the keyboard without locking or forwarding the pointer", async () => {
+            const { vm } = renderGuest(
+                playing({
+                    permissions: { controller: false, keyboard: true, mouse: false, clipboard: false },
+                }),
+            );
+            const layer = screen.getByRole("button", { name: "Click to control Bob's computer" });
+            expect(layer).toHaveAccessibleDescription("Press Esc to release your keyboard.");
+            await userEvent.click(layer);
+            expect(HTMLElement.prototype.requestPointerLock).not.toHaveBeenCalled();
+            expect(vm.setControlCaptured).toHaveBeenLastCalledWith(true);
+            fireEvent.keyDown(layer, { code: "KeyW" });
+            expect(vm.controlKey).toHaveBeenCalledWith("KeyW", true);
+            fireEvent.mouseDown(layer, { button: 0 });
+            expect(vm.controlButton).not.toHaveBeenCalled();
+            fireEvent.keyDown(layer, { code: "Escape" });
+            expect(vm.setControlCaptured).toHaveBeenLastCalledWith(false);
         });
 
         it("gives the pointer back when the game lets go by itself", async () => {

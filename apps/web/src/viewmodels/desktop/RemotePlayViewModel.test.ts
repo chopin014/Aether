@@ -485,7 +485,7 @@ describe("RemotePlayViewModel", () => {
                 "setFocused",
             ) as unknown as ReturnType<typeof vi.fn>;
             popout = Object.assign(new EventTarget(), {
-                document: { hasFocus: vi.fn(() => false) },
+                document: Object.assign(new EventTarget(), { hasFocus: vi.fn(() => false) }),
                 navigator: { getGamepads: vi.fn(() => []) },
             }) as unknown as Window;
             vm.watchStageWindow(popout);
@@ -665,8 +665,24 @@ describe("RemotePlayViewModel", () => {
             expect(host.allow).not.toHaveBeenCalled();
             answer(true);
             await allowing;
-            expect(host.allow).toHaveBeenCalledWith("r1", true);
+            expect(host.allow).toHaveBeenCalledWith("r1", true, expect.any(Function));
             expect(pads.closeDesk).not.toHaveBeenCalled();
+        });
+
+        it("confirms before enabling the mouse for a seated guest and leaves controller changes immediate", async () => {
+            vi.spyOn(host.seats, "list", "get").mockReturnValue([seat]);
+            vi.spyOn(host, "canChangeDesktopInput").mockReturnValue(true);
+            const change = vi.spyOn(host, "changePermissions").mockReturnValue(true);
+            const answer = Promise.withResolvers<boolean>();
+            vi.mocked(pads.confirmControl).mockReturnValueOnce(answer.promise);
+            const granting = vm.setPlayerPermission(seat.grantId, "mouse", true);
+            expect(pads.confirmControl).toHaveBeenCalledExactlyOnceWith(bob.userId, bob.userId);
+            expect(change).not.toHaveBeenCalled();
+            await vm.setPlayerPermission(seat.grantId, "controller", false);
+            expect(change).toHaveBeenCalledExactlyOnceWith(seat.grantId, { controller: false });
+            answer.resolve(true);
+            await granting;
+            expect(change).toHaveBeenLastCalledWith(seat.grantId, { mouse: true });
         });
 
         it("gives nothing when the host says no in the desktop app, and keeps the request", async () => {
@@ -728,9 +744,9 @@ describe("RemotePlayViewModel", () => {
             expect(reclaim).toHaveBeenCalled();
         });
 
-        it("ends the seat when the keyboard and mouse cannot be made, and passes on their rests", async () => {
+        it("reclaims desktop input when the keyboard and mouse cannot be made, and passes on their rests", async () => {
             await vm.allow("r1", true);
-            const remove = vi.spyOn(host, "remove");
+            const reclaim = vi.spyOn(host, "reclaimControl");
             const rested = vi.spyOn(host, "deskRested");
             const sink = (host as unknown as { deps: { sink: PadSink } }).deps.sink;
             sink.openDesk();
@@ -740,9 +756,9 @@ describe("RemotePlayViewModel", () => {
             pads.emit({ type: "desk-rested", id });
             expect(rested).toHaveBeenCalledOnce();
             pads.emit({ type: "desk-failed", id: id + 1 });
-            expect(remove).not.toHaveBeenCalled();
+            expect(reclaim).not.toHaveBeenCalled();
             pads.emit({ type: "desk-failed", id });
-            expect(remove).toHaveBeenCalledWith("g1", "lost");
+            expect(reclaim).toHaveBeenCalledOnce();
         });
 
         it("lets go when hosting stops", async () => {

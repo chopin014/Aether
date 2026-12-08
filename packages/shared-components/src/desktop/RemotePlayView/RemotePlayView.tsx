@@ -1,6 +1,6 @@
 import React, { type JSX, useEffect, useId, useRef, useState } from "react";
-import type { RemotePlayPadType } from "shared-types";
 import { Text } from "@vector-im/compound-web";
+import type { RemotePlayPadType, RemotePlayPermission, RemotePlayPermissions } from "shared-types";
 import {
     ChevronDownIcon,
     CloseIcon,
@@ -13,6 +13,7 @@ import { useI18n } from "../../core/i18n/i18nContext";
 import { GamepadIcon } from "./GamepadIcon";
 import { RemotePlayGame } from "./RemotePlayGame";
 import { directSummary, linkLabel } from "./RemotePlayStats";
+import { ClipboardNotice, permissionLabels } from "./RemotePlayPermissions";
 import styles from "./RemotePlayView.module.css";
 
 /** The key that takes back control of the host's computer from anywhere, as people read it. */
@@ -65,10 +66,13 @@ export interface RemotePlayPlayerEntry extends RemotePlayPerson {
     readonly seat: number;
     /** Waiting for their controller to be at rest, playing, or idle. */
     readonly phase: "waiting" | "active" | "idle";
-    /** Whether they control the host's keyboard and mouse. */
+    /** Whether they have any access to the host's keyboard or mouse. */
     readonly control: boolean;
     /** How the game goes straight to them, with these figures; null while it goes through the call. */
     readonly direct: RemotePlayDirect | null;
+    readonly permissions?: RemotePlayPermissions;
+    readonly canChangeControl?: boolean;
+    readonly canShareClipboard?: boolean;
 }
 
 /**
@@ -153,6 +157,9 @@ export type RemotePlayGuestState =
           readonly control: boolean;
           /** Whether this device's keyboard and mouse go to the sharer right now. */
           readonly captured: boolean;
+          readonly permissions?: RemotePlayPermissions;
+          readonly clipboardEnabled?: boolean;
+          readonly canShareClipboard?: boolean;
           /**
            * The game comes straight from the sharer's computer, with these figures, and shows in the picture that
            * {@link RemotePlayViewActions.attachPicture} gets; null while it comes through the call.
@@ -207,7 +214,14 @@ export interface RemotePlayDirect {
     readonly limitedBy: "bandwidth" | "cpu" | null;
 }
 
+/** A short notice about the most recent clipboard delivery or refusal. */
+export interface RemotePlayClipboardNotice {
+    readonly side: "host" | "guest";
+    readonly kind: "received" | "too_large";
+}
+
 export interface RemotePlayViewSnapshot {
+    readonly clipboardNotice?: RemotePlayClipboardNotice | null;
     /** The host's controls; null unless this device shares its screen. */
     readonly host: RemotePlayHostState | null;
     /** Requests waiting for the host's answer, oldest first. */
@@ -238,7 +252,11 @@ export interface RemotePlayViewActions {
     allow(requestId: string, control?: boolean): void;
     decline(requestId: string): void;
     removePlayer(grantId: string): void;
-    /** Takes back the keyboard and mouse: the player who has them stops playing. */
+    /** Changes a single permission on an existing seat. */
+    setPlayerPermission(grantId: string, permission: RemotePlayPermission, enabled: boolean): void;
+    /** Lets the guest share this device's clipboard. */
+    setClipboardEnabled(enabled: boolean): void;
+    /** Takes back keyboard and mouse access. */
     takeBackControl(): void;
     /** Asks the device behind a screen share to play. */
     requestToPlay(share: string): void;
@@ -545,6 +563,44 @@ function unavailableText(_t: ReturnType<typeof useI18n>["translate"], reason: Re
     }
 }
 
+/** The host can change each permission from the player's seat. */
+function PlayerPermissions({ vm, player }: { vm: RemotePlayViewModel; player: RemotePlayPlayerEntry }): JSX.Element {
+    const { translate: _t } = useI18n();
+    const labels = permissionLabels(_t);
+    const permissions = player.permissions ?? { controller: true, keyboard: false, mouse: false, clipboard: false };
+    return (
+        <div
+            className={styles.permissions}
+            role="group"
+            aria-label={_t("desktop|remote_play|permissions_for", {
+                name: player.displayName,
+            })}
+        >
+            {(Object.keys(labels) as RemotePlayPermission[]).map((permission) => (
+                <label className={styles.toggleRow} key={permission}>
+                    <input
+                        type="checkbox"
+                        role="switch"
+                        checked={permissions[permission]}
+                        aria-checked={permissions[permission]}
+                        disabled={
+                            permission === "clipboard"
+                                ? !player.canShareClipboard
+                                : permission !== "controller" && !permissions[permission] && !player.canChangeControl
+                        }
+                        onChange={(event) =>
+                            vm.setPlayerPermission(player.grantId, permission, event.currentTarget.checked)
+                        }
+                    />
+                    <Text as="span" size="xs">
+                        {labels[permission]}
+                    </Text>
+                </label>
+            ))}
+        </div>
+    );
+}
+
 function phaseText(_t: ReturnType<typeof useI18n>["translate"], phase: RemotePlayPlayerEntry["phase"]): string {
     switch (phase) {
         case "waiting":
@@ -594,7 +650,7 @@ function DriverSetup({ vm, state }: { vm: RemotePlayViewModel; state: RemotePlay
 
 function HostControls({ vm }: RemotePlayTileOverlayProps): JSX.Element | null {
     const { translate: _t } = useI18n();
-    const { host } = useViewModel(vm);
+    const { host, clipboardNotice } = useViewModel(vm);
     const [menuOpen, setMenuOpen] = useState(false);
     if (!host) return null;
 
@@ -642,6 +698,7 @@ function HostControls({ vm }: RemotePlayTileOverlayProps): JSX.Element | null {
                     ? _t("desktop|remote_play|host_paused")
                     : _t("desktop|remote_play|host_players", { count: playing + 1, seats: host.seats })}
             </button>
+            {clipboardNotice?.side === "host" && <ClipboardNotice kind={clipboardNotice.kind} />}
             {menuOpen && (
                 <div
                     className={styles.hostMenu}
@@ -658,67 +715,75 @@ function HostControls({ vm }: RemotePlayTileOverlayProps): JSX.Element | null {
                         </li>
                         {Array.from({ length: host.seats - 1 }, (_, index) => index + 2).map((seat) => {
                             const player = host.players.find((p) => p.seat === seat);
+                            const watching = player?.permissions?.controller === false && !player.control;
                             return (
-                                <li key={seat} className={styles.seat} data-empty={player ? undefined : "true"}>
-                                    <span className={styles.seatNumber}>{seat}</span>
-                                    {player ? (
-                                        <>
-                                            <Avatar person={player} size={20} />
-                                            <Text size="sm" weight="medium" className={styles.seatName}>
-                                                {player.displayName}
-                                            </Text>
-                                            {player.control && (
-                                                <KeyboardIcon
-                                                    width={16}
-                                                    height={16}
-                                                    className={styles.seatControl}
-                                                    role="img"
-                                                    aria-label={_t("desktop|remote_play|control_seat")}
+                                <li key={seat} className={player?.permissions ? styles.playerSeat : undefined}>
+                                    <div className={styles.seat} data-empty={player ? undefined : "true"}>
+                                        <span className={styles.seatNumber}>{seat}</span>
+                                        {player ? (
+                                            <>
+                                                <Avatar person={player} size={20} />
+                                                <Text size="sm" weight="medium" className={styles.seatName}>
+                                                    {player.displayName}
+                                                </Text>
+                                                {player.control && (
+                                                    <KeyboardIcon
+                                                        width={16}
+                                                        height={16}
+                                                        className={styles.seatControl}
+                                                        role="img"
+                                                        aria-label={_t("desktop|remote_play|control_seat")}
+                                                    />
+                                                )}
+                                                <span
+                                                    className={styles.seatLink}
+                                                    data-link={
+                                                        player.direct
+                                                            ? player.direct.relayed
+                                                                ? "relayed"
+                                                                : "direct"
+                                                            : "call"
+                                                    }
+                                                    title={
+                                                        player.direct
+                                                            ? directSummary(_t, player.direct)
+                                                            : _t("desktop|remote_play|stats_through_call_title", {
+                                                                  name: player.displayName,
+                                                              })
+                                                    }
+                                                    data-testid="remote-play-seat-link"
+                                                >
+                                                    {linkLabel(_t, player.direct)}
+                                                </span>
+                                                <span
+                                                    className={styles.phaseDot}
+                                                    data-phase={watching ? undefined : player.phase}
+                                                    title={
+                                                        watching
+                                                            ? _t("desktop|remote_play|watching")
+                                                            : phaseText(_t, player.phase)
+                                                    }
                                                 />
-                                            )}
-                                            <span
-                                                className={styles.seatLink}
-                                                data-link={
-                                                    player.direct
-                                                        ? player.direct.relayed
-                                                            ? "relayed"
-                                                            : "direct"
-                                                        : "call"
-                                                }
-                                                title={
-                                                    player.direct
-                                                        ? directSummary(_t, player.direct)
-                                                        : _t("desktop|remote_play|stats_through_call_title", {
-                                                              name: player.displayName,
-                                                          })
-                                                }
-                                                data-testid="remote-play-seat-link"
-                                            >
-                                                {linkLabel(_t, player.direct)}
-                                            </span>
-                                            <span
-                                                className={styles.phaseDot}
-                                                data-phase={player.phase}
-                                                title={phaseText(_t, player.phase)}
-                                            />
-                                            <button
-                                                type="button"
-                                                className={styles.iconButton}
-                                                aria-label={_t("desktop|remote_play|remove_player", {
-                                                    name: player.displayName,
-                                                })}
-                                                onClick={() => vm.removePlayer(player.grantId)}
-                                            >
-                                                <CloseIcon width={16} height={16} />
-                                            </button>
-                                        </>
-                                    ) : (
-                                        <Text size="sm" className={styles.muted}>
-                                            {host.open
-                                                ? _t("desktop|remote_play|seat_open")
-                                                : _t("desktop|remote_play|seat_closed")}
-                                        </Text>
-                                    )}
+                                                <button
+                                                    type="button"
+                                                    className={styles.iconButton}
+                                                    aria-label={_t("desktop|remote_play|remove_player", {
+                                                        name: player.displayName,
+                                                    })}
+                                                    onClick={() => vm.removePlayer(player.grantId)}
+                                                >
+                                                    <CloseIcon width={16} height={16} />
+                                                </button>
+                                            </>
+                                        ) : (
+                                            <Text size="sm" className={styles.muted}>
+                                                {host.open
+                                                    ? _t("desktop|remote_play|seat_open")
+                                                    : _t("desktop|remote_play|seat_closed")}
+                                            </Text>
+                                        )}
+                                    </div>
+                                    {player?.permissions && <PlayerPermissions vm={vm} player={player} />}
                                 </li>
                             );
                         })}

@@ -219,6 +219,8 @@ function makeRemotePlay() {
         allow: vi.fn(),
         decline: vi.fn(),
         removePlayer: vi.fn(),
+        setPlayerPermission: vi.fn(),
+        setClipboardEnabled: vi.fn(),
         takeBackControl: vi.fn(),
         requestToPlay: vi.fn(),
         setPadType: vi.fn(),

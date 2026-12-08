@@ -3,6 +3,7 @@ import { logger } from "matrix-js-sdk/src/logger";
 import { FALLBACK_ICE_SERVER } from "matrix-js-sdk/src/webrtc/call";
 import {
     BaseViewModel,
+    type RemotePlayClipboardNotice,
     type RemotePlayControlBlock,
     type RemotePlayGuestState,
     type RemotePlayHostState,
@@ -22,6 +23,7 @@ import type {
     RemotePlayPadApi,
     RemotePlayPadEvent,
     RemotePlayPadType,
+    RemotePlayPermission,
 } from "shared-types";
 
 import { CallEvent, type ElementCall } from "../../models/Call";
@@ -200,6 +202,10 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
     private confirmingRequest: string | null = null;
     /** Who last had control of this computer, while hosting: when they no longer do, the desktop app lets go. */
     private controlGrant: string | null = null;
+    private controlGeneration = 0;
+    private clipboardNotice: RemotePlayClipboardNotice | null = null;
+    private clipboardTimer?: ReturnType<typeof setTimeout>;
+    private stopClipboardEvents?: () => void;
     /** Someone the host just took control back from, for a moment. */
     private tookBackFrom: string | null = null;
     private tookBackTimer?: ReturnType<typeof setTimeout>;
@@ -228,12 +234,30 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
             () => call.session.memberships,
             () => call.remotePlayTransport?.remoteIdentities() ?? [],
         );
+        const desktopClipboard = this.pads?.clipboard;
         this.guest = new RemotePlayGuest({
             control: this.control,
             routes: this.routes,
             gamepads: this.gamepads,
             self: { userId: props.client.getUserId() ?? "", deviceId: props.client.getDeviceId() ?? "" },
             streamOptions: this.streamOptions,
+            clipboard:
+                desktopClipboard || navigator.clipboard
+                    ? {
+                          access: (id, enabled) => desktopClipboard?.setAccess(id, enabled ? "guest" : null),
+                          read: async (id) => {
+                              if (desktopClipboard) return desktopClipboard.read(id);
+                              const clipboard = (this.focusedStageWindow() ?? window).navigator.clipboard;
+                              return { text: await clipboard.readText() };
+                          },
+                          write: async (id, text) => {
+                              if (desktopClipboard) return desktopClipboard.write(id, text);
+                              await (this.focusedStageWindow() ?? window).navigator.clipboard.writeText(text);
+                              return true;
+                          },
+                          notice: (kind) => this.onClipboardNotice("guest", kind),
+                      }
+                    : undefined,
         });
         this.disposables.track(() => this.guest.dispose());
         this.disposables.track(() => this.sound.dispose());
@@ -246,6 +270,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
             clearTimeout(this.endedTimer);
             clearTimeout(this.focusTimer);
             clearTimeout(this.tookBackTimer);
+            clearTimeout(this.clipboardTimer);
         });
         this.disposables.track(this.stopHosting);
         // Last: the guest and host above still tell the other side they are going.
@@ -271,9 +296,25 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
             if (event.type === "focus" || event.type === "blur") this.onFocus();
             else this.onControllersChanged();
         };
+        let copyTimer: ReturnType<typeof setTimeout> | undefined;
+        const readClipboard = (): void => {
+            if (!target.document.hidden) void this.guest.readClipboard();
+        };
+        const onCopy = (): void => {
+            clearTimeout(copyTimer);
+            // The copy event runs before the operating system clipboard is updated.
+            copyTimer = setTimeout(readClipboard, 0);
+        };
         for (const name of WINDOW_EVENTS) target.addEventListener(name, onEvent);
+        target.addEventListener("focus", readClipboard);
+        target.document.addEventListener("visibilitychange", readClipboard);
+        target.document.addEventListener("copy", onCopy, true);
         return () => {
             for (const name of WINDOW_EVENTS) target.removeEventListener(name, onEvent);
+            target.removeEventListener("focus", readClipboard);
+            target.document.removeEventListener("visibilitychange", readClipboard);
+            target.document.removeEventListener("copy", onCopy, true);
+            clearTimeout(copyTimer);
         };
     }
 
@@ -444,9 +485,15 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
                 ...this.person(seat.holder.userId),
                 grantId: seat.grantId,
                 seat: seat.seat,
-                phase: seat.phase,
+                phase: seat.permissions.controller ? seat.phase : (seat.control ?? "waiting"),
                 control: seat.control !== null,
                 direct: host.directStats(seat.grantId),
+                permissions: seat.permissions,
+                canChangeControl:
+                    (seat.granular || seat.control !== null) &&
+                    host.canChangeDesktopInput(seat.grantId) &&
+                    this.confirmingRequest === null,
+                canShareClipboard: seat.granular && !!this.pads?.clipboard,
             })),
             tookBackFrom: this.tookBackFrom,
             stream: this.streamSettings,
@@ -508,6 +555,9 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
                     reconnecting: phase.reconnecting,
                     control: phase.control,
                     captured: phase.captured,
+                    permissions: phase.permissions,
+                    clipboardEnabled: phase.clipboardEnabled,
+                    canShareClipboard: !!this.pads?.clipboard || !!navigator.clipboard,
                     direct: this.guest.directPicture ? (this.guest.directStats ?? NO_STATS) : null,
                 };
                 break;
@@ -541,6 +591,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
                 confirming: this.confirmingRequest === request.requestId,
             })),
             guests: this.guestStates(),
+            clipboardNotice: this.clipboardNotice,
         });
         this.updateJoinGesture();
     };
@@ -658,7 +709,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
                 const holder = host.seats.controlHolder;
                 if (!sink.isCurrentDesk(event.id) || !holder) break;
                 logger.warn("Remote play: the keyboard and mouse could not be made");
-                host.remove(holder.grantId, "lost");
+                host.reclaimControl();
                 break;
             }
             case "desk-rested":
@@ -671,8 +722,9 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         }
     }
 
-    /** Ends the seat that has control, and tells the host they have their computer back. */
+    /** Releases keyboard and mouse control and tells the host they have their computer back. */
     private tookBack(): void {
+        this.controlGeneration++;
         const holder = this.host?.seats.controlHolder;
         if (!holder) return;
         clearTimeout(this.tookBackTimer);
@@ -733,13 +785,21 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
 
     private beginHosting(pads: RemotePlayPadApi): void {
         const sink = new DesktopPadSink(pads);
-        const host = new RemotePlayHost({
+        const clipboard = pads.clipboard;
+        const host: RemotePlayHost = new RemotePlayHost({
             control: this.control,
             routes: this.routes,
             sink,
             trustOf: this.trustOf,
             // Desktop apps from before keyboard and mouse control cannot give it.
             allowsControl: typeof pads.confirmControl === "function",
+            clipboard: clipboard
+                ? {
+                      watch: (grantId, enabled) => clipboard.setAccess(grantId, enabled ? "host" : null),
+                      write: (grantId, text) => clipboard.write(grantId, text),
+                      notice: (kind) => this.onClipboardNotice("host", kind),
+                  }
+                : undefined,
             stream: {
                 tracks: () => this.props.call.remotePlayTransport?.localShareTracks?.() ?? [],
                 options: this.streamOptions,
@@ -750,6 +810,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         host.on(HostEvent.Requested, this.onRequested);
         this.host = host;
         this.stopPadEvents = pads.onEvent((event) => this.onPadEvent(host, sink, event));
+        this.stopClipboardEvents = clipboard?.onChange((id, value) => host.shareClipboard(id, value));
         host.setTransport(this.props.call.remotePlayTransport);
         this.refresh();
     }
@@ -757,6 +818,9 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
     public stopHosting = (): void => {
         const host = this.host;
         this.host = null;
+        this.controlGeneration++;
+        this.stopClipboardEvents?.();
+        this.stopClipboardEvents = undefined;
         this.stopPadEvents?.();
         this.stopPadEvents = undefined;
         if (host) {
@@ -788,35 +852,75 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
             await host.allow(requestId, false);
             return;
         }
-        const pads = this.pads;
         const request = host.requests.find((candidate) => candidate.requestId === requestId);
-        if (!pads?.confirmControl || !request || !host.canGrantControl(requestId)) return;
-        const person = this.person(request.from.userId);
-        // The desktop app asks again, in a dialog of its own, which a page cannot draw or answer.
-        this.confirmingRequest = requestId;
+        if (!request || !host.canGrantControl(requestId)) return;
+        await this.confirmNativeControl(requestId, this.person(request.from.userId), async (current) => {
+            const seat = await host.allow(requestId, true, current);
+            return !!seat?.control;
+        });
+    };
+
+    private async confirmNativeControl(
+        id: string,
+        person: RemotePlayPerson,
+        apply: (current: () => boolean) => boolean | Promise<boolean>,
+    ): Promise<void> {
+        const pads = this.pads;
+        if (!pads?.confirmControl || this.confirmingRequest) return;
+        const generation = this.controlGeneration;
+        const current = (): boolean => !this.isDisposed && generation === this.controlGeneration;
+        this.confirmingRequest = id;
         this.refresh();
         let agreed = false;
+        let granted = false;
         try {
             agreed = await pads.confirmControl(person.displayName, person.userId);
+            if (agreed && current()) granted = await apply(current);
         } catch (error) {
-            logger.warn("Remote play: could not ask about control", error);
+            logger.warn("Remote play: could not give control", error);
+        } finally {
+            if (agreed && (!granted || !current())) pads.closeDesk();
+            if (this.confirmingRequest === id) this.confirmingRequest = null;
+            if (!this.isDisposed) {
+                this.followControl();
+                this.refresh();
+            }
         }
-        this.confirmingRequest = null;
-        if (this.host !== host || this.isDisposed) {
-            if (agreed) pads.closeDesk();
+    }
+
+    /** Changes the current permission on a live seat, asking the desktop before enabling native input. */
+    public setPlayerPermission = async (
+        grantId: string,
+        permission: RemotePlayPermission,
+        enabled: boolean,
+    ): Promise<void> => {
+        const host = this.host;
+        if (!host) return;
+        const native = permission === "keyboard" || permission === "mouse";
+        if (!native || !enabled || host.seats.controlHolder?.grantId === grantId) {
+            host.changePermissions(grantId, { [permission]: enabled });
             return;
         }
-        if (!agreed) {
-            // The card stays: they may still let them play with a controller, or decline.
-            this.refresh();
-            return;
-        }
-        const seat = await host.allow(requestId, true);
-        // The request went, or control went to nobody: the agreement must not wait for someone else.
-        if (!seat || !host.seats.controlHolder || this.host !== host) pads.closeDesk();
-        this.followControl();
-        this.refresh();
+        const seat = host.seats.list.find((entry) => entry.grantId === grantId);
+        if (!seat || !host.canChangeDesktopInput(grantId)) return;
+        await this.confirmNativeControl(grantId, this.person(seat.holder.userId), () =>
+            host.changePermissions(grantId, { [permission]: true }),
+        );
     };
+
+    /** Enables or disables sharing this guest device's clipboard. */
+    public setClipboardEnabled = (enabled: boolean): void => this.guest.setClipboardEnabled(enabled);
+
+    private onClipboardNotice(side: RemotePlayClipboardNotice["side"], kind: RemotePlayClipboardNotice["kind"]): void {
+        if (this.isDisposed) return;
+        clearTimeout(this.clipboardTimer);
+        this.clipboardNotice = { side, kind };
+        this.snapshot.merge({ clipboardNotice: this.clipboardNotice });
+        this.clipboardTimer = setTimeout(() => {
+            this.clipboardNotice = null;
+            if (!this.isDisposed) this.snapshot.merge({ clipboardNotice: null });
+        }, 4_000);
+    }
 
     public decline = (requestId: string): void => {
         void this.host?.decline(requestId);

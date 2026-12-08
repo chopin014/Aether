@@ -1,3 +1,4 @@
+import type { RemotePlayPermission } from "shared-types";
 import React, {
     type JSX,
     type PointerEvent as ReactPointerEvent,
@@ -21,6 +22,7 @@ import {
 
 import { useViewModel } from "../../core/viewmodel";
 import { useI18n } from "../../core/i18n/i18nContext";
+import { ClipboardNotice, permissionLabels } from "./RemotePlayPermissions";
 import { GamepadIcon } from "./GamepadIcon";
 import { directSummary, StatsOverlay, useStatsShortcut } from "./RemotePlayStats";
 import type {
@@ -54,7 +56,7 @@ function keyboardOf(win: Window | null): KeyboardLock | undefined {
 function statusHint(_t: Translate, state: Playing, hostName: string): { text: string; warn: boolean } | null {
     if (state.reconnecting) return { text: _t("desktop|remote_play|reconnecting"), warn: true };
     // Playing with the keyboard and mouse needs no controller: say nothing about one that is missing.
-    const padMatters = !state.control || state.controllerConnected;
+    const padMatters = state.permissions?.controller !== false && (!state.control || state.controllerConnected);
     if (padMatters && !state.controllerConnected) {
         return { text: _t("desktop|remote_play|controller_disconnected"), warn: true };
     }
@@ -65,6 +67,8 @@ function statusHint(_t: Translate, state: Playing, hostName: string): { text: st
     if (padMatters && state.status === "waiting") {
         return { text: _t("desktop|remote_play|release_to_start"), warn: false };
     }
+    if (!state.control && state.permissions?.controller === false)
+        return { text: _t("desktop|remote_play|watching"), warn: false };
     if (state.status === "starting") return { text: _t("desktop|remote_play|connecting"), warn: false };
     return null;
 }
@@ -116,7 +120,7 @@ interface RemotePlayGameProps {
  */
 export function RemotePlayGame({ vm, state, hostName, stage }: RemotePlayGameProps): JSX.Element {
     const { translate: _t } = useI18n();
-    const { voiceOverlay, statsOverlay } = useViewModel(vm);
+    const { voiceOverlay, statsOverlay, clipboardNotice } = useViewModel(vm);
     const captureRef = useRef<HTMLButtonElement>(null);
     // The window this game is shown in, which may be a popped-out one, for the connection details shortcut.
     const [win, setWin] = useState<Window | null>(null);
@@ -131,8 +135,16 @@ export function RemotePlayGame({ vm, state, hostName, stage }: RemotePlayGamePro
             <span ref={anchor} hidden />
             {state.direct && <DirectPicture vm={vm} />}
             {statsOverlay && <StatsOverlay state={state} />}
+            {clipboardNotice?.side === "guest" && (
+                <div className={styles.clipboardNotice}>
+                    <ClipboardNotice kind={clipboardNotice.kind} />
+                </div>
+            )}
             {state.control && (
                 <ControlCapture
+                    key={state.permissions?.mouse === false ? "keyboard" : "pointer"}
+                    keyboard={state.permissions?.keyboard ?? true}
+                    mouse={state.permissions?.mouse ?? true}
                     layerRef={captureRef}
                     vm={vm}
                     hostName={hostName}
@@ -159,7 +171,8 @@ export function RemotePlayGame({ vm, state, hostName, stage }: RemotePlayGamePro
                         <GamepadIcon width={16} height={16} aria-hidden="true" />
                         {_t("desktop|remote_play|player_number", { seat: state.seat })}
                     </span>
-                    {state.control && (
+                    {state.permissions && <GuestPermissions vm={vm} state={state} />}
+                    {!state.permissions && state.control && (
                         <span className={styles.controlBadge} title={_t("desktop|remote_play|control_badge_title")}>
                             <KeyboardIcon width={16} height={16} aria-hidden="true" />
                             {_t("desktop|remote_play|control_badge")}
@@ -206,6 +219,35 @@ export function RemotePlayGame({ vm, state, hostName, stage }: RemotePlayGamePro
     );
 }
 
+/** The permissions granted by the host and the guest's local clipboard switch. */
+function GuestPermissions({ vm, state }: { vm: RemotePlayViewModel; state: Playing }): JSX.Element | null {
+    const { translate: _t } = useI18n();
+    const permissions = state.permissions;
+    if (!permissions) return null;
+    const labels = permissionLabels(_t);
+    const granted = (Object.keys(labels) as RemotePlayPermission[]).filter((permission) => permissions[permission]);
+    return (
+        <>
+            {granted.length > 0 && (
+                <Text as="span" size="xs" className={styles.muted}>
+                    {granted.map((permission) => labels[permission]).join(" · ")}
+                </Text>
+            )}
+            {permissions.clipboard && state.canShareClipboard && (
+                <button
+                    type="button"
+                    className={styles.secondaryButton}
+                    aria-pressed={state.clipboardEnabled ?? false}
+                    onClick={() => vm.setClipboardEnabled(!state.clipboardEnabled)}
+                    title={_t("desktop|remote_play|clipboard_hint")}
+                >
+                    {_t("desktop|remote_play|share_my_clipboard")}
+                </button>
+            )}
+        </>
+    );
+}
+
 interface ControlCaptureProps {
     /** The layer: clicking it takes the keyboard and mouse. */
     layerRef: React.RefObject<HTMLButtonElement | null>;
@@ -213,6 +255,8 @@ interface ControlCaptureProps {
     hostName: string;
     captured: boolean;
     fullscreen: boolean;
+    keyboard: boolean;
+    mouse: boolean;
 }
 
 /**
@@ -220,7 +264,15 @@ interface ControlCaptureProps {
  * and mouse movement then goes to the sharer instead of this app. Escape gives them back; while the game is
  * fullscreen and the keyboard is locked to it, a tap of Escape goes to the game and holding it gives them back.
  */
-function ControlCapture({ layerRef, vm, hostName, captured, fullscreen }: ControlCaptureProps): JSX.Element {
+function ControlCapture({
+    layerRef,
+    vm,
+    hostName,
+    captured,
+    fullscreen,
+    keyboard: keyboardGranted,
+    mouse,
+}: ControlCaptureProps): JSX.Element {
     const { translate: _t } = useI18n();
     const [locked, setLocked] = useState(false);
     const [keyboardLocked, setKeyboardLocked] = useState(false);
@@ -232,6 +284,7 @@ function ControlCapture({ layerRef, vm, hostName, captured, fullscreen }: Contro
         const layer = layerRef.current;
         const doc = layer?.ownerDocument;
         if (!layer || !doc) return;
+        if (!mouse) return () => vm.setControlCaptured(false);
         const onChange = (): void => {
             const isLocked = doc.pointerLockElement === layer;
             setLocked(isLocked);
@@ -243,7 +296,7 @@ function ControlCapture({ layerRef, vm, hostName, captured, fullscreen }: Contro
             if (doc.pointerLockElement === layer) doc.exitPointerLock();
             vm.setControlCaptured(false);
         };
-    }, [vm, layerRef]);
+    }, [vm, layerRef, mouse]);
 
     // The game let go by itself, say when the window lost focus: the pointer goes back too.
     const wasCaptured = useRef(false);
@@ -252,14 +305,15 @@ function ControlCapture({ layerRef, vm, hostName, captured, fullscreen }: Contro
         if (wasCaptured.current && !captured && layer && layer.ownerDocument.pointerLockElement === layer) {
             layer.ownerDocument.exitPointerLock();
         }
+        if (!mouse && wasCaptured.current && !captured) setLocked(false);
         wasCaptured.current = captured;
-    }, [captured, layerRef]);
+    }, [captured, layerRef, mouse]);
 
     // In fullscreen, ask for the keyboard too, so Escape and system shortcuts reach the game.
     useEffect(() => {
         const layer = layerRef.current;
         const keyboard = keyboardOf(layer?.ownerDocument.defaultView ?? null);
-        if (!locked || !fullscreen || !keyboard) {
+        if (!locked || !fullscreen || !keyboard || !keyboardGranted || !mouse) {
             setKeyboardLocked(false);
             return;
         }
@@ -273,7 +327,7 @@ function ControlCapture({ layerRef, vm, hostName, captured, fullscreen }: Contro
             keyboard.unlock();
             setKeyboardLocked(false);
         };
-    }, [locked, fullscreen, layerRef]);
+    }, [locked, fullscreen, layerRef, keyboardGranted, mouse]);
 
     useEffect(() => {
         if (!locked) return;
@@ -290,13 +344,17 @@ function ControlCapture({ layerRef, vm, hostName, captured, fullscreen }: Contro
         let escapeTimer: ReturnType<typeof setTimeout> | undefined;
         let escapeDown = false;
         // The lock can go before this listener does: input after that is this app's again.
-        const held = (): boolean => doc.pointerLockElement === layer;
+        const held = (): boolean => (mouse ? doc.pointerLockElement === layer : doc.activeElement === layer);
         const onKey = (event: KeyboardEvent): void => {
-            if (!held()) return;
+            if (!held() || !keyboardGranted) return;
             event.preventDefault();
             event.stopPropagation();
             const down = event.type === "keydown";
             if (event.code === "Escape") {
+                if (!mouse) {
+                    layer.blur();
+                    return;
+                }
                 // Without the keyboard lock, the browser gives the pointer back on Escape itself.
                 if (!keyboardLocked) return;
                 if (down && !event.repeat) {
@@ -318,7 +376,7 @@ function ControlCapture({ layerRef, vm, hostName, captured, fullscreen }: Contro
             vm.controlKey(event.code, down);
         };
         const onMouse = (event: MouseEvent): void => {
-            if (!held()) return;
+            if (!mouse || !held()) return;
             event.preventDefault();
             if (event.type === "mousemove") vm.controlMove(event.movementX, event.movementY);
             else if (event.type === "mousedown" || event.type === "mouseup") {
@@ -326,12 +384,12 @@ function ControlCapture({ layerRef, vm, hostName, captured, fullscreen }: Contro
             }
         };
         const onWheel = (event: WheelEvent): void => {
-            if (!held()) return;
+            if (!mouse || !held()) return;
             event.preventDefault();
             vm.controlWheel(event.deltaX, event.deltaY, event.deltaMode);
         };
         const prevent = (event: Event): void => {
-            if (held()) event.preventDefault();
+            if (mouse && held()) event.preventDefault();
         };
         const options = { capture: true, passive: false };
         doc.addEventListener("keydown", onKey, options);
@@ -353,7 +411,7 @@ function ControlCapture({ layerRef, vm, hostName, captured, fullscreen }: Contro
             doc.removeEventListener("contextmenu", prevent, options);
             doc.removeEventListener("auxclick", prevent, options);
         };
-    }, [locked, keyboardLocked, vm, layerRef]);
+    }, [locked, keyboardLocked, vm, layerRef, keyboardGranted, mouse]);
 
     const release = keyboardLocked ? _t("desktop|remote_play|release_hold_esc") : _t("desktop|remote_play|release_esc");
     return (
@@ -363,15 +421,28 @@ function ControlCapture({ layerRef, vm, hostName, captured, fullscreen }: Contro
                 type="button"
                 className={styles.captureLayer}
                 data-captured={locked || undefined}
+                data-pointer={mouse || undefined}
                 aria-label={
                     locked
                         ? _t("desktop|remote_play|captured_toast", { name: hostName })
                         : _t("desktop|remote_play|capture_prompt", { name: hostName })
                 }
                 aria-describedby={hintId}
+                onBlur={() => {
+                    if (!mouse && locked) {
+                        setLocked(false);
+                        vm.setControlCaptured(false);
+                    }
+                }}
                 onClick={(event) => {
                     if (locked) return;
                     const layer = event.currentTarget;
+                    if (!mouse) {
+                        layer.focus();
+                        setLocked(true);
+                        vm.setControlCaptured(true);
+                        return;
+                    }
                     try {
                         // Raw movement where the browser has it: games want the mouse's own motion, unaccelerated.
                         const result = layer.requestPointerLock({ unadjustedMovement: true }) as unknown;
@@ -393,7 +464,7 @@ function ControlCapture({ layerRef, vm, hostName, captured, fullscreen }: Contro
                     </span>
                 )}
                 <span id={hintId} className={locked ? styles.visuallyHidden : styles.captureHint} aria-hidden="true">
-                    {_t("desktop|remote_play|capture_hint")}
+                    {mouse ? _t("desktop|remote_play|capture_hint") : _t("desktop|remote_play|capture_keyboard_hint")}
                 </span>
             </button>
             {locked && (
@@ -622,22 +693,29 @@ function PlayApplet({ vm, state, hostName, stage, hint, voiceOverlay, onCapture 
                         <Text size="xs" weight="semibold" className={styles.sectionTitle} aria-hidden="true">
                             {_t("desktop|remote_play|section_input")}
                         </Text>
-                        <div className={styles.row}>
-                            <GamepadIcon width={16} height={16} aria-hidden="true" />
-                            <Text size="sm" className={styles.rowLabel}>
-                                {_t("desktop|remote_play|controller")}
-                            </Text>
-                            <Text size="sm" className={styles.muted}>
-                                {state.controllerConnected
-                                    ? _t("desktop|remote_play|controller_connected")
-                                    : _t("desktop|remote_play|controller_missing")}
-                            </Text>
-                        </div>
+                        {state.permissions && <GuestPermissions vm={vm} state={state} />}
+                        {state.permissions?.controller !== false && (
+                            <div className={styles.row}>
+                                <GamepadIcon width={16} height={16} aria-hidden="true" />
+                                <Text size="sm" className={styles.rowLabel}>
+                                    {_t("desktop|remote_play|controller")}
+                                </Text>
+                                <Text size="sm" className={styles.muted}>
+                                    {state.controllerConnected
+                                        ? _t("desktop|remote_play|controller_connected")
+                                        : _t("desktop|remote_play|controller_missing")}
+                                </Text>
+                            </div>
+                        )}
                         {state.control && (
                             <div className={styles.row}>
                                 <KeyboardIcon width={16} height={16} aria-hidden="true" />
                                 <Text size="sm" className={styles.rowLabel}>
-                                    {_t("desktop|remote_play|keyboard_mouse")}
+                                    {state.permissions?.mouse === false
+                                        ? _t("desktop|remote_play|keyboard")
+                                        : state.permissions?.keyboard === false
+                                          ? _t("desktop|remote_play|mouse")
+                                          : _t("desktop|remote_play|keyboard_mouse")}
                                 </Text>
                                 <button
                                     type="button"
