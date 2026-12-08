@@ -1050,7 +1050,9 @@
             "title": "Roles",
             "unnamed": "new role",
             "unsaved": "Careful — you have unsaved changes!",
-            "view": "View role"
+            "view": "View role",
+            "view_as_role": "View Server As Role",
+            "view_as_role_description": "This will let you test what actions this role can take and what channels it can see. Only available to Server Owners and Admins."
         },
         "search": {
             "box": {
@@ -1374,6 +1376,20 @@
             "unsupported_package": "This package doesn't support automatic updates.",
             "unsupported_platform": "Automatic updates aren't available on this platform.",
             "version_unknown": "Unknown"
+        },
+        "view_as_role": {
+            "back": "Back to Roles Settings",
+            "disable": "Disable",
+            "everyone": "@everyone",
+            "label": "Viewing the server as a role",
+            "no_permission": "You do not have permissions to use this feature",
+            "search": "Search Roles",
+            "select": "Select Roles",
+            "viewing": {
+                "one": "You are viewing this server as %(count)s role.",
+                "other": "You are viewing this server as %(count)s roles."
+            },
+            "viewing_everyone": "You are viewing this server as @everyone."
         },
         "voice": {
             "average_ping": "Average ping",

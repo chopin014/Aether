@@ -13,6 +13,7 @@ import { UIComponent } from "../../settings/UIFeature";
 import { showCreateNewRoom } from "../../utils/space";
 import dispatcher from "../../dispatcher/dispatcher";
 import { Action } from "../../dispatcher/actions";
+import { viewedAsPermissions } from "../../roles/ViewAsRoleStore";
 
 /**
  * Check if the user has access to the options menu.
@@ -58,6 +59,9 @@ export async function createRoom(space?: Room | null): Promise<void> {
 export function hasCreateRoomRights(matrixClient: MatrixClient, space?: Room | null): boolean {
     const hasUIRight = shouldShowComponent(UIComponent.CreateRooms);
     if (!space || !hasUIRight) return hasUIRight;
+    // Viewing the server as some roles, it is theirs to say, as on Discord.
+    const viewedAs = viewedAsPermissions(matrixClient, space);
+    if (viewedAs) return viewedAs.has("manage_channels");
 
     return Boolean(
         space

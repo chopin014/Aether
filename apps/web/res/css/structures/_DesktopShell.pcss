@@ -631,6 +631,30 @@ body.mx_DesktopShell [class*="_arrow_"]:has(~ [class*="_caption_"] > [data-serve
         padding-inline-end: calc(var(--cpd-space-4x) + var(--mx-window-controls-inline-size));
     }
 
+    /*
+     * The "View Server As Role" notice across the top of the app. Where the window controls are drawn over the top
+     * right, it takes their height and moves the window like a title bar, keeping its buttons clear of them; the
+     * panes below then no longer need to leave the controls room.
+     */
+    .mx_ViewAsRoleNotice {
+        flex: none;
+        -webkit-app-region: drag;
+
+        > * {
+            min-height: max(40px, var(--mx-window-controls-block-size));
+            padding-inline-end: calc(var(--cpd-space-2x) + var(--mx-window-controls-inline-size));
+        }
+
+        button {
+            -webkit-app-region: no-drag;
+        }
+
+        + .mx_MatrixChat {
+            --mx-window-controls-inline-size: 0px;
+            --mx-window-controls-block-size: 0px;
+        }
+    }
+
     /* The resizable panel's inner flex item must shrink to zero when collapsed. */
     .mx_LeftPanel_panel {
         min-width: 0;
