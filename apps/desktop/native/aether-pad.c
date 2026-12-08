@@ -419,8 +419,8 @@ static int open_absolute_pointer(void) {
              ioctl(fd, UI_SET_EVBIT, EV_REL) == 0 && ioctl(fd, UI_SET_EVBIT, EV_SYN) == 0;
     for (size_t i = 0; ok && i < DESK_BUTTON_COUNT; i++) ok = ioctl(fd, UI_SET_KEYBIT, DESK_BUTTONS[i].code) == 0;
     struct uinput_setup setup = {.id.bustype = BUS_VIRTUAL, .name = "Aether remote absolute pointer"};
-    ok = ok && enable_wheel(fd) && set_axis(fd, ABS_X, 0, POINTER_RANGE, 0, 0) == 0 &&
-         set_axis(fd, ABS_Y, 0, POINTER_RANGE, 0, 0) == 0 && ioctl(fd, UI_SET_PROPBIT, INPUT_PROP_POINTER) == 0 &&
+    ok = ok && enable_wheel(fd) && set_axis(fd, ABS_X, 0, POINTER_RANGE, 0, 0, 0) == 0 &&
+         set_axis(fd, ABS_Y, 0, POINTER_RANGE, 0, 0, 0) == 0 && ioctl(fd, UI_SET_PROPBIT, INPUT_PROP_POINTER) == 0 &&
          ioctl(fd, UI_SET_PHYS, "aether/remote-play/absolute") == 0 &&
          ioctl(fd, UI_DEV_SETUP, &setup) == 0 && ioctl(fd, UI_DEV_CREATE) == 0;
     if (!ok) {

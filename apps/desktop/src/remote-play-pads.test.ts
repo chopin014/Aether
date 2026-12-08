@@ -563,7 +563,7 @@ int main(void) {
         pads.openDesk(1);
         helper.reply(1, 1);
         expect(deskFrames(helper).at(-1)).toEqual([11, 1, 210, 4, 0]);
-        helper.reply(5, 1, 9);
+        helper.reply(6, 1, 9);
         helper.stdout.write(Buffer.from([2, 1, 1]));
         expect(events.at(-1)?.type).toBe("desk-opened");
         helper.stdout.write(Buffer.from([0, 0, 10, 20, 30, 255]));
@@ -770,8 +770,6 @@ describe.skipIf(!canMakeDevices)("aether-pad on this kernel", () => {
     ] as const)("reports $type inputs and rumble through a grabbed device", async (pad) => {
         const directory = mkdtempSync(path.join(tmpdir(), "aether-pad-"));
         const binary = path.join(directory, "aether-pad");
-        const grabber = path.join(directory, "grab");
-        execFileSync("cc", ["-O2", "-x", "c", "-", "-o", grabber], { input: GRABBER });
         execFileSync("cc", ["-O2", "-Wall", "-Wextra", "-Werror", source, "-o", binary]);
         const grabber = path.join(directory, "grab");
         execFileSync("cc", ["-O2", "-Wall", "-Wextra", "-Werror", "-x", "c", "-", "-o", grabber], {
