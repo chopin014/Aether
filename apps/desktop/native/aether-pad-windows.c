@@ -54,7 +54,7 @@ enum { OP_DESK_OPEN = 5, OP_DESK_KEY = 6, OP_DESK_BUTTON = 7, OP_DESK_MOVE = 8, 
 #define KEY_EXTENDED 0x100
 /* ...or a virtual key, for the few keys Windows cannot be sent by scan code. */
 #define KEY_VIRTUAL 0x8000
-enum { REPLY_READY = 0, REPLY_OPENED = 1, REPLY_FAILED = 2, REPLY_CLOSED = 3, REPLY_RESTED = 4 };
+enum { REPLY_READY = 0, REPLY_OPENED = 1, REPLY_FAILED = 2, REPLY_CLOSED = 3, REPLY_RESTED = 4, REPLY_RUMBLE = 5 };
 
 /* XInput button bits, as Aether sends them and as the bus takes them. */
 #define KNOWN_BUTTONS 0xF7FF
@@ -69,6 +69,12 @@ struct seat {
     /* The controller's slot on the bus, 0 while the seat has none. */
     ULONG serial;
     struct pad_state state;
+#ifndef AETHER_PAD_FAKE_BUS
+    OVERLAPPED notification;
+    XUSB_REQUEST_NOTIFICATION motors;
+    BOOL notification_pending;
+    uint16_t rumble;
+#endif
 };
 
 static struct seat seats[LAST_SEAT + 1];
@@ -133,13 +139,27 @@ static void submit(ULONG serial, const struct pad_state *state) {
     (void)state;
 }
 
+static void cancel_notification(struct seat *entry) {
+    (void)entry;
+}
+
+static void take_notifications(void) {
+}
+
 #else
 
 static HANDLE bus = INVALID_HANDLE_VALUE;
 
 static BOOL control(DWORD code, void *request, DWORD size) {
+    OVERLAPPED operation = {.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL)};
+    if (!operation.hEvent) return FALSE;
     DWORD transferred = 0;
-    return DeviceIoControl(bus, code, request, size, NULL, 0, &transferred, NULL);
+    BOOL ok = DeviceIoControl(bus, code, request, size, NULL, 0, &transferred, &operation);
+    if (!ok && GetLastError() == ERROR_IO_PENDING) ok = GetOverlappedResult(bus, &operation, &transferred, TRUE);
+    DWORD error = GetLastError();
+    CloseHandle(operation.hEvent);
+    SetLastError(error);
+    return ok;
 }
 
 /* Finds the bus and checks it speaks this version of its interface. */
@@ -161,7 +181,7 @@ static int connect_bus(void) {
         if (SetupDiGetDeviceInterfaceDetailW(set, &item, detail, needed, NULL, NULL)) {
             HANDLE device = CreateFileW(detail->DevicePath, GENERIC_READ | GENERIC_WRITE,
                                         FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
-                                        FILE_ATTRIBUTE_NORMAL, NULL);
+                                        FILE_FLAG_OVERLAPPED, NULL);
             if (device == INVALID_HANDLE_VALUE) {
                 result = GetLastError() == ERROR_ACCESS_DENIED ? E_ACCES : E_IO;
             } else {
@@ -211,6 +231,53 @@ static int plug(ULONG *serial) {
         return E_IO;
     }
     return E_BUSY;
+}
+
+/* ViGEmClient's notification callback uses this same IOCTL. Keep one overlapped request per seat, so output
+ * reports and controller removal are handled under the same lock as input without waiting for a game report. */
+static void take_notification(uint8_t seat) {
+    struct seat *entry = &seats[seat];
+    if (entry->serial == 0) return;
+    OVERLAPPED *operation = &entry->notification;
+    if (!operation->hEvent) {
+        operation->hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+        if (!operation->hEvent) return;
+    }
+    DWORD transferred = 0;
+    if (!entry->notification_pending) {
+        XUSB_REQUEST_NOTIFICATION_INIT(&entry->motors, entry->serial);
+        if (!DeviceIoControl(bus, IOCTL_XUSB_REQUEST_NOTIFICATION, &entry->motors, entry->motors.Size,
+                             &entry->motors, entry->motors.Size, &transferred, operation)) {
+            entry->notification_pending = GetLastError() == ERROR_IO_PENDING;
+            return;
+        }
+    } else if (!GetOverlappedResult(bus, operation, &transferred, FALSE)) {
+        entry->notification_pending = GetLastError() == ERROR_IO_INCOMPLETE;
+        if (!entry->notification_pending && entry->rumble) {
+            entry->rumble = 0;
+            reply(REPLY_RUMBLE, seat, 0);
+        }
+        return;
+    }
+    entry->notification_pending = FALSE;
+    uint16_t motors = (uint16_t)(entry->motors.LargeMotor | (entry->motors.SmallMotor << 8));
+    if (motors != entry->rumble) {
+        entry->rumble = motors;
+        reply(REPLY_RUMBLE, seat, motors);
+    }
+}
+
+static void take_notifications(void) {
+    for (uint8_t seat = FIRST_SEAT; seat <= LAST_SEAT; seat++) take_notification(seat);
+}
+
+static void cancel_notification(struct seat *entry) {
+    if (entry->notification_pending) {
+        DWORD transferred;
+        CancelIoEx(bus, &entry->notification);
+        GetOverlappedResult(bus, &entry->notification, &transferred, TRUE);
+    }
+    if (entry->notification.hEvent) CloseHandle(entry->notification.hEvent);
 }
 
 static void submit(ULONG serial, const struct pad_state *state) {
@@ -384,8 +451,8 @@ static void close_pad(uint8_t seat) {
     memset(&rest, 0, sizeof(rest));
     submit(entry->serial, &rest);
     unplug(entry->serial);
-    entry->serial = 0;
-    memset(&entry->state, 0, sizeof(entry->state));
+    cancel_notification(entry);
+    memset(entry, 0, sizeof(*entry));
 }
 
 static int parse_state(const uint8_t *bytes, struct pad_state *state) {
@@ -501,10 +568,11 @@ int main(void) {
         ULONGLONG quiet = GetTickCount64() - last_heard;
         /* Past the deadline nothing is due until Aether speaks again: wake up only to look. */
         DWORD wait = quiet < DEADLINE_MS ? (DWORD)(DEADLINE_MS - quiet) : 100;
-        if (wait > 100) wait = 100;
+        if (wait > 16) wait = 16;
         if (WaitForSingleObject(input_ended, wait) == WAIT_OBJECT_0) break;
         EnterCriticalSection(&lock);
         if (GetTickCount64() - last_heard >= DEADLINE_MS) rest_all();
+        take_notifications();
         LeaveCriticalSection(&lock);
     }
     EnterCriticalSection(&lock);

@@ -62,6 +62,8 @@ const enum Reply {
     Closed = 3,
     /** The helper put a seat's controller at rest by itself, as nothing renewed it. */
     Rested = 4,
+    /** Current strong and weak motor magnitudes, one byte each in that order. */
+    Rumble = 5,
 }
 
 const EACCES = 13;
@@ -210,12 +212,16 @@ export class RemotePlayPads {
                         if (!reservation || this.open.get(seat) !== reservation) continue;
                         if (kind === Reply.Failed) this.open.delete(seat);
                         this.emit({ type: kind === Reply.Opened ? "opened" : "failed", seat, id: reservation.id });
-                    } else if (kind === Reply.Rested) {
-                        // Replies come in order: while an open of the seat is still unanswered, the rest was of a
-                        // controller closed since.
+                    } else if (kind === Reply.Rested || kind === Reply.Rumble) {
+                        // Replies come in order: while the current open is unanswered this is from an old controller.
                         const reservation = this.open.get(seat);
                         if (reservation && !this.awaiting.get(seat)?.length) {
-                            this.emit({ type: "rested", seat, id: reservation.id });
+                            const id = reservation.id;
+                            this.emit(
+                                kind === Reply.Rested
+                                    ? { type: "rested", seat, id }
+                                    : { type: "rumble", seat, id, strong: code & 0xff, weak: code >> 8 },
+                            );
                         }
                     }
                 }

@@ -61,6 +61,21 @@ describe("RemotePlayChannel", () => {
         expect(await host.open(packet)).not.toBeNull();
     });
 
+    it("authenticates rumble to its grant and rejects an older motor state after a stop", async () => {
+        const { host, guest, grantId } = await pair();
+        const impostor = await RemotePlayChannel.create("host", grantId, random(GRANT_SECRET_BYTES));
+        const motors = { strong: 255, weak: 128 };
+        await expect(guest.sealRumble(motors)).rejects.toThrow();
+        expect(await guest.open(await impostor.sealRumble(motors))).toBeNull();
+
+        const first = await host.sealRumble(motors);
+        expect(await guest.open(first)).toMatchObject({ kind: PacketKind.Rumble, rumble: motors });
+        const late = await host.sealRumble(motors);
+        const stop = { strong: 0, weak: 0 };
+        expect(await guest.open(await host.sealRumble(stop))).toMatchObject({ kind: PacketKind.Rumble, rumble: stop });
+        expect(await guest.open(late)).toBeNull();
+    });
+
     it("keeps directions apart: a guest cannot open its own packets", async () => {
         const { guest } = await pair();
         expect(await guest.open(await guest.sealPad(pressA))).toBeNull();

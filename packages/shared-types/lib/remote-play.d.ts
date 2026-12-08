@@ -16,6 +16,8 @@ export type RemotePlayPadStatus = { available: true } | { available: false; prob
  * arrives after its seat was closed and opened again is not taken for the new one.
  */
 export type RemotePlayPadEvent =
+    /** Current motor magnitudes as unsigned bytes. */
+    | { type: "rumble"; seat: number; id: number; strong: number; weak: number }
     | { type: "opened"; seat: number; id: number }
     | { type: "failed"; seat: number; id: number }
     /**

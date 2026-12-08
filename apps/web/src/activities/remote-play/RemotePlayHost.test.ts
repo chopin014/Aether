@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { RemotePlayChannel } from "./RemotePlayChannel";
+import { PacketKind, RemotePlayChannel } from "./RemotePlayChannel";
 import { advance, FakeCall, FakeControl, FakeGamepad, RecordingSink, settle } from "./remote-play-mocks";
 import { ACK_TIMEOUT_MS, RemotePlayGuest } from "./RemotePlayGuest";
 import { HostEvent, REQUEST_TIMEOUT_MS, RemotePlayHost, type DeviceTrust } from "./RemotePlayHost";
@@ -94,6 +94,27 @@ describe("RemotePlayHost", () => {
         if (guest.phase.kind === "playing") expect(guest.phase.roundTripMs).not.toBeNull();
         expect(host.seats.list).toEqual([expect.objectContaining({ seat: 2, holder: bob, phase: "active" })]);
         guest.dispose();
+    });
+
+    it("sends rumble only to the holder of the seat over the call", async () => {
+        const first = await playing(bob);
+        const second = await playing(carol);
+        const transport = call.transportOf(FakeCall.identityOf(alice))!;
+        const sent = vi.spyOn(transport, "sendInput");
+        host.controllerRumble(3, { strong: 64, weak: 128 });
+        await advance(125);
+        const rumble = sent.mock.calls.filter(([, packet]) => packet[1] === PacketKind.Rumble);
+        expect(rumble.length).toBeGreaterThan(1);
+        expect(rumble.length).toBeLessThanOrEqual(3);
+        expect(rumble.map(([identity]) => identity)).toEqual(rumble.map(() => FakeCall.identityOf(carol)));
+        expect(first.pad.vibrationActuator.playEffect).not.toHaveBeenCalled();
+        expect(second.pad.vibrationActuator.playEffect).toHaveBeenCalled();
+        host.remove(host.seats.list[1].grantId);
+        sent.mockClear();
+        await advance(150);
+        expect(sent.mock.calls.every(([, packet]) => packet[1] !== PacketKind.Rumble)).toBe(true);
+        first.guest.dispose();
+        second.guest.dispose();
     });
 
     it("tells the guest no when the host declines, or never answers", async () => {

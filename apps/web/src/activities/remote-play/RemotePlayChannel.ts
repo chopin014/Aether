@@ -2,12 +2,12 @@ import { DESK_STATE_BYTES, readDeskState, writeDeskState, type DeskState } from 
 import { PAD_STATE_BYTES, readPadState, writePadState, type PadState } from "./RemotePlayPad";
 
 /**
- * The fast, lossy half of remote play: controller states from a guest to the host, and acknowledgements back.
+ * The fast, lossy half of remote play: input from guest to host, and acknowledgements and rumble back.
  *
- * Packets cross the call's media server, so they are sealed here with AES-256-GCM under keys that only the host and
+ * Packets may cross the call's media server, so they are sealed with AES-256-GCM under keys that only the host and
  * the one guest device they agreed on know: the host makes a fresh secret for each grant and sends it to that device
  * alone, Olm encrypted. Without it nobody, including other people in the call and the media server, can make a packet
- * the host accepts. The packet header is authenticated too, and each direction has its own key and its own counter,
+ * either device accepts. The packet header is authenticated too, and each direction has its own key and counter,
  * which is also the nonce, so a nonce is never used twice with one key.
  *
  * States are absolute, so an older packet of a kind than the newest one taken is worthless: receivers drop it, which
@@ -25,6 +25,8 @@ export enum PacketKind {
     Ack = 2,
     /** Guest to host: a keyboard and mouse state, only from a guest given control. */
     DeskState = 3,
+    /** Host to guest: current motor magnitudes. */
+    Rumble = 4,
 }
 
 /** The bytes of a grant id. */
@@ -78,14 +80,21 @@ export interface AckPacket {
 export type SeatStatus = "waiting" | "applying" | "paused";
 const STATUSES: readonly SeatStatus[] = ["waiting", "applying", "paused"];
 
+/** Current magnitude of each motor, from 0 to 255. */
+export interface RumbleState {
+    readonly strong: number;
+    readonly weak: number;
+}
+
 export type OpenedPacket =
     | { kind: PacketKind.PadState; seq: number; pad: PadPacket }
     | { kind: PacketKind.DeskState; seq: number; desk: DeskPacket }
+    | { kind: PacketKind.Rumble; seq: number; rumble: RumbleState }
     | { kind: PacketKind.Ack; seq: number; ack: AckPacket };
 
 const SENDS: Record<Role, readonly PacketKind[]> = {
     guest: [PacketKind.PadState, PacketKind.DeskState],
-    host: [PacketKind.Ack],
+    host: [PacketKind.Ack, PacketKind.Rumble],
 };
 
 async function directionKey(secret: Uint8Array, grantId: Uint8Array, direction: Role): Promise<CryptoKey> {
@@ -192,6 +201,11 @@ export class RemotePlayChannel {
         return this.seal(PacketKind.Ack, plaintext);
     }
 
+    /** Seals the current motor magnitudes. Hosts only. */
+    public sealRumble({ strong, weak }: RumbleState): Promise<Uint8Array> {
+        return this.seal(PacketKind.Rumble, Uint8Array.of(strong, weak));
+    }
+
     private async seal(kind: PacketKind, plaintext: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
         if (!SENDS[this.role].includes(kind)) throw new Error(`A ${this.role} cannot send this packet`);
         // A counter that wrapped would reuse a nonce. At hundreds of packets a second that takes months: stop instead.
@@ -254,6 +268,11 @@ export class RemotePlayChannel {
             if (!state) return null;
             this.receivedSeq.set(kind, seq);
             return { kind, seq, desk: { sentAt: view.getUint32(0, false), state } };
+        }
+        if (kind === PacketKind.Rumble) {
+            if (plaintext.byteLength !== 2) return null;
+            this.receivedSeq.set(kind, seq);
+            return { kind, seq, rumble: { strong: plaintext[0], weak: plaintext[1] } };
         }
         if (plaintext.byteLength !== ACK_PLAINTEXT_BYTES) return null;
         const status = STATUSES[view.getUint8(10)];

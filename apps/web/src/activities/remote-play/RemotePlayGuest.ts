@@ -1,7 +1,7 @@
 import { decodeBase64, TypedEventEmitter } from "matrix-js-sdk/src/matrix";
 import { logger } from "matrix-js-sdk/src/logger";
 
-import { PacketKind, RemotePlayChannel, type SeatStatus } from "./RemotePlayChannel";
+import { PacketKind, RemotePlayChannel, type RumbleState, type SeatStatus } from "./RemotePlayChannel";
 import { ControlEvent, type ControlLink } from "./RemotePlayControl";
 import {
     deskOnlyLetsGo,
@@ -89,6 +89,9 @@ export type GuestPhase =
 export const POLL_MS = 8;
 /** An unchanged state is sent again this often, which also tells the host the guest is still there. */
 export const HEARTBEAT_MS = 40;
+/** A motor keeps running for at most this long after the last packet. */
+const RUMBLE_DURATION_MS = 180;
+
 /** A changed state is sent this many more times, on the next polls, in case a packet is lost. */
 const REPEATS = 2;
 /** The host should answer a request within this time. */
@@ -150,6 +153,8 @@ interface Playing {
     status: SeatStatus | null;
     roundTripMs: number | null;
     controllerConnected: boolean;
+    actuator?: NonNullable<GamepadLike["vibrationActuator"]>;
+    rumbleEpoch: number;
     /** When the host last answered, or the game started. */
     lastAckAt: number;
     /**
@@ -330,9 +335,12 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         }
         if (kind === "reset") {
             this.mediaGeneration++;
+            if (this.playing) this.stopRumble(this.playing);
             return;
         }
         if (kind === "left") {
+            if (this.playing && this.deps.routes.identityOf(this.playing.host) === identity)
+                this.stopRumble(this.playing);
             if (this.offersByIdentity.delete(identity)) {
                 this.watchExpiry();
                 this.emit(GuestEvent.Changed);
@@ -341,7 +349,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         }
         if (!payload) return;
         if (kind === "offer") this.takeOffer(payload, identity);
-        else if (kind === "input") void this.takeAck(payload, identity);
+        else if (kind === "input") void this.takeHostPacket(payload, identity);
     };
 
     /**
@@ -354,6 +362,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         const playing = this.playing;
         if (!playing || playing.offline === !online) return;
         playing.offline = !online;
+        if (!online) this.stopRumble(playing);
         if (online) playing.repeats = REPEATS + 1;
         if (online && playing.desk) playing.desk.repeats = REPEATS + 1;
         else playing.droppedSinceAck = true;
@@ -389,22 +398,31 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         this.emit(GuestEvent.Changed);
     }
 
-    private async takeAck(payload: Uint8Array, identity: string): Promise<void> {
+    private async takeHostPacket(payload: Uint8Array, identity: string): Promise<void> {
         const playing = this.playing;
         if (!playing || this.deps.routes.identityOf(playing.host) !== identity) return;
-        await this.openAck(playing, payload);
+        await this.openHostPacket(playing, payload);
     }
 
-    /** Opens the host's acknowledgement, whichever way it came. */
-    private async openAck(playing: Playing, payload: Uint8Array): Promise<void> {
+    /** Opens a host packet, whichever way it came. */
+    private async openHostPacket(playing: Playing, payload: Uint8Array): Promise<void> {
         const generation = this.mediaGeneration;
+        const rumbleEpoch = playing.rumbleEpoch;
+        const receivedAt = this.now();
         const opened = await playing.channel.open(payload);
-        if (!opened || opened.kind !== PacketKind.Ack || this.playing !== playing) return;
-        if (generation !== this.mediaGeneration) return;
+        if (!opened || this.playing !== playing || generation !== this.mediaGeneration) return;
+        if (opened.kind === PacketKind.Rumble) {
+            if (playing.rumbleEpoch === rumbleEpoch) {
+                this.playRumble(playing, opened.rumble, RUMBLE_DURATION_MS - (this.now() - receivedAt));
+            }
+            return;
+        }
+        if (opened.kind !== PacketKind.Ack) return;
         const nowMs = Math.floor(this.now()) >>> 0;
         const roundTrip = ((nowMs - opened.ack.echo) >>> 0) - opened.ack.held;
         playing.roundTripMs = roundTrip >= 0 && roundTrip < 10_000 ? roundTrip : playing.roundTripMs;
         playing.status = opened.ack.status;
+        if (playing.status === "paused") this.stopRumble(playing);
         playing.lastAckAt = this.now();
         playing.droppedSinceAck = playing.offline;
         this.publishPlaying();
@@ -443,6 +461,39 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             this.takeBack();
             this.end(host, "unreachable");
         }
+    }
+
+    private playRumble(playing: Playing, { strong, weak }: RumbleState, duration: number): void {
+        if (strong === 0 && weak === 0) {
+            this.stopRumble(playing);
+            return;
+        }
+        if (
+            duration <= 0 ||
+            playing.offline ||
+            playing.status === "paused" ||
+            this.focus !== "focused" ||
+            !playing.armed
+        )
+            return;
+        const pad = this.deps.gamepads()[playing.padIndex];
+        const actuator = pad?.connected && pad.mapping === "standard" ? pad.vibrationActuator : null;
+        if (!actuator) return;
+        playing.actuator = actuator;
+        // Renew short effects only on fresh packets. A lost release or stalled renderer cannot leave the motors on.
+        void actuator
+            .playEffect("dual-rumble", {
+                duration,
+                strongMagnitude: strong / 255,
+                weakMagnitude: weak / 255,
+            })
+            .catch(() => {});
+    }
+
+    private stopRumble(playing: Playing): void {
+        playing.rumbleEpoch++;
+        void playing.actuator?.reset().catch(() => {});
+        playing.actuator = undefined;
     }
 
     private isRequesting(requestId: string): boolean {
@@ -517,6 +568,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         // A press still being sealed was read just as focus left: it is not sent. Keys cannot be held across windows.
         if (this.playing) {
             this.playing.epoch++;
+            this.stopRumble(this.playing);
             if (this.playing.desk) this.releaseDesk(this.playing.desk);
         }
     }
@@ -614,6 +666,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
      * times, as packets can be lost), and waits for the controller to be at rest again before sending anything else.
      */
     private release(playing: Playing, copies = 1, publish = true): void {
+        this.stopRumble(playing);
         playing.epoch++;
         if (playing.armed) {
             playing.armed = false;
@@ -735,6 +788,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             status: null,
             roundTripMs: null,
             controllerConnected: true,
+            rumbleEpoch: 0,
             lastAckAt: this.now(),
             droppedSinceAck: this.transport?.connected === false,
             offline: this.transport?.connected === false,
@@ -793,7 +847,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         // These listeners go with the connection: closing it removes them all.
         /* oxlint-disable element-web/no-leaked-emitter-listener */
         stream.on(StreamEvent.Packet, (packet) => {
-            if (this.playing === playing) void this.openAck(playing, packet);
+            if (this.playing === playing && playing.direct === stream) void this.openHostPacket(playing, packet);
         });
         stream.on(StreamEvent.Changed, () => {
             if (this.playing !== playing) return;
@@ -803,6 +857,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         stream.on(StreamEvent.Closed, () => {
             if (playing.direct !== stream) return;
             playing.direct = null;
+            this.stopRumble(playing);
             if (this.playing !== playing) return;
             this.updateQuiet();
             this.emit(GuestEvent.Changed);

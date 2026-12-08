@@ -6,6 +6,7 @@ import {
     grantTagOf,
     PacketKind,
     RemotePlayChannel,
+    type RumbleState,
     type SeatStatus,
 } from "./RemotePlayChannel";
 import {
@@ -97,6 +98,9 @@ interface Desk {
     lastInputAt: number;
 }
 
+const RUMBLE_INTERVAL_MS = 50;
+const SILENT_MOTORS: RumbleState = { strong: 0, weak: 0 };
+
 interface Seat {
     readonly seat: number;
     readonly holder: Device;
@@ -112,6 +116,10 @@ interface Seat {
     /** When a controller state last came. */
     padInputAt: number;
     lastAckAt: number;
+    rumble: RumbleState;
+    rumbleSent: boolean;
+    rumbleInFlight: boolean;
+    rumbleSentAt: number;
     tokens: number;
     tokensAt: number;
     /** Present when the guest was given control of the keyboard and mouse. */
@@ -234,6 +242,10 @@ export class RemotePlaySeats extends TypedEventEmitter<SeatsEvent, Events> {
             lastInputAt: now,
             padInputAt: now,
             lastAckAt: -Infinity,
+            rumble: SILENT_MOTORS,
+            rumbleSent: false,
+            rumbleInFlight: false,
+            rumbleSentAt: -Infinity,
             tokens: PACKET_BURST,
             tokensAt: now,
             desk: withControl ? { phase: "waiting", opened: false, applied: null, base: null, lastInputAt: now } : null,
@@ -297,6 +309,7 @@ export class RemotePlaySeats extends TypedEventEmitter<SeatsEvent, Events> {
             entry.opened = false;
             entry.applied = NEUTRAL_PAD;
             entry.phase = "waiting";
+            entry.rumble = SILENT_MOTORS;
             if (entry.desk) {
                 entry.desk.opened = false;
                 entry.desk.applied = null;
@@ -330,6 +343,44 @@ export class RemotePlaySeats extends TypedEventEmitter<SeatsEvent, Events> {
         }
     }
 
+    /** Takes the helper's current motor state for this seat's open controller. */
+    public setRumble(seat: number, state: RumbleState): void {
+        const entry = this.seats.get(seat);
+        if (entry?.opened) entry.rumble = state;
+    }
+
+    /** Sends current rumble at most every 50 ms per seat, including one release when it stops. */
+    public sendRumble(send: (seat: SeatInfo, packet: Uint8Array) => void): void {
+        const now = this.now();
+        for (const entry of this.seats.values()) {
+            const state = entry.phase === "active" ? entry.rumble : SILENT_MOTORS;
+            const vibrating = state.strong !== 0 || state.weak !== 0;
+            if (
+                entry.rumbleInFlight ||
+                (!vibrating && !entry.rumbleSent) ||
+                now - entry.rumbleSentAt < RUMBLE_INTERVAL_MS
+            )
+                continue;
+            entry.rumbleInFlight = true;
+            entry.rumbleSentAt = now;
+            const epoch = this.epoch;
+            void entry.channel
+                .sealRumble(state)
+                .then((packet) => {
+                    if (this.seats.get(entry.seat) !== entry) return;
+                    if (vibrating && (epoch !== this.epoch || entry.phase !== "active")) return;
+                    entry.rumbleSent = vibrating;
+                    send(info(entry), packet);
+                })
+                .catch(() => {
+                    // The guest's short effect expires if the channel can no longer send.
+                })
+                .finally(() => {
+                    entry.rumbleInFlight = false;
+                });
+        }
+    }
+
     private takeToken(entry: Seat, now: number): boolean {
         entry.tokens = Math.min(PACKET_BURST, entry.tokens + ((now - entry.tokensAt) * PACKET_RATE) / 1000);
         entry.tokensAt = now;
@@ -352,7 +403,7 @@ export class RemotePlaySeats extends TypedEventEmitter<SeatsEvent, Events> {
         if (!entry || !sameDevice(entry.holder, from) || !this.takeToken(entry, arrivedAt)) return null;
         const epoch = this.epoch;
         const opened = await entry.channel.open(packet);
-        if (!opened || opened.kind === PacketKind.Ack) return null;
+        if (!opened || (opened.kind !== PacketKind.PadState && opened.kind !== PacketKind.DeskState)) return null;
         // Keyboard and mouse states count only from the guest given control.
         if (opened.kind === PacketKind.DeskState && !entry.desk) return null;
         // Decryption takes time. Meanwhile the seat may have ended, input may have been paused or resumed, or the

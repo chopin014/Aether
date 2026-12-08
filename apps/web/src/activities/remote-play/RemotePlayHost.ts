@@ -1,6 +1,7 @@
 import { TypedEventEmitter } from "matrix-js-sdk/src/matrix";
 import { logger } from "matrix-js-sdk/src/logger";
 
+import type { RumbleState } from "./RemotePlayChannel";
 import { ControlEvent, type ControlLink } from "./RemotePlayControl";
 import { encodeOffer, OFFER_INTERVAL_MS, randomId, type ControlMessage, type EndReason } from "./RemotePlayProtocol";
 import { RemotePlaySeats, sameDevice, SeatsEvent, type Device, type PadSink, type SeatInfo } from "./RemotePlaySeats";
@@ -636,8 +637,22 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
         if (entry) this.remove(entry.grantId);
     }
 
+    /** Updates the motors for the current holder of a controller. */
+    public controllerRumble(seat: number, state: RumbleState): void {
+        this.seats.setRumble(seat, state);
+        this.seats.sendRumble(this.sendRumble);
+    }
+
+    private readonly sendRumble = (seat: SeatInfo, packet: Uint8Array): void => {
+        if (this.stopped || !this.deps.control.isMember(seat.holder)) return;
+        if (this.direct.get(seat.grantId)?.stream?.send(packet)) return;
+        const identity = this.deps.routes.identityOf(seat.holder);
+        if (identity) void this.transport?.sendInput(identity, packet);
+    };
+
     private readonly tick = (): void => {
         this.seats.tick();
+        this.seats.sendRumble(this.sendRumble);
         const now = this.now();
         let changed = false;
         for (const request of this.requests) {

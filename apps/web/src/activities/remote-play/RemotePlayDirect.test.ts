@@ -9,6 +9,7 @@ import {
     FakeGuestStream,
     FakeHostStream,
 } from "./remote-play-stream-mocks";
+import { PacketKind } from "./RemotePlayChannel";
 import { GuestEvent, RemotePlayGuest } from "./RemotePlayGuest";
 import { FOLLOW_MS, REOPEN_MS, RESTART_MS, RemotePlayHost } from "./RemotePlayHost";
 import { PadButton } from "./RemotePlayPad";
@@ -121,6 +122,25 @@ describe("direct game connections", () => {
         expect(hostEnd.sent.length).toBeGreaterThan(0);
         expect(guest.phase).toMatchObject({ kind: "playing", status: "applying" });
         if (guest.phase.kind === "playing") expect(guest.phase.roundTripMs).not.toBeNull();
+        guest.dispose();
+    });
+
+    it("sends rumble directly and resumes through the call if that connection closes", async () => {
+        const { guest, pad } = startGuest();
+        await play(guest);
+        const transport = call.transportOf(FakeCall.identityOf(alice))!;
+        const sent = vi.spyOn(transport, "sendInput");
+        const [link] = fakeDirect.hosts.values();
+        host.controllerRumble(2, { strong: 255, weak: 0 });
+        await advance(70);
+        expect(link.sent.some((packet) => packet[1] === PacketKind.Rumble)).toBe(true);
+        expect(sent.mock.calls.every(([, packet]) => packet[1] !== PacketKind.Rumble)).toBe(true);
+        expect(pad.vibrationActuator.playEffect).toHaveBeenCalled();
+
+        [...fakeDirect.guests.values()][0].close();
+        await advance(70);
+        expect(pad.vibrationActuator.reset).toHaveBeenCalled();
+        expect(sent.mock.calls.some(([, packet]) => packet[1] === PacketKind.Rumble)).toBe(true);
         guest.dispose();
     });
 

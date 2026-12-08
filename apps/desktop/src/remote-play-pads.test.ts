@@ -1,16 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
-import {
-    accessSync,
-    constants,
-    existsSync,
-    mkdtempSync,
-    openSync,
-    closeSync,
-    readdirSync,
-    readFileSync,
-    readSync,
-} from "node:fs";
+import { accessSync, constants, existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -85,6 +75,28 @@ function fixture(platform: NodeJS.Platform = "linux") {
 const STATE = Uint8Array.from([0x00, 0x10, 1, 0, 2, 0, 3, 0, 4, 0, 5, 6, 0, 0]);
 
 describe("RemotePlayPads", () => {
+    it("decodes split rumble replies only for the helper's current open", async () => {
+        const { pads, helpers, events } = fixture();
+        const status = pads.status();
+        const [helper] = helpers;
+        helper.reply(0, 0);
+        await status;
+        pads.openSeat(2, 11);
+        helper.reply(1, 2);
+        pads.closeSeat(2);
+        pads.openSeat(2, 12);
+        helper.reply(5, 2, 0xff00);
+        helper.reply(1, 2);
+        helper.stdout.write(Buffer.from([5, 2, 128]));
+        expect(events).toHaveLength(2);
+        helper.stdout.write(Buffer.from([255, 5, 2, 0, 0, 5, 3, 255, 255]));
+        expect(events.slice(2)).toEqual([
+            { type: "rumble", seat: 2, id: 12, strong: 128, weak: 255 },
+            { type: "rumble", seat: 2, id: 12, strong: 0, weak: 0 },
+        ]);
+        pads.stop();
+    });
+
     it("says why other systems have no controllers yet", async () => {
         expect(await fixture("darwin").pads.status()).toEqual({ available: false, problem: "unsupported_os" });
     });
@@ -617,33 +629,14 @@ const canMakeDevices = ((): boolean => {
 describe.skipIf(!canMakeDevices)("aether-pad on this kernel", () => {
     const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../native/aether-pad.c");
 
-    /** Reads key and axis events from an input device until `count` arrive or the time runs out. */
-    function readEvents(fd: number, count: number, timeoutMs: number): [number, number, number][] {
-        const events: [number, number, number][] = [];
-        const buffer = Buffer.alloc(24 * 64);
-        const until = Date.now() + timeoutMs;
-        while (events.length < count && Date.now() < until) {
-            let read = 0;
-            try {
-                read = readSync(fd, buffer);
-            } catch {
-                // Nothing to read yet (non-blocking).
-            }
-            for (let i = 0; i + 24 <= read; i += 24) {
-                const type = buffer.readUInt16LE(i + 16);
-                if (type === 1 || type === 3) {
-                    events.push([type, buffer.readUInt16LE(i + 18), buffer.readInt32LE(i + 20)]);
-                }
-            }
-            if (read === 0) execFileSync("sleep", ["0.01"]);
-        }
-        return events;
-    }
-
     it("makes an Xbox controller that games can read, releases it on its deadline and removes it", async () => {
         const directory = mkdtempSync(path.join(tmpdir(), "aether-pad-"));
         const binary = path.join(directory, "aether-pad");
         execFileSync("cc", ["-O2", "-Wall", "-Wextra", "-Werror", source, "-o", binary]);
+        const grabber = path.join(directory, "grab");
+        execFileSync("cc", ["-O2", "-Wall", "-Wextra", "-Werror", "-x", "c", "-", "-o", grabber], {
+            input: GRABBER,
+        });
         const events: RemotePlayPadEvent[] = [];
         const pads = new RemotePlayPads(
             (event) => events.push(event),
@@ -665,29 +658,27 @@ describe.skipIf(!canMakeDevices)("aether-pad on this kernel", () => {
             expect(node).toMatch(/^event\d+$/);
             expect(readFileSync(`/sys/class/input/${node}/device/name`, "utf8").trim()).toBe("Microsoft X-Box 360 pad");
             expect(readFileSync(`/sys/class/input/${node}/device/id/vendor`, "utf8").trim()).toBe("045e");
-            // udev gives the new node its group a moment after the kernel makes it.
-            const fd = await vi.waitFor(
-                () => openSync(`/dev/input/${node}`, constants.O_RDONLY | constants.O_NONBLOCK),
-                {
-                    timeout: 2000,
-                },
-            );
+            const reader = startGrabber(grabber, node!, "rumble");
             try {
+                await vi.waitFor(() => expect(reader.lines()).toContain("grabbed"));
                 // A pressed, left stick fully up, right trigger fully pressed.
                 pads.apply(4, Uint8Array.from([0x00, 0x10, 0, 0, 0xff, 0x7f, 0, 0, 0, 0, 0, 255, 0, 0]));
-                const pressed = readEvents(fd, 3, 1000);
-                expect(pressed).toContainEqual([1, 0x130, 1]);
-                expect(pressed).toContainEqual([3, 0x01, -32768]);
-                expect(pressed).toContainEqual([3, 0x05, 255]);
-                // No renewal: the helper lets go by itself.
-                const released = readEvents(fd, 3, 1500);
-                expect(released).toContainEqual([1, 0x130, 0]);
-                expect(released).toContainEqual([3, 0x05, 0]);
+                await vi.waitFor(() =>
+                    expect(reader.lines()).toEqual(expect.arrayContaining(["1 304 1", "3 1 -32768", "3 5 255"])),
+                );
+                await vi.waitFor(() =>
+                    expect(events).toContainEqual({ type: "rumble", seat: 4, id: 1, strong: 255, weak: 64 }),
+                );
+                // The effect expires, and with no renewal the helper releases the controller as well.
+                await vi.waitFor(() =>
+                    expect(events).toContainEqual({ type: "rumble", seat: 4, id: 1, strong: 0, weak: 0 }),
+                );
+                await vi.waitFor(() => expect(reader.lines()).toEqual(expect.arrayContaining(["1 304 0", "3 5 0"])));
+                pads.closeSeat(4);
+                await vi.waitFor(() => expect(existsSync(`/sys/class/input/${node}`)).toBe(false));
             } finally {
-                closeSync(fd);
+                reader.child.kill();
             }
-            pads.closeSeat(4);
-            await vi.waitFor(() => expect(existsSync(`/sys/class/input/${node}`)).toBe(false));
         } finally {
             pads.stop();
         }
@@ -704,19 +695,33 @@ const GRABBER = `
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
 int main(int argc, char **argv) {
     if (argc < 3) return 2;
-    int fd = open(argv[1], O_RDONLY);
+    int fd = -1;
+    for (int attempt = 0; attempt < 100 && fd < 0; attempt++) {
+        fd = open(argv[1], O_RDWR);
+        if (fd < 0) usleep(10000);
+    }
     if (fd < 0 || ioctl(fd, EVIOCGRAB, 1) != 0) { printf("nograb\\n"); fflush(stdout); return 1; }
     printf("grabbed\\n");
     fflush(stdout);
     int timeout = atoi(argv[2]);
+    if (argc > 3 && strcmp(argv[3], "rumble") == 0) {
+        struct ff_effect effect = {
+            .type = FF_RUMBLE, .id = -1, .replay = {.length = 240},
+            .u.rumble = {.strong_magnitude = 65535, .weak_magnitude = 64 * 257},
+        };
+        if (ioctl(fd, EVIOCSFF, &effect) != 0) { perror("upload"); return 1; }
+        struct input_event play = {.type = EV_FF, .code = effect.id, .value = 1};
+        if (write(fd, &play, sizeof(play)) != sizeof(play)) { perror("play"); return 1; }
+    }
     struct input_event event;
     struct pollfd input = {.fd = fd, .events = POLLIN};
     while (poll(&input, 1, timeout) > 0 && read(fd, &event, sizeof(event)) == (ssize_t)sizeof(event)) {
-        if (event.type == EV_KEY || event.type == EV_REL) {
+        if (event.type == EV_KEY || event.type == EV_REL || event.type == EV_ABS) {
             printf("%d %d %d\\n", event.type, event.code, event.value);
             fflush(stdout);
         }
@@ -724,6 +729,13 @@ int main(int argc, char **argv) {
     return 0;
 }
 `;
+
+function startGrabber(grabber: string, node: string, ...args: string[]) {
+    const child = spawn(grabber, [`/dev/input/${node}`, "2000", ...args], { stdio: ["ignore", "pipe", "ignore"] });
+    let output = "";
+    child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
+    return { child, lines: () => output.split("\n").filter(Boolean) };
+}
 
 describe.skipIf(!canMakeDevices)("aether-pad keyboard and mouse on this kernel", () => {
     const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../native/aether-pad.c");
@@ -770,21 +782,8 @@ describe.skipIf(!canMakeDevices)("aether-pad keyboard and mouse on this kernel",
             for (const code of [116, 142, 143]) expect(hasCapability(keys, code)).toBe(false);
 
             // Nothing is sent until the device is ours alone.
-            const reader = await vi.waitFor(
-                () => {
-                    const child = spawn(grabber, [`/dev/input/${node}`, "1500"], {
-                        stdio: ["ignore", "pipe", "ignore"],
-                    });
-                    return child;
-                },
-                { timeout: 2000 },
-            );
-            let output = "";
-            // The reader process, and its output with it, ends with the test.
-            // oxlint-disable-next-line element-web/no-leaked-emitter-listener
-            reader.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
-            await vi.waitFor(() => expect(output).toMatch(/^(grabbed|nograb)/), { timeout: 2000 });
-            expect(output.startsWith("grabbed")).toBe(true);
+            const reader = startGrabber(grabber, node!);
+            await vi.waitFor(() => expect(reader.lines()).toContain("grabbed"));
 
             // W and the left button down, moved right 3 and up 4, wheel up a notch.
             const frame = new Uint8Array(42);
@@ -795,7 +794,7 @@ describe.skipIf(!canMakeDevices)("aether-pad keyboard and mouse on this kernel",
             view.setInt16(36, -4, true);
             view.setInt16(38, 120, true);
             pads.applyDesk(frame);
-            const lines = (): string[] => output.split("\n").slice(1).filter(Boolean);
+            const { lines } = reader;
             await vi.waitFor(() =>
                 expect(lines()).toEqual(
                     expect.arrayContaining(["1 17 1", "1 272 1", "2 0 3", "2 1 -4", "2 11 120", "2 8 1"]),
@@ -808,7 +807,7 @@ describe.skipIf(!canMakeDevices)("aether-pad keyboard and mouse on this kernel",
             await vi.waitFor(() => expect(events).toContainEqual({ type: "desk-rested", id: 9 }));
             pads.closeDesk();
             await vi.waitFor(() => expect(existsSync(`/sys/class/input/${node}`)).toBe(false));
-            reader.kill();
+            reader.child.kill();
         } finally {
             pads.stop();
         }

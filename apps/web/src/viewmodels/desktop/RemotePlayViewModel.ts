@@ -627,6 +627,9 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
             case "failed":
                 if (sink.isCurrent(event.seat, event.id)) host.controllerFailed(event.seat);
                 break;
+            case "rumble":
+                if (sink.isCurrent(event.seat, event.id)) host.controllerRumble(event.seat, event);
+                break;
             case "rested":
                 if (sink.isCurrent(event.seat, event.id)) host.controllerRested(event.seat);
                 break;

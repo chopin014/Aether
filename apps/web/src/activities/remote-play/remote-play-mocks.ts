@@ -225,6 +225,10 @@ export class FakeGamepad implements GamepadLike {
     public connected = true;
     public buttons = Array.from({ length: 17 }, () => ({ pressed: false, value: 0 }));
     public axes = [0, 0, 0, 0];
+    public vibrationActuator = {
+        playEffect: vi.fn<GamepadHapticActuator["playEffect"]>().mockResolvedValue("complete"),
+        reset: vi.fn<GamepadHapticActuator["reset"]>().mockResolvedValue("complete"),
+    };
 
     public press(index: number, pressed = true): void {
         this.buttons[index] = { pressed, value: pressed ? 1 : 0 };
