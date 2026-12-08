@@ -23,13 +23,48 @@ const SILENT_INPUT_PEAK = 1 / 65536;
 /** How long the microphone must deliver no sound at all before it is reported as silent. */
 const SILENT_INPUT_SECONDS = 5;
 
+/**
+ * Noise suppression that produces invalid audio this many times within {@link RESTART_WINDOW_SECONDS} is given up
+ * rather than restarted again.
+ */
+const MAX_RESTARTS = 3;
+const RESTART_WINDOW_SECONDS = 60;
+
+/**
+ * Copies a block into `target`, replacing what is not a number by silence and clipping the rest to full scale.
+ *
+ * A glitching audio driver can deliver a sample that is not a number, or is far outside full scale. A single one
+ * leaves the noise suppression model's running state broken: its output stays near silent for half a minute, or for
+ * good when the sample is not a finite number. A real microphone never goes past full scale, so clipping changes
+ * nothing it records.
+ */
+function sanitize(block: Float32Array, target: Float32Array): Float32Array {
+    for (let i = 0; i < block.length; i++) {
+        const sample = block[i];
+        // A NaN fails both comparisons and is not equal to itself.
+        target[i] = sample > 1 ? 1 : sample < -1 ? -1 : sample === sample ? sample : 0;
+    }
+    return target;
+}
+
+/** Whether every sample of a block is a finite number. */
+function allFinite(block: Float32Array): boolean {
+    for (const sample of block) if (!Number.isFinite(sample)) return false;
+    return true;
+}
+
 class MicrophoneGateWorklet extends AudioWorkletProcessor {
     private readonly gate = new MicrophoneGate(sampleRate);
     private stopped = false;
     private framesSinceReport = 0;
     private reportLevel = false;
     private noiseSuppression: number | null = null;
+    private denoiserModule?: WebAssembly.Module;
     private denoiser?: Denoiser;
+    /** When noise suppression was restarted after producing invalid audio, in frames since the processor started. */
+    private restarts: number[] = [];
+    private frames = 0;
+    private sanitized = new Float32Array(128);
     private denoised = new Float32Array(128);
     private denoiseMs = 0;
     private framesSinceLoadCheck = 0;
@@ -68,6 +103,7 @@ class MicrophoneGateWorklet extends AudioWorkletProcessor {
 
     private startDenoiser(module: WebAssembly.Module): void {
         if (this.denoiser) return;
+        this.denoiserModule = module;
         try {
             // This loads the model on the audio thread. The context only carries this microphone, so nothing
             // else waits for it.
@@ -86,6 +122,24 @@ class MicrophoneGateWorklet extends AudioWorkletProcessor {
         this.report(status);
     }
 
+    /**
+     * Replaces noise suppression whose output stopped being valid audio by a fresh one, since its running state never
+     * recovers by itself. One that keeps breaking is given up, leaving the microphone without it.
+     */
+    private restartDenoiser(): void {
+        const module = this.denoiserModule;
+        this.denoiser = undefined;
+        const windowFrames = RESTART_WINDOW_SECONDS * sampleRate;
+        this.restarts = this.restarts.filter((frame) => this.frames - frame < windowFrames);
+        if (!module || this.restarts.length >= MAX_RESTARTS) {
+            this.stopDenoiser("failed");
+            return;
+        }
+        this.restarts.push(this.frames);
+        this.port.postMessage({ denoiserRestarted: true });
+        this.startDenoiser(module);
+    }
+
     /** Returns the block to gate: denoised when noise suppression runs, otherwise the input itself. */
     private denoise(input: Float32Array): Float32Array {
         if (this.noiseSuppression === null || !this.denoiser) return input;
@@ -95,6 +149,10 @@ class MicrophoneGateWorklet extends AudioWorkletProcessor {
             this.denoiser.process(input, this.denoised);
         } catch {
             this.stopDenoiser("failed");
+            return input;
+        }
+        if (!Number.isFinite(this.denoiser.speechSnrDb) || !allFinite(this.denoised)) {
+            this.restartDenoiser();
             return input;
         }
         this.denoiseMs += Date.now() - started;
@@ -135,7 +193,10 @@ class MicrophoneGateWorklet extends AudioWorkletProcessor {
             output.fill(0);
             return false;
         }
-        const input = inputs[0]?.[0];
+        this.frames += output.length;
+        const raw = inputs[0]?.[0];
+        if (raw && this.sanitized.length !== raw.length) this.sanitized = new Float32Array(raw.length);
+        const input = raw && sanitize(raw, this.sanitized);
         this.watchSilence(input, output.length);
         if (input) {
             const block = this.denoise(input);

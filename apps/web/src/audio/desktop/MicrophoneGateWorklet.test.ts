@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { type MicrophoneGateWorkletOptions, type MicrophoneProcessorState } from "./MicrophoneProcessorState";
+import { Denoiser } from "./denoiser/Denoiser";
 
 interface TestProcessor {
     port: {
@@ -252,5 +253,65 @@ describe("MicrophoneGateWorklet with noise suppression", { timeout: 30000 }, () 
         cost = 5;
         runNoise(processor, 2.1);
         expect(processor.port.postMessage).not.toHaveBeenCalledWith({ denoiser: "overloaded" });
+    });
+
+    /** Repeatable voiced blocks: a 380 Hz tone with a slow swell, which the model keeps as speech. */
+    function voiceBlocks(seconds: number): Float32Array[] {
+        return Array.from({ length: (48000 * seconds) / 128 }, (_, block) =>
+            Float32Array.from({ length: 128 }, (_, i) => {
+                const t = block * 128 + i;
+                return 0.3 * Math.sin(t * 0.05) * Math.sin(t * 0.0007);
+            }),
+        );
+    }
+
+    /** Processes the blocks and returns the loudest sample of their last half second, or NaN if any was not finite. */
+    function runVoice(processor: TestProcessor, blocks: Float32Array[]): number {
+        let loudest = 0;
+        blocks.forEach((input, i) => {
+            const output = new Float32Array(128);
+            processor.process([[input]], [[output]]);
+            if (output.some((sample) => !Number.isFinite(sample))) loudest = NaN;
+            else if (i > blocks.length - 48000 / 2 / 128) loudest = Math.max(loudest, ...output.map(Math.abs));
+        });
+        return loudest;
+    }
+
+    const openGate = { ...suppressed, config: { ...suppressed.config, threshold: null, voiceDetection: false } };
+
+    it.each([NaN, Infinity, -1e12])("keeps the microphone after the driver delivers a sample of %d", (sample) => {
+        const processor = new Processor({ processorOptions: { ...openGate, denoiserModule } });
+        const blocks = voiceBlocks(3);
+        blocks[375][7] = sample;
+        expect(runVoice(processor, blocks)).toBeGreaterThan(0.15);
+    });
+
+    it("restarts noise suppression whose output stops being valid audio", () => {
+        const processor = new Processor({ processorOptions: { ...openGate, denoiserModule } });
+        const process = Denoiser.prototype.process;
+        const broken = vi.spyOn(Denoiser.prototype, "process").mockImplementation(function (
+            this: Denoiser,
+            input,
+            output,
+        ) {
+            process.call(this, input, output);
+            output[0] = NaN;
+        });
+        runVoice(processor, voiceBlocks(128 / 48000));
+        broken.mockRestore();
+
+        expect(processor.port.postMessage).toHaveBeenCalledWith({ denoiserRestarted: true });
+        expect(runVoice(processor, voiceBlocks(1))).toBeGreaterThan(0.15);
+    });
+
+    it("gives up noise suppression that keeps producing invalid audio, and keeps the microphone", () => {
+        const processor = new Processor({ processorOptions: { ...openGate, denoiserModule } });
+        vi.spyOn(Denoiser.prototype, "process").mockImplementation((_input, output) => output.fill(NaN));
+        const loudest = runVoice(processor, voiceBlocks(0.5));
+
+        // Ready and active, then three restarts that each start it again, then the last breakage gives it up.
+        expect(processor.port.postMessage).toHaveBeenCalledTimes(2 + 3 * 2 + 1);
+        expect(processor.port.postMessage).toHaveBeenLastCalledWith({ denoiser: "failed" });
+        expect(loudest).toBeGreaterThan(0.15);
     });
 });
