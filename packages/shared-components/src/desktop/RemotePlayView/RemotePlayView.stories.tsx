@@ -6,6 +6,7 @@ import {
     RemotePlayControlBanner,
     RemotePlayRequests,
     RemotePlayTileOverlay,
+    type RemotePlayDirect,
     type RemotePlayGuestState,
     type RemotePlayStage,
     type RemotePlayViewSnapshot,
@@ -30,6 +31,7 @@ const actions = {
     controlMove: fn(),
     controlWheel: fn(),
     setVoiceOverlay: fn(),
+    toggleStatsOverlay: fn(),
     attachPicture: fn(),
     showShares: fn(() => () => {}),
     watchStageWindow: fn(() => () => {}),
@@ -105,7 +107,15 @@ const meta = {
     title: "Desktop/RemotePlay",
     component: Stage,
     tags: ["autodocs"],
-    args: { local: false, fullscreen: false, host: null, requests: [], guests: {}, voiceOverlay: "speaking" },
+    args: {
+        local: false,
+        fullscreen: false,
+        host: null,
+        requests: [],
+        guests: {},
+        voiceOverlay: "speaking",
+        statsOverlay: false,
+    },
 } satisfies Meta<typeof Stage>;
 
 export default meta;
@@ -150,6 +160,22 @@ const playing = (extra: Partial<Extract<RemotePlayGuestState, { kind: "playing" 
     },
 });
 
+const DIRECT: RemotePlayDirect = {
+    fps: 60,
+    rttMs: 4,
+    kbps: 18_400,
+    codec: "H264",
+    width: 1920,
+    height: 1080,
+    decodeMs: 1.2,
+    encodeMs: null,
+    lossPercent: 0,
+    bufferMs: 2.4,
+    relayed: false,
+    limitedBy: null,
+};
+const SENDING: RemotePlayDirect = { ...DIRECT, decodeMs: null, bufferMs: null, encodeMs: 3.1 };
+
 export const HostOff: Story = {
     args: { local: true, host: { kind: "off", unavailable: null, starting: false, driver: null } },
 };
@@ -169,7 +195,7 @@ export const HostDriverInstalling: Story = {
 export const HostWithRequests: Story = {
     args: {
         local: true,
-        host: hostOn([{ ...carol, grantId: "g1", seat: 2, phase: "active", control: false }]),
+        host: hostOn([{ ...carol, grantId: "g1", seat: 2, phase: "active", control: false, direct: null }]),
         requests: [
             { ...bob, id: "r1", trust: "signed", control: false, controlBlocked: null, confirming: false },
             { ...dave, id: "r2", trust: "unverified", control: false, controlBlocked: null, confirming: false },
@@ -201,7 +227,7 @@ export const HostControlRequestUnverified: Story = {
 export const HostControlRequestTaken: Story = {
     args: {
         local: true,
-        host: hostOn([{ ...carol, grantId: "g1", seat: 2, phase: "active", control: true }]),
+        host: hostOn([{ ...carol, grantId: "g1", seat: 2, phase: "active", control: true, direct: null }]),
         requests: [{ ...bob, id: "r1", trust: "signed", control: true, controlBlocked: "taken", confirming: false }],
     },
 };
@@ -219,11 +245,33 @@ export const HostControlConfirming: Story = {
 export const HostControlled: Story = {
     args: {
         local: true,
-        host: hostOn([{ ...bob, grantId: "g1", seat: 2, phase: "active", control: true }]),
+        host: hostOn([{ ...bob, grantId: "g1", seat: 2, phase: "active", control: true, direct: null }]),
     },
 };
 
 /** Step 4 for the host: control taken back, with the stop key or the banner. */
+/** The host's players, and how the game reaches each: straight, through a relay, or through the call. */
+export const HostPlayersConnections: Story = {
+    args: {
+        local: true,
+        host: hostOn([
+            { ...bob, grantId: "g1", seat: 2, phase: "active", control: false, direct: SENDING },
+            {
+                ...carol,
+                grantId: "g2",
+                seat: 3,
+                phase: "active",
+                control: false,
+                direct: { ...SENDING, relayed: true },
+            },
+            { ...dave, grantId: "g3", seat: 4, phase: "idle", control: false, direct: null },
+        ]),
+    },
+    play: async ({ canvasElement }) => {
+        await userEvent.click(within(canvasElement).getByTestId("remote-play-host-menu"));
+    },
+};
+
 export const HostTookBack: Story = {
     args: { local: true, host: hostOn([], "Bob") },
 };
@@ -259,10 +307,16 @@ export const GuestPlaying: Story = {
     args: { guests: playing({}) },
 };
 
-const DIRECT = { fps: 60, rttMs: 4, decodeMs: 1.2, kbps: 18_400, codec: "H264" };
-
 export const GuestPlayingDirect: Story = {
     args: { guests: playing({ roundTripMs: 9, direct: DIRECT }) },
+};
+
+export const GuestPlayingWithDetails: Story = {
+    args: { statsOverlay: true, guests: playing({ roundTripMs: 9, direct: DIRECT }) },
+};
+
+export const GuestPlayingRelayedWithDetails: Story = {
+    args: { statsOverlay: true, guests: playing({ roundTripMs: 31, direct: { ...DIRECT, rttMs: 28, relayed: true } }) },
 };
 
 export const GuestWaitingForRest: Story = {

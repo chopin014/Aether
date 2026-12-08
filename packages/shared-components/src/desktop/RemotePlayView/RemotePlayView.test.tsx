@@ -8,6 +8,7 @@ import {
     RemotePlayDetachedStatus,
     RemotePlayRequests,
     RemotePlayTileOverlay,
+    type RemotePlayDirect,
     type RemotePlayPlayerEntry,
     type RemotePlayStage,
     type RemotePlayViewActions,
@@ -15,6 +16,31 @@ import {
 } from "./RemotePlayView";
 
 const bob = { userId: "@bob:example.org", displayName: "Bob", initialLetter: "B" };
+/** A direct connection before its first figures. */
+const NO_FIGURES: RemotePlayDirect = {
+    fps: null,
+    rttMs: null,
+    kbps: null,
+    codec: null,
+    width: null,
+    height: null,
+    decodeMs: null,
+    encodeMs: null,
+    lossPercent: null,
+    bufferMs: null,
+    relayed: null,
+    limitedBy: null,
+};
+const SHORTCUT_HINT = "Show or hide connection details (Ctrl+Alt+S)";
+
+/** The connection figures shown, by their labels. */
+const figuresOf = (stats: HTMLElement): Record<string, string | null> =>
+    Object.fromEntries(
+        [...stats.querySelectorAll("div")].map((row) => [
+            row.querySelector("dt")!.textContent,
+            row.querySelector("dd")!.textContent,
+        ]),
+    );
 const carol = { userId: "@carol:example.org", displayName: "Carol", initialLetter: "C" };
 
 function makeVm(overrides: Partial<RemotePlayViewSnapshot> = {}) {
@@ -36,6 +62,7 @@ function makeVm(overrides: Partial<RemotePlayViewSnapshot> = {}) {
         controlMove: vi.fn(),
         controlWheel: vi.fn(),
         setVoiceOverlay: vi.fn(),
+        toggleStatsOverlay: vi.fn(),
         attachPicture: vi.fn(),
         showShares: vi.fn(() => () => {}),
         watchStageWindow: vi.fn(() => () => {}),
@@ -48,6 +75,7 @@ function makeVm(overrides: Partial<RemotePlayViewSnapshot> = {}) {
         requests: [],
         guests: {},
         voiceOverlay: "speaking",
+        statsOverlay: false,
         ...overrides,
     };
     const listeners = new Set<() => void>();
@@ -72,7 +100,9 @@ function makeVm(overrides: Partial<RemotePlayViewSnapshot> = {}) {
 const noControl = { control: false, controlBlocked: null, confirming: false } as const;
 
 const hostOn = (
-    players: RemotePlayPlayerEntry[] = [{ ...bob, grantId: "g1", seat: 2, phase: "active", control: false }],
+    players: RemotePlayPlayerEntry[] = [
+        { ...bob, grantId: "g1", seat: 2, phase: "active", control: false, direct: null },
+    ],
     tookBackFrom: string | null = null,
 ) => ({ kind: "on", open: true, paused: false, seats: 4, players, tookBackFrom }) as const;
 
@@ -176,6 +206,48 @@ describe("RemotePlayTileOverlay on the host's own share", () => {
         expect(button).toHaveAccessibleDescription(expect.any(String));
         await userEvent.click(button);
         expect(vm.startHosting).toHaveBeenCalled();
+    });
+
+    it("shows the host how the game reaches each player", async () => {
+        const carol = { userId: "@carol:example.org", displayName: "Carol", initialLetter: "C" };
+        const dave = { userId: "@dave:example.org", displayName: "Dave", initialLetter: "D" };
+        const sending = {
+            ...NO_FIGURES,
+            fps: 60,
+            kbps: 12_000,
+            codec: "H264",
+            rttMs: 5,
+            encodeMs: 3.04,
+            lossPercent: 2,
+        };
+        const vm = makeVm({
+            host: hostOn([
+                { ...bob, grantId: "g1", seat: 2, phase: "active", control: false, direct: sending },
+                {
+                    ...carol,
+                    grantId: "g2",
+                    seat: 3,
+                    phase: "active",
+                    control: false,
+                    direct: { ...sending, relayed: true },
+                },
+                { ...dave, grantId: "g3", seat: 4, phase: "active", control: false, direct: null },
+            ]),
+        });
+        render(<RemotePlayTileOverlay vm={vm} share="@alice:example.org:ALICE" displayName="Alice" local />);
+        await userEvent.click(screen.getByTestId("remote-play-host-menu"));
+        const [toBob, toCarol, toDave] = screen.getAllByTestId("remote-play-seat-link");
+        expect(toBob).toHaveTextContent("Direct");
+        expect(toBob).toHaveAttribute(
+            "title",
+            "Direct · 60 fps · H264 · 12.0 Mbps · network 5 ms · encode 3.0 ms · 2.0% lost",
+        );
+        expect(toCarol).toHaveTextContent("Relayed");
+        expect(toDave).toHaveTextContent("Through the call");
+        expect(toDave).toHaveAttribute(
+            "title",
+            "The game reaches Dave through the call server: a direct connection could not be made yet",
+        );
     });
 
     it("lists seats and lets the host remove, pause, close and stop", async () => {
@@ -468,7 +540,7 @@ describe("keyboard and mouse control, for the host", () => {
     });
 
     it("shows who controls the computer, takes it back, and says so after", async () => {
-        const controlled = hostOn([{ ...bob, grantId: "g1", seat: 2, phase: "active", control: true }]);
+        const controlled = hostOn([{ ...bob, grantId: "g1", seat: 2, phase: "active", control: true, direct: null }]);
         const vm = makeVm({ host: controlled });
         const { rerender } = render(<RemotePlayControlBanner vm={vm} />);
         const banner = screen.getByRole("region", { name: "Remote control" });
@@ -488,7 +560,9 @@ describe("keyboard and mouse control, for the host", () => {
     });
 
     it("marks the player with control in the seat list", async () => {
-        const vm = makeVm({ host: hostOn([{ ...bob, grantId: "g1", seat: 2, phase: "active", control: true }]) });
+        const vm = makeVm({
+            host: hostOn([{ ...bob, grantId: "g1", seat: 2, phase: "active", control: true, direct: null }]),
+        });
         render(<RemotePlayTileOverlay vm={vm} share="@alice:example.org:ALICE" displayName="Alice" local />);
         await userEvent.click(screen.getByRole("button", { name: "Players 2/4" }));
         expect(screen.getByRole("img", { name: "Has your keyboard and mouse" })).toBeInTheDocument();
@@ -698,13 +772,13 @@ describe("keyboard and mouse control, for a guest", () => {
     });
 
     it("shows the game straight from the host when it comes that way, with its figures", async () => {
-        const direct = { fps: 59.6, rttMs: 4.2, decodeMs: 1.24, kbps: 18_400, codec: "H264" };
+        const direct = { ...NO_FIGURES, fps: 59.6, rttMs: 4.2, decodeMs: 1.24, kbps: 18_400, codec: "H264" };
         const { vm, rerender } = renderGuest(playing({ direct }));
         const picture = screen.getByTestId("remote-play-picture");
         expect(picture.tagName).toBe("VIDEO");
         expect(vm.attachPicture).toHaveBeenCalledWith(picture);
         const summary = "Direct · 60 fps · H264 · 18.4 Mbps · network 4 ms · decode 1.2 ms";
-        expect(screen.getByText("Direct")).toHaveAttribute("title", summary);
+        expect(screen.getByText("Direct")).toHaveAttribute("title", `${summary}\n${SHORTCUT_HINT}`);
 
         // Fullscreen, the applet says how the game comes.
         rerender(
@@ -731,12 +805,65 @@ describe("keyboard and mouse control, for a guest", () => {
     });
 
     it("lets go of the picture when the direct connection closes", () => {
-        const direct = { fps: null, rttMs: null, decodeMs: null, kbps: null, codec: null };
-        const { vm } = renderGuest(playing({ direct }));
-        expect(screen.getByText("Direct")).toHaveAttribute("title", "Direct");
+        const { vm } = renderGuest(playing({ direct: NO_FIGURES }));
+        expect(screen.getByText("Direct")).toHaveAttribute("title", `Direct\n${SHORTCUT_HINT}`);
         act(() => vm.setSnapshot({ ...vm.getSnapshot(), guests: { [bob.userId]: playing() } }));
         expect(screen.queryByTestId("remote-play-picture")).not.toBeInTheDocument();
         expect(vm.attachPicture).toHaveBeenLastCalledWith(null);
+    });
+
+    it("shows the connection's figures over the game when asked, from the badge, the applet or the shortcut", async () => {
+        const direct = {
+            ...NO_FIGURES,
+            fps: 60,
+            rttMs: 4,
+            decodeMs: 1.25,
+            bufferMs: 3,
+            kbps: 18_400,
+            codec: "H264",
+            width: 1920,
+            height: 1080,
+            lossPercent: 0.4,
+        };
+        const { vm } = renderGuest(playing({ direct, roundTripMs: 9 }));
+        expect(screen.queryByTestId("remote-play-stats")).not.toBeInTheDocument();
+        await userEvent.click(screen.getByRole("button", { name: "Direct" }));
+        expect(vm.toggleStatsOverlay).toHaveBeenCalledTimes(1);
+
+        act(() => vm.setSnapshot({ ...vm.getSnapshot(), statsOverlay: true }));
+        const stats = screen.getByTestId("remote-play-stats");
+        expect(stats).toHaveAccessibleName("Connection details");
+        expect(figuresOf(stats)).toEqual({
+            "Connection": "Direct",
+            "Network": "4 ms",
+            "Controller": "9 ms",
+            "Frame rate": "60 fps",
+            "Decode": "1.3 ms",
+            "Waiting to show": "3.0 ms",
+            "Bitrate": "18.4 Mbps",
+            "Resolution": "1920×1080",
+            "Codec": "H264",
+            "Lost": "0.4%",
+        });
+        expect(screen.getByRole("button", { name: "Direct" })).toHaveAttribute("aria-pressed", "true");
+
+        // The shortcut works even while the game has the keyboard, and the game never gets it.
+        const gameKeys = vi.fn();
+        document.addEventListener("keydown", gameKeys);
+        await userEvent.keyboard("{Control>}{Alt>}s{/Alt}{/Control}");
+        document.removeEventListener("keydown", gameKeys);
+        expect(vm.toggleStatsOverlay).toHaveBeenCalledTimes(2);
+        expect(gameKeys.mock.calls.map(([event]) => event.code)).not.toContain("KeyS");
+    });
+
+    it("says the game comes through the call in the figures, while it does", () => {
+        const vm = makeVm({ guests: { [bob.userId]: playing({ roundTripMs: 20 }) }, statsOverlay: true });
+        render(<RemotePlayTileOverlay vm={vm} share={bob.userId} displayName="Bob" local={false} />);
+        expect(figuresOf(screen.getByTestId("remote-play-stats"))).toEqual({
+            Connection: "Through the call",
+            Network: "–",
+            Controller: "20 ms",
+        });
     });
 
     it("in fullscreen, shows who talks and folds the controls into an applet", async () => {

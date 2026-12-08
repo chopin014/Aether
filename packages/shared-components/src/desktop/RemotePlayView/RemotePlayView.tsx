@@ -6,6 +6,7 @@ import { type ViewModel, useViewModel } from "../../core/viewmodel";
 import { useI18n } from "../../core/i18n/i18nContext";
 import { GamepadIcon } from "./GamepadIcon";
 import { RemotePlayGame } from "./RemotePlayGame";
+import { directSummary, linkLabel } from "./RemotePlayStats";
 import styles from "./RemotePlayView.module.css";
 
 /** The key that takes back control of the host's computer from anywhere, as people read it. */
@@ -60,6 +61,8 @@ export interface RemotePlayPlayerEntry extends RemotePlayPerson {
     readonly phase: "waiting" | "active" | "idle";
     /** Whether they control the host's keyboard and mouse. */
     readonly control: boolean;
+    /** How the game goes straight to them, with these figures; null while it goes through the call. */
+    readonly direct: RemotePlayDirect | null;
 }
 
 /**
@@ -148,18 +151,31 @@ export type RemotePlayGuestState =
       }
     | { readonly kind: "ended"; readonly hostName: string; readonly reason: RemotePlayEndReason };
 
-/** A direct game connection's figures; each null until known. */
+/** A direct game connection's figures, as either end sees them; each null until known or where it does not apply. */
 export interface RemotePlayDirect {
-    /** Frames shown each second. */
+    /** Frames sent, or shown, each second. */
     readonly fps: number | null;
     /** The network round trip between the two computers, in milliseconds. */
     readonly rttMs: number | null;
-    /** Average time to decode a frame, in milliseconds. */
-    readonly decodeMs: number | null;
     /** The picture's bitrate, in kilobits a second. */
     readonly kbps: number | null;
     /** The codec, such as "H264". */
     readonly codec: string | null;
+    /** The picture's size. */
+    readonly width: number | null;
+    readonly height: number | null;
+    /** The player's end: average time to decode a frame, in milliseconds. */
+    readonly decodeMs: number | null;
+    /** The host's end: average time to encode a frame, in milliseconds. */
+    readonly encodeMs: number | null;
+    /** Picture packets lost on the way over the last second, in percent. */
+    readonly lossPercent: number | null;
+    /** The player's end: how long frames waited to be shown, in milliseconds. */
+    readonly bufferMs: number | null;
+    /** Whether it goes through a relay server rather than straight between the two computers. */
+    readonly relayed: boolean | null;
+    /** The host's end: what holds the picture's quality back, if anything. */
+    readonly limitedBy: "bandwidth" | "cpu" | null;
 }
 
 export interface RemotePlayViewSnapshot {
@@ -171,6 +187,8 @@ export interface RemotePlayViewSnapshot {
     readonly guests: Readonly<Record<string, RemotePlayGuestState>>;
     /** Which voice members show over a game played fullscreen. */
     readonly voiceOverlay: RemotePlayVoiceOverlay;
+    /** Whether a game played here shows its connection's figures over it. */
+    readonly statsOverlay: boolean;
 }
 
 /** Who shows over a game played fullscreen: nobody, everyone in the call, or only people talking. */
@@ -206,6 +224,8 @@ export interface RemotePlayViewActions {
     /** The wheel turned while captured, as a `WheelEvent` reports it. */
     controlWheel(deltaX: number, deltaY: number, deltaMode: number): void;
     setVoiceOverlay(overlay: RemotePlayVoiceOverlay): void;
+    /** Shows or hides the connection's figures over a game played here. */
+    toggleStatsOverlay(): void;
     /** Shows the game coming straight from the sharer in this video element, or stops with null. */
     attachPicture(video: HTMLVideoElement | null): void;
     /**
@@ -621,6 +641,26 @@ function HostControls({ vm }: RemotePlayTileOverlayProps): JSX.Element | null {
                                                     aria-label={_t("desktop|remote_play|control_seat")}
                                                 />
                                             )}
+                                            <span
+                                                className={styles.seatLink}
+                                                data-link={
+                                                    player.direct
+                                                        ? player.direct.relayed
+                                                            ? "relayed"
+                                                            : "direct"
+                                                        : "call"
+                                                }
+                                                title={
+                                                    player.direct
+                                                        ? directSummary(_t, player.direct)
+                                                        : _t("desktop|remote_play|stats_through_call_title", {
+                                                              name: player.displayName,
+                                                          })
+                                                }
+                                                data-testid="remote-play-seat-link"
+                                            >
+                                                {linkLabel(_t, player.direct)}
+                                            </span>
                                             <span
                                                 className={styles.phaseDot}
                                                 data-phase={player.phase}

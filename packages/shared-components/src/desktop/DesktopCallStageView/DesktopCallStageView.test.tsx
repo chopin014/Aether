@@ -228,6 +228,7 @@ function makeRemotePlay() {
         controlMove: vi.fn(),
         controlWheel: vi.fn(),
         setVoiceOverlay: vi.fn(),
+        toggleStatsOverlay: vi.fn(),
         attachPicture: vi.fn(),
         showShares: vi.fn(() => () => {}),
         watchStageWindow: vi.fn(() => () => {}),
@@ -241,6 +242,7 @@ function makeRemotePlay() {
             requests: [],
             guests: {},
             voiceOverlay: "speaking",
+            statsOverlay: false,
         }),
         actions,
     );

@@ -1,6 +1,10 @@
 import { TypedEventEmitter } from "matrix-js-sdk/src/matrix";
 import { logger } from "matrix-js-sdk/src/logger";
 
+import { readStreamStats, type StatsTotals, type StreamStats } from "./RemotePlayStreamStats";
+
+export type { StreamStats } from "./RemotePlayStreamStats";
+
 /**
  * A direct connection between a host and one of its players, beside the call's media server: the game picture goes
  * straight to the player with as little delay as the network allows, and the player's input straight back.
@@ -61,20 +65,6 @@ const defaultPeer: PeerFactory = (config) => new RTCPeerConnection(config);
 export interface StreamOptions {
     iceServers: RTCIceServer[];
     createPeer?: PeerFactory;
-}
-
-/** What the player sees of the connection, about once a second. */
-export interface StreamStats {
-    /** Frames shown each second. */
-    readonly fps: number | null;
-    /** The network round trip between the two computers, in milliseconds. */
-    readonly rttMs: number | null;
-    /** Average decoding time of a frame, in milliseconds. */
-    readonly decodeMs: number | null;
-    /** The picture's bitrate, in kilobits a second. */
-    readonly kbps: number | null;
-    /** The codec in use, such as "H264". */
-    readonly codec: string | null;
 }
 
 export enum StreamEvent {
@@ -219,10 +209,37 @@ abstract class DirectLink extends TypedEventEmitter<StreamEvent, Events> {
     private closed = false;
     private connectedOnce = false;
     private giveUpTimer?: ReturnType<typeof setTimeout>;
+    private readonly statsTimer: ReturnType<typeof setInterval>;
+    private lastStats: StreamStats | null = null;
+    private totals: StatsTotals | null = null;
 
-    protected constructor(protected readonly pc: RTCPeerConnection) {
+    protected constructor(
+        protected readonly pc: RTCPeerConnection,
+        private readonly end: "host" | "player",
+    ) {
         super();
         pc.addEventListener("connectionstatechange", this.onState);
+        this.statsTimer = setInterval(() => void this.readStats(), STATS_MS);
+    }
+
+    /** How the connection is doing, read about once a second while it is up; null before the first reading. */
+    public get stats(): StreamStats | null {
+        return this.lastStats;
+    }
+
+    private async readStats(): Promise<void> {
+        if (this.closed || this.pc.connectionState !== "connected") return;
+        let report: RTCStatsReport;
+        try {
+            report = await this.pc.getStats();
+        } catch {
+            return;
+        }
+        if (this.closed) return;
+        const { stats, totals } = readStreamStats(report, this.end, performance.now(), this.totals);
+        this.totals = totals;
+        this.lastStats = stats;
+        this.emit(StreamEvent.Changed);
     }
 
     private readonly onState = (): void => {
@@ -288,6 +305,7 @@ abstract class DirectLink extends TypedEventEmitter<StreamEvent, Events> {
         if (this.closed) return;
         this.closed = true;
         clearTimeout(this.giveUpTimer);
+        clearInterval(this.statsTimer);
         this.pc.removeEventListener("connectionstatechange", this.onState);
         this.onClose();
         try {
@@ -314,7 +332,7 @@ export class HostStream extends DirectLink {
     private readonly senders = new Map<string, RTCRtpSender>();
 
     private constructor(pc: RTCPeerConnection) {
-        super(pc);
+        super(pc, "host");
         this.useChannel(pc.createDataChannel(INPUT_LABEL, { ordered: false, maxRetransmits: 0 }));
     }
 
@@ -465,12 +483,9 @@ export class HostStream extends DirectLink {
 export class GuestStream extends DirectLink {
     private readonly media = new MediaStream();
     private readonly soundMedia = new MediaStream();
-    private statsTimer?: ReturnType<typeof setInterval>;
-    private lastStats: StreamStats | null = null;
-    private previous: { at: number; bytes: number } | null = null;
 
     private constructor(pc: RTCPeerConnection) {
-        super(pc);
+        super(pc, "player");
         pc.addEventListener("datachannel", (event: RTCDataChannelEvent) => this.useChannel(event.channel));
         pc.addEventListener("track", (event: RTCTrackEvent) => {
             const receiver = event.receiver;
@@ -481,7 +496,6 @@ export class GuestStream extends DirectLink {
             event.track.addEventListener("unmute", () => this.emit(StreamEvent.Changed));
             this.emit(StreamEvent.Changed);
         });
-        this.statsTimer = setInterval(() => void this.readStats(), STATS_MS);
     }
 
     /** Takes the host's description and makes the answer to send back. */
@@ -518,48 +532,7 @@ export class GuestStream extends DirectLink {
         return live && this.pc.connectionState === "connected" ? this.soundMedia : null;
     }
 
-    public get stats(): StreamStats | null {
-        return this.lastStats;
-    }
-
-    private async readStats(): Promise<void> {
-        if (this.isClosed || this.pc.connectionState !== "connected") return;
-        let report: RTCStatsReport;
-        try {
-            report = await this.pc.getStats();
-        } catch {
-            return;
-        }
-        let fps: number | null = null;
-        let decodeMs: number | null = null;
-        let rttMs: number | null = null;
-        let codec: string | null = null;
-        let bytes: number | null = null;
-        report.forEach((entry) => {
-            if (entry.type === "inbound-rtp" && entry.kind === "video") {
-                fps = entry.framesPerSecond ?? null;
-                if (entry.framesDecoded) decodeMs = (entry.totalDecodeTime / entry.framesDecoded) * 1000;
-                bytes = entry.bytesReceived ?? null;
-                const mime = entry.codecId ? report.get(entry.codecId)?.mimeType : undefined;
-                codec = typeof mime === "string" ? mime.replace(/^video\//, "") : null;
-            }
-            if (entry.type === "candidate-pair" && entry.nominated && entry.state === "succeeded") {
-                if (typeof entry.currentRoundTripTime === "number") rttMs = entry.currentRoundTripTime * 1000;
-            }
-        });
-        const at = performance.now();
-        let kbps: number | null = null;
-        if (bytes !== null && this.previous && at > this.previous.at) {
-            kbps = ((bytes - this.previous.bytes) * 8) / (at - this.previous.at);
-        }
-        if (bytes !== null) this.previous = { at, bytes };
-        if (this.isClosed) return;
-        this.lastStats = { fps, rttMs, decodeMs, kbps, codec };
-        this.emit(StreamEvent.Changed);
-    }
-
     protected onClose(): void {
-        clearInterval(this.statsTimer);
         for (const track of [...this.media.getTracks(), ...this.soundMedia.getTracks()]) track.stop();
     }
 }

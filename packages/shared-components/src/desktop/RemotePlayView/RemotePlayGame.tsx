@@ -22,8 +22,8 @@ import {
 import { useViewModel } from "../../core/viewmodel";
 import { useI18n } from "../../core/i18n/i18nContext";
 import { GamepadIcon } from "./GamepadIcon";
+import { directSummary, StatsOverlay, useStatsShortcut } from "./RemotePlayStats";
 import type {
-    RemotePlayDirect,
     RemotePlayGuestState,
     RemotePlayStage,
     RemotePlayViewModel,
@@ -82,23 +82,6 @@ function Latency({ ms }: { ms: number }): JSX.Element {
     );
 }
 
-/** The direct connection's figures in one line, leaving out those not known yet. */
-function directSummary(_t: Translate, direct: RemotePlayDirect): string {
-    const parts = [_t("desktop|remote_play|direct")];
-    if (direct.fps !== null) parts.push(_t("desktop|remote_play|stats_fps", { fps: Math.round(direct.fps) }));
-    if (direct.codec) parts.push(direct.codec);
-    if (direct.kbps !== null) {
-        parts.push(_t("desktop|remote_play|stats_mbps", { mbps: (direct.kbps / 1000).toFixed(1) }));
-    }
-    if (direct.rttMs !== null) {
-        parts.push(_t("desktop|remote_play|stats_network", { ms: Math.round(direct.rttMs) }));
-    }
-    if (direct.decodeMs !== null) {
-        parts.push(_t("desktop|remote_play|stats_decode", { ms: direct.decodeMs.toFixed(1) }));
-    }
-    return parts.join(" · ");
-}
-
 /** The game straight from the sharer's computer, over the call's own picture of it. */
 function DirectPicture({ vm }: { vm: RemotePlayViewModel }): JSX.Element {
     const attach = useCallback((video: HTMLVideoElement | null) => vm.attachPicture(video), [vm]);
@@ -133,15 +116,21 @@ interface RemotePlayGameProps {
  */
 export function RemotePlayGame({ vm, state, hostName, stage }: RemotePlayGameProps): JSX.Element {
     const { translate: _t } = useI18n();
-    const { voiceOverlay } = useViewModel(vm);
+    const { voiceOverlay, statsOverlay } = useViewModel(vm);
     const captureRef = useRef<HTMLButtonElement>(null);
+    // The window this game is shown in, which may be a popped-out one, for the connection details shortcut.
+    const [win, setWin] = useState<Window | null>(null);
+    const anchor = useCallback((element: HTMLElement | null) => setWin(element?.ownerDocument.defaultView ?? null), []);
+    useStatsShortcut(vm, win);
     const fullscreen = !!stage?.fullscreen;
     const hint = statusHint(_t, state, hostName);
     const capture = (): void => captureRef.current?.click();
 
     return (
         <>
+            <span ref={anchor} hidden />
             {state.direct && <DirectPicture vm={vm} />}
+            {statsOverlay && <StatsOverlay state={state} />}
             {state.control && (
                 <ControlCapture
                     layerRef={captureRef}
@@ -178,9 +167,18 @@ export function RemotePlayGame({ vm, state, hostName, stage }: RemotePlayGamePro
                     )}
                     {state.roundTripMs !== null && !hint?.warn && <Latency ms={state.roundTripMs} />}
                     {state.direct && (
-                        <span className={styles.directBadge} title={directSummary(_t, state.direct)}>
-                            {_t("desktop|remote_play|direct")}
-                        </span>
+                        <button
+                            type="button"
+                            className={styles.directBadge}
+                            title={`${directSummary(_t, state.direct)}\n${_t("desktop|remote_play|stats_toggle_hint")}`}
+                            aria-pressed={statsOverlay}
+                            onClick={() => vm.toggleStatsOverlay()}
+                            data-testid="remote-play-direct"
+                        >
+                            {state.direct.relayed
+                                ? _t("desktop|remote_play|stats_relayed")
+                                : _t("desktop|remote_play|direct")}
+                        </button>
                     )}
                     {hint && (
                         <Text size="sm" className={hint.warn ? styles.warning : styles.muted} role="status">
@@ -479,6 +477,7 @@ const DRAG_THRESHOLD_PX = 4;
  */
 function PlayApplet({ vm, state, hostName, stage, hint, voiceOverlay, onCapture }: PlayAppletProps): JSX.Element {
     const { translate: _t } = useI18n();
+    const { statsOverlay } = useViewModel(vm);
     const [open, setOpen] = useState(false);
     const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
     const wrapperRef = useRef<HTMLDivElement>(null);
@@ -674,6 +673,18 @@ function PlayApplet({ vm, state, hostName, stage, hint, voiceOverlay, onCapture 
                                 />
                             </label>
                         )}
+                        <label className={styles.row}>
+                            <Text as="span" size="sm" className={styles.rowLabel}>
+                                {_t("desktop|remote_play|stats_toggle")}
+                            </Text>
+                            <input
+                                type="checkbox"
+                                checked={statsOverlay}
+                                onChange={() => vm.toggleStatsOverlay()}
+                                title={_t("desktop|remote_play|stats_toggle_hint")}
+                                data-testid="remote-play-stats-toggle"
+                            />
+                        </label>
                         <fieldset className={styles.segmented}>
                             <legend className={styles.segmentedLegend}>
                                 {_t("desktop|remote_play|voice_overlay")}

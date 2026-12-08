@@ -89,6 +89,11 @@ describe("RemotePlayStream", () => {
             RTCRtpReceiver.getCapabilities("video")?.codecs.some((c) => c.mimeType === `video/${codec}`),
         );
         expect(guest.stats?.codec).toBe(preferred);
+        expect(guest.stats).toMatchObject({ width: 640, height: 360, relayed: false, encodeMs: null });
+        await expect.poll(() => guest.stats?.bufferMs ?? null, { timeout: 5_000 }).not.toBeNull();
+        // The host reads its end too: what it sends, and how long encoding takes.
+        await expect.poll(() => host.stats?.encodeMs ?? null, { timeout: 5_000 }).not.toBeNull();
+        expect(host.stats).toMatchObject({ codec: preferred, relayed: false, decodeMs: null });
     });
 
     it("tunes a copy of the shared track for play, and leaves the call's track alone", async () => {

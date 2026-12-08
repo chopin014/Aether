@@ -349,6 +349,19 @@
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+/* How the game reaches a player: straight, through a relay, or through the call. */
+.seatLink {
+    flex: none;
+    padding: 0 var(--cpd-space-1-5x);
+    border-radius: var(--cpd-space-1x);
+    font: var(--cpd-font-body-xs-semibold);
+    color: var(--cpd-color-text-secondary);
+    background: var(--cpd-color-bg-subtle-secondary);
+}
+.seatLink[data-link="direct"] {
+    color: var(--cpd-color-text-success-primary);
+    background: var(--cpd-color-bg-success-subtle);
+}
 .phaseDot {
     flex: none;
     width: 8px;

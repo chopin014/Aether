@@ -5,6 +5,7 @@ import { ControlEvent, type ControlLink } from "./RemotePlayControl";
 import { encodeOffer, OFFER_INTERVAL_MS, randomId, type ControlMessage, type EndReason } from "./RemotePlayProtocol";
 import { RemotePlaySeats, sameDevice, SeatsEvent, type Device, type PadSink, type SeatInfo } from "./RemotePlaySeats";
 import { HostStream, StreamEvent, type StreamOptions } from "./RemotePlayStream";
+import { NO_STATS, type StreamStats } from "./RemotePlayStreamStats";
 import type { RemotePlayTransport, Routes, TransportEventKind } from "./RemotePlayTransport";
 
 /** How far the host can trust that a device is who it says. */
@@ -160,6 +161,12 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
     /** Whether a player's game goes straight to them now, rather than through the call. */
     public isDirect(grantId: string): boolean {
         return !!this.direct.get(grantId)?.stream?.ready;
+    }
+
+    /** How the game goes straight to a player, while it does; null while it goes through the call. */
+    public directStats(grantId: string): StreamStats | null {
+        const stream = this.direct.get(grantId)?.stream;
+        return stream?.ready ? (stream.stats ?? NO_STATS) : null;
     }
 
     /** Offers a player a direct connection for the game. Players that cannot make one keep the call's share. */

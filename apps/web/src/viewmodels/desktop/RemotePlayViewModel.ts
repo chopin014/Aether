@@ -40,6 +40,7 @@ import { padStateFromGamepad, type GamepadLike } from "../../activities/remote-p
 import type { Device } from "../../activities/remote-play/RemotePlaySeats";
 import { Routes } from "../../activities/remote-play/RemotePlayTransport";
 import type { StreamOptions } from "../../activities/remote-play/RemotePlayStream";
+import { NO_STATS } from "../../activities/remote-play/RemotePlayStreamStats";
 import { RemotePlaySound, type SoundLevel } from "../../activities/remote-play/RemotePlaySound";
 
 interface Props {
@@ -60,6 +61,17 @@ function storedVoiceOverlay(): RemotePlayVoiceOverlay {
         return VOICE_OVERLAYS.find((overlay) => overlay === stored) ?? "speaking";
     } catch {
         return "speaking";
+    }
+}
+
+/** Where this device remembers whether games show their connection's figures. */
+const STATS_OVERLAY_KEY = "aether_remote_play_stats_overlay";
+
+function storedStatsOverlay(): boolean {
+    try {
+        return localStorage.getItem(STATS_OVERLAY_KEY) === "on";
+    } catch {
+        return false;
     }
 }
 
@@ -146,7 +158,13 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
     private motionRest = { x: 0, y: 0, wheel: 0, hwheel: 0 };
 
     public constructor(props: Props) {
-        super(props, { host: null, requests: [], guests: {}, voiceOverlay: storedVoiceOverlay() });
+        super(props, {
+            host: null,
+            requests: [],
+            guests: {},
+            voiceOverlay: storedVoiceOverlay(),
+            statsOverlay: storedStatsOverlay(),
+        });
         const call = props.call;
         // The call's session object can be replaced on reconnection; always ask the call for the current one.
         const session: ControlSession = {
@@ -378,6 +396,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
                 seat: seat.seat,
                 phase: seat.phase,
                 control: seat.control !== null,
+                direct: host.directStats(seat.grantId),
             })),
             tookBackFrom: this.tookBackFrom,
         };
@@ -437,16 +456,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
                     reconnecting: phase.reconnecting,
                     control: phase.control,
                     captured: phase.captured,
-                    direct: this.guest.directPicture
-                        ? {
-                              fps: null,
-                              rttMs: null,
-                              decodeMs: null,
-                              kbps: null,
-                              codec: null,
-                              ...this.guest.directStats,
-                          }
-                        : null,
+                    direct: this.guest.directPicture ? (this.guest.directStats ?? NO_STATS) : null,
                 };
                 break;
             case "ended":
@@ -824,6 +834,16 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
             // Without storage the choice lasts until the app restarts.
         }
         this.snapshot.merge({ voiceOverlay });
+    };
+
+    public toggleStatsOverlay = (): void => {
+        const statsOverlay = !this.snapshot.current.statsOverlay;
+        try {
+            localStorage.setItem(STATS_OVERLAY_KEY, statsOverlay ? "on" : "off");
+        } catch {
+            // Without storage the choice lasts until the app restarts.
+        }
+        this.snapshot.merge({ statsOverlay });
     };
 
     public cancelRequest = (): void => {

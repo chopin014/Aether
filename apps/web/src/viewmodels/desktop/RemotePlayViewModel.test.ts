@@ -15,6 +15,7 @@ import { HostEvent, type PendingRequest, type RemotePlayHost } from "../../activ
 import { DeskButton } from "../../activities/remote-play/RemotePlayDesk";
 import { sameDevice, type Device, type PadSink, type SeatInfo } from "../../activities/remote-play/RemotePlaySeats";
 import { RemotePlaySound } from "../../activities/remote-play/RemotePlaySound";
+import { NO_STATS } from "../../activities/remote-play/RemotePlayStreamStats";
 import type { Routes } from "../../activities/remote-play/RemotePlayTransport";
 
 const me = { userId: "@me:example.org", deviceId: "ME" };
@@ -625,6 +626,18 @@ describe("RemotePlayViewModel", () => {
             host.emit(HostEvent.Changed);
         });
 
+        it("shows the host how the game reaches each player", () => {
+            vi.spyOn(host.seats, "list", "get").mockReturnValue([seat]);
+            const stats = { ...NO_STATS, fps: 60, encodeMs: 2 };
+            const directStats = vi.spyOn(host, "directStats").mockReturnValue(stats);
+            host.emit(HostEvent.Changed);
+            expect(vm.getSnapshot().host).toMatchObject({ players: [{ grantId: "g1", direct: stats }] });
+            expect(directStats).toHaveBeenCalledWith("g1");
+            directStats.mockReturnValue(null);
+            host.emit(HostEvent.Changed);
+            expect(vm.getSnapshot().host).toMatchObject({ players: [{ grantId: "g1", direct: null }] });
+        });
+
         it("asks the desktop app's own question before giving control", async () => {
             expect(vm.getSnapshot().requests).toEqual([
                 expect.objectContaining({ id: "r1", control: true, controlBlocked: null, confirming: false }),
@@ -812,7 +825,7 @@ describe("RemotePlayViewModel", () => {
                 captured: false,
             });
             vi.spyOn(guest, "directPicture", "get").mockImplementation(() => direct);
-            const stats = { fps: 60, rttMs: 3, decodeMs: 1.1, kbps: 9000, codec: "H264" };
+            const stats = { ...NO_STATS, fps: 60, rttMs: 3, decodeMs: 1.1, kbps: 9000, codec: "H264" };
             vi.spyOn(guest, "directStats", "get").mockImplementation(() => (direct ? stats : null));
             const video = document.createElement("video");
             vm.attachPicture(video);
@@ -898,6 +911,19 @@ describe("RemotePlayViewModel", () => {
         create();
         expect(vm.getSnapshot().voiceOverlay).toBe("always");
         localStorage.removeItem("aether_remote_play_voice_overlay");
+    });
+
+    it("remembers whether games show their connection's figures", () => {
+        create();
+        expect(vm.getSnapshot().statsOverlay).toBe(false);
+        vm.toggleStatsOverlay();
+        expect(vm.getSnapshot().statsOverlay).toBe(true);
+        release();
+        create();
+        expect(vm.getSnapshot().statsOverlay).toBe(true);
+        vm.toggleStatsOverlay();
+        expect(vm.getSnapshot().statsOverlay).toBe(false);
+        localStorage.removeItem("aether_remote_play_stats_overlay");
     });
 
     it("is shared by every view of a call and disposed with the last", () => {

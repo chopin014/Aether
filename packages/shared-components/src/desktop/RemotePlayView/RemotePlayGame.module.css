@@ -134,9 +134,58 @@
 
 .directBadge {
     padding: 0 var(--cpd-space-1-5x);
+    border: none;
     border-radius: var(--cpd-space-1x);
     background: var(--cpd-color-bg-success-subtle);
     color: var(--cpd-color-text-success-primary);
+    font: var(--cpd-font-body-xs-semibold);
+    cursor: pointer;
+}
+
+.directBadge[aria-pressed="true"] {
+    outline: 1px solid var(--cpd-color-border-success-subtle);
+}
+
+.directBadge:focus-visible {
+    outline: 2px solid var(--cpd-color-border-focused);
+    outline-offset: 1px;
+}
+
+/*
+ * The connection's figures, over the top middle of the game, clear of the voice overlay and the applet. Clicks go
+ * through to the game. Light on dark in either theme, as game overlays are.
+ */
+.statsOverlay {
+    position: absolute;
+    top: var(--cpd-space-2x);
+    left: 50%;
+    transform: translateX(-50%);
+    min-width: 180px;
+    z-index: 4;
+    margin: 0;
+    padding: var(--cpd-space-1-5x) var(--cpd-space-2x);
+    border-radius: var(--cpd-space-2x);
+    background: rgb(0 0 0 / 70%);
+    color: #fff;
+    font: var(--cpd-font-body-xs-regular);
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+    display: grid;
+    gap: var(--cpd-space-0-5x);
+}
+
+.statsRow {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--cpd-space-4x);
+}
+
+.statsRow dt {
+    opacity: 0.75;
+}
+
+.statsRow dd {
+    margin: 0;
     font: var(--cpd-font-body-xs-semibold);
 }
 

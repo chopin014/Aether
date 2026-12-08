@@ -26,6 +26,22 @@ export const fakeDirect = {
 
 /** Stands in for the game's picture. */
 export const FAKE_PICTURE = { id: "picture" } as unknown as MediaStream;
+/** What either end reads of a working connection. */
+export const FAKE_STATS: StreamStats = {
+    fps: 60,
+    rttMs: 3,
+    kbps: 12_000,
+    codec: "H264",
+    width: 1920,
+    height: 1080,
+    decodeMs: 1,
+    encodeMs: 2,
+    lossPercent: 0,
+    bufferMs: 4,
+    relayed: false,
+    limitedBy: null,
+};
+
 /** Stands in for the game's sound. */
 export const FAKE_SOUND = { id: "sound" } as unknown as MediaStream;
 
@@ -48,6 +64,10 @@ abstract class FakeLink extends TypedEventEmitter<keyof Events, Events> {
 
     public get lost(): boolean {
         return this.connected && !this.closed && this.routeLost;
+    }
+
+    public get stats(): StreamStats | null {
+        return this.ready ? FAKE_STATS : null;
     }
 
     /** Drops the route between this end and the other, which stay open. */
@@ -179,9 +199,5 @@ export class FakeGuestStream extends FakeLink {
     public get sound(): MediaStream | null {
         const host = this.peer instanceof FakeHostStream ? this.peer : null;
         return this.ready && host?.tracks.some((track) => track.kind === "audio") ? FAKE_SOUND : null;
-    }
-
-    public get stats(): StreamStats | null {
-        return { fps: 60, rttMs: 3, decodeMs: 1, kbps: 12_000, codec: "H264" };
     }
 }

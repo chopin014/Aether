@@ -1,7 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { advance, FakeCall, FakeGamepad, RecordingSink, settle } from "./remote-play-mocks";
-import { FAKE_PICTURE, FAKE_SOUND, fakeDirect, FakeGuestStream, FakeHostStream } from "./remote-play-stream-mocks";
+import {
+    FAKE_PICTURE,
+    FAKE_SOUND,
+    FAKE_STATS,
+    fakeDirect,
+    FakeGuestStream,
+    FakeHostStream,
+} from "./remote-play-stream-mocks";
 import { GuestEvent, RemotePlayGuest } from "./RemotePlayGuest";
 import { FOLLOW_MS, REOPEN_MS, RESTART_MS, RemotePlayHost } from "./RemotePlayHost";
 import { PadButton } from "./RemotePlayPad";
@@ -90,8 +97,9 @@ describe("direct game connections", () => {
         expect(call.lastTo(bob, "stream")).toMatchObject({ op: "stream", grant_id: grantId, sdp_type: "offer" });
         expect(call.lastTo(alice, "stream")).toMatchObject({ op: "stream", grant_id: grantId, sdp_type: "answer" });
         expect(host.isDirect(grantId)).toBe(true);
+        expect(host.directStats(grantId)).toBe(FAKE_STATS);
         expect(guest.directPicture).toBe(FAKE_PICTURE);
-        expect(guest.directStats).toMatchObject({ fps: 60, codec: "H264" });
+        expect(guest.directStats).toBe(FAKE_STATS);
         // The call stops sending its copy of the picture meanwhile.
         expect([...transport.quiet]).toEqual([FakeCall.identityOf(alice)]);
         expect([...fakeDirect.hosts.values()][0].tracks).toEqual([VIDEO]);
@@ -136,6 +144,7 @@ describe("direct game connections", () => {
         const throughCall = vi.spyOn(transport, "sendInput");
         const grantId = await play(guest);
         expect(host.isDirect(grantId)).toBe(false);
+        expect(host.directStats(grantId)).toBeNull();
         expect(guest.directPicture).toBeNull();
         expect(guest.directStats).toBeNull();
         expect(transport.quiet.size).toBe(0);
