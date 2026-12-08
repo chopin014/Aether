@@ -3,6 +3,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { fn } from "storybook/test";
 
 import { useMockedViewModel } from "../../core/viewmodel";
+import type { RemotePlayViewActions, RemotePlayViewSnapshot } from "../RemotePlayView";
 import {
     DesktopCallStageView,
     type DesktopCallStageViewSnapshot,
@@ -22,6 +23,9 @@ const actions: DesktopCallStageViewActions = {
     toggleLocalVideo: fn(),
     toggleScreenShare: fn(),
     startScreenShareWithQuality: fn(),
+    shareComputer: fn(),
+    stopSharingComputer: fn(),
+    shareScreenOnly: fn(),
     updateScreenShareQuality: fn(),
     dismissScreenShareError: fn(),
     selectAudioInput: fn(),
@@ -48,6 +52,47 @@ function StageStory(snapshot: DesktopCallStageViewSnapshot): JSX.Element {
             <DesktopCallStageView vm={vm} />
         </div>
     );
+}
+
+const remotePlayActions: RemotePlayViewActions = {
+    startHosting: fn(),
+    installDriver: fn(),
+    stopHosting: fn(),
+    setOpen: fn(),
+    setPaused: fn(),
+    allow: fn(),
+    decline: fn(),
+    removePlayer: fn(),
+    setPlayerPermission: fn(),
+    setClipboardEnabled: fn(),
+    takeBackControl: fn(),
+    requestToPlay: fn(),
+    setPadType: fn(),
+    requestControl: fn(),
+    setControlCaptured: fn(),
+    controlKey: fn(),
+    controlButton: fn(),
+    controlMove: fn(),
+    controlPoint: fn(),
+    controlWheel: fn(),
+    setVoiceOverlay: fn(),
+    toggleStatsOverlay: fn(),
+    setStreamSettings: fn(),
+    attachPicture: fn(),
+    showShares: () => () => {},
+    watchStageWindow: () => () => {},
+    cancelRequest: fn(),
+    leaveGame: fn(),
+    dismiss: fn(),
+};
+
+/** A stage whose call has remote play, as this device sees it. */
+function ComputerStory({
+    remotePlayState,
+    ...snapshot
+}: DesktopCallStageViewSnapshot & { remotePlayState: RemotePlayViewSnapshot }): JSX.Element {
+    const remotePlayVm = useMockedViewModel(remotePlayState, remotePlayActions);
+    return <StageStory {...snapshot} remotePlay={remotePlayVm} shareComputer={remotePlayState.shareComputer} />;
 }
 
 const snapshot: DesktopCallStageViewSnapshot = {
@@ -286,4 +331,87 @@ export const Sharing: Story = {
             },
         ],
     },
+};
+
+const remotePlayIdle: RemotePlayViewSnapshot = {
+    shareComputer: "off",
+    host: null,
+    requests: [],
+    guests: {},
+    voiceOverlay: "speaking",
+    statsOverlay: false,
+    padType: "xbox360",
+};
+
+/** The call controls offer to share the computer next to sharing the screen. */
+export const ShareComputerOffered: Story = {
+    render: (args) => <ComputerStory {...args} remotePlayState={remotePlayIdle} />,
+};
+
+/** This device shares only its screen: that mode is the one on, and the computer can still be shared. */
+export const SharingScreenOnly: Story = {
+    render: (args) => (
+        <ComputerStory
+            {...args}
+            sharingScreen
+            layoutMode="spotlight"
+            spotlightTileId="own"
+            screenShares={[{ ...Sharing.args!.screenShares![0], id: "own", userId: "@me:example.org", local: true }]}
+            remotePlayState={{
+                ...remotePlayIdle,
+                host: { kind: "off", unavailable: null, starting: false, driver: null },
+            }}
+        />
+    ),
+};
+
+/** This device shares its computer: the call control is on and the share is named as the computer. */
+export const SharingComputer: Story = {
+    render: (args) => (
+        <ComputerStory
+            {...args}
+            sharingScreen
+            layoutMode="spotlight"
+            spotlightTileId="own"
+            screenShares={[{ ...Sharing.args!.screenShares![0], id: "own", userId: "@me:example.org", local: true }]}
+            remotePlayState={{
+                ...remotePlayIdle,
+                shareComputer: "on",
+                host: {
+                    kind: "on",
+                    open: true,
+                    paused: false,
+                    seats: 4,
+                    players: [],
+                    tookBackFrom: null,
+                    stream: { frameRate: 60, maxHeight: null, maxKbps: null, codec: null },
+                    codecs: ["H264"],
+                },
+            }}
+        />
+    ),
+};
+
+/** Someone else shares their computer: their share says so and invites this device to join in. */
+export const JoinComputer: Story = {
+    render: (args) => (
+        <ComputerStory
+            {...args}
+            {...Sharing.args}
+            remotePlayState={{
+                ...remotePlayIdle,
+                guests: {
+                    "@bob:example.org": {
+                        kind: "offer",
+                        open: true,
+                        full: false,
+                        hasController: false,
+                        pressToJoin: false,
+                        busy: false,
+                        control: true,
+                    },
+                },
+            }}
+        />
+    ),
 };

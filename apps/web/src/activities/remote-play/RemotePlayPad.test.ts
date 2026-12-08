@@ -23,7 +23,7 @@ const gamepad = (patch: Partial<GamepadLike> = {}): GamepadLike => ({
 });
 
 const press = (indices: number[], values: Record<number, number> = {}): GamepadLike["buttons"] =>
-    Array.from({ length: 17 }, (_, index) => ({
+    Array.from({ length: 18 }, (_, index) => ({
         pressed: indices.includes(index),
         value: values[index] ?? (indices.includes(index) ? 1 : 0),
     }));
@@ -31,7 +31,7 @@ const press = (indices: number[], values: Record<number, number> = {}): GamepadL
 describe("RemotePlayPad", () => {
     it("round-trips every field", () => {
         const state: PadState = {
-            buttons: PadButton.A | PadButton.DpadLeft | PadButton.Guide,
+            buttons: PadButton.A | PadButton.DpadLeft | PadButton.Guide | PadButton.Touchpad,
             lx: -32768,
             ly: 32767,
             rx: 123,
@@ -44,11 +44,8 @@ describe("RemotePlayPad", () => {
         expect(readPadState(view, 3)).toEqual(state);
     });
 
-    it("rejects undefined buttons and reserved bytes", () => {
+    it("rejects nonzero reserved bytes", () => {
         const view = new DataView(new ArrayBuffer(PAD_STATE_BYTES));
-        writePadState(view, 0, NEUTRAL_PAD);
-        view.setUint16(0, 0x0800, true);
-        expect(readPadState(view, 0)).toBeNull();
         writePadState(view, 0, NEUTRAL_PAD);
         view.setUint8(13, 1);
         expect(readPadState(view, 0)).toBeNull();
@@ -65,6 +62,12 @@ describe("RemotePlayPad", () => {
             PadButton.A | PadButton.Y | PadButton.LeftShoulder | PadButton.Start | PadButton.DpadUp | PadButton.Guide,
         );
         expect(state).toMatchObject({ lx: 32767, ly: 32767, rx: -16383, ry: -8192, lt: 0, rt: 128 });
+    });
+
+    it("includes the touchpad click after the host confirms DS4 support", () => {
+        const pad = gamepad({ buttons: press([16, 17]) });
+        expect(padStateFromGamepad(pad)?.buttons).toBe(PadButton.Guide);
+        expect(padStateFromGamepad(pad, true)?.buttons).toBe(PadButton.Guide | PadButton.Touchpad);
     });
 
     it("never loses a digital trigger press", () => {

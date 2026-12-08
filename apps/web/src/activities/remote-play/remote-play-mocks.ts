@@ -1,9 +1,11 @@
 // Stand-ins for the call, its devices and controllers, shared by the remote play tests.
 
+import type { RemotePlayPadType } from "shared-types";
 import { vi } from "vitest";
 import { TypedEventEmitter } from "matrix-js-sdk/src/matrix";
 
 import { ControlEvent, type ControlLink } from "./RemotePlayControl";
+import type { DeskFrame } from "./RemotePlayDesk";
 import type { GamepadLike, PadState } from "./RemotePlayPad";
 import { controlContent, parseControl, type ControlBody, type ControlMessage } from "./RemotePlayProtocol";
 import { sameDevice, type Device, type PadSink } from "./RemotePlaySeats";
@@ -50,6 +52,7 @@ export class FakeCall {
     public readonly sent: { from: Device; to: Device; body: ControlBody }[] = [];
     /** When set, the media room drops controller packets matching it. */
     public dropInput?: (from: string, to: string) => boolean;
+    public dropControl?: (body: ControlBody) => boolean;
     private readonly controls: FakeControl[] = [];
     private readonly transports = new Map<string, FakeTransport>();
 
@@ -78,6 +81,7 @@ export class FakeCall {
         this.sent.push({ from, to, body });
         const parsed = parseControl(controlContent(ROOM, body, Date.now()), Date.now());
         if (!parsed) throw new Error(`Invalid control message ${JSON.stringify(body)}`);
+        if (this.dropControl?.(body)) return;
         const target = this.controls.find((control) => sameDevice(control.self, to));
         if (target && this.members.some((member) => sameDevice(member, from))) {
             queueMicrotask(() => target.emit(ControlEvent.Message, parsed, from));
@@ -160,6 +164,17 @@ export class FakeTransport implements RemotePlayTransport {
         return true;
     }
 
+    /** Participants whose shared screen the call does not send here. */
+    public readonly quiet = new Set<string>();
+    /** Participants whose shared screen's sound the call does not send here either. */
+    public readonly quietSound = new Set<string>();
+    public setShareQuiet(identity: string, quiet: boolean, sound = false): void {
+        if (quiet) this.quiet.add(identity);
+        else this.quiet.delete(identity);
+        if (quiet && sound) this.quietSound.add(identity);
+        else this.quietSound.delete(identity);
+    }
+
     public setLowLatency(identity: string, enabled: boolean): void {
         if (enabled) this.lowLatency.add(identity);
         else this.lowLatency.delete(identity);
@@ -183,7 +198,7 @@ export class FakeTransport implements RemotePlayTransport {
 
 export class RecordingSink implements PadSink {
     public readonly log: string[] = [];
-    public open(seat: number): void {
+    public open(seat: number, _padType?: RemotePlayPadType): void {
         this.log.push(`open ${seat}`);
     }
     public apply(seat: number, state: PadState): void {
@@ -193,6 +208,18 @@ export class RecordingSink implements PadSink {
         this.log.push(`close ${seat}`);
     }
     public renew(): void {}
+    /** Every keyboard and mouse frame applied, in order. */
+    public readonly frames: DeskFrame[] = [];
+    public openDesk(): void {
+        this.log.push("open desk");
+    }
+    public applyDesk(frame: DeskFrame): void {
+        this.frames.push(frame);
+        this.log.push(`desk ${frame.buttons} ${frame.dx},${frame.dy}`);
+    }
+    public closeDesk(): void {
+        this.log.push("close desk");
+    }
 }
 
 /** A standard controller whose buttons and sticks a test sets. */
@@ -201,6 +228,10 @@ export class FakeGamepad implements GamepadLike {
     public connected = true;
     public buttons = Array.from({ length: 17 }, () => ({ pressed: false, value: 0 }));
     public axes = [0, 0, 0, 0];
+    public vibrationActuator = {
+        playEffect: vi.fn<GamepadHapticActuator["playEffect"]>().mockResolvedValue("complete"),
+        reset: vi.fn<GamepadHapticActuator["reset"]>().mockResolvedValue("complete"),
+    };
 
     public press(index: number, pressed = true): void {
         this.buttons[index] = { pressed, value: pressed ? 1 : 0 };

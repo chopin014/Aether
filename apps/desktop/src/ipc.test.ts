@@ -9,7 +9,7 @@ import { expect, describe, it, beforeEach, afterEach, vi } from "vitest";
 import { app, desktopCapturer, nativeImage, powerMonitor, TouchBar } from "electron";
 
 import { getConfig } from "./config.js";
-import { consumeDisplayMediaCallback } from "./displayMediaCallback.js";
+import { consumeDisplayMediaCallback, setSelectedDisplayMediaSource } from "./displayMediaCallback.js";
 import { clearData } from "./store.js";
 
 const {
@@ -73,6 +73,7 @@ vi.mock("./store.js", () => ({
 vi.mock("./utils.js", () => ({ randomArray }));
 vi.mock("./displayMediaCallback.js", () => ({
     consumeDisplayMediaCallback: vi.fn(),
+    setSelectedDisplayMediaSource: vi.fn(),
 }));
 vi.mock("./config.js");
 vi.mock("./updater.js", () => ({
@@ -356,6 +357,17 @@ describe("ipcCall: callDisplayMediaCallback", () => {
         expect(consumeDisplayMediaCallback).toHaveBeenCalledTimes(1);
         expect(callback).toHaveBeenCalledWith({ video: { id: "screen:1" } });
         expect(send).toHaveBeenCalledWith("ipcReply", { id: 13, reply: null });
+    });
+
+    it("records the native display id from the source list used by the picker", async () => {
+        vi.mocked(desktopCapturer.getSources).mockResolvedValue([
+            { id: "screen:3:0", display_id: "232", name: "Display", thumbnail: { toDataURL: () => "" } },
+        ] as Electron.DesktopCapturerSource[]);
+        await callIpc("getDesktopCapturerSources", 17, [{ types: ["screen"] }]);
+        vi.mocked(consumeDisplayMediaCallback).mockReturnValue(vi.fn());
+        await callIpc("callDisplayMediaCallback", 18, [{ id: "screen:3:0", display_id: "spoofed" }]);
+
+        expect(setSelectedDisplayMediaSource).toHaveBeenCalledExactlyOnceWith({ id: "screen:3:0", display_id: "232" });
     });
 
     it("denies capture when the source picker is cancelled", async () => {

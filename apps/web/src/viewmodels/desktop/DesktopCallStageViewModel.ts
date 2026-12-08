@@ -41,6 +41,7 @@ import { appearanceFromRichProfile } from "../../profile/richProfileView";
 import { SoundboardViewModel } from "./SoundboardViewModel";
 import { WatchTogetherViewModel } from "./WatchTogetherViewModel";
 import { RemotePlayViewModel } from "./RemotePlayViewModel";
+import type { SoundLevel } from "../../activities/remote-play/RemotePlaySound";
 import { VoiceUserMenuViewModel } from "./VoiceUserMenuViewModel";
 import {
     MAX_USER_VOLUME,
@@ -59,6 +60,8 @@ export interface DesktopCallStageViewModelProps {
 
 /** The frame rate of a share others play a game on. */
 const REMOTE_PLAY_FRAME_RATE = 60;
+/** How long a screen share started to share the computer may take to show as on, once the engine says it started. */
+const SHARE_COMPUTER_WAIT_MS = 5_000;
 
 const clampVolumePercent = (percent: number): number =>
     Number.isFinite(percent) ? Math.max(0, Math.min(MAX_USER_VOLUME * 100, Math.round(percent))) : 100;
@@ -397,8 +400,9 @@ export class DesktopCallStageViewModel
             }
         });
         this.remotePlay = remotePlay.vm;
-        this.snapshot.merge({ remotePlay: remotePlay.vm });
+        this.snapshot.merge({ remotePlay: remotePlay.vm, shareComputer: remotePlay.vm.getSnapshot().shareComputer });
         this.disposables.track(remotePlay.vm.subscribe(this.onRemotePlayChanged));
+        this.syncGameSound();
         if (watchTogether.vm.getSnapshot().active) {
             this.snapshot.merge({ layoutMode: "spotlight", spotlightTileId: WATCH_TOGETHER_TILE_ID });
         }
@@ -479,6 +483,8 @@ export class DesktopCallStageViewModel
      * while others can play, and back to the sharer's own choice after.
      */
     private readonly onRemotePlayChanged = (): void => {
+        // The call controls show whether the computer is shared or only its screen.
+        this.snapshot.merge({ shareComputer: this.remotePlay?.getSnapshot().shareComputer });
         const hosting = this.remotePlay?.getSnapshot().host?.kind === "on";
         if (hosting === this.remotePlayHosting) return;
         this.remotePlayHosting = hosting;
@@ -635,6 +641,7 @@ export class DesktopCallStageViewModel
                 presented.participants,
             ),
         });
+        this.syncGameSound();
     };
 
     /**
@@ -715,6 +722,19 @@ export class DesktopCallStageViewModel
             this.profileSubscriptions.set(userId, store.subscribe(userId, this.refreshProfiles));
             void store.request(userId);
         }
+    }
+
+    /** Tells remote play how loud each sharer's sound is set to here, for a game whose sound comes straight. */
+    private syncGameSound(): void {
+        const levels = new Map<string, SoundLevel>();
+        for (const share of this.snapshot.current.screenShares) {
+            if (!share.sharerIdentity || !share.hasStreamAudioVolumeControl) continue;
+            levels.set(share.sharerIdentity, {
+                volume: share.streamAudioVolumePercent / 100,
+                muted: share.streamAudioMuted,
+            });
+        }
+        this.remotePlay?.setShareSound(levels);
     }
 
     private syncVolumeMaps(
@@ -830,6 +850,11 @@ export class DesktopCallStageViewModel
         this.bridge.actions.toggleLocalAudio();
     };
 
+    public toggleDeafened = (): void => {
+        // The voice controls own deafening: they also mute the microphone and play its sound.
+        defaultDispatcher.dispatch({ action: Action.ToggleDesktopDeafen });
+    };
+
     public toggleLocalVideo = (): void => {
         this.bridge.actions.toggleLocalVideo();
     };
@@ -855,6 +880,50 @@ export class DesktopCallStageViewModel
         };
         this.saveScreenShareQuality(merged);
         void Promise.resolve(this.bridge.actions.startScreenShare(merged)).catch(this.reportActionError);
+    };
+
+    public shareComputer = (): void => {
+        const remotePlay = this.remotePlay;
+        if (!remotePlay) return;
+        const stopWaiting = remotePlay.hostWhenShared();
+        // Players hear the game: sharing the computer turns the share's sound on, as the share menu would, so later
+        // quality changes keep it.
+        const { canShareSystemAudio, screenShareQuality } = this.snapshot.current;
+        if (this.snapshot.current.sharingScreen) {
+            if (canShareSystemAudio && !screenShareQuality.includeSystemAudio) {
+                void this.updateScreenShareQuality({ includeSystemAudio: true });
+            }
+            return;
+        }
+        const resolved = resolveScreenShareQuality(
+            { ...screenShareQuality, includeSystemAudio: true },
+            this.snapshot.current.screenSharePolicyLimits,
+        );
+        const quality = { ...resolved, includeSystemAudio: canShareSystemAudio };
+        this.saveScreenShareQuality(quality);
+        this.snapshot.merge({ screenShareQuality: quality });
+        void Promise.resolve(this.bridge.actions.startScreenShare(quality)).then(
+            () => {
+                // Started, or did nothing; a share that never comes must not start sharing the computer later.
+                setTimeout(stopWaiting, SHARE_COMPUTER_WAIT_MS);
+            },
+            (error: unknown) => {
+                stopWaiting();
+                if (!(error instanceof Error && error.name === "ScreenShareCancelledError"))
+                    this.reportActionError(error);
+            },
+        );
+    };
+
+    public stopSharingComputer = (): void => {
+        this.remotePlay?.stopHosting();
+        if (this.snapshot.current.sharingScreen) {
+            void Promise.resolve(this.bridge.actions.stopScreenShare()).catch(this.reportActionError);
+        }
+    };
+
+    public shareScreenOnly = (): void => {
+        this.remotePlay?.stopHosting();
     };
 
     public updateScreenShareQuality = (quality: Partial<DesktopCallStageQualityState>): Promise<void> => {
@@ -1049,6 +1118,7 @@ export class DesktopCallStageViewModel
                 s.id === tileId ? { ...s, streamAudioVolumePercent: clamped, streamAudioMuted: clamped === 0 } : s,
             ),
         });
+        this.syncGameSound();
     };
 
     public toggleScreenShareAudioMuted = (tileId: string): void => {
@@ -1060,6 +1130,7 @@ export class DesktopCallStageViewModel
                 s.id === tileId ? { ...s, streamAudioMuted: !s.streamAudioMuted } : s,
             ),
         });
+        this.syncGameSound();
     };
 
     public openInviteDialog = (): void => {

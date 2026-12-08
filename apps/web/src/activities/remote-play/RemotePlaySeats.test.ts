@@ -2,6 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { decodeBase64 } from "matrix-js-sdk/src/matrix";
 
 import { PacketKind, RemotePlayChannel } from "./RemotePlayChannel";
+import {
+    DeskButton,
+    hasKey,
+    NEUTRAL_DESK,
+    usageOfCode,
+    withKey,
+    type DeskFrame,
+    type DeskState,
+} from "./RemotePlayDesk";
 import { NEUTRAL_PAD, PadButton, type PadState } from "./RemotePlayPad";
 import {
     LOST_SEAT_MS,
@@ -37,6 +46,17 @@ class RecordingSink implements PadSink {
     }
     public renew(): void {
         this.renewals++;
+    }
+    public readonly frames: DeskFrame[] = [];
+    public openDesk(): void {
+        this.log.push("open desk");
+    }
+    public applyDesk(frame: DeskFrame): void {
+        this.frames.push(frame);
+        this.log.push(`desk ${frame.buttons} ${frame.dx},${frame.dy}`);
+    }
+    public closeDesk(): void {
+        this.log.push("close desk");
     }
 }
 
@@ -115,6 +135,65 @@ describe("RemotePlaySeats", () => {
         // The rightful device still gets through with the same packet.
         await seats.take(packet, bob);
         expect(sink.log).toEqual(["open 2", "apply 2 0"]);
+    });
+
+    it("releases only withdrawn input and filters sealed packets from the current seat", async () => {
+        const grant = (await seats.grant(bob, true, "xbox360", true))!;
+        const guest = await guestFor(grant);
+        const w = usageOfCode("KeyW")!;
+        const held = { ...NEUTRAL_DESK, keys: withKey(NEUTRAL_DESK.keys, w, true), buttons: DeskButton.Left, x: 10 };
+        const desk = async (state: DeskState, revision: number): Promise<void> => {
+            await seats.take(await guest.sealDesk({ sentAt: now, state, revision }), bob);
+        };
+        await send(guest, NEUTRAL_PAD);
+        await send(guest, HOLD_A);
+        await desk(NEUTRAL_DESK, 0);
+        await desk(held, 0);
+        expect(sink.log).toContain(`apply 2 ${PadButton.A}`);
+        expect(hasKey(sink.frames.at(-1)!.keys, w)).toBe(true);
+
+        seats.setPermissions(grant.grantId, { controller: false, keyboard: false, mouse: true, clipboard: false });
+        expect(sink.log).toContain("apply 2 0");
+        expect(sink.frames.at(-1)).toMatchObject({ buttons: DeskButton.Left, dx: 0 });
+        expect(hasKey(sink.frames.at(-1)!.keys, w)).toBe(false);
+        const before = sink.log.length;
+        await seats.take(await guest.sealPad({ sentAt: now, state: HOLD_A, revision: 1 }), bob);
+        await desk(held, 1);
+        expect(sink.log).toHaveLength(before);
+        await desk({ ...held, x: 15 }, 1);
+        expect(sink.frames.at(-1)).toMatchObject({ buttons: DeskButton.Left, dx: 5 });
+        expect(hasKey(sink.frames.at(-1)!.keys, w)).toBe(false);
+
+        seats.setPermissions(grant.grantId, { controller: false, keyboard: true, mouse: false, clipboard: false });
+        expect(sink.frames.at(-1)).toMatchObject({ buttons: 0, dx: 0 });
+        const after = sink.log.length;
+        await desk(held, 1);
+        await desk(held, 2);
+        expect(sink.log).toHaveLength(after);
+        await desk(NEUTRAL_DESK, 2);
+        await desk(held, 2);
+        expect(sink.frames.at(-1)).toMatchObject({ buttons: 0, dx: 0 });
+        expect(hasKey(sink.frames.at(-1)!.keys, w)).toBe(true);
+
+        seats.setPermissions(grant.grantId, { controller: false, keyboard: false, mouse: false, clipboard: false });
+        expect(sink.log.at(-1)).toBe("close desk");
+        expect(hasKey(sink.frames.at(-1)!.keys, w)).toBe(false);
+        now += 1000;
+        const ack = await seats.take(await guest.sealHeartbeat(now), bob);
+        expect(await guest.open(ack!)).toMatchObject({ kind: PacketKind.Ack, ack: { echo: now } });
+        expect(seats.list[0]).toMatchObject({ grantId: grant.grantId, revision: 3 });
+    });
+
+    it("does not apply an authenticated input from an old permission revision", async () => {
+        const grant = (await seats.grant(bob, false, "xbox360", true))!;
+        const guest = await guestFor(grant);
+        await send(guest, NEUTRAL_PAD);
+        const stale = await guest.sealPad({ sentAt: now, state: HOLD_A, revision: 0 });
+        seats.setPermissions(grant.grantId, { controller: true, keyboard: false, mouse: false, clipboard: true });
+        await seats.take(stale, bob);
+        expect(sink.log).toEqual(["open 2", "apply 2 0"]);
+        await seats.take(await guest.sealPad({ sentAt: now, state: HOLD_A, revision: 1 }), bob);
+        expect(sink.log.at(-1)).toBe(`apply 2 ${PadButton.A}`);
     });
 
     it("puts a controller at rest when input stops, and wakes it with fresh input", async () => {
@@ -321,5 +400,106 @@ describe("RemotePlaySeats", () => {
         seats.dispose();
         expect(seats.list).toEqual([]);
         expect(await seats.grant(dave)).toBeNull();
+    });
+
+    describe("control of the keyboard and mouse", () => {
+        const holdW = (totals: Partial<DeskState> = {}): DeskState => ({
+            ...NEUTRAL_DESK,
+            keys: withKey(NEUTRAL_DESK.keys, usageOfCode("KeyW")!, true),
+            ...totals,
+        });
+        const sendDesk = async (guest: RemotePlayChannel, state: DeskState, from = bob): Promise<Uint8Array | null> =>
+            seats.take(await guest.sealDesk({ sentAt: now, state }), from);
+
+        it("gives it to one seat at a time, and only when asked", async () => {
+            const plain = (await seats.grant(carol))!;
+            expect(plain.control).toBe(false);
+            const first = (await seats.grant(bob, true))!;
+            expect(first.control).toBe(true);
+            expect(seats.controlHolder?.grantId).toBe(first.grantId);
+            const second = (await seats.grant(dave, true))!;
+            expect(second.control).toBe(false);
+            seats.end(first.grantId);
+            expect(seats.controlHolder).toBeUndefined();
+        });
+
+        it("ignores keyboard input from a seat without control", async () => {
+            const grant = (await seats.grant(bob))!;
+            const guest = await guestFor(grant);
+            expect(await sendDesk(guest, NEUTRAL_DESK)).toBeNull();
+            expect(sink.log).toEqual([]);
+        });
+
+        it("waits for nothing held, then moves by the totals' difference, not from where they began", async () => {
+            const grant = (await seats.grant(bob, true))!;
+            const guest = await guestFor(grant);
+            // The key held while asking does not reach the computer, and the movement meanwhile is not caught up.
+            await sendDesk(guest, holdW({ x: 500 }));
+            expect(sink.log).toEqual([]);
+            expect(seats.list[0].control).toBe("waiting");
+            await sendDesk(guest, { ...NEUTRAL_DESK, x: 520, y: 4 });
+            expect(sink.log).toEqual(["open desk", "desk 0 20,4"]);
+            expect(seats.list[0].control).toBe("active");
+            await sendDesk(guest, { ...holdW({ x: 520, y: 4 }), buttons: DeskButton.Left });
+            expect(sink.frames.at(-1)).toMatchObject({ buttons: DeskButton.Left, dx: 0, dy: 0 });
+            // Nothing new, nothing written.
+            await sendDesk(guest, { ...holdW({ x: 520, y: 4 }), buttons: DeskButton.Left });
+            expect(sink.frames).toHaveLength(2);
+        });
+
+        it("lets go of every key when input stops, without catching up movement afterwards", async () => {
+            const grant = (await seats.grant(bob, true))!;
+            const guest = await guestFor(grant);
+            await sendDesk(guest, NEUTRAL_DESK);
+            await sendDesk(guest, holdW());
+            now += STALE_INPUT_MS;
+            seats.tick();
+            expect(sink.frames.at(-1)).toMatchObject({ buttons: 0, dx: 0, dy: 0 });
+            expect(sink.frames.at(-1)!.keys.every((byte) => byte === 0)).toBe(true);
+            expect(seats.list[0].control).toBe("idle");
+            // Input comes back far away: it starts from there.
+            await sendDesk(guest, holdW({ x: 3000 }));
+            expect(sink.frames.at(-1)).toMatchObject({ dx: 0 });
+            expect(seats.list[0].control).toBe("active");
+        });
+
+        it("keeps the controller fresh apart from the keyboard", async () => {
+            const grant = (await seats.grant(bob, true))!;
+            const guest = await guestFor(grant);
+            await seats.take(await guest.sealPad({ sentAt: now, state: NEUTRAL_PAD }), bob);
+            await send(guest, HOLD_A);
+            await sendDesk(guest, NEUTRAL_DESK);
+            // Only keyboard input keeps coming: the controller still goes to rest on time.
+            now += STALE_INPUT_MS;
+            await sendDesk(guest, { ...NEUTRAL_DESK, x: 1 });
+            seats.tick();
+            expect(sink.log).toContain("apply 2 0");
+        });
+
+        it("lets go and removes the keyboard and mouse with the seat, and when paused", async () => {
+            const grant = (await seats.grant(bob, true))!;
+            const guest = await guestFor(grant);
+            await sendDesk(guest, NEUTRAL_DESK);
+            await sendDesk(guest, holdW());
+            seats.setPaused(true);
+            expect(sink.log.at(-1)).toBe("desk 0 0,0");
+            // Paused: nothing reaches the computer.
+            await sendDesk(guest, holdW({ x: 50 }));
+            expect(sink.log.at(-1)).toBe("desk 0 0,0");
+            seats.setPaused(false);
+            seats.end(grant.grantId);
+            expect(sink.log.slice(-2)).toEqual(["desk 0 0,0", "close desk"]);
+        });
+
+        it("writes the next state after the desktop app let go by itself", async () => {
+            const grant = (await seats.grant(bob, true))!;
+            const guest = await guestFor(grant);
+            await sendDesk(guest, NEUTRAL_DESK);
+            await sendDesk(guest, holdW());
+            const written = sink.frames.length;
+            seats.deskRested();
+            await sendDesk(guest, holdW());
+            expect(sink.frames).toHaveLength(written + 1);
+        });
     });
 });

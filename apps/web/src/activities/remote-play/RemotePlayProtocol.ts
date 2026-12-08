@@ -1,6 +1,13 @@
+import type {
+    RemotePlayCursorShape,
+    RemotePlayCursorStatus,
+    RemotePlayPadType,
+    RemotePlayPermissions,
+} from "shared-types";
 import { decodeBase64, encodeUnpaddedBase64 } from "matrix-js-sdk/src/matrix";
 
 import { GRANT_ID_BYTES, GRANT_SECRET_BYTES } from "./RemotePlayChannel";
+import { MAX_SDP_LENGTH } from "./RemotePlayStream";
 
 /**
  * Remote play's messages, apart from the controller packets themselves (see `RemotePlayChannel`).
@@ -31,6 +38,35 @@ export const OFFER_EXPIRY_MS = 3 * OFFER_INTERVAL_MS + 1_000;
 /** The call data transport drops larger announcements. */
 export const MAX_OFFER_BYTES = 4096;
 
+/** Returns whether the value fits after JSON escaping, before Olm and transport overhead. */
+export function fitsClipboard(text: string): boolean {
+    return text.length <= 16_384 && encoder.encode(JSON.stringify(text)).byteLength <= 16_384 + 2;
+}
+
+/** Grants start at revision zero. The host increments it on every permission change. */
+export const defaultPermissions = (control = false): RemotePlayPermissions => ({
+    controller: true,
+    keyboard: control,
+    mouse: control,
+    clipboard: false,
+});
+
+function parsePermissions(value: unknown): RemotePlayPermissions | null {
+    if (!value || typeof value !== "object") return null;
+    const { controller, keyboard, mouse, clipboard } = value as Record<string, unknown>;
+    if (
+        typeof controller !== "boolean" ||
+        typeof keyboard !== "boolean" ||
+        typeof mouse !== "boolean" ||
+        typeof clipboard !== "boolean"
+    )
+        return null;
+    return { controller, keyboard, mouse, clipboard };
+}
+
+const isRevision = (value: unknown): value is number =>
+    typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
+
 const MAX_ID = 64;
 const ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
 
@@ -38,9 +74,9 @@ const ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
 export type DenyReason = "declined" | "full" | "closed" | "unsupported";
 const DENY_REASONS: readonly DenyReason[] = ["declined", "full", "closed", "unsupported"];
 
-/** Why a grant ended. */
-export type EndReason = "removed" | "stopped" | "left" | "lost";
-const END_REASONS: readonly EndReason[] = ["removed", "stopped", "left", "lost"];
+/** Why a grant ended. Reclaimed: the host took back control of their computer, say with the stop key. */
+export type EndReason = "removed" | "stopped" | "left" | "lost" | "reclaimed";
+const END_REASONS: readonly EndReason[] = ["removed", "stopped", "left", "lost", "reclaimed"];
 
 interface Base {
     /** Unique per message, to ignore the second copy of a message sent two ways. */
@@ -53,10 +89,15 @@ interface Base {
     readonly session: string;
 }
 
-/** Guest to host: "let me play". */
+/** Guest to host: "let me play", or with `control`, "let me use your keyboard and mouse" too. */
 export interface RequestMessage extends Base {
     readonly op: "request";
     readonly request_id: string;
+    /** The controller to present to the game. Older peers use the default Xbox controller. */
+    readonly pad_type?: RemotePlayPadType;
+    /** Whether the guest asks for control of the host's keyboard and mouse. Hosts that predate it ignore it. */
+    readonly control: boolean;
+    readonly granular?: boolean;
 }
 
 /** Guest to host: never mind the request. */
@@ -69,11 +110,33 @@ export interface CancelMessage extends Base {
 export interface GrantMessage extends Base {
     readonly op: "grant";
     readonly request_id: string;
+    /** Which controller the host will open, so the guest can send its extra buttons. */
+    readonly pad_type?: RemotePlayPadType;
     /** Unpadded base64 of {@link GRANT_ID_BYTES} random bytes. */
     readonly grant_id: string;
     /** Unpadded base64 of {@link GRANT_SECRET_BYTES} random bytes. Only ever sent Olm encrypted, to one device. */
     readonly secret: string;
     readonly seat: number;
+    /** Whether the guest may use the host's keyboard and mouse too, not just a controller. */
+    readonly control: boolean;
+    readonly permissions?: RemotePlayPermissions;
+}
+
+/** Host to guest: the current permissions for an existing seat. */
+export interface PermissionsMessage extends Base {
+    readonly op: "permissions";
+    readonly grant_id: string;
+    readonly revision: number;
+    readonly permissions: RemotePlayPermissions;
+}
+
+/** Between the host and the granted device, with a sequence local to the sending side. */
+export interface ClipboardMessage extends Base {
+    readonly op: "clipboard";
+    readonly grant_id: string;
+    readonly revision: number;
+    readonly sequence: number;
+    readonly text: string;
 }
 
 /** Host to guest: the request was refused. */
@@ -96,7 +159,74 @@ export interface LeaveMessage extends Base {
     readonly grant_id: string;
 }
 
-export type ControlMessage = RequestMessage | CancelMessage | GrantMessage | DenyMessage | RevokeMessage | LeaveMessage;
+/**
+ * Between a host and a granted guest: the description of a direct connection for the game (see `RemotePlayStream`).
+ * The host offers, the guest answers. Devices that predate it ignore it, and the game goes through the call instead.
+ */
+export interface StreamMessage extends Base {
+    readonly op: "stream";
+    readonly grant_id: string;
+    readonly sdp_type: "offer" | "answer";
+    readonly sdp: string;
+    /**
+     * An offer that finds a new network route for the connection already made, after the old one dropped; the picture,
+     * sound and input carry on over it. Without it, an offer replaces the connection.
+     */
+    readonly restart?: boolean;
+}
+
+/** Cursor state on either transport. Shapes can be referenced after their first delivery. */
+export interface CursorUpdate {
+    readonly revision: number;
+    readonly status: RemotePlayCursorStatus;
+    readonly hash?: string;
+    readonly shape?: RemotePlayCursorShape;
+}
+
+interface CursorMessage extends Base {
+    readonly op: "cursor";
+    readonly grant_id: string;
+    readonly cursor: CursorUpdate;
+}
+
+const CURSOR_HASH = /^[a-f0-9]{64}$/;
+const CURSOR_PNG = /^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/;
+
+/** Bounds cursor data before it can be cached or displayed, for both RTC and Olm. */
+export function parseCursorUpdate(value: unknown): CursorUpdate | null {
+    if (!value || typeof value !== "object") return null;
+    const { revision, status, hash, shape } = value as Partial<CursorUpdate>;
+    if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 1) return null;
+    if (status !== "visible" && status !== "hidden" && status !== "wayland" && status !== "unavailable") return null;
+    if (hash !== undefined && (typeof hash !== "string" || !CURSOR_HASH.test(hash))) return null;
+    if (shape !== undefined) {
+        if (!shape || shape.hash !== hash || hash === undefined || typeof shape.png !== "string") return null;
+        if (shape.png.length < 32 || shape.png.length > 24_000 || !CURSOR_PNG.test(shape.png)) return null;
+        // Check the PNG header before the browser sees it, so decoding yields at most a cursor-sized image.
+        const header = decodeBase64(shape.png.slice(0, 32));
+        if (header.length !== 24) return null;
+        const dimensions = new DataView(header.buffer, header.byteOffset, header.byteLength);
+        if (dimensions.getUint32(8) !== 13 || dimensions.getUint32(12) !== 0x49484452) return null;
+        const width = dimensions.getUint32(16);
+        const height = dimensions.getUint32(20);
+        if (!width || !height || width > 64 || height > 64) return null;
+        if (!Number.isInteger(shape.x) || shape.x < 0 || shape.x >= width) return null;
+        if (!Number.isInteger(shape.y) || shape.y < 0 || shape.y >= height) return null;
+    }
+    return { revision, status, hash, shape };
+}
+
+export type ControlMessage =
+    | RequestMessage
+    | CancelMessage
+    | GrantMessage
+    | DenyMessage
+    | RevokeMessage
+    | LeaveMessage
+    | StreamMessage
+    | PermissionsMessage
+    | ClipboardMessage
+    | CursorMessage;
 
 /** A player in a host's announcement. */
 export interface OfferPlayer {
@@ -115,6 +245,8 @@ export interface OfferMessage {
     /** How many seats there are, counting the host's. */
     readonly seats: number;
     readonly players: readonly OfferPlayer[];
+    /** Whether the host can give someone control of their keyboard and mouse now: nobody has it, and they could. */
+    readonly control: boolean;
 }
 
 /** A random id for sessions, requests and messages. */
@@ -157,20 +289,74 @@ export function parseControl(content: unknown, now = Date.now()): ControlMessage
         return null;
     }
     const base = { id: raw.id, ts: raw.ts, room_id: raw.room_id, session: raw.session };
+    const padType: Pick<RequestMessage, "pad_type"> =
+        raw.pad_type === "dualshock4" || raw.pad_type === "xbox360" ? { pad_type: raw.pad_type } : {};
     switch (raw.op) {
         case "request":
+            return isId(raw.request_id)
+                ? {
+                      ...base,
+                      ...padType,
+                      op: "request",
+                      request_id: raw.request_id,
+                      control: raw.control === true,
+                      ...(raw.granular === true && { granular: true }),
+                  }
+                : null;
         case "cancel":
-            return isId(raw.request_id) ? { ...base, op: raw.op, request_id: raw.request_id } : null;
-        case "grant":
+            return isId(raw.request_id) ? { ...base, op: "cancel", request_id: raw.request_id } : null;
+        case "grant": {
             if (!isId(raw.request_id) || !isSeat(raw.seat)) return null;
             if (!decodeExact(raw.grant_id, GRANT_ID_BYTES) || !decodeExact(raw.secret, GRANT_SECRET_BYTES)) return null;
+            const permissions = parsePermissions(raw.permissions);
+            if (raw.permissions !== undefined && !permissions) return null;
             return {
                 ...base,
+                ...padType,
                 op: "grant",
                 request_id: raw.request_id,
                 grant_id: raw.grant_id as string,
                 secret: raw.secret as string,
                 seat: raw.seat,
+                control: raw.control === true,
+                ...(permissions && { permissions }),
+            };
+        }
+        case "permissions": {
+            const permissions = parsePermissions(raw.permissions);
+            if (
+                !permissions ||
+                !isRevision(raw.revision) ||
+                !raw.revision ||
+                !decodeExact(raw.grant_id, GRANT_ID_BYTES)
+            )
+                return null;
+            return {
+                ...base,
+                op: "permissions",
+                grant_id: raw.grant_id as string,
+                revision: raw.revision,
+                permissions,
+            };
+        }
+        case "clipboard":
+            if (
+                !decodeExact(raw.grant_id, GRANT_ID_BYTES) ||
+                !isRevision(raw.revision) ||
+                !isRevision(raw.sequence) ||
+                !raw.sequence ||
+                typeof raw.text !== "string" ||
+                !fitsClipboard(raw.text)
+            ) {
+                return null;
+            }
+            return {
+                ...base,
+                op: "clipboard",
+                grant_id: raw.grant_id as string,
+                revision: raw.revision,
+                sequence: raw.sequence,
+                text: raw.text,
             };
         case "deny":
             if (!isId(raw.request_id) || !DENY_REASONS.includes(raw.reason as DenyReason)) return null;
@@ -183,6 +369,23 @@ export function parseControl(content: unknown, now = Date.now()): ControlMessage
         case "leave":
             if (!decodeExact(raw.grant_id, GRANT_ID_BYTES)) return null;
             return { ...base, op: "leave", grant_id: raw.grant_id as string };
+        case "cursor": {
+            if (!decodeExact(raw.grant_id, GRANT_ID_BYTES)) return null;
+            const cursor = parseCursorUpdate(raw.cursor);
+            return cursor ? { ...base, op: "cursor", grant_id: raw.grant_id as string, cursor } : null;
+        }
+        case "stream":
+            if (!decodeExact(raw.grant_id, GRANT_ID_BYTES)) return null;
+            if (raw.sdp_type !== "offer" && raw.sdp_type !== "answer") return null;
+            if (typeof raw.sdp !== "string" || raw.sdp.length === 0 || raw.sdp.length > MAX_SDP_LENGTH) return null;
+            return {
+                ...base,
+                op: "stream",
+                grant_id: raw.grant_id as string,
+                sdp_type: raw.sdp_type,
+                sdp: raw.sdp,
+                ...(raw.restart === true && raw.sdp_type === "offer" ? { restart: true } : {}),
+            };
         default:
             return null;
     }
@@ -191,8 +394,11 @@ export function parseControl(content: unknown, now = Date.now()): ControlMessage
 /** Distributes `Omit` over a union, so each message keeps its own fields. */
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
+/** Makes a message's `control` flag optional to send: leaving it out means false, as for senders that predate it. */
+type ControlOptional<T> = T extends { control: boolean } ? Omit<T, "control"> & { readonly control?: boolean } : T;
+
 /** What a sender fills in; {@link controlContent} adds the rest. */
-export type ControlBody = DistributiveOmit<ControlMessage, "id" | "ts" | "room_id">;
+export type ControlBody = ControlOptional<DistributiveOmit<ControlMessage, "id" | "ts" | "room_id">>;
 
 /** The to-device content of a message: the body plus version, id, time and room. */
 export function controlContent(roomId: string, body: ControlBody, now = Date.now()): Record<string, unknown> {
@@ -202,7 +408,7 @@ export function controlContent(roomId: string, body: ControlBody, now = Date.now
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-export function encodeOffer(offer: Omit<OfferMessage, "type" | "v">): Uint8Array {
+export function encodeOffer(offer: ControlOptional<Omit<OfferMessage, "type" | "v">>): Uint8Array {
     return encoder.encode(JSON.stringify({ ...offer, type: REMOTE_PLAY_OFFER, v: PROTOCOL_VERSION }));
 }
 
@@ -237,5 +443,6 @@ export function parseOffer(payload: Uint8Array): OfferMessage | null {
         open: raw.open,
         seats: raw.seats,
         players,
+        control: raw.control === true,
     };
 }

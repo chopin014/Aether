@@ -147,9 +147,9 @@ jobs:
               with:
                   node-version-file: apps/desktop/.node-version
                   install: false
-            - name: Install native screen audio build dependencies
+            - name: Install native capture and input build dependencies
               if: runner.os == 'Linux'
-              run: sudo apt-get update && sudo apt-get install -y libpipewire-0.3-dev libpulse-dev libva-dev libclang-dev
+              run: sudo apt-get update && sudo apt-get install -y libpipewire-0.3-dev libpulse-dev libva-dev libclang-dev libx11-dev libxfixes-dev libxrandr-dev
             - run: pnpm install --frozen-lockfile --filter element-desktop
             - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
               with:

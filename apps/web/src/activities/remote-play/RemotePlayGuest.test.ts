@@ -78,6 +78,77 @@ describe("RemotePlayGuest", () => {
     const pressedWith = (button: number): string[] =>
         sink.log.filter((line) => line.startsWith("apply 2 ") && Number(line.slice(8)) & button);
 
+    it("renews short effects on the controller selected to play and resets it on zero", async () => {
+        await play(1);
+        host.controllerRumble(2, { strong: 255, weak: 51 });
+        await advance(100);
+        const actuator = pads[1]!.vibrationActuator;
+        expect(actuator.playEffect).toHaveBeenCalledWith("dual-rumble", {
+            duration: expect.any(Number),
+            strongMagnitude: 1,
+            weakMagnitude: 0.2,
+        });
+        expect(actuator.playEffect.mock.calls.length).toBeGreaterThan(1);
+        expect(pads[0]!.vibrationActuator.playEffect).not.toHaveBeenCalled();
+        host.controllerRumble(2, { strong: 0, weak: 0 });
+        await advance(70);
+        expect(actuator.reset).toHaveBeenCalledOnce();
+        const plays = actuator.playEffect.mock.calls.length;
+        await advance(150);
+        expect(actuator.playEffect).toHaveBeenCalledTimes(plays);
+    });
+
+    it("lets the last effect expire if a stop packet is lost", async () => {
+        await play();
+        const actuator = pads[0]!.vibrationActuator;
+        let motorUntil = 0;
+        actuator.playEffect.mockImplementation(async (_effect, parameters) => {
+            motorUntil = Date.now() + (parameters?.duration ?? 0);
+            return "complete";
+        });
+        host.controllerRumble(2, { strong: 255, weak: 0 });
+        await advance(65);
+        expect(motorUntil).toBeGreaterThan(Date.now());
+        call.dropInput = (from) => from === FakeCall.identityOf(alice);
+        host.controllerRumble(2, { strong: 0, weak: 0 });
+        const plays = actuator.playEffect.mock.calls.length;
+        await advance(200);
+        expect(motorUntil).toBeLessThan(Date.now());
+        expect(actuator.playEffect).toHaveBeenCalledTimes(plays);
+        expect(actuator.reset).not.toHaveBeenCalled();
+    });
+
+    it.each(["blur", "pause", "unplug", "offline", "leave"] as const)("stops vibrating on %s", async (reason) => {
+        await play();
+        const actuator = pads[0]!.vibrationActuator;
+        host.controllerRumble(2, { strong: 255, weak: 0 });
+        await advance(70);
+        expect(actuator.playEffect).toHaveBeenCalled();
+        switch (reason) {
+            case "blur":
+                guest.setFocused(false);
+                break;
+            case "pause":
+                host.setPaused(true);
+                break;
+            case "unplug":
+                pads[0] = null;
+                guest.checkControllers();
+                break;
+            case "offline":
+                call.transportOf(FakeCall.identityOf(bob))!.setConnected(false);
+                break;
+            case "leave":
+                guest.leave();
+                break;
+        }
+        await advance(60);
+        expect(actuator.reset).toHaveBeenCalledOnce();
+        const plays = actuator.playEffect.mock.calls.length;
+        await advance(150);
+        expect(actuator.playEffect).toHaveBeenCalledTimes(plays);
+    });
+
     it("asks to play only on a new button press, naming the controller pressed", async () => {
         pads[0]!.press(A);
         const onPress = vi.fn();

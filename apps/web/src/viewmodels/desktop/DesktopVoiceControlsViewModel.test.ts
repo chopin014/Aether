@@ -104,6 +104,7 @@ describe("DesktopVoiceControlsViewModel", () => {
         Object.defineProperty(call, "soundboardUserIds", { value: new Set<string>(), writable: true });
         Object.defineProperty(call, "speakingUserIds", { value: new Set<string>(), writable: true });
         Object.defineProperty(call, "_screenShare", { value: NO_SCREEN_SHARE, writable: true });
+        Object.defineProperty(call, "_sharingComputer", { value: false, writable: true });
         Object.defineProperty(call, "_connectionStats", {
             value: emptyCallConnectionStats("connecting"),
             writable: true,
@@ -506,6 +507,15 @@ describe("DesktopVoiceControlsViewModel", () => {
         call.handleScreenShare({ available: true, sharing: false, remoteSharerIds: [], remoteSharerIdentities: [] });
         expect(playDesktopVoiceSound).toHaveBeenLastCalledWith("screenShareStop");
     });
+    it("shows whether the screen share is of the whole computer, as the call controls do", async () => {
+        await connectMedia();
+        call.handleScreenShare({ available: true, sharing: true, remoteSharerIds: [], remoteSharerIdentities: [] });
+        expect(vm.getSnapshot().computerSharing).toBe(false);
+        call.setSharingComputer(true);
+        expect(vm.getSnapshot().computerSharing).toBe(true);
+        call.setSharingComputer(false);
+        expect(vm.getSnapshot().computerSharing).toBe(false);
+    });
     it("sounds other people joining and leaving, but not ourselves", async () => {
         await connectMedia();
         vi.mocked(playDesktopVoiceSound).mockClear();
@@ -628,6 +638,7 @@ describe("DesktopVoiceControlsViewModel", () => {
         expect(store.listenerCount(CallStoreEvent.ConnectedCalls)).toBe(0);
         expect(call.listenerCount(CallEvent.DeviceMute)).toBe(0);
         expect(call.listenerCount(CallEvent.ScreenShare)).toBe(0);
+        expect(call.listenerCount(CallEvent.ComputerShare)).toBe(0);
         expect(call.listenerCount(CallEvent.Participants)).toBe(0);
         expect(call.listenerCount(CallEvent.ConnectionStats)).toBe(0);
         expect(SettingsStore.unwatchSetting).toHaveBeenCalledTimes(

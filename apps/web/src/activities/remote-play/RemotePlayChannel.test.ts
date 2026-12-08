@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { GRANT_ID_BYTES, GRANT_SECRET_BYTES, grantTagOf, PacketKind, RemotePlayChannel } from "./RemotePlayChannel";
+import { DeskButton, NEUTRAL_DESK, withKey } from "./RemotePlayDesk";
 import { NEUTRAL_PAD, PadButton } from "./RemotePlayPad";
 
 const random = (length: number): Uint8Array => crypto.getRandomValues(new Uint8Array(length));
@@ -60,6 +61,21 @@ describe("RemotePlayChannel", () => {
         expect(await host.open(packet)).not.toBeNull();
     });
 
+    it("authenticates rumble to its grant and rejects an older motor state after a stop", async () => {
+        const { host, guest, grantId } = await pair();
+        const impostor = await RemotePlayChannel.create("host", grantId, random(GRANT_SECRET_BYTES));
+        const motors = { strong: 255, weak: 128 };
+        await expect(guest.sealRumble(motors)).rejects.toThrow();
+        expect(await guest.open(await impostor.sealRumble(motors))).toBeNull();
+
+        const first = await host.sealRumble(motors);
+        expect(await guest.open(first)).toMatchObject({ kind: PacketKind.Rumble, rumble: motors });
+        const late = await host.sealRumble(motors);
+        const stop = { strong: 0, weak: 0 };
+        expect(await guest.open(await host.sealRumble(stop))).toMatchObject({ kind: PacketKind.Rumble, rumble: stop });
+        expect(await guest.open(late)).toBeNull();
+    });
+
     it("keeps directions apart: a guest cannot open its own packets", async () => {
         const { guest } = await pair();
         expect(await guest.open(await guest.sealPad(pressA))).toBeNull();
@@ -83,5 +99,42 @@ describe("RemotePlayChannel", () => {
         const seal = (host as unknown as { seal(kind: PacketKind, plaintext: Uint8Array): Promise<Uint8Array> }).seal;
         const short = await seal.call(host, PacketKind.Ack, new Uint8Array(4));
         await expect(guest.open(short)).resolves.toBeNull();
+    });
+
+    it("carries a keyboard and mouse state, counted apart from controller states", async () => {
+        const { host, guest } = await pair();
+        const desk = {
+            sentAt: 99,
+            state: {
+                ...NEUTRAL_DESK,
+                keys: withKey(NEUTRAL_DESK.keys, 0x1a, true),
+                buttons: DeskButton.Left,
+                x: -5,
+                y: 2147483647,
+                wheel: -120,
+                hwheel: 7,
+            },
+        };
+        const pad = await guest.sealPad(pressA);
+        const sealed = await guest.sealDesk(desk);
+        expect(sealed.byteLength).toBeLessThanOrEqual(128);
+        // The keyboard state overtakes the controller state on the way: both still count.
+        expect(await host.open(sealed)).toEqual({ kind: PacketKind.DeskState, seq: 2, desk });
+        expect(await host.open(pad)).toMatchObject({ kind: PacketKind.PadState, seq: 1 });
+        // Each kind still refuses its own replays.
+        expect(await host.open(sealed)).toBeNull();
+        expect(await host.open(pad)).toBeNull();
+        expect(host.newestReceived).toBe(2);
+        // A guest cannot open a keyboard state either.
+        expect(await guest.open(await guest.sealDesk(desk))).toBeNull();
+    });
+
+    it("refuses a keyboard state with undefined bits", async () => {
+        const { host, guest } = await pair();
+        const seal = (guest as unknown as { seal(kind: PacketKind, plaintext: Uint8Array): Promise<Uint8Array> }).seal;
+        const plaintext = new Uint8Array(56);
+        plaintext[4 + 32] = 0x20;
+        await expect(host.open(await seal.call(guest, PacketKind.DeskState, plaintext))).resolves.toBeNull();
+        await expect(host.open(await seal.call(guest, PacketKind.DeskState, new Uint8Array(20)))).resolves.toBeNull();
     });
 });

@@ -111,6 +111,8 @@ export default {
                 // The Windows remote play helper is built with clang, and its tests can run it under Wine elsewhere.
                 "clang",
                 "wine",
+                // Finds the X11 libraries for the Linux remote play helper's absolute pointer, when they are installed.
+                "pkg-config",
             ],
         },
         "modules": {

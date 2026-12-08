@@ -1,8 +1,25 @@
+import type {
+    RemotePlayClipboardValue,
+    RemotePlayCursor,
+    RemotePlayCursorShape,
+    RemotePlayPadType,
+    RemotePlayPermissions,
+} from "shared-types";
 import { decodeBase64, TypedEventEmitter } from "matrix-js-sdk/src/matrix";
 import { logger } from "matrix-js-sdk/src/logger";
 
-import { PacketKind, RemotePlayChannel, type SeatStatus } from "./RemotePlayChannel";
+import { PacketKind, RemotePlayChannel, type RumbleState, type SeatStatus } from "./RemotePlayChannel";
 import { ControlEvent, type ControlLink } from "./RemotePlayControl";
+import {
+    deskOnlyLetsGo,
+    hasKey,
+    NEUTRAL_DESK,
+    permittedDesk,
+    releasedDesk,
+    sameDeskState,
+    withKey,
+    type DeskState,
+} from "./RemotePlayDesk";
 import {
     isPadResting,
     NEUTRAL_PAD,
@@ -14,16 +31,24 @@ import {
     type PadState,
 } from "./RemotePlayPad";
 import {
+    defaultPermissions,
+    fitsClipboard,
     OFFER_EXPIRY_MS,
     OFFER_INTERVAL_MS,
     parseOffer,
+    parseCursorUpdate,
+    type CursorUpdate,
     randomId,
     type ControlMessage,
     type DenyReason,
     type EndReason,
     type OfferPlayer,
+    type PermissionsMessage,
+    type ClipboardMessage,
+    type StreamMessage,
 } from "./RemotePlayProtocol";
 import { LOST_SEAT_MS, sameDevice, type Device } from "./RemotePlaySeats";
+import { GuestStream, StreamEvent, type StreamOptions, type StreamStats } from "./RemotePlayStream";
 import type { RemotePlayTransport, Routes, TransportEventKind } from "./RemotePlayTransport";
 
 /** A host offering seats, from its latest announcement. */
@@ -35,6 +60,8 @@ export interface HostOffer {
     readonly open: boolean;
     readonly seats: number;
     readonly players: readonly OfferPlayer[];
+    /** Whether the host could give someone their keyboard and mouse now. */
+    readonly control: boolean;
 }
 
 /** Why the guest is not playing any more. */
@@ -43,7 +70,13 @@ export type GuestEndReason = DenyReason | EndReason | "timeout" | "unreachable" 
 
 export type GuestPhase =
     | { readonly kind: "idle" }
-    | { readonly kind: "requesting"; readonly host: Device; readonly requestId: string }
+    | {
+          readonly kind: "requesting";
+          readonly host: Device;
+          readonly requestId: string;
+          /** Whether the request asks for the keyboard and mouse too. */
+          readonly control: boolean;
+      }
     | {
           readonly kind: "playing";
           readonly host: Device;
@@ -59,6 +92,13 @@ export type GuestPhase =
           readonly stalled: boolean;
           /** Whether this device's call media dropped and is coming back; the game goes on once it does. */
           readonly reconnecting: boolean;
+          /** Whether the host gave this guest their keyboard and mouse too. */
+          readonly control: boolean;
+          /** Whether this device's keyboard and mouse go to the host right now. */
+          readonly captured: boolean;
+          readonly permissions?: RemotePlayPermissions;
+          readonly clipboardEnabled?: boolean;
+          readonly cursor?: RemotePlayCursor;
       }
     | { readonly kind: "ended"; readonly host: Device; readonly reason: GuestEndReason };
 
@@ -66,6 +106,9 @@ export type GuestPhase =
 export const POLL_MS = 8;
 /** An unchanged state is sent again this often, which also tells the host the guest is still there. */
 export const HEARTBEAT_MS = 40;
+/** A motor keeps running for at most this long after the last packet. */
+const RUMBLE_DURATION_MS = 180;
+
 /** A changed state is sent this many more times, on the next polls, in case a packet is lost. */
 const REPEATS = 2;
 /** The host should answer a request within this time. */
@@ -81,6 +124,8 @@ const STALL_MS = 1500;
 export const ACK_TIMEOUT_MS = LOST_SEAT_MS - 5000;
 /** How often to look for a button press that asks to play. */
 const JOIN_WATCH_MS = 50;
+/** Pointer movement goes out at most this often; key and button changes go at once. */
+export const MOTION_INTERVAL_MS = 4;
 
 export enum GuestEvent {
     Changed = "changed",
@@ -97,7 +142,15 @@ export interface GuestDeps {
     gamepads: () => readonly (GamepadLike | null)[];
     /** This device. */
     self: Device;
+    /** Settings for a direct connection to the host; without them, games go through the call only. */
+    streamOptions?: () => StreamOptions;
     now?: () => number;
+    clipboard?: {
+        access: (id: string, enabled: boolean) => void;
+        read: (id: string) => Promise<RemotePlayClipboardValue | null>;
+        write: (id: string, text: string) => boolean | Promise<boolean>;
+        notice: (notice: "received" | "too_large") => void;
+    };
 }
 
 /** A grant whose keys are being made. */
@@ -119,10 +172,13 @@ interface Playing {
     readonly grantId: string;
     readonly channel: RemotePlayChannel;
     readonly padIndex: number;
+    readonly touchpad: boolean;
     readonly startedAt: number;
     status: SeatStatus | null;
     roundTripMs: number | null;
     controllerConnected: boolean;
+    actuator?: NonNullable<GamepadLike["vibrationActuator"]>;
+    rumbleEpoch: number;
     /** When the host last answered, or the game started. */
     lastAckAt: number;
     /**
@@ -149,6 +205,39 @@ interface Playing {
     armed: boolean;
     /** Changes whenever the controller stops being usable; a press sealed before that is not sent. */
     epoch: number;
+    /** The keyboard and mouse, when the host gave this guest control. */
+    desk: DeskStream | null;
+    permissions: RemotePlayPermissions;
+    readonly granular: boolean;
+    revision: number;
+    clipboardEnabled: boolean;
+    clipboardRead: number;
+    clipboardAccess: number;
+    clipboardWrite: Promise<void> | null;
+    clipboardSent: number;
+    clipboardReceived: number;
+    lastClipboard: RemotePlayClipboardValue | null;
+    /** The direct connection to the host, once one is made. */
+    direct: GuestStream | null;
+}
+
+/** A guest's keyboard and mouse stream, sent like a controller's, beside it. */
+interface DeskStream {
+    /** What is held and how far things moved, as the person does it now. */
+    current: DeskState;
+    /** Whether the stage has the keyboard and mouse; nothing new is held while it does not. */
+    captured: boolean;
+    cursor?: RemotePlayCursor;
+    cursorRevision: number;
+    readonly cursorShapes: Map<string, RemotePlayCursorShape>;
+    lastSent: DeskState;
+    lastHanded: DeskState;
+    handOrder: number;
+    lastSentAt: number;
+    repeats: number;
+    inFlight: number;
+    /** Changes whenever the keyboard and mouse stop going to the host; a press sealed before that is not sent. */
+    epoch: number;
 }
 
 /**
@@ -161,16 +250,21 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
     private unsubscribe?: () => void;
     private _phase: GuestPhase = { kind: "idle" };
     private requestPad = 0;
+    /** Whether the pending request asks for control. */
+    private requestControl = false;
     private requestSession = "";
     private requestTimer?: ReturnType<typeof setTimeout>;
     private expiryTimer?: ReturnType<typeof setTimeout>;
     private playing: Playing | null = null;
     /** A grant whose keys are being made, and why it ended if the host took it back meanwhile. */
     private granting: Granting | null = null;
+    private readonly earlyPermissions = new Map<string, PermissionsMessage>();
     /** Requests this device took back: a grant for one that arrives anyway is given straight back. */
     private readonly cancelledRequests = new Set<string>();
     /** Seats the asked host took back before their grant arrived, by grant id: the two can overtake each other. */
     private readonly earlyRevokes = new Map<string, GuestEndReason>();
+    /** A direct connection offer that arrived while its grant's keys were being made. */
+    private earlyStream: { readonly host: Device; readonly message: StreamMessage } | null = null;
     private pollTimer?: ReturnType<typeof setInterval>;
     private joinTimer?: ReturnType<typeof setInterval>;
     /** What was pressed on each controller at the join watch's last look. */
@@ -185,6 +279,8 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
     private mediaGeneration = 0;
     /** Where the host's stream is shown with the least delay, so it is undone there even if the host has gone. */
     private lowLatency: { transport: RemotePlayTransport; identity: string } | null = null;
+    /** Where the call stopped sending the host's picture because it comes straight from the host. */
+    private quiet: { transport: RemotePlayTransport; identity: string; sound: boolean } | null = null;
     private readonly now: () => number;
 
     public constructor(private readonly deps: GuestDeps) {
@@ -258,6 +354,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         this.transport = transport;
         this.mediaGeneration++;
         this.setLowLatency(true);
+        this.updateQuiet();
         if (transport) {
             this.unsubscribe = transport.subscribe(this.onTransport);
             // A new transport may already be connected, or not yet: a game follows what it says now.
@@ -276,9 +373,12 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         }
         if (kind === "reset") {
             this.mediaGeneration++;
+            if (this.playing) this.stopRumble(this.playing);
             return;
         }
         if (kind === "left") {
+            if (this.playing && this.deps.routes.identityOf(this.playing.host) === identity)
+                this.stopRumble(this.playing);
             if (this.offersByIdentity.delete(identity)) {
                 this.watchExpiry();
                 this.emit(GuestEvent.Changed);
@@ -287,7 +387,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         }
         if (!payload) return;
         if (kind === "offer") this.takeOffer(payload, identity);
-        else if (kind === "input") void this.takeAck(payload, identity);
+        else if (kind === "input") void this.takeHostPacket(payload, identity);
     };
 
     /**
@@ -300,7 +400,9 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         const playing = this.playing;
         if (!playing || playing.offline === !online) return;
         playing.offline = !online;
+        if (!online) this.stopRumble(playing);
         if (online) playing.repeats = REPEATS + 1;
+        if (online && playing.desk) playing.desk.repeats = REPEATS + 1;
         else playing.droppedSinceAck = true;
         this.publishPlaying();
         if (online) this.poll();
@@ -317,6 +419,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             open: offer.open,
             seats: offer.seats,
             players: offer.players,
+            control: offer.control,
         };
         this.offersByIdentity.set(identity, { offer: entry, at: this.now() });
         this.watchExpiry();
@@ -333,33 +436,54 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         this.emit(GuestEvent.Changed);
     }
 
-    private async takeAck(payload: Uint8Array, identity: string): Promise<void> {
+    private async takeHostPacket(payload: Uint8Array, identity: string): Promise<void> {
         const playing = this.playing;
         if (!playing || this.deps.routes.identityOf(playing.host) !== identity) return;
+        await this.openHostPacket(playing, payload);
+    }
+
+    /** Opens a host packet, whichever way it came. */
+    private async openHostPacket(playing: Playing, payload: Uint8Array): Promise<void> {
         const generation = this.mediaGeneration;
+        const rumbleEpoch = playing.rumbleEpoch;
+        const receivedAt = this.now();
         const opened = await playing.channel.open(payload);
-        if (!opened || opened.kind !== PacketKind.Ack || this.playing !== playing) return;
-        if (generation !== this.mediaGeneration) return;
+        if (!opened || this.playing !== playing || generation !== this.mediaGeneration) return;
+        if (opened.kind === PacketKind.Rumble) {
+            if (playing.rumbleEpoch === rumbleEpoch) {
+                this.playRumble(playing, opened.rumble, RUMBLE_DURATION_MS - (this.now() - receivedAt));
+            }
+            return;
+        }
+        if (opened.kind !== PacketKind.Ack) return;
         const nowMs = Math.floor(this.now()) >>> 0;
         const roundTrip = ((nowMs - opened.ack.echo) >>> 0) - opened.ack.held;
         playing.roundTripMs = roundTrip >= 0 && roundTrip < 10_000 ? roundTrip : playing.roundTripMs;
         playing.status = opened.ack.status;
+        if (playing.status === "paused") this.stopRumble(playing);
         playing.lastAckAt = this.now();
         playing.droppedSinceAck = playing.offline;
         this.publishPlaying();
     }
 
     /**
-     * Asks a host to play, with the controller at `padIndex` (the one whose button press asked). Only one request or
-     * game at a time.
+     * Asks a host to play, with the controller at `padIndex` (the one whose button press asked), and with `control`
+     * to use their keyboard and mouse too. Only one request or game at a time.
      */
-    public async request(host: Device, padIndex = 0): Promise<void> {
+    public async request(
+        host: Device,
+        padIndex = 0,
+        control = false,
+        padType: RemotePlayPadType = "xbox360",
+    ): Promise<void> {
         const offer = this.offerFrom(host);
         if (!offer?.open || this._phase.kind === "requesting" || this._phase.kind === "playing") return;
+        if (control && !offer.control) return;
         const requestId = randomId();
         this.requestPad = padIndex;
+        this.requestControl = control;
         this.requestSession = offer.session;
-        this.setPhase({ kind: "requesting", host, requestId });
+        this.setPhase({ kind: "requesting", host, requestId, control });
         clearTimeout(this.requestTimer);
         this.requestTimer = setTimeout(() => {
             if (!this.isRequesting(requestId)) return;
@@ -368,13 +492,53 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             this.end(host, "timeout");
         }, REQUEST_TIMEOUT_MS);
         try {
-            await this.deps.control.send(host, { op: "request", session: offer.session, request_id: requestId });
+            await this.deps.control.send(host, {
+                op: "request",
+                session: offer.session,
+                request_id: requestId,
+                control,
+                pad_type: padType === "dualshock4" ? padType : undefined,
+                granular: true,
+            });
         } catch (error) {
             logger.warn("Remote play: could not ask to play", error);
             if (!this.isRequesting(requestId)) return;
             this.takeBack();
             this.end(host, "unreachable");
         }
+    }
+
+    private playRumble(playing: Playing, { strong, weak }: RumbleState, duration: number): void {
+        if (strong === 0 && weak === 0) {
+            this.stopRumble(playing);
+            return;
+        }
+        if (
+            duration <= 0 ||
+            playing.offline ||
+            playing.status === "paused" ||
+            this.focus !== "focused" ||
+            !playing.armed
+        )
+            return;
+        const pad = this.deps.gamepads()[playing.padIndex];
+        const actuator = pad?.connected && pad.mapping === "standard" ? pad.vibrationActuator : null;
+        if (!actuator) return;
+        playing.actuator = actuator;
+        // Renew short effects only on fresh packets. A lost release or stalled renderer cannot leave the motors on.
+        void actuator
+            .playEffect("dual-rumble", {
+                duration,
+                strongMagnitude: strong / 255,
+                weakMagnitude: weak / 255,
+            })
+            .catch(() => {});
+    }
+
+    private stopRumble(playing: Playing): void {
+        playing.rumbleEpoch++;
+        void playing.actuator?.reset().catch(() => {});
+        playing.actuator = undefined;
     }
 
     private isRequesting(requestId: string): boolean {
@@ -425,12 +589,15 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         if (this._phase.kind === "ended") this.setPhase({ kind: "idle" });
     }
 
-    /** Whether the app has focus; without it the controller is held at rest. */
+    /** Whether the app has focus; without it the controller is held at rest, and the keyboard and mouse let go. */
     public setFocused(focused: boolean): void {
         const focus = focused ? "focused" : "unfocused";
         if (this.focus === focus) return;
         this.focus = focus;
-        if (!focused && this.playing) this.release(this.playing);
+        if (!focused && this.playing) {
+            this.release(this.playing);
+            if (this.playing.desk) this.releaseDesk(this.playing.desk);
+        }
         // Buttons held on coming back were pressed elsewhere: they do not ask to play.
         if (focused) this.joinPressed = this.pressedByPad();
     }
@@ -443,8 +610,113 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
     public focusMoving(): void {
         if (this.focus !== "focused") return;
         this.focus = "moving";
-        // A press still being sealed was read just as focus left: it is not sent.
-        if (this.playing) this.playing.epoch++;
+        // A press still being sealed was read just as focus left: it is not sent. Keys cannot be held across windows.
+        if (this.playing) {
+            this.playing.epoch++;
+            this.stopRumble(this.playing);
+            if (this.playing.desk) this.releaseDesk(this.playing.desk);
+        }
+    }
+
+    /**
+     * Whether the stage has this device's keyboard and mouse, so they go to the host. Letting go of them lets go of
+     * every key and button on the host at once.
+     */
+    public setCaptured(captured: boolean): void {
+        const desk = this.playing?.desk;
+        if (!desk || desk.captured === captured) return;
+        if (captured && this.focus !== "focused") return;
+        if (!captured) {
+            this.releaseDesk(desk);
+            return;
+        }
+        desk.captured = true;
+        this.publishPlaying();
+    }
+
+    /** A key, by its HID usage, went down or up while captured. */
+    public deskKey(usage: number, down: boolean): void {
+        if (!this.playing?.permissions.keyboard) return;
+        const desk = this.capturedDesk(down);
+        if (!desk || hasKey(desk.current.keys, usage) === down) return;
+        desk.current = { ...desk.current, keys: withKey(desk.current.keys, usage, down) };
+        this.flushDesk(desk);
+    }
+
+    /** A mouse button, as a {@link DeskButton} bit, went down or up while captured. */
+    public deskButton(button: number, down: boolean): void {
+        if (!this.playing?.permissions.mouse) return;
+        const desk = this.capturedDesk(down);
+        if (!desk) return;
+        const buttons = down ? desk.current.buttons | button : desk.current.buttons & ~button;
+        if (buttons === desk.current.buttons) return;
+        desk.current = { ...desk.current, buttons };
+        this.flushDesk(desk);
+    }
+
+    /** The pointer moved while captured, in this device's pixels. */
+    public deskMove(dx: number, dy: number): void {
+        if (!this.playing?.permissions.mouse) return;
+        const desk = this.capturedDesk(true);
+        if (!desk || (dx === 0 && dy === 0)) return;
+        desk.current = {
+            ...desk.current,
+            absolute: undefined,
+            x: (desk.current.x + Math.round(dx)) | 0,
+            y: (desk.current.y + Math.round(dy)) | 0,
+        };
+        if (this.now() - desk.lastSentAt >= MOTION_INTERVAL_MS) this.flushDesk(desk);
+    }
+
+    /** Updates or clears the absolute position without changing the running relative totals. */
+    public deskPoint(point: DeskState["absolute"]): void {
+        const desk = this.capturedDesk(!!point);
+        if (!desk) return;
+        desk.current = { ...desk.current, absolute: point };
+        if (this.now() - desk.lastSentAt >= MOTION_INTERVAL_MS) this.flushDesk(desk);
+    }
+
+    /** The wheel turned while captured, in 120ths of a notch; up and right are positive. */
+    public deskWheel(wheel: number, hwheel: number): void {
+        if (!this.playing?.permissions.mouse) return;
+        const desk = this.capturedDesk(true);
+        if (!desk || (wheel === 0 && hwheel === 0)) return;
+        desk.current = {
+            ...desk.current,
+            wheel: (desk.current.wheel + Math.round(wheel)) | 0,
+            hwheel: (desk.current.hwheel + Math.round(hwheel)) | 0,
+        };
+        this.flushDesk(desk);
+    }
+
+    /** The keyboard and mouse stream, if input may change it now: letting go always may, anything else only while captured. */
+    private capturedDesk(adding: boolean): DeskStream | null {
+        const desk = this.playing?.desk;
+        if (!desk) return null;
+        if (adding && (!desk.captured || this.focus !== "focused")) return null;
+        return desk;
+    }
+
+    /** Sends the keyboard and mouse state now, unless a packet is still being sealed: the next poll sends it then. */
+    private flushDesk(desk: DeskStream): void {
+        const playing = this.playing;
+        if (!playing || playing.desk !== desk || playing.offline) return;
+        if (!sameDeskState(desk.current, desk.lastSent)) desk.repeats = REPEATS + 1;
+        if (desk.inFlight > 0 || desk.repeats === 0) return;
+        desk.repeats--;
+        void this.sendDesk(playing, desk, desk.current);
+    }
+
+    /** The keyboard and mouse stopped going to the host: every key and button is let go there at once. */
+    private releaseDesk(desk: DeskStream, copies = 1, publish = true): void {
+        desk.epoch++;
+        if (desk.captured) {
+            desk.captured = false;
+            if (publish) this.publishPlaying();
+        }
+        desk.current = releasedDesk({ ...desk.current, absolute: undefined });
+        desk.repeats = REPEATS + 1 - copies;
+        for (let i = 0; i < copies; i++) void this.sendDesk(this.playing, desk, desk.current, true);
     }
 
     /**
@@ -452,6 +724,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
      * times, as packets can be lost), and waits for the controller to be at rest again before sending anything else.
      */
     private release(playing: Playing, copies = 1, publish = true): void {
+        this.stopRumble(playing);
         playing.epoch++;
         if (playing.armed) {
             playing.armed = false;
@@ -461,9 +734,190 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         for (let i = 0; i < copies; i++) void this.sendState(playing, NEUTRAL_PAD, true);
     }
 
+    /** Lets the guest opt into clipboard access on their own device. */
+    public setClipboardEnabled(enabled: boolean): void {
+        const playing = this.playing;
+        if (
+            !playing ||
+            !this.deps.clipboard ||
+            (enabled && !playing.permissions.clipboard) ||
+            playing.clipboardEnabled === enabled
+        )
+            return;
+        playing.clipboardEnabled = enabled;
+        playing.clipboardRead++;
+        playing.clipboardAccess++;
+        playing.lastClipboard = null;
+        this.deps.clipboard.access(playing.grantId, enabled);
+        if (enabled) void this.readClipboard(true);
+        this.publishPlaying();
+    }
+
+    /** Checks for text copied locally while this guest is sharing their clipboard. */
+    public async readClipboard(baseline = false): Promise<void> {
+        const playing = this.playing;
+        const clipboard = this.deps.clipboard;
+        if (!playing?.clipboardEnabled || playing.clipboardWrite || !clipboard) return;
+        const request = ++playing.clipboardRead;
+        const revision = playing.revision;
+        try {
+            const local = await clipboard.read(playing.grantId);
+            if (
+                !local ||
+                playing !== this.playing ||
+                !playing.clipboardEnabled ||
+                request !== playing.clipboardRead ||
+                revision !== playing.revision ||
+                !this.deps.control.isMember(playing.host)
+            )
+                return;
+            const value = local.tooLarge || !fitsClipboard(local.text) ? ({ tooLarge: true } as const) : local;
+            const last = playing.lastClipboard;
+            playing.lastClipboard = value;
+            if (
+                baseline ||
+                (!value.tooLarge && value.text === "") ||
+                (last &&
+                    value.tooLarge === last.tooLarge &&
+                    (value.tooLarge || (!last.tooLarge && value.text === last.text)))
+            )
+                return;
+            if (value.tooLarge) {
+                clipboard.notice("too_large");
+                return;
+            }
+            await this.deps.control.send(playing.host, {
+                op: "clipboard",
+                session: playing.session,
+                grant_id: playing.grantId,
+                revision,
+                sequence: ++playing.clipboardSent,
+                text: value.text,
+            });
+        } catch {
+            logger.debug("Remote play: could not share clipboard");
+        }
+    }
+
+    private async receiveClipboard(playing: Playing, message: ClipboardMessage): Promise<void> {
+        const clipboard = this.deps.clipboard;
+        if (
+            !clipboard ||
+            !playing.clipboardEnabled ||
+            !playing.permissions.clipboard ||
+            message.revision !== playing.revision ||
+            message.sequence <= playing.clipboardReceived
+        )
+            return;
+        playing.clipboardReceived = message.sequence;
+        playing.clipboardRead++;
+        const access = playing.clipboardAccess;
+        const write = (playing.clipboardWrite ?? Promise.resolve())
+            .then(async () => {
+                if (
+                    playing !== this.playing ||
+                    !playing.clipboardEnabled ||
+                    playing.clipboardAccess !== access ||
+                    message.revision !== playing.revision ||
+                    message.sequence !== playing.clipboardReceived ||
+                    !this.deps.control.isMember(playing.host)
+                )
+                    return;
+                if (!(await clipboard.write(playing.grantId, message.text))) return;
+                if (playing === this.playing && playing.clipboardEnabled && playing.clipboardAccess === access) {
+                    playing.lastClipboard = { text: message.text };
+                    clipboard.notice("received");
+                }
+            })
+            .catch(() => logger.debug("Remote play: could not write clipboard"));
+        playing.clipboardWrite = write;
+        await write;
+        if (playing.clipboardWrite === write) playing.clipboardWrite = null;
+    }
+
+    private applyPermissions(playing: Playing, message: PermissionsMessage): void {
+        if (!playing.granular || message.revision <= playing.revision) return;
+        const previous = playing.permissions;
+        const next = message.permissions;
+        playing.revision = message.revision;
+        playing.permissions = next;
+        if (previous.controller !== next.controller) {
+            playing.armed = false;
+            playing.epoch++;
+            playing.lastSentAt = -Infinity;
+        }
+        if (!next.keyboard && !next.mouse) {
+            playing.desk = null;
+        } else if (!playing.desk) {
+            playing.desk = this.newDesk();
+        } else if (previous.keyboard !== next.keyboard || previous.mouse !== next.mouse) {
+            const desk = playing.desk;
+            desk.current = permittedDesk(desk.current, next);
+            desk.epoch++;
+            desk.repeats = REPEATS + 1;
+        }
+        if (!next.clipboard) this.setClipboardEnabled(false);
+        this.publishPlaying();
+    }
+
+    private newDesk(): DeskStream {
+        return {
+            current: NEUTRAL_DESK,
+            captured: false,
+            cursorRevision: 0,
+            cursorShapes: new Map(),
+            lastSent: NEUTRAL_DESK,
+            lastHanded: NEUTRAL_DESK,
+            handOrder: 0,
+            lastSentAt: -Infinity,
+            repeats: 0,
+            inFlight: 0,
+            epoch: 0,
+        };
+    }
+
     private readonly onControl = (message: ControlMessage, from: Device): void => {
         if (this.disposed) return;
         const phase = this._phase;
+        if (message.op === "permissions" || message.op === "clipboard" || message.op === "cursor") {
+            const playing = this.playing;
+            if (
+                playing?.grantId === message.grant_id &&
+                playing.session === message.session &&
+                sameDevice(playing.host, from) &&
+                this.deps.control.isMember(from)
+            ) {
+                if (message.op === "permissions") this.applyPermissions(playing, message);
+                else if (message.op === "clipboard") void this.receiveClipboard(playing, message);
+                else this.takeCursor(playing, message.cursor);
+            } else if (
+                message.op === "permissions" &&
+                phase.kind === "requesting" &&
+                this.requestSession === message.session &&
+                sameDevice(phase.host, from) &&
+                message.revision > (this.earlyPermissions.get(message.grant_id)?.revision ?? 0)
+            ) {
+                this.earlyPermissions.set(message.grant_id, message);
+                const oldest = this.earlyPermissions.keys().next();
+                if (this.earlyPermissions.size > 16 && !oldest.done) this.earlyPermissions.delete(oldest.value);
+            }
+            return;
+        }
+        if (message.op === "stream") {
+            if (message.sdp_type !== "offer") return;
+            const playing = this.playing;
+            if (playing?.grantId === message.grant_id && sameDevice(playing.host, from)) {
+                if (message.restart) void this.restartStream(playing, message);
+                else void this.answerStream(playing, message);
+            } else if (
+                !message.restart &&
+                this.granting?.grantId === message.grant_id &&
+                sameDevice(this.granting.host, from)
+            ) {
+                this.earlyStream = { host: from, message };
+            }
+            return;
+        }
         if (message.op === "grant" && this.cancelledRequests.delete(message.request_id)) {
             this.handBack(from, message.session, message.grant_id);
             return;
@@ -490,7 +944,16 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             // The request still times out while the keys are made: a game never starts after the guest gave up.
             this.granting = { grantId: message.grant_id, host: from, session: message.session };
             const requestId = phase.requestId;
-            this.startPlaying(from, message.seat, message.grant_id, message.secret, requestId).catch((error) => {
+            this.startPlaying(
+                from,
+                message.seat,
+                message.grant_id,
+                message.secret,
+                requestId,
+                message.control && this.requestControl,
+                message.pad_type === "dualshock4",
+                message.permissions,
+            ).catch((error) => {
                 logger.warn("Remote play: could not set up a granted seat", error);
                 if (!this.isRequesting(requestId)) return;
                 this.takeBack();
@@ -521,6 +984,9 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         grantId: string,
         secret: string,
         requestId: string,
+        control: boolean,
+        touchpad: boolean,
+        initial?: RemotePlayPermissions,
     ): Promise<void> {
         const channel = await RemotePlayChannel.create("guest", decodeBase64(grantId), decodeBase64(secret));
         const granting = this.granting?.grantId === grantId ? this.granting : null;
@@ -546,10 +1012,12 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             grantId,
             channel,
             padIndex: this.requestPad,
+            touchpad,
             startedAt: this.now(),
             status: null,
             roundTripMs: null,
             controllerConnected: true,
+            rumbleEpoch: 0,
             lastAckAt: this.now(),
             droppedSinceAck: this.transport?.connected === false,
             offline: this.transport?.connected === false,
@@ -561,10 +1029,164 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             inFlight: 0,
             armed: false,
             epoch: 0,
+            permissions: initial ?? defaultPermissions(control),
+            granular: !!initial,
+            revision: 0,
+            clipboardEnabled: false,
+            clipboardRead: 0,
+            clipboardAccess: 0,
+            clipboardWrite: null,
+            clipboardSent: 0,
+            clipboardReceived: 0,
+            lastClipboard: null,
+            desk: (initial ? initial.keyboard || initial.mouse : control) ? this.newDesk() : null,
+            direct: null,
         };
+        const permissions = this.earlyPermissions.get(grantId);
+        this.earlyPermissions.clear();
+        if (permissions?.session === this.playing.session) this.applyPermissions(this.playing, permissions);
         this.setLowLatency(true);
         this.publishPlaying();
         this.pollTimer = setInterval(this.poll, POLL_MS);
+        const early = this.earlyStream;
+        this.earlyStream = null;
+        if (early?.message.grant_id === grantId && sameDevice(early.host, host)) {
+            void this.answerStream(this.playing, early.message);
+        }
+    }
+
+    /** Answers the host's offer of a direct connection. Until it works, and if it never does, the call carries all. */
+    private async answerStream(playing: Playing, message: StreamMessage): Promise<void> {
+        const options = this.deps.streamOptions?.();
+        if (!options) return;
+        let made: Awaited<ReturnType<typeof GuestStream.answer>>;
+        try {
+            made = await GuestStream.answer(message.sdp, options);
+        } catch (error) {
+            logger.warn("Remote play: could not answer a direct connection", error);
+            return;
+        }
+        if (this.playing !== playing || this.disposed) {
+            made.stream.close();
+            return;
+        }
+        // A host that offers again replaces its connection.
+        playing.direct?.close();
+        const stream = made.stream;
+        playing.direct = stream;
+        // These listeners go with the connection: closing it removes them all.
+        /* oxlint-disable element-web/no-leaked-emitter-listener */
+        stream.on(StreamEvent.Packet, (packet) => {
+            if (this.playing === playing && playing.direct === stream) void this.openHostPacket(playing, packet);
+        });
+        stream.on(StreamEvent.Cursor, (message) => {
+            if (this.playing !== playing || playing.direct !== stream) return;
+            try {
+                const cursor = parseCursorUpdate(JSON.parse(message));
+                if (cursor) this.takeCursor(playing, cursor);
+            } catch {
+                // Ignore malformed messages.
+            }
+        });
+        stream.on(StreamEvent.Changed, () => {
+            if (this.playing !== playing) return;
+            this.updateQuiet();
+            this.emit(GuestEvent.Changed);
+        });
+        stream.on(StreamEvent.Closed, () => {
+            if (playing.direct !== stream) return;
+            playing.direct = null;
+            this.stopRumble(playing);
+            if (this.playing !== playing) return;
+            this.updateQuiet();
+            this.emit(GuestEvent.Changed);
+        });
+        /* oxlint-enable element-web/no-leaked-emitter-listener */
+        try {
+            await this.deps.control.send(playing.host, {
+                op: "stream",
+                session: playing.session,
+                grant_id: playing.grantId,
+                sdp_type: "answer",
+                sdp: made.sdp,
+            });
+        } catch (error) {
+            logger.warn("Remote play: could not answer a direct connection", error);
+            stream.close();
+        }
+    }
+
+    /**
+     * Takes the host's new route for the direct connection, after the old one dropped. Without a connection to carry
+     * on, there is nothing to restart: the host makes a new one once it notices.
+     */
+    private async restartStream(playing: Playing, message: StreamMessage): Promise<void> {
+        const stream = playing.direct;
+        if (!stream || stream.isClosed) return;
+        let sdp: string;
+        try {
+            sdp = await stream.renegotiate(message.sdp);
+        } catch (error) {
+            logger.warn("Remote play: could not take a new route for the direct connection", error);
+            stream.close();
+            return;
+        }
+        if (this.playing !== playing || playing.direct !== stream || stream.isClosed) return;
+        await this.deps.control
+            .send(playing.host, {
+                op: "stream",
+                session: playing.session,
+                grant_id: playing.grantId,
+                sdp_type: "answer",
+                sdp,
+            })
+            .catch((error) => logger.warn("Remote play: could not answer a new route", error));
+    }
+
+    /**
+     * While the host's picture comes straight from the host, the call stops sending its own copy here, which saves the
+     * host sending it at all when nobody else watches; the same for its sound, when that comes straight too. Each
+     * resumes the moment its direct copy stops.
+     */
+    private updateQuiet(): void {
+        const playing = this.playing;
+        const identity = playing?.direct?.picture ? this.deps.routes.identityOf(playing.host) : undefined;
+        const sound = !!playing?.direct?.sound;
+        const transport = this.transport;
+        const previous = this.quiet;
+        if (previous?.transport === transport && previous.identity === identity && previous.sound === sound) return;
+        this.quiet = identity && transport ? { transport, identity, sound } : null;
+        const next = this.quiet;
+        if (previous && (previous.transport !== next?.transport || previous.identity !== next.identity)) {
+            previous.transport.setShareQuiet?.(previous.identity, false);
+        }
+        if (next) next.transport.setShareQuiet?.(next.identity, true, next.sound);
+    }
+
+    /** The host's game straight from the host while playing, once its picture arrives. */
+    public get directPicture(): MediaStream | null {
+        return this.playing?.direct?.picture ?? null;
+    }
+
+    /** The host's game sound straight from the host, while the picture comes that way too. */
+    public get directSound(): MediaStream | null {
+        return this.playing?.direct?.picture ? this.playing.direct.sound : null;
+    }
+
+    /** The direct connection's figures while playing on it. */
+    public get directStats(): StreamStats | null {
+        return this.playing?.direct?.picture ? this.playing.direct.stats : null;
+    }
+
+    /** Sends a sealed packet straight to the host when connected that way, otherwise through the call. */
+    private hand(
+        playing: Playing,
+        identity: string,
+        transport: RemotePlayTransport,
+        packet: Uint8Array,
+    ): Promise<boolean> {
+        if (playing.direct?.send(packet)) return Promise.resolve(true);
+        return transport.sendInput(identity, packet);
     }
 
     /** While playing, the host's stream is shown as soon as each frame arrives. */
@@ -579,6 +1201,18 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         this.transport.setLowLatency?.(identity, true);
     }
 
+    private takeCursor(playing: Playing, update: CursorUpdate): void {
+        const desk = playing.desk;
+        if (!desk) return;
+        if (update.shape && desk.cursorShapes.size < 128) desk.cursorShapes.set(update.shape.hash, update.shape);
+        if (update.revision < desk.cursorRevision) return;
+        const shape = update.shape ?? (update.hash ? desk.cursorShapes.get(update.hash) : undefined);
+        desk.cursorRevision = update.revision;
+        if (desk.cursor?.status === update.status && desk.cursor.shape?.hash === shape?.hash) return;
+        desk.cursor = { status: update.status, shape };
+        this.publishPlaying();
+    }
+
     private publishPlaying(): void {
         const playing = this.playing;
         if (!playing) return;
@@ -588,11 +1222,21 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             seat: playing.seat,
             grantId: playing.grantId,
             // Until the controller has been at rest here, the host is not getting its input either.
-            status: playing.status !== "paused" && !playing.armed ? "waiting" : playing.status,
+            status:
+                playing.permissions.controller && playing.status !== "paused" && !playing.armed
+                    ? "waiting"
+                    : playing.status,
             roundTripMs: playing.roundTripMs,
             controllerConnected: playing.controllerConnected,
             stalled: this.now() - playing.lastAckAt > STALL_MS,
             reconnecting: playing.offline,
+            control: playing.desk !== null,
+            captured: playing.desk?.captured ?? false,
+            ...(playing.granular && {
+                permissions: playing.permissions,
+                clipboardEnabled: playing.clipboardEnabled,
+            }),
+            ...(playing.desk?.cursor && { cursor: playing.desk.cursor }),
         });
     }
 
@@ -615,6 +1259,15 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             this.handBack(playing.host, playing.session, playing.grantId);
             return;
         }
+        if (playing.desk) this.pollDesk(playing, playing.desk);
+        if (!playing.permissions.controller) {
+            if (!playing.offline && playing.inFlight === 0 && this.now() - playing.lastSentAt >= HEARTBEAT_MS) {
+                void this.sendHeartbeat(playing);
+            }
+            const stalled = this.now() - playing.lastAckAt > STALL_MS;
+            if (stalled !== (this._phase.kind === "playing" && this._phase.stalled)) this.publishPlaying();
+            return;
+        }
         if (this.focus === "moving") {
             // Hold what the transport took last: keep it alive for the host without reading anything new.
             if (playing.inFlight > 0 || playing.offline) return;
@@ -626,7 +1279,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         }
         const focused = this.focus === "focused";
         const pad = this.deps.gamepads()[playing.padIndex] ?? null;
-        const read = pad ? padStateFromGamepad(pad) : null;
+        const read = pad ? padStateFromGamepad(pad, playing.touchpad) : null;
         const connected = read !== null;
         if (!connected && playing.controllerConnected) this.release(playing);
         const stalled = this.now() - playing.lastAckAt > STALL_MS;
@@ -647,27 +1300,52 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         }
     };
 
+    private async sendHeartbeat(playing: Playing): Promise<void> {
+        const identity = this.deps.routes.identityOf(playing.host);
+        const transport = this.transport;
+        if (!identity || !transport) return;
+        const generation = this.mediaGeneration;
+        playing.lastSentAt = this.now();
+        playing.inFlight++;
+        try {
+            const packet = await playing.channel.sealHeartbeat(Math.floor(this.now()) >>> 0);
+            if (playing === this.playing && generation === this.mediaGeneration) {
+                await this.hand(playing, identity, transport, packet);
+            }
+        } catch (error) {
+            logger.warn("Remote play: could not send seat keepalive", error);
+        } finally {
+            playing.inFlight--;
+        }
+    }
+
     /**
      * Seals and sends a state. Waits its turn behind a packet in flight unless `urgent`. A state other than rest is
      * dropped if the controller stopped being usable, or this device's media dropped or moved, while it was sealed:
      * the next poll sends whatever is held then.
      */
     private async sendState(playing: Playing, state: PadState, urgent = false): Promise<void> {
-        if (playing.inFlight > 0 && !urgent) return;
+        if (!playing.permissions.controller || (playing.inFlight > 0 && !urgent)) return;
         const identity = this.deps.routes.identityOf(playing.host);
         const transport = this.transport;
         if (!identity || !transport) return;
         const epoch = playing.epoch;
+        const revision = playing.revision;
         const generation = this.mediaGeneration;
         playing.inFlight++;
         playing.lastSent = state;
         playing.lastSentAt = this.now();
         let sealing = true;
         try {
-            const packet = await playing.channel.sealPad({ sentAt: Math.floor(this.now()) >>> 0, state });
+            const packet = await playing.channel.sealPad({
+                sentAt: Math.floor(this.now()) >>> 0,
+                state,
+                revision: playing.granular ? revision : undefined,
+            });
             // Sealed: the next state may be sealed now, whatever the network does with this one.
             sealing = false;
             playing.inFlight--;
+            if (playing.revision !== revision) return;
             const moved = generation !== this.mediaGeneration;
             // Letting go of controls is never held back: a focus move that voids presses still passes a release, or
             // the fuller state before it would be held instead.
@@ -678,7 +1356,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
                 return;
             }
             const order = ++playing.handOrder;
-            const handed = await transport.sendInput(identity, packet);
+            const handed = await this.hand(playing, identity, transport, packet);
             // What a focus move holds: a press the transport refused is not repeated, unless newer states came since.
             if (order === playing.handOrder && (handed || onlyLetsGo(state, playing.lastHanded))) {
                 playing.lastHanded = state;
@@ -687,6 +1365,63 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             logger.warn("Remote play: could not send controller input", error);
         } finally {
             if (sealing) playing.inFlight--;
+        }
+    }
+
+    /**
+     * Sends the keyboard and mouse state when it changed and could not go at once, repeats a change in case a packet
+     * is lost, and keeps it alive for the host while captured.
+     */
+    private pollDesk(playing: Playing, desk: DeskStream): void {
+        if (desk.inFlight > 0 || playing.offline) return;
+        if (!sameDeskState(desk.current, desk.lastSent)) desk.repeats = REPEATS + 1;
+        const live = desk.captured && this.focus === "focused";
+        if (desk.repeats > 0 || (live && this.now() - desk.lastSentAt >= HEARTBEAT_MS)) {
+            if (desk.repeats > 0) desk.repeats--;
+            void this.sendDesk(playing, desk, desk.current);
+        }
+    }
+
+    /** Seals and sends a keyboard and mouse state, as {@link sendState} does a controller's. */
+    private async sendDesk(playing: Playing | null, desk: DeskStream, state: DeskState, urgent = false): Promise<void> {
+        if (!playing || playing.desk !== desk || (desk.inFlight > 0 && !urgent)) return;
+        const identity = this.deps.routes.identityOf(playing.host);
+        const transport = this.transport;
+        if (!identity || !transport) return;
+        const epoch = desk.epoch;
+        const revision = playing.revision;
+        const generation = this.mediaGeneration;
+        desk.inFlight++;
+        desk.lastSent = state;
+        desk.lastSentAt = this.now();
+        let sealing = true;
+        try {
+            const packet = await playing.channel.sealDesk({
+                sentAt: Math.floor(this.now()) >>> 0,
+                state,
+                revision: playing.granular ? revision : undefined,
+            });
+            sealing = false;
+            desk.inFlight--;
+            if (playing.revision !== revision) return;
+            const moved = generation !== this.mediaGeneration;
+            // As for a controller, letting go is never held back; anything else sealed across a change is dropped.
+            const lettingGo = moved
+                ? state.buttons === 0 && state.keys.every((byte) => byte === 0)
+                : deskOnlyLetsGo(state, desk.lastHanded);
+            if ((moved || epoch !== desk.epoch) && !lettingGo) {
+                if (moved) desk.repeats = REPEATS + 1;
+                return;
+            }
+            const order = ++desk.handOrder;
+            const handed = await this.hand(playing, identity, transport, packet);
+            if (order === desk.handOrder && (handed || deskOnlyLetsGo(state, desk.lastHanded))) {
+                desk.lastHanded = state;
+            }
+        } catch (error) {
+            logger.warn("Remote play: could not send keyboard and mouse input", error);
+        } finally {
+            if (sealing) desk.inFlight--;
         }
     }
 
@@ -701,10 +1436,17 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         // However the game ends, a press still being sealed must not reach it, and the controller goes to rest. No more
         // polls will repeat that, so every copy goes now.
         if (this.playing) this.release(this.playing, REPEATS + 1, false);
+        if (this.playing?.desk) this.releaseDesk(this.playing.desk, REPEATS + 1, false);
+        if (this.playing?.clipboardEnabled) this.deps.clipboard?.access(this.playing.grantId, false);
+        this.earlyPermissions.clear();
         this.setLowLatency(false);
         clearInterval(this.pollTimer);
         this.pollTimer = undefined;
+        // Resting states still being sealed go through the call once the direct connection is closed.
+        this.playing?.direct?.close();
+        this.earlyStream = null;
         this.playing = null;
+        this.updateQuiet();
     }
 
     private end(host: Device, reason: GuestEndReason): void {

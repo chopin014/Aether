@@ -23,6 +23,8 @@ import { getConfig } from "./config.js";
 const UUID_NAMESPACE = "9fc9c6a0-9ffe-45c9-9cd7-5639ae38b232";
 
 let trayIcon: Tray | null = null;
+/** While someone controls this computer through remote play, how the tray's stop item ends it. */
+let remoteControlStop: (() => void) | null = null;
 
 export function hasTray(): boolean {
     return trayIcon !== null;
@@ -135,12 +137,22 @@ export async function create(): Promise<void> {
     });
 }
 
+/** Shows a "Stop remote control" item at the top of the tray menu while given a handler, and hides it with null. */
+export function setRemoteControlStop(onStop: (() => void) | null): void {
+    remoteControlStop = onStop;
+    initApplicationMenu();
+}
+
 export function initApplicationMenu(): void {
     if (!trayIcon) {
         return;
     }
 
+    const stop = remoteControlStop;
     const contextMenu = Menu.buildFromTemplate([
+        ...(stop
+            ? [{ label: _t("remote_play|stop_control"), click: (): void => stop() }, { type: "separator" as const }]
+            : []),
         {
             label: _t("action|show_hide"),
             click: toggleWin,

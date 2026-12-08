@@ -15,6 +15,22 @@ mkdirSync(output, { recursive: true });
 
 if (process.platform === "linux") {
     const binary = path.resolve(output, "aether-pad");
+    let x11: string[] = [];
+    try {
+        x11 = [
+            "-DAETHER_PAD_X11",
+            ...execFileSync("pkg-config", ["--cflags", "x11", "xfixes", "xrandr"], {
+                encoding: "utf8",
+                stdio: ["ignore", "pipe", "ignore"],
+            })
+                .trim()
+                .split(/\s+/)
+                .filter(Boolean),
+            "-ldl",
+        ];
+    } catch {
+        // The keyboard, relative mouse and controllers still work without X11 development libraries.
+    }
     execFileSync(
         "cc",
         [
@@ -28,6 +44,7 @@ if (process.platform === "linux") {
             "-fPIE",
             "-Wl,-z,relro,-z,now",
             path.resolve(desktop, "native/aether-pad.c"),
+            ...x11,
             "-o",
             binary,
         ],
@@ -48,6 +65,8 @@ if (process.platform === "linux") {
             path.resolve(native, "vigem/include"),
             path.resolve(native, "aether-pad-windows.c"),
             "-lsetupapi",
+            "-ldwmapi",
+            "-lgdi32",
             "-o",
             path.resolve(output, "aether-pad.exe"),
         ],
