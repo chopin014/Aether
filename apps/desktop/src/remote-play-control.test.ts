@@ -118,6 +118,17 @@ describe("RemotePlayControlGate", () => {
         expect(deps.setTrayStop).toHaveBeenLastCalledWith(null);
     });
 
+    it("discards a confirmation from before the screen was locked", async () => {
+        const answer = Promise.withResolvers<boolean>();
+        const { gate, target, stopKey } = fixture(answer.promise);
+        const confirming = gate.confirm("Bob", "@bob:example.org");
+        gate.end("locked");
+        answer.resolve(true);
+        await expect(confirming).resolves.toBe(false);
+        expect(target.arm).not.toHaveBeenCalled();
+        expect(stopKey.register).not.toHaveBeenCalled();
+    });
+
     it("treats a dialog that failed as a no", async () => {
         const { gate, target, deps } = fixture(true);
         vi.mocked(deps.confirm).mockRejectedValueOnce(new Error("no window"));

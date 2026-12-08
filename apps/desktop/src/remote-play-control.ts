@@ -39,6 +39,7 @@ const MAX_NAME = 255;
  */
 export class RemotePlayControlGate {
     private confirming = false;
+    private generation = 0;
     private watching = false;
     /** Who the host gave control to, while they have it. */
     private controller: string | null = null;
@@ -55,6 +56,7 @@ export class RemotePlayControlGate {
         // One person at a time, and one question at a time.
         if (this.confirming || this.target.isArmed) return false;
         this.confirming = true;
+        const generation = this.generation;
         let agreed = false;
         try {
             agreed = await this.deps.confirm(displayName, userId);
@@ -63,7 +65,7 @@ export class RemotePlayControlGate {
         } finally {
             this.confirming = false;
         }
-        if (!agreed) return false;
+        if (!agreed || generation !== this.generation) return false;
         this.target.arm();
         this.watch(displayName);
         return true;
@@ -89,6 +91,7 @@ export class RemotePlayControlGate {
 
     /** Control ended inside the page, or the page went: nothing to watch for any more. */
     public stopWatching = (): void => {
+        this.generation++;
         if (!this.watching) return;
         this.watching = false;
         this.deps.setTrayStop(null);
