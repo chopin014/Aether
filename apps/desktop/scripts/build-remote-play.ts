@@ -67,6 +67,7 @@ if (process.platform === "linux") {
             "-lsetupapi",
             "-ldwmapi",
             "-lgdi32",
+            "-luser32",
             "-o",
             path.resolve(output, "aether-pad.exe"),
         ],
