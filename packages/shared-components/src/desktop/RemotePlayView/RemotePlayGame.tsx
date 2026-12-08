@@ -166,7 +166,11 @@ export function RemotePlayGame({ vm, state, hostName, stage }: RemotePlayGamePro
                     />
                 </>
             ) : (
-                <div className={styles.bar} data-testid="remote-play-playing">
+                <div
+                    className={styles.bar}
+                    data-permissions={!!state.permissions || undefined}
+                    data-testid="remote-play-playing"
+                >
                     <span className={styles.playerBadge}>
                         <GamepadIcon width={16} height={16} aria-hidden="true" />
                         {_t("desktop|remote_play|player_number", { seat: state.seat })}
@@ -178,7 +182,9 @@ export function RemotePlayGame({ vm, state, hostName, stage }: RemotePlayGamePro
                             {_t("desktop|remote_play|control_badge")}
                         </span>
                     )}
-                    {state.roundTripMs !== null && !hint?.warn && <Latency ms={state.roundTripMs} />}
+                    {state.roundTripMs !== null && state.permissions?.controller !== false && !hint?.warn && (
+                        <Latency ms={state.roundTripMs} />
+                    )}
                     {state.direct && (
                         <button
                             type="button"

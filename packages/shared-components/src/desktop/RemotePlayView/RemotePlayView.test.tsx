@@ -346,6 +346,50 @@ describe("RemotePlayTileOverlay on the host's own share", () => {
         expect(vm.setPlayerPermission).toHaveBeenNthCalledWith(2, "g1", "keyboard", true);
     });
 
+    it("keeps the player permission menu within a short screen share", async () => {
+        const vm = makeVm({
+            host: hostOn([
+                {
+                    ...bob,
+                    grantId: "g1",
+                    seat: 2,
+                    phase: "active",
+                    control: true,
+                    permissions: { controller: true, keyboard: false, mouse: true, clipboard: false },
+                    canChangeControl: true,
+                    canShareClipboard: true,
+                },
+            ]),
+        });
+        render(
+            <div
+                data-testid="share-tile"
+                style={
+                    {
+                        "position": "relative",
+                        "width": 400,
+                        "height": 220,
+                        "overflow": "hidden",
+                        "--cpd-space-1x": "4px",
+                        "--cpd-space-2x": "8px",
+                        "--cpd-space-3x": "12px",
+                        "--cpd-space-8x": "32px",
+                        "--cpd-space-9x": "36px",
+                        "--cpd-space-16x": "64px",
+                    } as React.CSSProperties
+                }
+            >
+                <RemotePlayTileOverlay vm={vm} share="host" displayName="Alice" local />
+            </div>,
+        );
+        await userEvent.click(screen.getByRole("button", { name: "Players 2/4" }));
+        const tile = screen.getByTestId("share-tile").getBoundingClientRect();
+        const menu = screen.getByRole("dialog", { name: "Players" });
+        expect(menu.getBoundingClientRect().top).toBeGreaterThanOrEqual(tile.top);
+        expect(menu.getBoundingClientRect().bottom).toBeLessThanOrEqual(tile.bottom);
+        expect(menu.scrollHeight).toBeGreaterThan(menu.clientHeight);
+    });
+
     it("shows nothing unless sharing", () => {
         const { container } = render(
             <RemotePlayTileOverlay vm={makeVm()} share="@alice:example.org:ALICE" displayName="Alice" local />,

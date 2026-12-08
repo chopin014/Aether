@@ -681,8 +681,9 @@ function HostControls({ vm }: RemotePlayTileOverlayProps): JSX.Element | null {
     }
 
     const playing = host.players.length;
+    const hasBanner = host.tookBackFrom !== null || host.players.some((player) => player.control);
     return (
-        <div className={styles.hostDock}>
+        <div className={styles.hostDock} data-banner={hasBanner || undefined}>
             <button
                 type="button"
                 className={styles.pill}
@@ -698,7 +699,11 @@ function HostControls({ vm }: RemotePlayTileOverlayProps): JSX.Element | null {
                     ? _t("desktop|remote_play|host_paused")
                     : _t("desktop|remote_play|host_players", { count: playing + 1, seats: host.seats })}
             </button>
-            {clipboardNotice?.side === "host" && <ClipboardNotice kind={clipboardNotice.kind} />}
+            {clipboardNotice?.side === "host" && (
+                <div className={styles.clipboardNotice}>
+                    <ClipboardNotice kind={clipboardNotice.kind} />
+                </div>
+            )}
             {menuOpen && (
                 <div
                     className={styles.hostMenu}

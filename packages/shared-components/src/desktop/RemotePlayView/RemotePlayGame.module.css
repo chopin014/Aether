@@ -88,6 +88,14 @@
     transform: translateX(-50%);
     white-space: nowrap;
 }
+.bar[data-permissions="true"] {
+    box-sizing: border-box;
+    width: max-content;
+    flex-wrap: wrap;
+    justify-content: center;
+    border-radius: var(--cpd-space-4x);
+    white-space: normal;
+}
 .playerBadge,
 .controlBadge {
     display: inline-flex;
