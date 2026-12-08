@@ -12,6 +12,7 @@ import {
 } from "./RemotePlayChannel";
 import {
     deskFrame,
+    sameDeskPointer,
     isDeskResting,
     permittedDesk,
     RELEASE_FRAME,
@@ -570,7 +571,13 @@ export class RemotePlaySeats extends TypedEventEmitter<SeatsEvent, Events> {
         const frame = deskFrame(state, desk.base ?? state);
         desk.base = state;
         const moved = frame.dx !== 0 || frame.dy !== 0 || frame.wheel !== 0 || frame.hwheel !== 0;
-        if (moved || !desk.applied || !sameHeld(desk.applied, state) || before !== "active") {
+        if (
+            moved ||
+            !desk.applied ||
+            !sameDeskPointer(desk.applied, state) ||
+            !sameHeld(desk.applied, state) ||
+            before !== "active"
+        ) {
             desk.applied = state;
             this.sink.applyDesk(frame);
         }

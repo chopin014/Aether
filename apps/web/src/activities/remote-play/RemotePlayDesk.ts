@@ -1,12 +1,13 @@
 import type { RemotePlayPermissions } from "shared-types";
 
 /**
- * A guest's keyboard and mouse, for a guest the host let control their computer. Like a controller's state, a desk
- * state is absolute, so applying the newest one is always right and a lost packet never leaves a key held: it lists
- * every key and button held, and the mouse's movement and the wheel's turning as running totals since control began.
- * The host moves the pointer by the difference between the totals it last applied and the newest ones.
+ * A complete keyboard and mouse sample. It lists every held key and button so packet loss cannot leave one held.
+ * The pointer may carry a picture position. Relative movement and wheel motion are running totals since control
+ * began, so the host can recover missed input by subtracting the last totals it applied.
  */
 export interface DeskState {
+    /** Where the pointer is on the shared picture, in unsigned 16-bit fractions. */
+    readonly absolute?: { x: number; y: number };
     /** The keys held, as a set of USB HID keyboard usages: bit `usage % 8` of byte `usage >> 3`. */
     readonly keys: Uint8Array;
     /** Bit set of {@link DeskButton}. */
@@ -31,7 +32,7 @@ export const DeskButton = {
 const DESK_BUTTON_MASK = 0x1f;
 export const DESK_KEY_BYTES = 32;
 /** Bytes of an encoded {@link DeskState}. */
-export const DESK_STATE_BYTES = 52;
+export const DESK_STATE_BYTES = 56;
 
 /** Nothing held, nothing moved. */
 export const NEUTRAL_DESK: DeskState = Object.freeze({
@@ -155,8 +156,14 @@ export function permittedDesk(
     return { ...(mouse ? state : NEUTRAL_DESK), keys: keyboard ? state.keys : NEUTRAL_DESK.keys };
 }
 
+/** Whether the states have the same absolute pointer position and mode. */
+export function sameDeskPointer(a: DeskState, b: DeskState): boolean {
+    return a.absolute?.x === b.absolute?.x && a.absolute?.y === b.absolute?.y;
+}
+
 export function sameDeskState(a: DeskState, b: DeskState): boolean {
     return (
+        sameDeskPointer(a, b) &&
         a.buttons === b.buttons &&
         a.x === b.x &&
         a.y === b.y &&
@@ -174,6 +181,7 @@ export function sameHeld(a: DeskState, b: DeskState): boolean {
 /** Whether going from `from` to `state` only lets go: no key or button newly held, nothing moved. */
 export function deskOnlyLetsGo(state: DeskState, from: DeskState): boolean {
     return (
+        (!state.absolute || sameDeskPointer(state, from)) &&
         (state.buttons & ~from.buttons) === 0 &&
         state.x === from.x &&
         state.y === from.y &&
@@ -188,22 +196,25 @@ export function releasedDesk(state: DeskState): DeskState {
     return { ...state, keys: new Uint8Array(DESK_KEY_BYTES), buttons: 0 };
 }
 
-/** Writes a state at `offset`: keys, buttons u8, three reserved bytes, then four i32 totals, little endian. */
+/** Writes a state at `offset`: keys, buttons u8, a position flag, two reserved bytes, four i32 totals and two u16 coordinates. */
 export function writeDeskState(view: DataView, offset: number, state: DeskState): void {
     for (let i = 0; i < DESK_KEY_BYTES; i++) view.setUint8(offset + i, state.keys[i] ?? 0);
     view.setUint8(offset + 32, state.buttons & DESK_BUTTON_MASK);
-    view.setUint8(offset + 33, 0);
+    view.setUint8(offset + 33, state.absolute ? 1 : 0);
     view.setUint16(offset + 34, 0, true);
     view.setInt32(offset + 36, state.x | 0, true);
     view.setInt32(offset + 40, state.y | 0, true);
     view.setInt32(offset + 44, state.wheel | 0, true);
     view.setInt32(offset + 48, state.hwheel | 0, true);
+    view.setUint16(offset + 52, state.absolute?.x ?? 0, true);
+    view.setUint16(offset + 54, state.absolute?.y ?? 0, true);
 }
 
 /** Reads a state written by {@link writeDeskState}, or null when it uses undefined bits. */
 export function readDeskState(view: DataView, offset: number): DeskState | null {
     const buttons = view.getUint8(offset + 32);
-    if ((buttons & ~DESK_BUTTON_MASK) !== 0 || view.getUint8(offset + 33) !== 0 || view.getUint16(offset + 34, true)) {
+    const absolute = view.getUint8(offset + 33);
+    if ((buttons & ~DESK_BUTTON_MASK) !== 0 || absolute > 1 || view.getUint16(offset + 34, true)) {
         return null;
     }
     const keys = new Uint8Array(DESK_KEY_BYTES);
@@ -211,6 +222,7 @@ export function readDeskState(view: DataView, offset: number): DeskState | null 
     return {
         keys,
         buttons,
+        ...(absolute && { absolute: { x: view.getUint16(offset + 52, true), y: view.getUint16(offset + 54, true) } }),
         x: view.getInt32(offset + 36, true),
         y: view.getInt32(offset + 40, true),
         wheel: view.getInt32(offset + 44, true),
@@ -223,6 +235,7 @@ export function readDeskState(view: DataView, offset: number): DeskState | null 
  * and wheel by these amounts.
  */
 export interface DeskFrame {
+    readonly absolute?: DeskState["absolute"];
     readonly keys: Uint8Array;
     readonly buttons: number;
     readonly dx: number;
@@ -241,8 +254,8 @@ export const RELEASE_FRAME: DeskFrame = Object.freeze({
     hwheel: 0,
 });
 
-/** Bytes of an encoded {@link DeskFrame}: keys, buttons, a reserved byte, then four i16 amounts, little endian. */
-export const DESK_FRAME_BYTES = 42;
+/** Bytes of an encoded {@link DeskFrame}: keys, buttons, a position flag, four i16 amounts and two u16 coordinates. */
+export const DESK_FRAME_BYTES = 46;
 
 /** The most one frame moves the pointer or turns the wheel; anything larger was a clock jump or a bad total. */
 export const MAX_FRAME_MOVE = 4096;
@@ -260,8 +273,9 @@ export function deskFrame(state: DeskState, from: DeskState): DeskFrame {
     return {
         keys: state.keys,
         buttons: state.buttons,
-        dx: clamp(totalDelta(state.x, from.x), MAX_FRAME_MOVE),
-        dy: clamp(totalDelta(state.y, from.y), MAX_FRAME_MOVE),
+        ...(state.absolute && { absolute: state.absolute }),
+        dx: state.absolute ? 0 : clamp(totalDelta(state.x, from.x), MAX_FRAME_MOVE),
+        dy: state.absolute ? 0 : clamp(totalDelta(state.y, from.y), MAX_FRAME_MOVE),
         wheel: clamp(totalDelta(state.wheel, from.wheel), MAX_FRAME_WHEEL),
         hwheel: clamp(totalDelta(state.hwheel, from.hwheel), MAX_FRAME_WHEEL),
     };
@@ -272,9 +286,12 @@ export function encodeDeskFrame(frame: DeskFrame): Uint8Array {
     const view = new DataView(bytes.buffer);
     bytes.set(frame.keys.subarray(0, DESK_KEY_BYTES));
     view.setUint8(32, frame.buttons & DESK_BUTTON_MASK);
+    view.setUint8(33, frame.absolute ? 1 : 0);
     view.setInt16(34, frame.dx, true);
     view.setInt16(36, frame.dy, true);
     view.setInt16(38, frame.wheel, true);
     view.setInt16(40, frame.hwheel, true);
+    view.setUint16(42, frame.absolute?.x ?? 0, true);
+    view.setUint16(44, frame.absolute?.y ?? 0, true);
     return bytes;
 }

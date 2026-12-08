@@ -10,7 +10,7 @@ import { app, desktopCapturer, ipcMain, net, powerMonitor, powerSaveBlocker, Tou
 import IpcMainEvent = Electron.IpcMainEvent;
 import { selectDesktopAudio } from "./desktop-audio.js";
 import { randomArray } from "./utils.js";
-import { consumeDisplayMediaCallback } from "./displayMediaCallback.js";
+import { consumeDisplayMediaCallback, setSelectedDisplayMediaSource } from "./displayMediaCallback.js";
 import Store, { clearData } from "./store.js";
 import { getConfig } from "./config.js";
 import { setDesktopShellTitleBarColors } from "./desktop-shell-titlebar.js";
@@ -18,6 +18,7 @@ import { desktopUpdater } from "./updater.js";
 import { systemDoNotDisturb } from "./system-do-not-disturb.js";
 import { fetchDiscordTemplate } from "./discord-template.js";
 
+let capturerSources: Electron.DesktopCapturerSource[] = [];
 let focusHandlerAttached = false;
 ipcMain.on("loudNotification", function (): void {
     if (process.platform === "win32" || process.platform === "linux") {
@@ -197,13 +198,15 @@ async function handleIpcCall(_ev: IpcMainEvent, payload: any): Promise<void> {
             break;
         case "getDesktopCapturerSources":
             try {
-                ret = (await desktopCapturer.getSources(args[0])).map((source) => ({
+                capturerSources = await desktopCapturer.getSources(args[0]);
+                ret = capturerSources.map((source) => ({
                     id: source.id,
                     name: source.name,
                     thumbnailURL: source.thumbnail.toDataURL(),
                 }));
             } catch (e) {
                 console.error("Failed to get desktop capturer sources", e);
+                capturerSources = [];
                 ret = [];
             }
             break;
@@ -211,6 +214,11 @@ async function handleIpcCall(_ev: IpcMainEvent, payload: any): Promise<void> {
             if (_ev.sender !== global.mainWindow.webContents || _ev.senderFrame !== _ev.sender.mainFrame) return;
             const callback = consumeDisplayMediaCallback();
             if (callback) {
+                if (args[0]) {
+                    const source = capturerSources.find((entry) => entry.id === args[0].id);
+                    setSelectedDisplayMediaSource(source && { id: source.id, display_id: source.display_id });
+                }
+                capturerSources = [];
                 selectDesktopAudio(args[0]?.id ?? "", args[1] === true);
                 callback(args[0] ? { video: args[0] } : null);
             }

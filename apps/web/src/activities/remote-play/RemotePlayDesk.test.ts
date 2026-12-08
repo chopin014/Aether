@@ -96,6 +96,22 @@ describe("RemotePlayDesk", () => {
         expect(readDeskState(view, 4)).toBeNull();
     });
 
+    it("preserves absolute coordinates, including zero and the far edge, without replaying relative motion", () => {
+        const absolute = { x: 0, y: 65535 };
+        const state = holding([], DeskButton.Left, { x: 120, y: -10, absolute });
+        const view = new DataView(new ArrayBuffer(DESK_STATE_BYTES + 4));
+        writeAt(view, state);
+        expect(readDeskState(view, 4)).toEqual(state);
+        expect(sameDeskState(state, { ...state, absolute: { x: 1, y: 65535 } })).toBe(false);
+        expect(deskOnlyLetsGo(state, { ...state, absolute: undefined })).toBe(false);
+        expect(deskOnlyLetsGo({ ...state, buttons: 0, absolute: undefined }, state)).toBe(true);
+        const frame = deskFrame(state, NEUTRAL_DESK);
+        expect(frame).toMatchObject({ absolute, dx: 0, dy: 0 });
+        expect(encodeDeskFrame(frame).subarray(42)).toEqual(Uint8Array.of(0, 0, 255, 255));
+        view.setUint8(4 + 33, 2);
+        expect(readDeskState(view, 4)).toBeNull();
+    });
+
     it("moves by the difference of the totals, across wrapping, within limits", () => {
         const from = holding([], 0, { x: 2147483640, y: 10, wheel: 0 });
         const to = holding(["KeyE"], DeskButton.Left, { x: -2147483646, y: 7, wheel: 240 });

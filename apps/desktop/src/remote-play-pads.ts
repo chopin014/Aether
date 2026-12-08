@@ -1,10 +1,12 @@
+import { createHash } from "node:crypto";
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Readable, Writable } from "node:stream";
-import { app, ipcMain, powerMonitor, type WebContents } from "electron";
+import { app, ipcMain, nativeImage, powerMonitor, screen, type WebContents } from "electron";
 import type {
     RemotePlayControlEndReason,
+    RemotePlayCursor,
     RemotePlayDriverInstallResult,
     RemotePlayPadEvent,
     RemotePlayPadProblem,
@@ -24,6 +26,7 @@ import {
 } from "./remote-play-control.js";
 import { setRemoteControlStop } from "./tray.js";
 import { getBuildConfig } from "./build-config.js";
+import { selectedDisplayMediaSource } from "./displayMediaCallback.js";
 
 /** The helper's request frame: operation, seat, 14 bytes of controller state. */
 const FRAME_BYTES = 16;
@@ -49,11 +52,14 @@ const enum Op {
     /** Wheel turning in 120ths of a notch: vertical and horizontal i16 at 2 and 4. */
     DeskWheel = 9,
     DeskClose = 10,
+    DeskSource = 11,
+    DeskAbsolute = 12,
 }
 
 /** The helper's seat number for the keyboard and mouse; controllers are 2 to 4. */
 const DESK_SEAT = 1;
-const DESK_FRAME_BYTES = 42;
+const DESK_FRAME_BYTES = 46;
+const MAX_CURSOR_BYTES = 5 + 64 * 64 * 4;
 const DESK_BUTTONS = [0x01, 0x02, 0x04, 0x08, 0x10];
 
 const enum Reply {
@@ -65,6 +71,8 @@ const enum Reply {
     Rested = 4,
     /** Current strong and weak motor magnitudes, one byte each in that order. */
     Rumble = 5,
+    /** The host's pointer: whether it shows, and its picture when it changes. */
+    Cursor = 6,
 }
 
 const EACCES = 13;
@@ -102,9 +110,54 @@ interface Desk {
     sent: boolean;
     /** Keys held, by HID usage. */
     readonly held: Set<number>;
+    source?: typeof selectedDisplayMediaSource;
+    absoluteAvailable: boolean;
     buttons: number;
     /** The latest frame given before the Open frame went, without its movement. */
     pending?: Uint8Array;
+}
+
+/** Encodes the selected native window, XRandR monitor, or a physical point within the Windows monitor. */
+export function encodePointerSource(
+    source: NonNullable<typeof selectedDisplayMediaSource>,
+    platform: NodeJS.Platform,
+    screenApi: Pick<typeof screen, "getAllDisplays" | "dipToScreenPoint">,
+): Uint8Array | null {
+    const match = /^(screen|window):(-?\d{1,20}):[01]$/.exec(source.id);
+    if (!match) return null;
+    const [, type, id] = match;
+    const payload = Buffer.alloc(14);
+    if (type === "screen" && platform === "win32") {
+        const display = screenApi.getAllDisplays().find((d) => String(d.id) === source.display_id);
+        if (!display) return null;
+        const { x, y, width, height } = display.bounds;
+        const point = screenApi.dipToScreenPoint({ x: x + Math.floor(width / 2), y: y + Math.floor(height / 2) });
+        payload[0] = 3;
+        payload.writeInt32LE(point.x, 1);
+        payload.writeInt32LE(point.y, 5);
+    } else {
+        const handle = BigInt(id);
+        if (handle < -1n || handle > 0xffffffffffffffffn || (type === "window" && handle <= 0n)) return null;
+        payload[0] = type === "window" ? 1 : 2;
+        payload.writeBigUInt64LE(BigInt.asUintN(64, handle), 1);
+    }
+    return payload;
+}
+
+/** Parses a helper cursor reply containing a status and optional premultiplied BGRA pixels. */
+export function parsePointerCursor(payload: Buffer): RemotePlayCursor | null {
+    if (payload.length === 1 && payload[0] === 0) return { status: "unavailable" };
+    if (payload.length === 1 && payload[0] === 1) return { status: "hidden" };
+    if (payload.length === 1 && payload[0] === 2) return { status: "visible" };
+    const [status, width, height, x, y] = payload;
+    if (status !== 2 || !width || width > 64 || !height || height > 64 || x >= width || y >= height) return null;
+    if (payload.length !== 5 + 4 * width * height) return null;
+    const png = nativeImage.createFromBitmap(payload.subarray(5), { width, height }).toPNG();
+    if (!png.length) return { status: "visible" };
+    return {
+        status: "visible",
+        shape: { hash: createHash("sha256").update(payload).digest("hex"), x, y, png: png.toString("base64") },
+    };
 }
 
 /**
@@ -137,6 +190,7 @@ export class RemotePlayPads {
         private readonly emit: (event: RemotePlayPadEvent) => void,
         private readonly start: () => Helper,
         private readonly platform: NodeJS.Platform = process.platform,
+        private readonly pointerSource?: () => typeof selectedDisplayMediaSource | "wayland",
     ) {}
 
     /** Whether controllers can be made here, starting the helper to find out. */
@@ -202,6 +256,28 @@ export class RemotePlayPads {
                 while (replies.byteLength >= REPLY_BYTES) {
                     const [kind, seat] = replies;
                     const code = replies.readUInt16LE(2);
+                    if (kind === Reply.Cursor) {
+                        if (code > MAX_CURSOR_BYTES) {
+                            this.lost(started);
+                            RemotePlayPads.terminate(started);
+                            return;
+                        }
+                        if (replies.length < REPLY_BYTES + code) break;
+                        if (
+                            this.helper === started &&
+                            seat === DESK_SEAT &&
+                            this.desk?.source &&
+                            !this.deskAwaiting.length
+                        ) {
+                            const cursor = parsePointerCursor(replies.subarray(REPLY_BYTES, REPLY_BYTES + code));
+                            if (cursor) {
+                                this.desk.absoluteAvailable = cursor.status === "visible" || cursor.status === "hidden";
+                                this.emit({ type: "desk-cursor", id: this.desk.id, cursor });
+                            }
+                        }
+                        replies = replies.subarray(REPLY_BYTES + code);
+                        continue;
+                    }
                     replies = replies.subarray(REPLY_BYTES);
                     if (kind === Reply.Ready) {
                         settle(code === 0 ? { available: true } : { available: false, problem: this.problemOf(code) });
@@ -237,6 +313,21 @@ export class RemotePlayPads {
             if (!desk || this.desk !== desk) return;
             if (kind === Reply.Failed) this.desk = null;
             this.emit({ type: kind === Reply.Opened ? "desk-opened" : "desk-failed", id: desk.id });
+            if (kind === Reply.Opened && this.pointerSource) {
+                const source = this.pointerSource();
+                const payload =
+                    source && source !== "wayland" ? encodePointerSource(source, this.platform, screen) : null;
+                if (payload && source && source !== "wayland") {
+                    desk.source = source;
+                    this.send(Op.DeskSource, DESK_SEAT, payload);
+                } else {
+                    this.emit({
+                        type: "desk-cursor",
+                        id: desk.id,
+                        cursor: { status: source === "wayland" ? "wayland" : "unavailable" },
+                    });
+                }
+            }
         } else if (kind === Reply.Rested && this.desk && !this.deskAwaiting.length) {
             // The helper let go of everything: the next frame must press again whatever is held then.
             this.desk.held.clear();
@@ -278,8 +369,8 @@ export class RemotePlayPads {
     }
 
     /** Sends a keyboard and mouse frame with two 16-bit values. */
-    private sendDesk(op: Op, first: number, second = 0, signed = false): void {
-        const payload = Buffer.alloc(4);
+    private sendDesk(op: Op, first: number, second = 0, signed = false, absolute = false): void {
+        const payload = Buffer.alloc(5);
         if (signed) {
             payload.writeInt16LE(first, 0);
             payload.writeInt16LE(second, 2);
@@ -287,6 +378,7 @@ export class RemotePlayPads {
             payload.writeUInt16LE(first, 0);
             payload.writeUInt16LE(second, 2);
         }
+        if (absolute) payload[4] = 1;
         this.send(op, DESK_SEAT, payload);
     }
 
@@ -357,7 +449,7 @@ export class RemotePlayPads {
             this.emit({ type: "desk-failed", id });
             return;
         }
-        const desk: Desk = { id, sent: false, held: new Set(), buttons: 0 };
+        const desk: Desk = { id, sent: false, held: new Set(), buttons: 0, absoluteAvailable: false };
         this.desk = desk;
         if (this.available) {
             this.sendDeskOpen(desk);
@@ -384,16 +476,17 @@ export class RemotePlayPads {
     }
 
     /**
-     * Applies a frame from the page: presses and releases keys and buttons until exactly the frame's are held, then
-     * moves. Keys outside the allowed set, and the host's own stop key, are never pressed.
+     * Applies a frame from the page. Position the absolute pointer before processing clicks. Keys outside
+     * the allowed set, and the host's own stop key, are never pressed.
      */
     public applyDesk(frame: unknown): void {
         const desk = this.desk;
         if (!this.armed || !desk || !(frame instanceof Uint8Array) || frame.byteLength !== DESK_FRAME_BYTES) return;
+        if (frame[33] > 1) return;
         if (!desk.sent) {
             // Held keys and buttons still count once it opens; movement from before does not.
             const held = frame.slice();
-            held.fill(0, 34);
+            held.fill(0, 33);
             desk.pending = held;
             return;
         }
@@ -416,18 +509,30 @@ export class RemotePlayPads {
             desk.held.add(usage);
             this.sendDesk(Op.DeskKey, code, 1);
         }
-        const buttons = view.getUint8(32);
+        if (desk.source && desk.source !== this.pointerSource?.()) {
+            desk.absoluteAvailable = false;
+            desk.source = undefined;
+            this.send(Op.DeskSource, DESK_SEAT, new Uint8Array(1));
+            this.emit({ type: "desk-cursor", id: desk.id, cursor: { status: "unavailable" } });
+        }
+        const absolute = frame[33] === 1;
+        if (absolute && desk.absoluteAvailable) {
+            this.sendDesk(Op.DeskAbsolute, view.getUint16(42, true), view.getUint16(44, true));
+        }
+        // A position for a vanished source must not turn into a click at the host's current pointer.
+        const allowMouse = !absolute || desk.absoluteAvailable;
+        const buttons = view.getUint8(32) & (allowMouse ? 0x1f : desk.buttons);
         for (const bit of DESK_BUTTONS) {
             if ((buttons & bit) === (desk.buttons & bit)) continue;
-            this.sendDesk(Op.DeskButton, bit | ((buttons & bit ? 1 : 0) << 8));
+            this.send(Op.DeskButton, DESK_SEAT, Uint8Array.of(bit, buttons & bit ? 1 : 0, absolute ? 1 : 0));
         }
         desk.buttons = buttons & DESK_BUTTONS.reduce((mask, bit) => mask | bit, 0);
         const dx = view.getInt16(34, true);
         const dy = view.getInt16(36, true);
-        if (dx || dy) this.sendDesk(Op.DeskMove, dx, dy, true);
+        if (!absolute && (dx || dy)) this.sendDesk(Op.DeskMove, dx, dy, true);
         const wheel = view.getInt16(38, true);
         const hwheel = view.getInt16(40, true);
-        if (wheel || hwheel) this.sendDesk(Op.DeskWheel, wheel, hwheel, true);
+        if (allowMouse && (wheel || hwheel)) this.sendDesk(Op.DeskWheel, wheel, hwheel, true, absolute);
     }
 
     /** Lets go of everything and removes the keyboard and mouse; the host's agreement ends with them. */
@@ -472,9 +577,13 @@ export class RemotePlayPads {
     }
 }
 
+function usesWayland(platform: NodeJS.Platform): boolean {
+    return platform === "linux" && (process.env.XDG_SESSION_TYPE === "wayland" || !!process.env.WAYLAND_DISPLAY);
+}
+
 /** The stop key for this desktop: the shortcut portal under Wayland, Electron's own shortcuts elsewhere. */
 function stopKeyFor(platform: NodeJS.Platform): ControlDeps["stopKey"] {
-    if (platform === "linux" && (process.env.XDG_SESSION_TYPE === "wayland" || process.env.WAYLAND_DISPLAY)) {
+    if (usesWayland(platform)) {
         return portalStopKey(getBuildConfig().desktopName.replace(/\.desktop$/, ""));
     }
     return platform === "win32" || platform === "linux" ? nativeStopKey() : null;
@@ -499,6 +608,7 @@ export function setupRemotePlayPads(
                     windowsHide: true,
                 })),
         platform,
+        () => (usesWayland(platform) ? "wayland" : selectedDisplayMediaSource),
     );
     const fromOwner = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean =>
         event.sender === owner && event.senderFrame === owner.mainFrame;

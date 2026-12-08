@@ -23,10 +23,20 @@
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <time.h>
 #include <unistd.h>
+
+#include "aether-pointer.h"
+
+#ifdef AETHER_PAD_X11
+#include <dlfcn.h>
+#include <X11/Xlib.h>
+#include <X11/extensions/Xfixes.h>
+#include <X11/extensions/Xrandr.h>
+#endif
 
 #define FRAME_BYTES 16
 #define DESK_SEAT 1
@@ -117,6 +127,7 @@ static struct {
     /* Keys held, by code: bit (code % 8) of byte (code / 8). */
     uint8_t held[32];
     uint8_t buttons;
+    uint8_t absolute_buttons;
     /* Wheel turning not yet a whole notch, in 120ths. */
     int32_t wheel_rest, hwheel_rest;
 } desk = {.fd = -1};
@@ -341,6 +352,226 @@ static void close_pad(uint8_t seat) {
     entry->fd = -1;
 }
 
+static int enable_wheel(int fd) {
+    return ioctl(fd, UI_SET_RELBIT, REL_WHEEL) == 0 && ioctl(fd, UI_SET_RELBIT, REL_HWHEEL) == 0 &&
+           ioctl(fd, UI_SET_RELBIT, REL_WHEEL_HI_RES) == 0 && ioctl(fd, UI_SET_RELBIT, REL_HWHEEL_HI_RES) == 0;
+}
+
+/* Kept separate because Xorg ignores absolute motion from a device it classified as relative. */
+static int absolute_fd = -1;
+
+#ifdef AETHER_PAD_X11
+static struct {
+    Display *display;
+    Window root;
+    uint64_t id;
+    uint8_t type;
+    int x, y;
+    int event_base;
+    int status;
+    int absolute_ok;
+    int64_t polled_at;
+} desk_pointer = {.status = -1};
+
+/* X11 is optional at runtime too, including on a Wayland-only installation. */
+static struct {
+    __typeof__(XOpenDisplay) *XOpenDisplay;
+    __typeof__(XCloseDisplay) *XCloseDisplay;
+    __typeof__(XSetErrorHandler) *XSetErrorHandler;
+    __typeof__(XGetWindowAttributes) *XGetWindowAttributes;
+    __typeof__(XTranslateCoordinates) *XTranslateCoordinates;
+    __typeof__(XPending) *XPending;
+    __typeof__(XNextEvent) *XNextEvent;
+    __typeof__(XFree) *XFree;
+    __typeof__(XFixesQueryExtension) *XFixesQueryExtension;
+    __typeof__(XFixesSelectCursorInput) *XFixesSelectCursorInput;
+    __typeof__(XFixesGetCursorImage) *XFixesGetCursorImage;
+    __typeof__(XRRGetMonitors) *XRRGetMonitors;
+    __typeof__(XRRFreeMonitors) *XRRFreeMonitors;
+} x11;
+
+static int load_x11(void) {
+    static int available = -1;
+    if (available >= 0) return available;
+    void *libx11 = dlopen("libX11.so.6", RTLD_NOW | RTLD_LOCAL);
+    void *fixes = dlopen("libXfixes.so.3", RTLD_NOW | RTLD_LOCAL);
+    void *randr = dlopen("libXrandr.so.2", RTLD_NOW | RTLD_LOCAL);
+#define LOAD(library, symbol) (x11.symbol = (__typeof__(x11.symbol))dlsym(library, #symbol))
+    available = libx11 && fixes && randr &&
+                LOAD(libx11, XOpenDisplay) && LOAD(libx11, XCloseDisplay) && LOAD(libx11, XSetErrorHandler) &&
+                LOAD(libx11, XGetWindowAttributes) && LOAD(libx11, XTranslateCoordinates) && LOAD(libx11, XPending) &&
+                LOAD(libx11, XNextEvent) && LOAD(libx11, XFree) && LOAD(fixes, XFixesQueryExtension) &&
+                LOAD(fixes, XFixesSelectCursorInput) && LOAD(fixes, XFixesGetCursorImage) &&
+                LOAD(randr, XRRGetMonitors) && LOAD(randr, XRRFreeMonitors);
+#undef LOAD
+    if (!available) {
+        if (randr) dlclose(randr);
+        if (fixes) dlclose(fixes);
+        if (libx11) dlclose(libx11);
+    }
+    return available;
+}
+
+static int open_absolute_pointer(void) {
+    int fd = open("/dev/uinput", O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return -1;
+    int ok = ioctl(fd, UI_SET_EVBIT, EV_KEY) == 0 && ioctl(fd, UI_SET_EVBIT, EV_ABS) == 0 &&
+             ioctl(fd, UI_SET_EVBIT, EV_REL) == 0 && ioctl(fd, UI_SET_EVBIT, EV_SYN) == 0;
+    for (size_t i = 0; ok && i < DESK_BUTTON_COUNT; i++) ok = ioctl(fd, UI_SET_KEYBIT, DESK_BUTTONS[i].code) == 0;
+    struct uinput_setup setup = {.id.bustype = BUS_VIRTUAL, .name = "Aether remote absolute pointer"};
+    ok = ok && enable_wheel(fd) && set_axis(fd, ABS_X, 0, POINTER_RANGE, 0, 0) == 0 &&
+         set_axis(fd, ABS_Y, 0, POINTER_RANGE, 0, 0) == 0 && ioctl(fd, UI_SET_PROPBIT, INPUT_PROP_POINTER) == 0 &&
+         ioctl(fd, UI_SET_PHYS, "aether/remote-play/absolute") == 0 &&
+         ioctl(fd, UI_DEV_SETUP, &setup) == 0 && ioctl(fd, UI_DEV_CREATE) == 0;
+    if (!ok) {
+        close(fd);
+        return -1;
+    }
+    desk_pointer.x = desk_pointer.y = 0;
+    return fd;
+}
+
+static int ignore_x_error(Display *display, XErrorEvent *event) {
+    /* The shared window can disappear between any two requests. */
+    (void)display;
+    (void)event;
+    return 0;
+}
+
+static int pointer_geometry(struct pointer_rect *surface, struct pointer_rect *desktop) {
+    XWindowAttributes attrs;
+    if (absolute_fd < 0 || !desk_pointer.display ||
+        !x11.XGetWindowAttributes(desk_pointer.display, desk_pointer.root, &attrs)) return 0;
+    *desktop = (struct pointer_rect){0, 0, attrs.width, attrs.height};
+    if (desk_pointer.type == SOURCE_WINDOW) {
+        Window child;
+        if (!x11.XGetWindowAttributes(desk_pointer.display, (Window)desk_pointer.id, &attrs) || attrs.map_state != IsViewable ||
+            !x11.XTranslateCoordinates(desk_pointer.display, (Window)desk_pointer.id, desk_pointer.root, 0, 0,
+                                   &surface->x, &surface->y, &child)) return 0;
+        surface->width = attrs.width;
+        surface->height = attrs.height;
+        return 1;
+    }
+    if (desk_pointer.type != SOURCE_X11_MONITOR) return 0;
+    if (desk_pointer.id == UINT64_MAX) {
+        *surface = *desktop;
+        return 1;
+    }
+    int count = 0;
+    XRRMonitorInfo *monitors = x11.XRRGetMonitors(desk_pointer.display, desk_pointer.root, True, &count);
+    int found = 0;
+    for (int i = 0; monitors && i < count; i++) {
+        XRRMonitorInfo *m = monitors + i;
+        if (m->name != desk_pointer.id) continue;
+        *surface = (struct pointer_rect){m->x, m->y, m->width, m->height};
+        found = 1;
+        break;
+    }
+    if (monitors) x11.XRRFreeMonitors(monitors);
+    return found;
+}
+
+static void pointer_source(const uint8_t *payload) {
+    if (desk.fd < 0) return;
+    if (desk_pointer.display) x11.XCloseDisplay(desk_pointer.display);
+    desk_pointer.display = NULL;
+    desk_pointer.status = -1;
+    desk_pointer.absolute_ok = 0;
+    desk_pointer.polled_at = 0;
+    desk_pointer.type = payload[0];
+    desk_pointer.id = pointer_id(payload + 1);
+    if (!desk_pointer.type) return;
+    const char *session = getenv("XDG_SESSION_TYPE");
+    if (getenv("WAYLAND_DISPLAY") || (session && !strcmp(session, "wayland")) || !load_x11()) return;
+    desk_pointer.display = x11.XOpenDisplay(NULL);
+    if (!desk_pointer.display) return;
+    x11.XSetErrorHandler(ignore_x_error);
+    desk_pointer.root = DefaultRootWindow(desk_pointer.display);
+    int error_base;
+    if (!x11.XFixesQueryExtension(desk_pointer.display, &desk_pointer.event_base, &error_base)) {
+        x11.XCloseDisplay(desk_pointer.display);
+        desk_pointer.display = NULL;
+        return;
+    }
+    if (absolute_fd < 0) absolute_fd = open_absolute_pointer();
+    x11.XFixesSelectCursorInput(desk_pointer.display, desk_pointer.root, XFixesDisplayCursorNotifyMask);
+}
+
+static void pointer_cursor(void) {
+    if (desk.fd < 0 || !desk_pointer.type || now_ms() - desk_pointer.polled_at < 50) return;
+    desk_pointer.polled_at = now_ms();
+    struct pointer_rect surface, desktop;
+    uint8_t cursor[CURSOR_HEADER + CURSOR_LIMIT * CURSOR_LIMIT * 4] = {CURSOR_UNAVAILABLE};
+    size_t length = 1;
+    if (pointer_geometry(&surface, &desktop)) {
+        int changed = desk_pointer.status == CURSOR_UNAVAILABLE || desk_pointer.status < 0;
+        while (x11.XPending(desk_pointer.display)) {
+            XEvent event;
+            x11.XNextEvent(desk_pointer.display, &event);
+            if (event.type == desk_pointer.event_base + XFixesCursorNotify) changed = 1;
+        }
+        if (!changed) return;
+        cursor[0] = CURSOR_VISIBLE;
+        XFixesCursorImage *image = x11.XFixesGetCursorImage(desk_pointer.display);
+        if (image) {
+            /* X11 doesn't expose another client's grab or hide count. A fully transparent sprite is our
+             * best indication that a game replaced the pointer while taking relative input. */
+            int visible = 0;
+            size_t pixels = (size_t)image->width * image->height;
+            for (size_t i = 0; i < pixels; i++) {
+                if (image->pixels[i] & 0xff000000) {
+                    visible = 1;
+                    break;
+                }
+            }
+            cursor[0] = visible ? CURSOR_VISIBLE : CURSOR_HIDDEN;
+            if (visible && image->width <= CURSOR_LIMIT && image->height <= CURSOR_LIMIT) {
+                cursor[1] = image->width;
+                cursor[2] = image->height;
+                cursor[3] = image->xhot;
+                cursor[4] = image->yhot;
+                for (size_t i = 0; i < pixels; i++) {
+                    uint32_t argb = (uint32_t)image->pixels[i];
+                    for (int b = 0; b < 4; b++) cursor[CURSOR_HEADER + 4 * i + b] = argb >> (8 * b);
+                }
+                length += CURSOR_HEADER - 1 + pixels * 4;
+            }
+            x11.XFree(image);
+        }
+    }
+    if (cursor[0] == desk_pointer.status && cursor[0] != CURSOR_VISIBLE) return;
+    desk_pointer.status = cursor[0];
+    reply(REPLY_CURSOR, DESK_SEAT, (int)length);
+    size_t offset = 0;
+    while (offset < length) {
+        ssize_t written = write(STDOUT_FILENO, cursor + offset, length - offset);
+        if (written < 0 && errno == EINTR) continue;
+        if (written <= 0) break;
+        offset += (size_t)written;
+    }
+}
+
+static void pointer_move(uint16_t x, uint16_t y) {
+    struct pointer_rect surface, desktop;
+    desk_pointer.absolute_ok = 0;
+    if (desk.fd < 0 || !pointer_geometry(&surface, &desktop)) return;
+    int ax = pointer_axis(x, surface.x, surface.width, desktop.x, desktop.width);
+    int ay = pointer_axis(y, surface.y, surface.height, desktop.y, desktop.height);
+    if (ax < 0 || ay < 0) return;
+    /* uinput coalesces equal axis values, even after the actual pointer has moved relatively. */
+    if (desk_pointer.x == ax && desk_pointer.y == ay) {
+        emit(absolute_fd, EV_ABS, ABS_X, ax ^ 1);
+        emit(absolute_fd, EV_SYN, SYN_REPORT, 0);
+    }
+    emit(absolute_fd, EV_ABS, ABS_X, ax);
+    emit(absolute_fd, EV_ABS, ABS_Y, ay);
+    emit(absolute_fd, EV_SYN, SYN_REPORT, 0);
+    desk_pointer.x = ax;
+    desk_pointer.y = ay;
+    desk_pointer.absolute_ok = 1;
+}
+#endif
+
 static int open_desk(void) {
     int fd = open("/dev/uinput", O_WRONLY | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) return -errno;
@@ -348,9 +579,7 @@ static int open_desk(void) {
              ioctl(fd, UI_SET_EVBIT, EV_SYN) == 0;
     for (size_t i = 0; ok && i < DESK_KEY_COUNT; i++) ok = ioctl(fd, UI_SET_KEYBIT, DESK_KEYS[i]) == 0;
     for (size_t i = 0; ok && i < DESK_BUTTON_COUNT; i++) ok = ioctl(fd, UI_SET_KEYBIT, DESK_BUTTONS[i].code) == 0;
-    ok = ok && ioctl(fd, UI_SET_RELBIT, REL_X) == 0 && ioctl(fd, UI_SET_RELBIT, REL_Y) == 0 &&
-         ioctl(fd, UI_SET_RELBIT, REL_WHEEL) == 0 && ioctl(fd, UI_SET_RELBIT, REL_HWHEEL) == 0 &&
-         ioctl(fd, UI_SET_RELBIT, REL_WHEEL_HI_RES) == 0 && ioctl(fd, UI_SET_RELBIT, REL_HWHEEL_HI_RES) == 0;
+    ok = ok && ioctl(fd, UI_SET_RELBIT, REL_X) == 0 && ioctl(fd, UI_SET_RELBIT, REL_Y) == 0 && enable_wheel(fd);
     ok = ok && ioctl(fd, UI_SET_PHYS, "aether/remote-play/1") == 0;
     struct uinput_setup setup;
     memset(&setup, 0, sizeof(setup));
@@ -377,34 +606,43 @@ static void desk_key(uint16_t code, int down) {
     emit(desk.fd, EV_SYN, SYN_REPORT, 0);
 }
 
-static void desk_button(uint8_t bit, int down) {
+static void desk_button(uint8_t bit, int down, int absolute) {
     for (size_t i = 0; desk.fd >= 0 && i < DESK_BUTTON_COUNT; i++) {
         if (DESK_BUTTONS[i].bit != bit || !!(desk.buttons & bit) == !!down) continue;
-        if (down) desk.buttons |= bit;
-        else desk.buttons &= (uint8_t)~bit;
-        emit(desk.fd, EV_KEY, DESK_BUTTONS[i].code, down ? 1 : 0);
-        emit(desk.fd, EV_SYN, SYN_REPORT, 0);
+        /* A button must go up on the same device, even if the guest switched modes while holding it. */
+        int fd = (down ? absolute : (desk.absolute_buttons & bit)) ? absolute_fd : desk.fd;
+        if (fd < 0) return;
+        if (down) {
+            desk.buttons |= bit;
+            if (absolute) desk.absolute_buttons |= bit;
+        } else {
+            desk.buttons &= (uint8_t)~bit;
+            desk.absolute_buttons &= (uint8_t)~bit;
+        }
+        emit(fd, EV_KEY, DESK_BUTTONS[i].code, down ? 1 : 0);
+        emit(fd, EV_SYN, SYN_REPORT, 0);
     }
 }
 
 /* Smooth scrolling gets every 120th; older programs get whole notches as they add up. */
-static void desk_wheel(int16_t wheel, int16_t hwheel) {
-    if (desk.fd < 0) return;
+static void desk_wheel(int16_t wheel, int16_t hwheel, int absolute) {
+    int fd = absolute ? absolute_fd : desk.fd;
+    if (fd < 0) return;
     if (wheel) {
-        emit(desk.fd, EV_REL, REL_WHEEL_HI_RES, wheel);
+        emit(fd, EV_REL, REL_WHEEL_HI_RES, wheel);
         desk.wheel_rest += wheel;
         int32_t notches = desk.wheel_rest / WHEEL_NOTCH;
-        if (notches) emit(desk.fd, EV_REL, REL_WHEEL, notches);
+        if (notches) emit(fd, EV_REL, REL_WHEEL, notches);
         desk.wheel_rest -= notches * WHEEL_NOTCH;
     }
     if (hwheel) {
-        emit(desk.fd, EV_REL, REL_HWHEEL_HI_RES, hwheel);
+        emit(fd, EV_REL, REL_HWHEEL_HI_RES, hwheel);
         desk.hwheel_rest += hwheel;
         int32_t notches = desk.hwheel_rest / WHEEL_NOTCH;
-        if (notches) emit(desk.fd, EV_REL, REL_HWHEEL, notches);
+        if (notches) emit(fd, EV_REL, REL_HWHEEL, notches);
         desk.hwheel_rest -= notches * WHEEL_NOTCH;
     }
-    emit(desk.fd, EV_SYN, SYN_REPORT, 0);
+    emit(fd, EV_SYN, SYN_REPORT, 0);
 }
 
 /* Lets go of every key and button. Returns whether anything was held. */
@@ -418,7 +656,7 @@ static int desk_release(void) {
     }
     for (size_t i = 0; i < DESK_BUTTON_COUNT; i++) {
         if (!(desk.buttons & DESK_BUTTONS[i].bit)) continue;
-        emit(desk.fd, EV_KEY, DESK_BUTTONS[i].code, 0);
+        desk_button(DESK_BUTTONS[i].bit, 0, 0);
         any = 1;
     }
     memset(desk.held, 0, sizeof(desk.held));
@@ -430,6 +668,15 @@ static int desk_release(void) {
 static void close_desk(void) {
     if (desk.fd < 0) return;
     desk_release();
+#ifdef AETHER_PAD_X11
+    const uint8_t clear[9] = {0};
+    pointer_source(clear);
+    if (absolute_fd >= 0) {
+        ioctl(absolute_fd, UI_DEV_DESTROY);
+        close(absolute_fd);
+        absolute_fd = -1;
+    }
+#endif
     ioctl(desk.fd, UI_DEV_DESTROY);
     close(desk.fd);
     desk.fd = -1;
@@ -453,8 +700,28 @@ static void handle_desk(const uint8_t *frame) {
     case OP_DESK_KEY:
         desk_key(read_u16(frame + 2), frame[4]);
         return;
+    case OP_DESK_SOURCE:
+#ifdef AETHER_PAD_X11
+        pointer_source(frame + 2);
+#else
+        if (desk.fd >= 0) {
+            uint8_t unavailable = CURSOR_UNAVAILABLE;
+            reply(REPLY_CURSOR, DESK_SEAT, 1);
+            ssize_t written = write(STDOUT_FILENO, &unavailable, 1);
+            (void)written;
+        }
+#endif
+        return;
+    case OP_DESK_ABSOLUTE:
+#ifdef AETHER_PAD_X11
+        pointer_move(read_u16(frame + 2), read_u16(frame + 4));
+#endif
+        return;
     case OP_DESK_BUTTON:
-        desk_button(frame[2], frame[3]);
+#ifdef AETHER_PAD_X11
+        if (frame[3] && frame[4] && !desk_pointer.absolute_ok) return;
+#endif
+        desk_button(frame[2], frame[3], frame[4]);
         return;
     case OP_DESK_MOVE:
         if (desk.fd < 0) return;
@@ -463,7 +730,10 @@ static void handle_desk(const uint8_t *frame) {
         emit(desk.fd, EV_SYN, SYN_REPORT, 0);
         return;
     case OP_DESK_WHEEL:
-        desk_wheel((int16_t)read_u16(frame + 2), (int16_t)read_u16(frame + 4));
+#ifdef AETHER_PAD_X11
+        if (frame[6] && !desk_pointer.absolute_ok) return;
+#endif
+        desk_wheel((int16_t)read_u16(frame + 2), (int16_t)read_u16(frame + 4), frame[6]);
         return;
     case OP_DESK_CLOSE:
         close_desk();
@@ -596,6 +866,9 @@ int main(void) {
             }
         }
         if (now_ms() - last_heard >= DEADLINE_MS) rest_all();
+#ifdef AETHER_PAD_X11
+        pointer_cursor();
+#endif
     }
     for (int seat = FIRST_SEAT; seat <= LAST_SEAT; seat++) close_pad((uint8_t)seat);
     close_desk();

@@ -22,6 +22,23 @@ export type RemotePlayPadProblem =
 
 export type RemotePlayPadStatus = { available: true } | { available: false; problem: RemotePlayPadProblem };
 
+/** A host cursor image and its position relative to the pointer, in pixels. */
+export interface RemotePlayCursorShape {
+    readonly hash: string;
+    readonly png: string;
+    readonly x: number;
+    readonly y: number;
+}
+
+/** Whether the shared surface supports absolute input, and whether the host shows a cursor. */
+export type RemotePlayCursorStatus = "visible" | "hidden" | "wayland" | "unavailable";
+
+/** The host cursor state observed by the desktop helper. */
+export interface RemotePlayCursor {
+    readonly status: RemotePlayCursorStatus;
+    readonly shape?: RemotePlayCursorShape;
+}
+
 /**
  * What the desktop app reports about the virtual controllers. `id` names the open it answers, so an answer that
  * arrives after its seat was closed and opened again is not taken for the new one.
@@ -43,6 +60,7 @@ export type RemotePlayPadEvent =
     | { type: "desk-failed"; id: number }
     /** The app let go of every key and button by itself, as input stopped being renewed. */
     | { type: "desk-rested"; id: number }
+    | { type: "desk-cursor"; id: number; cursor: RemotePlayCursor }
     /**
      * The host took back control on this computer, outside the page: with the stop key, from the tray, or by locking
      * the screen. The keyboard and mouse are already gone; the guest must be told.
@@ -88,7 +106,7 @@ export interface RemotePlayPadApi {
     confirmControl: (displayName: string, userId: string) => Promise<boolean>;
     /** Makes the keyboard and mouse, once confirmed; `id` comes back with the answer. */
     openDesk: (id: number) => void;
-    /** Applies a 42-byte keyboard and mouse frame: the keys and buttons to hold, and how far to move. */
+    /** Applies a 46-byte keyboard and mouse frame with held buttons and keys, motion and optional absolute position. */
     applyDesk: (frame: Uint8Array) => void;
     /** Lets go of everything, removes the keyboard and mouse, and ends the host's confirmation. */
     closeDesk: () => void;

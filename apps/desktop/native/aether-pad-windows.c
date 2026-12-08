@@ -21,6 +21,7 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <dwmapi.h>
 #include <winioctl.h>
 #include <initguid.h>
 #include <setupapi.h>
@@ -29,6 +30,7 @@
 #include <string.h>
 
 #include "ViGEm/km/BusShared.h"
+#include "aether-pointer.h"
 
 #define FRAME_BYTES 16
 #define DESK_SEAT 1
@@ -446,6 +448,136 @@ static void desk_move(int16_t dx, int16_t dy) {
     send_inputs(&input, 1);
 }
 
+static struct {
+    HWND window;
+    HMONITOR monitor;
+    DWORD pid;
+    BOOL configured;
+    BOOL absolute_ok;
+    int status;
+    HCURSOR cursor;
+    ULONGLONG polled_at;
+} pointer;
+
+static void pointer_source(const uint8_t *payload) {
+    memset(&pointer, 0, sizeof(pointer));
+    pointer.status = -1;
+    pointer.configured = payload[0] != 0;
+    if (payload[0] == SOURCE_WINDOW) {
+        pointer.window = (HWND)(uintptr_t)pointer_id(payload + 1);
+        GetWindowThreadProcessId(pointer.window, &pointer.pid);
+    } else if (payload[0] == SOURCE_WINDOWS_MONITOR) {
+        POINT point;
+        memcpy(&point, payload + 1, sizeof(point));
+        pointer.monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONULL);
+    }
+}
+
+static BOOL pointer_geometry(RECT *rect) {
+    if (pointer.window) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(pointer.window, &pid);
+        if (!pid || pid != pointer.pid || IsIconic(pointer.window)) return FALSE;
+        return SUCCEEDED(DwmGetWindowAttribute(pointer.window, DWMWA_EXTENDED_FRAME_BOUNDS, rect, sizeof(*rect))) ||
+               GetWindowRect(pointer.window, rect);
+    }
+    MONITORINFO info = {.cbSize = sizeof(info)};
+    if (!pointer.monitor || !GetMonitorInfoW(pointer.monitor, &info)) return FALSE;
+    *rect = info.rcMonitor;
+    return TRUE;
+}
+
+static void pointer_move(uint16_t x, uint16_t y) {
+    RECT surface;
+    pointer.absolute_ok = FALSE;
+    if (!desk.open || !pointer_geometry(&surface)) return;
+    int ax = pointer_axis(x, surface.left, surface.right - surface.left,
+                          GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN));
+    int ay = pointer_axis(y, surface.top, surface.bottom - surface.top,
+                          GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
+    if (ax < 0 || ay < 0) return;
+    INPUT input = {.type = INPUT_MOUSE};
+    input.mi.dx = ax;
+    input.mi.dy = ay;
+    input.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+    send_inputs(&input, 1);
+    pointer.absolute_ok = TRUE;
+}
+
+/* Drawing on two backgrounds also recovers the mask of legacy monochrome cursors. */
+static BOOL cursor_pixels(HCURSOR cursor, int width, int height, int background, uint8_t *pixels) {
+    HDC display = GetDC(NULL);
+    if (!display) return FALSE;
+    HDC dc = CreateCompatibleDC(display);
+    HBITMAP bmp = CreateCompatibleBitmap(display, width, height);
+    BOOL ok = FALSE;
+    if (dc && bmp) {
+        HGDIOBJ old = SelectObject(dc, bmp);
+        RECT bounds = {0, 0, width, height};
+        FillRect(dc, &bounds, GetStockObject(background));
+        BOOL drawn = DrawIconEx(dc, 0, 0, cursor, width, height, 0, NULL, DI_NORMAL);
+        SelectObject(dc, old);
+        BITMAPINFO info = {.bmiHeader = {
+            .biSize = sizeof(BITMAPINFOHEADER), .biWidth = width, .biHeight = -height,
+            .biPlanes = 1, .biBitCount = 32, .biCompression = BI_RGB,
+        }};
+        ok = drawn && GetDIBits(dc, bmp, 0, (UINT)height, pixels, &info, DIB_RGB_COLORS) == height;
+    }
+    if (bmp) DeleteObject(bmp);
+    if (dc) DeleteDC(dc);
+    ReleaseDC(NULL, display);
+    return ok;
+}
+
+static size_t cursor_image(HCURSOR cursor, uint8_t *payload) {
+    ICONINFO icon;
+    if (!cursor || !GetIconInfo(cursor, &icon)) return 1;
+    BITMAP bounds;
+    HBITMAP bitmap = icon.hbmColor ? icon.hbmColor : icon.hbmMask;
+    BOOL valid = GetObjectW(bitmap, sizeof(bounds), &bounds) == sizeof(bounds);
+    if (icon.hbmColor) DeleteObject(icon.hbmColor);
+    if (icon.hbmMask) DeleteObject(icon.hbmMask);
+    if (!valid) return 1;
+    int w = bounds.bmWidth, h = icon.hbmColor ? bounds.bmHeight : bounds.bmHeight / 2;
+    if (w <= 0 || h <= 0 || w > CURSOR_LIMIT || h > CURSOR_LIMIT ||
+        icon.xHotspot >= (DWORD)w || icon.yHotspot >= (DWORD)h) return 1;
+    uint8_t *black = payload + CURSOR_HEADER;
+    uint8_t white[CURSOR_LIMIT * CURSOR_LIMIT * 4];
+    if (!cursor_pixels(cursor, w, h, BLACK_BRUSH, black) ||
+        !cursor_pixels(cursor, w, h, WHITE_BRUSH, white)) return 1;
+    payload[1] = (uint8_t)w;
+    payload[2] = (uint8_t)h;
+    payload[3] = (uint8_t)icon.xHotspot;
+    payload[4] = (uint8_t)icon.yHotspot;
+    size_t size = (size_t)w * h * 4;
+    for (size_t i = 0; i < size; i += 4) {
+        int alpha = 255 - (white[i] - black[i]);
+        black[i + 3] = (uint8_t)(alpha <= 255 ? alpha : 255);
+    }
+    return CURSOR_HEADER + size;
+}
+
+static void pointer_cursor(void) {
+    ULONGLONG now = GetTickCount64();
+    if (!desk.open || !pointer.configured || now - pointer.polled_at < 50) return;
+    pointer.polled_at = now;
+    RECT surface;
+    CURSORINFO info = {.cbSize = sizeof(info)};
+    int status = CURSOR_UNAVAILABLE;
+    if (pointer_geometry(&surface) && GetCursorInfo(&info)) {
+        status = info.flags & CURSOR_SHOWING ? CURSOR_VISIBLE : CURSOR_HIDDEN;
+    }
+    HCURSOR shape = status == CURSOR_VISIBLE ? info.hCursor : NULL;
+    if (status == pointer.status && shape == pointer.cursor) return;
+    pointer.status = status;
+    pointer.cursor = shape;
+    uint8_t cursor[CURSOR_HEADER + CURSOR_LIMIT * CURSOR_LIMIT * 4] = {(uint8_t)status};
+    size_t length = shape ? cursor_image(shape, cursor) : 1;
+    reply(REPLY_CURSOR, DESK_SEAT, (int)length);
+    DWORD written;
+    WriteFile(output, cursor, (DWORD)length, &written, NULL);
+}
+
 static void desk_wheel(int16_t wheel, int16_t hwheel) {
     if (!desk.open) return;
     INPUT inputs[2];
@@ -488,6 +620,7 @@ static BOOL desk_release(void) {
 static void close_desk(void) {
     desk_release();
     desk.open = FALSE;
+    pointer.configured = FALSE;
 }
 
 static void handle_desk(const uint8_t *frame) {
@@ -499,13 +632,21 @@ static void handle_desk(const uint8_t *frame) {
     case OP_DESK_KEY:
         desk_key(read_u16(frame + 2), frame[4] != 0);
         return;
+    case OP_DESK_SOURCE:
+        if (desk.open) pointer_source(frame + 2);
+        return;
+    case OP_DESK_ABSOLUTE:
+        pointer_move(read_u16(frame + 2), read_u16(frame + 4));
+        return;
     case OP_DESK_BUTTON:
+        if (frame[3] && frame[4] && !pointer.absolute_ok) return;
         desk_button(frame[2], frame[3] != 0);
         return;
     case OP_DESK_MOVE:
         desk_move((int16_t)read_u16(frame + 2), (int16_t)read_u16(frame + 4));
         return;
     case OP_DESK_WHEEL:
+        if (frame[6] && !pointer.absolute_ok) return;
         desk_wheel((int16_t)read_u16(frame + 2), (int16_t)read_u16(frame + 4));
         return;
     case OP_DESK_CLOSE:
@@ -629,6 +770,7 @@ int main(void) {
     /* A crash must not leave a dialog on the host's screen; Aether notices the helper went. */
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
     output = GetStdHandle(STD_OUTPUT_HANDLE);
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
     /* Tell Aether at once whether controllers can be made here, so it can say why not before anyone asks. */
     int error = connect_bus();
@@ -651,6 +793,7 @@ int main(void) {
         EnterCriticalSection(&lock);
         if (GetTickCount64() - last_heard >= DEADLINE_MS) rest_all();
         take_notifications();
+        pointer_cursor();
         LeaveCriticalSection(&lock);
     }
     EnterCriticalSection(&lock);

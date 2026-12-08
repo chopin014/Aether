@@ -9,7 +9,14 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { WebContents } from "electron";
 import type { RemotePlayPadEvent } from "shared-types";
 
-import { helperPath, RemotePlayPads, setupRemotePlayPads, type Helper } from "./remote-play-pads.js";
+import {
+    encodePointerSource,
+    helperPath,
+    parsePointerCursor,
+    RemotePlayPads,
+    setupRemotePlayPads,
+    type Helper,
+} from "./remote-play-pads.js";
 
 const { handlers, listeners } = vi.hoisted(() => ({
     handlers: new Map<string, (event: unknown, ...args: unknown[]) => unknown>(),
@@ -23,6 +30,8 @@ vi.mock("electron", () => ({
         on: vi.fn((channel, callback) => listeners.set(channel, callback)),
         removeAllListeners: vi.fn(),
     },
+    nativeImage: { createFromBitmap: vi.fn(() => ({ toPNG: () => Buffer.from([1, 2, 3]) })) },
+    screen: {},
     powerMonitor: { on: vi.fn(), removeListener: vi.fn() },
     globalShortcut: { register: vi.fn(() => true), unregister: vi.fn() },
     dialog: { showMessageBox: vi.fn() },
@@ -57,7 +66,7 @@ class FakeHelper extends EventEmitter {
 
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 5));
 
-function fixture(platform: NodeJS.Platform = "linux") {
+function fixture(platform: NodeJS.Platform = "linux", source?: () => { id: string; display_id: string } | "wayland") {
     const events: RemotePlayPadEvent[] = [];
     const helpers: FakeHelper[] = [];
     const pads = new RemotePlayPads(
@@ -68,6 +77,7 @@ function fixture(platform: NodeJS.Platform = "linux") {
             return helper as unknown as Helper;
         },
         platform,
+        source,
     );
     return { pads, events, helpers };
 }
@@ -446,9 +456,9 @@ describe("RemotePlayPads", () => {
     });
 });
 
-/** A 42-byte keyboard and mouse frame holding the given HID usages and buttons, moving by the given amounts. */
+/** A 46-byte keyboard and mouse frame holding the given HID usages and buttons, moving by the given amounts. */
 function deskFrame(usages: number[], buttons = 0, dx = 0, dy = 0, wheel = 0): Uint8Array {
-    const frame = new Uint8Array(42);
+    const frame = new Uint8Array(46);
     for (const usage of usages) frame[usage >> 3] |= 1 << (usage & 7);
     frame[32] = buttons;
     const view = new DataView(frame.buffer);
@@ -475,6 +485,116 @@ describe("RemotePlayPads keyboard and mouse", () => {
         await status;
         return result;
     }
+
+    it.skipIf(process.platform !== "linux")("maps surface pixels into a negatively offset virtual desktop", () => {
+        const directory = mkdtempSync(path.join(tmpdir(), "aether-pointer-"));
+        const binary = path.join(directory, "coordinates");
+        execFileSync(
+            "cc",
+            [
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-x",
+                "c",
+                "-I",
+                path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../native"),
+                "-",
+                "-o",
+                binary,
+            ],
+            {
+                input: `
+#include <assert.h>
+#include "aether-pointer.h"
+static int screen_pixel(int absolute) { return absolute * 4480 / 65536 - 2560; }
+int main(void) {
+    assert(screen_pixel(pointer_axis(0, -2560, 2560, -2560, 4480)) == -2560);
+    assert(screen_pixel(pointer_axis(65535, -2560, 2560, -2560, 4480)) == -1);
+    assert(screen_pixel(pointer_axis(32768, -2400, 1200, -2560, 4480)) == -1800);
+    assert(screen_pixel(pointer_axis(32768, -1900, 1000, -2560, 4480)) == -1400);
+    assert(pointer_axis(0, -2561, 1200, -2560, 4480) == -1);
+    return 0;
+}`,
+            },
+        );
+        expect(() => execFileSync(binary)).not.toThrow();
+    });
+
+    it("uses a physical point on the selected Windows display at mixed DPI", () => {
+        const toPhysical = vi.fn(() => ({ x: -1440, y: 900 }));
+        const displays = [
+            { id: 2, bounds: { x: 0, y: 0, width: 1920, height: 1080 } },
+            { id: 7, bounds: { x: -1920, y: 120, width: 1920, height: 1200 } },
+        ] as Electron.Display[];
+        const screen = { getAllDisplays: () => displays, dipToScreenPoint: toPhysical };
+        const frame = Buffer.from(encodePointerSource({ id: "screen:1:0", display_id: "7" }, "win32", screen)!);
+        expect(toPhysical).toHaveBeenCalledWith({ x: -960, y: 720 });
+        expect([frame[0], frame.readInt32LE(1), frame.readInt32LE(5)]).toEqual([3, -1440, 900]);
+        expect(encodePointerSource({ id: "screen:1:0", display_id: "" }, "win32", screen)).toBeNull();
+        expect(encodePointerSource({ id: "window:invalid:0", display_id: "" }, "win32", screen)).toBeNull();
+        expect(
+            Buffer.from(
+                encodePointerSource({ id: "window:4294967298:0", display_id: "" }, "win32", screen)!,
+            ).readBigUInt64LE(1),
+        ).toBe(4294967298n);
+    });
+
+    it("checks the cursor payload dimensions, hotspot and length", () => {
+        expect(parsePointerCursor(Buffer.from([0]))).toEqual({ status: "unavailable" });
+        expect(parsePointerCursor(Buffer.from([1]))).toEqual({ status: "hidden" });
+        expect(parsePointerCursor(Buffer.from([2, 1, 1, 0, 0, 10, 20, 30, 255]))).toMatchObject({
+            status: "visible",
+            shape: { png: "AQID", x: 0, y: 0 },
+        });
+        expect(parsePointerCursor(Buffer.from([2, 65, 1, 0, 0]))).toBeNull();
+        expect(parsePointerCursor(Buffer.from([2, 1, 1, 0, 1, 10, 20, 30, 255]))).toBeNull();
+        expect(parsePointerCursor(Buffer.from([2, 1, 1, 0, 0, 0]))).toBeNull();
+    });
+
+    it("waits for a complete cursor reply and sends absolute motion before the click", async () => {
+        const source = { id: "window:1234:0", display_id: "" };
+        const { pads, helpers, events } = fixture("linux", () => source);
+        const status = pads.status();
+        const [helper] = helpers;
+        helper.reply(0, 0);
+        await status;
+        pads.arm();
+        pads.openDesk(1);
+        helper.reply(1, 1);
+        expect(deskFrames(helper).at(-1)).toEqual([11, 1, 210, 4, 0]);
+        helper.reply(5, 1, 9);
+        helper.stdout.write(Buffer.from([2, 1, 1]));
+        expect(events.at(-1)?.type).toBe("desk-opened");
+        helper.stdout.write(Buffer.from([0, 0, 10, 20, 30, 255]));
+        expect(events.at(-1)).toMatchObject({ type: "desk-cursor", id: 1, cursor: { status: "visible" } });
+
+        const frame = deskFrame([], 1, -50, 80);
+        frame[33] = 1;
+        frame.set([0x34, 0x12, 0xcd, 0xab], 42);
+        pads.applyDesk(frame);
+        expect(deskFrames(helper).slice(-2)).toEqual([
+            [12, 0x34, 0x12, 0xcd, 0xab],
+            [7, 1, 1, 1, 0],
+        ]);
+        frame[33] = 2;
+        pads.applyDesk(frame);
+        expect(deskFrames(helper)).toHaveLength(4);
+        pads.stop();
+    });
+
+    it("reports relative-only mode on Wayland without setting a native source", async () => {
+        const { pads, helpers, events } = fixture("linux", () => "wayland");
+        const status = pads.status();
+        helpers[0].reply(0, 0);
+        await status;
+        pads.arm();
+        pads.openDesk(1);
+        helpers[0].reply(1, 1);
+        expect(events.at(-1)).toEqual({ type: "desk-cursor", id: 1, cursor: { status: "wayland" } });
+        expect(deskFrames(helpers[0])).toEqual([[5, 0, 0, 0, 0]]);
+        pads.stop();
+    });
 
     it("makes nothing until the host agreed in the app's own dialog", async () => {
         const { pads, events, helpers } = await ready();
@@ -650,6 +770,8 @@ describe.skipIf(!canMakeDevices)("aether-pad on this kernel", () => {
     ] as const)("reports $type inputs and rumble through a grabbed device", async (pad) => {
         const directory = mkdtempSync(path.join(tmpdir(), "aether-pad-"));
         const binary = path.join(directory, "aether-pad");
+        const grabber = path.join(directory, "grab");
+        execFileSync("cc", ["-O2", "-x", "c", "-", "-o", grabber], { input: GRABBER });
         execFileSync("cc", ["-O2", "-Wall", "-Wextra", "-Werror", source, "-o", binary]);
         const grabber = path.join(directory, "grab");
         execFileSync("cc", ["-O2", "-Wall", "-Wextra", "-Werror", "-x", "c", "-", "-o", grabber], {
@@ -708,7 +830,8 @@ describe.skipIf(!canMakeDevices)("aether-pad on this kernel", () => {
 });
 
 /**
- * Takes an input device for itself (EVIOCGRAB) before reporting events or issuing force-feedback requests.
+ * Takes an input device for itself (EVIOCGRAB) and prints its key and motion events, so a test can press keys and
+ * move the pointer without any of it reaching the desktop it runs on. It can also issue force-feedback requests.
  */
 const GRABBER = `
 #include <fcntl.h>
@@ -722,11 +845,14 @@ const GRABBER = `
 int main(int argc, char **argv) {
     if (argc < 3) return 2;
     int fd = -1;
-    for (int attempt = 0; attempt < 100 && fd < 0; attempt++) {
+    for (int attempts = 0; attempts < 100; attempts++) {
         fd = open(argv[1], O_RDWR);
-        if (fd < 0) usleep(10000);
+        if (fd >= 0 && ioctl(fd, EVIOCGRAB, 1) == 0) break;
+        if (fd >= 0) close(fd);
+        fd = -1;
+        usleep(10000);
     }
-    if (fd < 0 || ioctl(fd, EVIOCGRAB, 1) != 0) { printf("nograb\\n"); fflush(stdout); return 1; }
+    if (fd < 0) { printf("nograb\\n"); fflush(stdout); return 1; }
     printf("grabbed\\n");
     fflush(stdout);
     int timeout = atoi(argv[2]);
@@ -813,7 +939,7 @@ describe.skipIf(!canMakeDevices)("aether-pad keyboard and mouse on this kernel",
             await vi.waitFor(() => expect(reader.lines()).toContain("grabbed"));
 
             // W and the left button down, moved right 3 and up 4, wheel up a notch.
-            const frame = new Uint8Array(42);
+            const frame = new Uint8Array(46);
             frame[0x1a >> 3] |= 1 << (0x1a & 7);
             frame[32] = 0x01;
             const view = new DataView(frame.buffer);
@@ -859,6 +985,8 @@ const windowsHelper = ((): { build: (source: string, binary: string) => void; co
                         path.join(path.dirname(windowsSource), "vigem/include"),
                         source,
                         "-lsetupapi",
+                        "-ldwmapi",
+                        "-lgdi32",
                         "-o",
                         binary,
                     ]),
@@ -879,6 +1007,8 @@ const windowsHelper = ((): { build: (source: string, binary: string) => void; co
                     path.join(path.dirname(windowsSource), "vigem/include"),
                     source,
                     "-lsetupapi",
+                    "-ldwmapi",
+                    "-lgdi32",
                     "-o",
                     binary,
                 ]),
@@ -984,7 +1114,7 @@ int main(void) {
             pads.openDesk(11);
             await vi.waitFor(() => expect(events).toContainEqual({ type: "desk-opened", id: 11 }), { timeout: 5000 });
             // W held, then no renewal: the helper lets go by itself and says so.
-            const frame = new Uint8Array(42);
+            const frame = new Uint8Array(46);
             frame[0x1a >> 3] |= 1 << (0x1a & 7);
             pads.applyDesk(frame);
             await vi.waitFor(() => expect(events).toContainEqual({ type: "desk-rested", id: 11 }), {
