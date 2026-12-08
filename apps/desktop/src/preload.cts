@@ -16,6 +16,8 @@ import type {
     DesktopAudioPacket,
     HomeserverFetchRequest,
     HomeserverFetchResponse,
+    RemotePlayClipboardApi,
+    RemotePlayClipboardValue,
     RemotePlayPadApi,
     RemotePlayPadEvent,
     RemotePlayPadType,
@@ -114,6 +116,17 @@ contextBridge.exposeInMainWorld("electron", {
 
     // Virtual controllers for remote play, on Linux and Windows; the status explains anything else.
     remotePlay: {
+        clipboard: {
+            setAccess: (id, role) => ipcRenderer.send("aether:remote-play-clipboard-access", id, role),
+            read: (id) => ipcRenderer.invoke("aether:remote-play-read-clipboard", id),
+            write: (id, text) => ipcRenderer.invoke("aether:remote-play-write-clipboard", id, text),
+            onChange: (listener) => {
+                const handler = (_event: IpcRendererEvent, id: string, value: RemotePlayClipboardValue): void =>
+                    listener(id, value);
+                ipcRenderer.on("aether:remote-play-clipboard-changed", handler);
+                return () => ipcRenderer.removeListener("aether:remote-play-clipboard-changed", handler);
+            },
+        } satisfies RemotePlayClipboardApi,
         status: () => ipcRenderer.invoke("aether:remote-play-status"),
         open: (seat: number, id: number, padType?: RemotePlayPadType) =>
             ipcRenderer.send("aether:remote-play-pad", "open", seat, id, padType),

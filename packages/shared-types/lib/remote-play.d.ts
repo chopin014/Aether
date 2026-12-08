@@ -58,6 +58,7 @@ export type RemotePlayPadType = "xbox360" | "dualshock4";
  * complete controller state. The app releases every controller when input stops being renewed.
  */
 export interface RemotePlayPadApi {
+    readonly clipboard?: RemotePlayClipboardApi;
     status: () => Promise<RemotePlayPadStatus>;
     /** Makes a seat's controller; `id` comes back with its answer. */
     open: (seat: number, id: number, padType?: RemotePlayPadType) => void;
@@ -80,4 +81,17 @@ export interface RemotePlayPadApi {
     applyDesk: (frame: Uint8Array) => void;
     /** Lets go of everything, removes the keyboard and mouse, and ends the host's confirmation. */
     closeDesk: () => void;
+}
+
+/** A local clipboard read. Oversized text is kept in the main process. */
+export type RemotePlayClipboardValue =
+    | { readonly text: string; readonly tooLarge?: false }
+    | { readonly tooLarge: true };
+
+/** Clipboard access scoped to one remote play session. */
+export interface RemotePlayClipboardApi {
+    setAccess: (id: string, role: "host" | "guest" | null) => void;
+    read: (id: string) => Promise<RemotePlayClipboardValue | null>;
+    write: (id: string, text: string) => Promise<boolean>;
+    onChange: (listener: (id: string, value: RemotePlayClipboardValue) => void) => () => void;
 }

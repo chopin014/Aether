@@ -11,6 +11,7 @@ Please see LICENSE files in the repository root for full details.
 // Squirrel on windows starts the app with various flags as hooks to tell us when we've been installed/uninstalled etc.
 import "./squirrelhooks.js";
 import { setupDesktopAudio, selectPortalDesktopAudio } from "./desktop-audio.js";
+import { setupRemotePlayClipboard } from "./remote-play-clipboard.js";
 import { setupRemotePlayPads } from "./remote-play-pads.js";
 import {
     configureMediaAcceleration,
@@ -472,6 +473,7 @@ app.on("ready", async () => {
 
     setupDesktopAudio(global.mainWindow.webContents);
     setupRemotePlayPads(global.mainWindow.webContents);
+    setupRemotePlayClipboard(global.mainWindow.webContents);
 
     session.defaultSession.setDisplayMediaRequestHandler(
         (_, callback) => {
