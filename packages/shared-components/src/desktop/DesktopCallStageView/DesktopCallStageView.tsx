@@ -39,6 +39,12 @@ import {
     WatchTogetherPlayer,
     type WatchTogetherViewModel,
 } from "../WatchTogetherView";
+import {
+    RemotePlayDetachedStatus,
+    RemotePlayRequests,
+    RemotePlayTileOverlay,
+    type RemotePlayViewModel,
+} from "../RemotePlayView";
 import { AnimatedDeviceIcon, HangUpIcon, ReactionIcon, ScreenShareIcon } from "../LiveIcons";
 import { VoicePopover } from "../DesktopVoiceControlsView/VoicePopover";
 import {
@@ -148,6 +154,8 @@ export interface DesktopCallStageCallee {
 export interface DesktopCallStageScreenShareTile {
     readonly id: string;
     readonly userId: string;
+    /** The sharing device's media identity, when known; one person may share from two devices. */
+    readonly sharerIdentity?: string;
     readonly displayName: string;
     readonly avatarUrl?: string;
     readonly initialLetter: string;
@@ -170,6 +178,8 @@ export interface DesktopCallStageViewSnapshot {
     readonly watchTogether?: WatchTogetherViewModel;
     /** Something is queued in the shared player, so it has a tile on the stage. */
     readonly watchTogetherActive?: boolean;
+    /** Letting others in the call play the game on a shared screen with their own controllers. */
+    readonly remotePlay?: RemotePlayViewModel;
     /** Conversation calls share the main column with the timeline; channels use the full stage. */
     readonly presentation: "conversation" | "channel";
     readonly phase: DesktopCallStagePhase;
@@ -760,6 +770,14 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
                         </div>
                     </StagePopover>
                 )}
+                {!preview && snapshot.remotePlay && (
+                    <RemotePlayTileOverlay
+                        vm={snapshot.remotePlay}
+                        share={tile.sharerIdentity ?? tile.userId}
+                        displayName={tile.displayName}
+                        local={tile.local}
+                    />
+                )}
                 <div className={styles.tileBottomBar}>
                     <div className={styles.nameBadge}>
                         <ShareScreenSolidIcon width={14} height={14} />
@@ -1070,6 +1088,25 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
         };
     }, [snapshot.isFullscreen]);
 
+    // Remote play overlays show on every remote share in the grid, or on the spotlight's share alone, and on none
+    // while a lobby, ended or error card takes the stage's place.
+    const remotePlayVm = snapshot.remotePlay;
+    const tilesShown = !snapshot.fatalError && snapshot.phase !== "ended" && snapshot.phase !== "lobby";
+    const shownShares = tilesShown
+        ? (hasSpotlight ? (spotlightShare ? [spotlightShare] : []) : allScreenShares)
+              .filter((tile) => !tile.local)
+              .map((tile) => tile.sharerIdentity ?? tile.userId)
+        : [];
+    const shownSharesKey = shownShares.join("\n");
+    useEffect(() => {
+        if (!remotePlayVm || !shownSharesKey) return;
+        return remotePlayVm.showShares(shownSharesKey.split("\n"));
+    }, [remotePlayVm, shownSharesKey]);
+    useEffect(() => {
+        if (!remotePlayVm || !popoutWindow) return;
+        return remotePlayVm.watchStageWindow(popoutWindow);
+    }, [remotePlayVm, popoutWindow]);
+
     // A playable link pasted while the call is focused goes straight to the shared player.
     const watchTogetherVm = snapshot.watchTogether;
     const canPasteLinks = !!watchTogetherVm && snapshot.connected && snapshot.phase === "in_call";
@@ -1104,6 +1141,8 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
             data-hovered-tile={hoveredTileId ?? undefined}
             data-testid="aether-call-stage"
         >
+            {snapshot.remotePlay && <RemotePlayRequests vm={snapshot.remotePlay} />}
+            {remotePlayVm && <RemotePlayDetachedStatus vm={remotePlayVm} shares={shownShares} />}
             {/* Preserve MatrixAudioRenderer + Ringing audio (validIdentities filtering, multiple rooms, global deafen/output) */}
 
             {snapshot.phase === "lobby" && !snapshot.fatalError && (

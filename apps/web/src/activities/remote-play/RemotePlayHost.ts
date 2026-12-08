@@ -1,0 +1,408 @@
+import { TypedEventEmitter } from "matrix-js-sdk/src/matrix";
+import { logger } from "matrix-js-sdk/src/logger";
+
+import { ControlEvent, type ControlLink } from "./RemotePlayControl";
+import { encodeOffer, OFFER_INTERVAL_MS, randomId, type ControlMessage, type EndReason } from "./RemotePlayProtocol";
+import { RemotePlaySeats, sameDevice, SeatsEvent, type Device, type PadSink, type SeatInfo } from "./RemotePlaySeats";
+import type { RemotePlayTransport, Routes, TransportEventKind } from "./RemotePlayTransport";
+
+/** How far the host can trust that a device is who it says. */
+export type DeviceTrust =
+    /** The host verified this person, and they signed this device. */
+    | "verified"
+    /** The person signed this device themselves; the host has not verified the person. */
+    | "signed"
+    /** Nobody vouches for this device: for example, one added to the account without the person's other devices. */
+    | "unverified";
+
+/** Someone asking the host to play. */
+export interface PendingRequest {
+    readonly requestId: string;
+    readonly from: Device;
+    readonly trust: DeviceTrust;
+    /** When it arrived, by this device's clock. */
+    readonly at: number;
+}
+
+/** An unanswered request is dropped after this long, and the guest told no. */
+export const REQUEST_TIMEOUT_MS = 30_000;
+/** At most this many requests wait for an answer; more are refused at once. */
+const MAX_PENDING = 8;
+/** How many cancelled requests are remembered. */
+const MAX_CANCELLED = 64;
+const WATCHDOG_MS = 50;
+
+export enum HostEvent {
+    Changed = "changed",
+    /** A new request arrived: the interface should draw the host's attention. */
+    Requested = "requested",
+}
+
+type Events = {
+    [HostEvent.Changed]: () => void;
+    [HostEvent.Requested]: (request: PendingRequest) => void;
+};
+
+export interface HostDeps {
+    control: ControlLink;
+    routes: Routes;
+    sink: PadSink;
+    trustOf: (device: Device) => Promise<DeviceTrust>;
+    now?: () => number;
+}
+
+/**
+ * The host's side of one game share: announces seats, collects requests for the host to answer, gives approved
+ * devices a seat with its own secret, and drives virtual controllers from their sealed packets. Nothing is ever
+ * granted without the host's answer.
+ */
+export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
+    /** Changes with every game share, so old grants and requests cannot carry over. */
+    public readonly sessionId = randomId();
+    public readonly seats: RemotePlaySeats;
+    private readonly pending = new Map<string, PendingRequest>();
+    /** Requests whose device is being checked before the host sees them. A request cancelled meanwhile leaves. */
+    private readonly checking = new Map<string, Device>();
+    /** Recently granted requests and their grants: a cancel can cross its grant on the way. */
+    private readonly granted = new Map<string, { readonly grantId: string; readonly to: Device }>();
+    /** Recently cancelled requests: a cancel can overtake its request on the way. */
+    private readonly cancelled = new Set<string>();
+    private transport: RemotePlayTransport | null = null;
+    /** Changes with every new or lost connection to the media room, and whenever someone leaves it. */
+    private transportGeneration = 0;
+    private unsubscribe?: () => void;
+    private offerTimer?: ReturnType<typeof setInterval>;
+    private watchdog?: ReturnType<typeof setInterval>;
+    private open = true;
+    private stopped = false;
+    private readonly now: () => number;
+
+    public constructor(private readonly deps: HostDeps) {
+        super();
+        this.now = deps.now ?? ((): number => performance.now());
+        this.seats = new RemotePlaySeats(deps.sink, this.now);
+        this.seats.on(SeatsEvent.Changed, this.changed);
+        this.seats.on(SeatsEvent.Lost, (seat) => void this.tell(seat, "lost"));
+        deps.control.on(ControlEvent.Message, this.onControl);
+        this.watchdog = setInterval(this.tick, WATCHDOG_MS);
+        this.offerTimer = setInterval(() => void this.announce(), OFFER_INTERVAL_MS);
+    }
+
+    private readonly changed = (): void => {
+        this.emit(HostEvent.Changed);
+    };
+
+    /** Requests waiting for the host, oldest first. */
+    public get requests(): PendingRequest[] {
+        return [...this.pending.values()];
+    }
+
+    /** Whether new requests are taken. Existing players keep playing either way. */
+    public get isOpen(): boolean {
+        return this.open;
+    }
+
+    public setOpen(open: boolean): void {
+        if (this.open === open || this.stopped) return;
+        this.open = open;
+        if (!open) {
+            for (const request of this.requests) void this.decline(request.requestId, "closed");
+            for (const [requestId, device] of this.checking) void this.refuse(requestId, device, "closed");
+            this.checking.clear();
+        }
+        void this.announce();
+        this.changed();
+    }
+
+    public setCapacity(seats: number): void {
+        for (const ended of this.seats.setCapacity(seats)) void this.tell(ended, "removed");
+        void this.announce();
+    }
+
+    /** Connects to the call's media room, or disconnects from it with null. */
+    public setTransport(transport: RemotePlayTransport | null): void {
+        if (transport === this.transport) return;
+        this.unsubscribe?.();
+        this.unsubscribe = undefined;
+        this.transport = transport;
+        this.transportGeneration++;
+        if (transport) {
+            this.unsubscribe = transport.subscribe(this.onTransport);
+            void this.announce();
+        }
+    }
+
+    private readonly onTransport = (kind: TransportEventKind, payload: Uint8Array | null, identity: string): void => {
+        if (kind === "joined") {
+            void this.announce([identity]);
+            return;
+        }
+        if (kind === "left" || kind === "reset") {
+            // Packets from the departed participant, or from a media room since replaced, still being decrypted are
+            // not applied.
+            this.transportGeneration++;
+            return;
+        }
+        if (kind === "offline") {
+            // This device's media dropped: no input can arrive, so the controllers rest now rather than at the
+            // watchdog, and packets still being decrypted are not applied. Seats stay for the guests to resume.
+            this.transportGeneration++;
+            this.seats.restAll();
+            return;
+        }
+        if (kind === "online") {
+            void this.announce();
+            return;
+        }
+        if (kind !== "input" || !payload) return;
+        const transport = this.transport;
+        // Input is taken only while this device's media is connected, whatever is still in the room's queues.
+        if (!transport?.connected) return;
+        const from = this.deps.routes.deviceOf(identity);
+        if (!from) return;
+        const generation = this.transportGeneration;
+        // Checked again after decryption: the connection, the call's memberships or this share may have changed.
+        const stillValid = (): boolean => {
+            if (this.stopped || this.transportGeneration !== generation || !transport.connected) return false;
+            const now = this.deps.routes.deviceOf(identity);
+            return !!now && sameDevice(now, from) && this.deps.control.isMember(from);
+        };
+        void this.seats.take(payload, from, stillValid).then((ack) => {
+            if (ack && stillValid()) void this.transport?.sendInput(identity, ack);
+        });
+    };
+
+    /** Tells everyone, or just the given participants, which seats there are. */
+    private async announce(identities?: string[]): Promise<void> {
+        const transport = this.transport;
+        if (!transport || this.stopped) return;
+        const players = this.seats.list.map((seat) => ({
+            seat: seat.seat,
+            user_id: seat.holder.userId,
+            device_id: seat.holder.deviceId,
+        }));
+        const payload = encodeOffer({ session: this.sessionId, open: this.open, seats: this.seats.capacity, players });
+        if (!(await transport.sendOffer(payload, identities))) logger.debug("Remote play: announcement not sent");
+    }
+
+    private readonly onControl = (message: ControlMessage, from: Device): void => {
+        if (this.stopped || message.session !== this.sessionId) return;
+        switch (message.op) {
+            case "request":
+                void this.takeRequest(message.request_id, from);
+                return;
+            case "cancel": {
+                this.cancelled.add(message.request_id);
+                if (this.cancelled.size > MAX_CANCELLED) {
+                    this.cancelled.delete(this.cancelled.values().next().value!);
+                }
+                // The guest gave up before the grant reached it: it will not play, so its seat is free again.
+                const granted = this.granted.get(message.request_id);
+                if (granted && sameDevice(granted.to, from)) {
+                    this.granted.delete(message.request_id);
+                    if (this.seats.end(granted.grantId)) void this.announce();
+                }
+                const checking = this.checking.get(message.request_id);
+                if (checking && sameDevice(checking, from)) this.checking.delete(message.request_id);
+                const request = this.pending.get(message.request_id);
+                if (request && sameDevice(request.from, from)) {
+                    this.pending.delete(message.request_id);
+                    this.changed();
+                }
+                return;
+            }
+            case "leave": {
+                const seat = this.seats.list.find((s) => s.grantId === message.grant_id);
+                if (seat && sameDevice(seat.holder, from)) {
+                    this.seats.end(seat.grantId);
+                    void this.announce();
+                }
+                return;
+            }
+        }
+    };
+
+    /** Why a request cannot be taken now, if it cannot. */
+    private refusalFor(from: Device): "closed" | "full" | null {
+        if (!this.open) return "closed";
+        if (this.seats.full && !this.seats.holderOf(from)) return "full";
+        return null;
+    }
+
+    private async takeRequest(requestId: string, from: Device): Promise<void> {
+        if (this.cancelled.has(requestId)) return;
+        // A device asks again (it may have missed the answer): its newest request replaces the old one.
+        let replaced = false;
+        for (const [id, request] of this.pending) {
+            if (sameDevice(request.from, from)) replaced = this.pending.delete(id);
+        }
+        for (const [id, device] of this.checking) if (sameDevice(device, from)) this.checking.delete(id);
+        if (replaced) this.changed();
+        const refusal = this.refusalFor(from);
+        if (refusal) return this.refuse(requestId, from, refusal);
+        if (this.pending.size + this.checking.size >= MAX_PENDING) return this.refuse(requestId, from, "full");
+        this.checking.set(requestId, from);
+        let trust: DeviceTrust = "unverified";
+        try {
+            trust = await this.deps.trustOf(from);
+        } catch (error) {
+            logger.warn("Remote play: could not check a device", error);
+        }
+        // Meanwhile the request may have been cancelled or replaced, the host may have stopped taking requests or
+        // filled every seat, or the device may have left.
+        if (!this.checking.delete(requestId) || this.stopped || !this.deps.control.isMember(from)) return;
+        const late = this.refusalFor(from);
+        if (late) return this.refuse(requestId, from, late);
+        const request: PendingRequest = { requestId, from, trust, at: this.now() };
+        this.pending.set(requestId, request);
+        this.changed();
+        this.emit(HostEvent.Requested, request);
+    }
+
+    private async refuse(requestId: string, to: Device, reason: "declined" | "full" | "closed"): Promise<void> {
+        try {
+            await this.deps.control.send(to, { op: "deny", session: this.sessionId, request_id: requestId, reason });
+        } catch (error) {
+            logger.warn("Remote play: could not answer a request", error);
+        }
+    }
+
+    /** The host lets a request's device play. Resolves to its seat, or null if it could not be seated. */
+    public async allow(requestId: string): Promise<SeatInfo | null> {
+        const request = this.pending.get(requestId);
+        if (!request || this.stopped) return null;
+        this.pending.delete(requestId);
+        this.changed();
+        if (!this.deps.control.isMember(request.from)) return null;
+        const grant = await this.seats.grant(request.from);
+        if (!grant) {
+            void this.refuse(requestId, request.from, "full");
+            return null;
+        }
+        // The guest may have cancelled, or hosting stopped, while the seat's keys were made.
+        if (this.cancelled.has(requestId) || this.stopped) {
+            this.seats.end(grant.grantId);
+            return null;
+        }
+        // Recorded before sending, so a cancel that arrives while the grant is on its way frees the seat at once.
+        this.granted.set(requestId, { grantId: grant.grantId, to: request.from });
+        if (this.granted.size > MAX_CANCELLED) this.granted.delete(this.granted.keys().next().value!);
+        try {
+            await this.deps.control.send(request.from, {
+                op: "grant",
+                session: this.sessionId,
+                request_id: requestId,
+                grant_id: grant.grantId,
+                secret: grant.secret,
+                seat: grant.seat,
+            });
+        } catch (error) {
+            logger.warn("Remote play: could not send a grant", error);
+            this.granted.delete(requestId);
+            if (this.seats.end(grant.grantId)) void this.announce();
+            return null;
+        }
+        // A cancel or leave may have ended the seat while the grant was being sent.
+        const seat = this.seats.list.find((s) => s.grantId === grant.grantId) ?? null;
+        if (seat) void this.announce();
+        return seat;
+    }
+
+    /** The host says no. */
+    public async decline(requestId: string, reason: "declined" | "closed" = "declined"): Promise<void> {
+        const request = this.pending.get(requestId);
+        if (!request) return;
+        this.pending.delete(requestId);
+        this.changed();
+        await this.refuse(requestId, request.from, reason);
+    }
+
+    /** Takes a seat away. The controller is released at once, before the guest is told. */
+    public remove(grantId: string): void {
+        const ended = this.seats.end(grantId);
+        if (!ended) return;
+        void this.tell(ended, "removed");
+        void this.announce();
+    }
+
+    /** Pauses or resumes every player's input; controllers rest while paused. */
+    public setPaused(paused: boolean): void {
+        this.seats.setPaused(paused);
+    }
+
+    private async tell(seat: SeatInfo, reason: EndReason): Promise<void> {
+        try {
+            await this.deps.control.send(seat.holder, {
+                op: "revoke",
+                session: this.sessionId,
+                grant_id: seat.grantId,
+                reason,
+            });
+        } catch (error) {
+            // The controller is already gone; the guest notices when its acknowledgements stop.
+            logger.warn("Remote play: could not tell a guest their seat ended", error);
+        }
+    }
+
+    /** The desktop app reports its controllers gone (its helper stopped). */
+    public controllersLost(): void {
+        this.seats.controllersLost();
+    }
+
+    /** The desktop app put a seat's controller at rest by itself: the guest's next state is applied again. */
+    public controllerRested(seat: number): void {
+        this.seats.controllerRested(seat);
+    }
+
+    /** A seat's virtual controller could not be made: the seat cannot work. */
+    public controllerFailed(seat: number): void {
+        const entry = this.seats.list.find((s) => s.seat === seat);
+        if (entry) this.remove(entry.grantId);
+    }
+
+    private readonly tick = (): void => {
+        this.seats.tick();
+        const now = this.now();
+        let changed = false;
+        for (const request of this.requests) {
+            const gone = !this.deps.control.isMember(request.from);
+            if (gone || now - request.at >= REQUEST_TIMEOUT_MS) {
+                this.pending.delete(request.requestId);
+                changed = true;
+                if (!gone) void this.refuse(request.requestId, request.from, "declined");
+            }
+        }
+        // Someone who left the call loses their seat; there is nobody to tell.
+        for (const seat of this.seats.list) {
+            if (!this.deps.control.isMember(seat.holder)) {
+                this.seats.end(seat.grantId);
+                changed = true;
+            }
+        }
+        if (changed) {
+            this.changed();
+            void this.announce();
+        }
+    };
+
+    /** Ends hosting: every controller is released and removed, and everyone is told. */
+    public stop(): void {
+        if (this.stopped) return;
+        this.open = false;
+        clearInterval(this.watchdog);
+        clearInterval(this.offerTimer);
+        for (const ended of this.seats.endAll()) void this.tell(ended, "stopped");
+        for (const request of this.requests) void this.refuse(request.requestId, request.from, "closed");
+        for (const [requestId, device] of this.checking) void this.refuse(requestId, device, "closed");
+        this.pending.clear();
+        this.checking.clear();
+        // The last announcement: closed, nobody playing.
+        void this.announce();
+        this.stopped = true;
+        this.setTransport(null);
+        this.seats.dispose();
+        this.deps.control.off(ControlEvent.Message, this.onControl);
+        this.changed();
+        this.removeAllListeners();
+    }
+}

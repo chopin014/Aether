@@ -181,3 +181,4 @@ export * from "./desktop/DmOngoingCallView";
 
 export * from "./desktop/SoundboardView";
 export * from "./desktop/WatchTogetherView";
+export * from "./desktop/RemotePlayView";

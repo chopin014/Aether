@@ -265,18 +265,21 @@ describe("ElementCallMock", () => {
             available: true,
             sharing: false,
             remoteSharerIds: [],
+            remoteSharerIdentities: [],
         });
         await act(() => handle.current!.toggleScreenSharing());
         expect(bridge.notifyScreenShare).toHaveBeenLastCalledWith({
             available: true,
             sharing: true,
             remoteSharerIds: [],
+            remoteSharerIdentities: [],
         });
         await act(() => handle.current!.hangUp());
         expect(bridge.notifyScreenShare).toHaveBeenLastCalledWith({
             available: false,
             sharing: false,
             remoteSharerIds: [],
+            remoteSharerIdentities: [],
         });
     });
 

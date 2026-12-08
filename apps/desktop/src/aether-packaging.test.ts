@@ -151,9 +151,11 @@ describe("Aether distribution identity", () => {
         expect(config.generateUpdatesFilesForAllChannels).toBe(true);
         expect(config.linux.target).toEqual(["AppImage", "deb"]);
         expect(config.linux.extraResources).toContainEqual({ from: "native-dist", to: "native/nvenc" });
+        expect(config.linux.extraResources).toContainEqual({ from: "native-pad", to: "native/remote-play" });
         expect(config.linux.maintainer).toBe("Aether contributors <156453220+chopin014@users.noreply.github.com>");
         expect(config.win.target).toEqual(["nsis"]);
         expect(config.win.forceCodeSigning).toBe(false);
+        expect(config.win.extraResources).toContainEqual({ from: "native-pad", to: "native/remote-play" });
         expect(config.nsis).toMatchObject({ oneClick: false, perMachine: false, allowElevation: false });
         expect(config.extraResources).toContainEqual({ from: "aether", to: "build", filter: ["icon.*"] });
     });

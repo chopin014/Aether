@@ -11,7 +11,7 @@ import "matrix-js-sdk/src/@types/global"; // load matrix-js-sdk's type extension
 
 import type { ModuleLoader, X509Api } from "@element-hq/element-web-module-api";
 import type { logger } from "matrix-js-sdk/src/logger";
-import type { DesktopAudioApi, DirectShareApi, HomeserverFetchApi, SiteViewApi } from "shared-types";
+import type { DesktopAudioApi, DirectShareApi, HomeserverFetchApi, RemotePlayPadApi, SiteViewApi } from "shared-types";
 import type ContentMessages from "../ContentMessages";
 import { type IMatrixClientPeg } from "../MatrixClientPeg";
 import type ToastStore from "../stores/ToastStore";
@@ -126,6 +126,8 @@ declare global {
         globalShortcuts?: GlobalShortcutApi;
         /** The embedded browser for watching websites together. */
         siteView?: SiteViewApi;
+        /** Virtual controllers for others in a call to play the shared game; desktop app only. */
+        remotePlay?: RemotePlayPadApi;
         /** Files shared directly with other people, without the homeserver. */
         directShare?: DirectShareApi;
         // Legacy

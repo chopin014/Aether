@@ -1,0 +1,768 @@
+import { decodeBase64, TypedEventEmitter } from "matrix-js-sdk/src/matrix";
+import { logger } from "matrix-js-sdk/src/logger";
+
+import { PacketKind, RemotePlayChannel, type SeatStatus } from "./RemotePlayChannel";
+import { ControlEvent, type ControlLink } from "./RemotePlayControl";
+import {
+    isPadResting,
+    NEUTRAL_PAD,
+    onlyLetsGo,
+    padStateFromGamepad,
+    pressedControls,
+    samePadState,
+    type GamepadLike,
+    type PadState,
+} from "./RemotePlayPad";
+import {
+    OFFER_EXPIRY_MS,
+    OFFER_INTERVAL_MS,
+    parseOffer,
+    randomId,
+    type ControlMessage,
+    type DenyReason,
+    type EndReason,
+    type OfferPlayer,
+} from "./RemotePlayProtocol";
+import { LOST_SEAT_MS, sameDevice, type Device } from "./RemotePlaySeats";
+import type { RemotePlayTransport, Routes, TransportEventKind } from "./RemotePlayTransport";
+
+/** A host offering seats, from its latest announcement. */
+export interface HostOffer {
+    readonly host: Device;
+    /** The host's media identity, which its screen share has too. */
+    readonly identity: string;
+    readonly session: string;
+    readonly open: boolean;
+    readonly seats: number;
+    readonly players: readonly OfferPlayer[];
+}
+
+/** Why the guest is not playing any more. */
+/** Timeout: the host never answered. Unreachable: the request could not be sent. */
+export type GuestEndReason = DenyReason | EndReason | "timeout" | "unreachable" | "host_left";
+
+export type GuestPhase =
+    | { readonly kind: "idle" }
+    | { readonly kind: "requesting"; readonly host: Device; readonly requestId: string }
+    | {
+          readonly kind: "playing";
+          readonly host: Device;
+          readonly seat: number;
+          readonly grantId: string;
+          /** What the host does with this input; null until the host first answers. */
+          readonly status: SeatStatus | null;
+          /** The round trip from this controller to the host's virtual one and back, in milliseconds. */
+          readonly roundTripMs: number | null;
+          /** Whether the chosen controller is connected. */
+          readonly controllerConnected: boolean;
+          /** Whether the host has not answered for a while. */
+          readonly stalled: boolean;
+          /** Whether this device's call media dropped and is coming back; the game goes on once it does. */
+          readonly reconnecting: boolean;
+      }
+    | { readonly kind: "ended"; readonly host: Device; readonly reason: GuestEndReason };
+
+/** Controllers are read this often while playing. */
+export const POLL_MS = 8;
+/** An unchanged state is sent again this often, which also tells the host the guest is still there. */
+export const HEARTBEAT_MS = 40;
+/** A changed state is sent this many more times, on the next polls, in case a packet is lost. */
+const REPEATS = 2;
+/** The host should answer a request within this time. */
+export const REQUEST_TIMEOUT_MS = 35_000;
+/** The host answers states every 200 ms; this much silence means trouble. */
+const STALL_MS = 1500;
+/**
+ * With no answer from the host for this long, the game is given up: the host or the seat is gone. The host's media
+ * may be reconnecting meanwhile; it keeps a silent seat for {@link LOST_SEAT_MS}, so a game that comes back in time
+ * goes on. When this device's media dropped too, the host may have heard nothing either, so the guest waits for the
+ * whole time the host keeps the seat.
+ */
+export const ACK_TIMEOUT_MS = LOST_SEAT_MS - 5000;
+/** How often to look for a button press that asks to play. */
+const JOIN_WATCH_MS = 50;
+
+export enum GuestEvent {
+    Changed = "changed",
+}
+
+type Events = {
+    [GuestEvent.Changed]: () => void;
+};
+
+export interface GuestDeps {
+    control: ControlLink;
+    routes: Routes;
+    /** The Gamepad API's controllers, `navigator.getGamepads()` in the app. */
+    gamepads: () => readonly (GamepadLike | null)[];
+    /** This device. */
+    self: Device;
+    now?: () => number;
+}
+
+/** A grant whose keys are being made. */
+interface Granting {
+    readonly grantId: string;
+    readonly host: Device;
+    /** The share it belongs to, which a later request may have replaced by the time it is handed back. */
+    readonly session: string;
+    /** Why it ended, if the host took it back meanwhile. */
+    revoked?: GuestEndReason;
+    /** Whether this device already gave the seat back. */
+    handedBack?: boolean;
+}
+
+interface Playing {
+    readonly host: Device;
+    readonly session: string;
+    readonly seat: number;
+    readonly grantId: string;
+    readonly channel: RemotePlayChannel;
+    readonly padIndex: number;
+    readonly startedAt: number;
+    status: SeatStatus | null;
+    roundTripMs: number | null;
+    controllerConnected: boolean;
+    /** When the host last answered, or the game started. */
+    lastAckAt: number;
+    /**
+     * Whether this device's call media dropped since the host last answered. The host then waits out its whole
+     * {@link LOST_SEAT_MS} for this device, and so does this device for the host.
+     */
+    droppedSinceAck: boolean;
+    /** Whether this device's call media dropped and is reconnecting. */
+    offline: boolean;
+    lastSent: PadState;
+    /** The last state the transport took, as opposed to one still being sealed that may yet be dropped. */
+    lastHanded: PadState;
+    /** Counts states handed to the transport, so an older one finishing late does not replace {@link lastHanded}. */
+    handOrder: number;
+    lastSentAt: number;
+    repeats: number;
+    /** Packets being sealed. Only one at a time, except a resting state that must go at once. */
+    inFlight: number;
+    /**
+     * Whether the controller has been seen at rest, connected and with the app focused, since the game started or
+     * since it last lost focus or was unplugged. Until it has, only a resting state is sent, so a button held across
+     * one of those never reaches the game.
+     */
+    armed: boolean;
+    /** Changes whenever the controller stops being usable; a press sealed before that is not sent. */
+    epoch: number;
+}
+
+/**
+ * The guest's side of remote play in one call: sees which hosts offer seats, asks one to play, and while playing
+ * streams the chosen controller's state to that host, sealed with the grant's secret.
+ */
+export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
+    private readonly offersByIdentity = new Map<string, { offer: HostOffer; at: number }>();
+    private transport: RemotePlayTransport | null = null;
+    private unsubscribe?: () => void;
+    private _phase: GuestPhase = { kind: "idle" };
+    private requestPad = 0;
+    private requestSession = "";
+    private requestTimer?: ReturnType<typeof setTimeout>;
+    private expiryTimer?: ReturnType<typeof setTimeout>;
+    private playing: Playing | null = null;
+    /** A grant whose keys are being made, and why it ended if the host took it back meanwhile. */
+    private granting: Granting | null = null;
+    /** Requests this device took back: a grant for one that arrives anyway is given straight back. */
+    private readonly cancelledRequests = new Set<string>();
+    /** Seats the asked host took back before their grant arrived, by grant id: the two can overtake each other. */
+    private readonly earlyRevokes = new Map<string, GuestEndReason>();
+    private pollTimer?: ReturnType<typeof setInterval>;
+    private joinTimer?: ReturnType<typeof setInterval>;
+    /** What was pressed on each controller at the join watch's last look. */
+    private joinPressed = new Map<number, number>();
+    /** Whether the app has focus, or focus is moving between the app's windows and not settled yet. */
+    private focus: "focused" | "moving" | "unfocused" = "focused";
+    private disposed = false;
+    /**
+     * Changes whenever this device's call media drops or moves to a new room. A packet sealed or opened across such a
+     * change belongs to the old connection: a press is not sent, and an answer does not count.
+     */
+    private mediaGeneration = 0;
+    /** Where the host's stream is shown with the least delay, so it is undone there even if the host has gone. */
+    private lowLatency: { transport: RemotePlayTransport; identity: string } | null = null;
+    private readonly now: () => number;
+
+    public constructor(private readonly deps: GuestDeps) {
+        super();
+        this.now = deps.now ?? ((): number => performance.now());
+        deps.control.on(ControlEvent.Message, this.onControl);
+    }
+
+    /**
+     * Says when the oldest offer expires, so a host whose last announcement was lost stops being shown on time
+     * rather than at the next unrelated change.
+     */
+    private watchExpiry(): boolean {
+        clearTimeout(this.expiryTimer);
+        this.expiryTimer = undefined;
+        const now = this.now();
+        let expired = false;
+        for (const [identity, { at }] of this.offersByIdentity) {
+            if (now - at < OFFER_EXPIRY_MS) continue;
+            this.offersByIdentity.delete(identity);
+            expired = true;
+        }
+        if (this.disposed || this.offersByIdentity.size === 0) return expired;
+        const oldest = Math.min(...[...this.offersByIdentity.values()].map(({ at }) => at));
+        this.expiryTimer = setTimeout(
+            () => {
+                if (this.watchExpiry()) this.emit(GuestEvent.Changed);
+            },
+            oldest + OFFER_EXPIRY_MS - now,
+        );
+        return expired;
+    }
+
+    public get phase(): GuestPhase {
+        return this._phase;
+    }
+
+    /** Hosts currently offering seats to this device, freshest first. */
+    public get offers(): HostOffer[] {
+        const now = this.now();
+        return [...this.offersByIdentity.values()]
+            .filter(({ at }) => now - at < OFFER_EXPIRY_MS)
+            .sort((a, b) => b.at - a.at)
+            .map(({ offer }) => offer);
+    }
+
+    public offerFrom(host: Device): HostOffer | undefined {
+        return this.offers.find((offer) => sameDevice(offer.host, host));
+    }
+
+    private setPhase(phase: GuestPhase): void {
+        this._phase = phase;
+        this.emit(GuestEvent.Changed);
+    }
+
+    public setTransport(transport: RemotePlayTransport | null): void {
+        if (transport === this.transport) return;
+        if (!transport) {
+            // The call's media is gone. A game ends while its last resting states can still go out; a request, and a
+            // grant whose keys are being made, are taken back.
+            const playing = this.playing;
+            if (playing) {
+                this.end(playing.host, "host_left");
+                this.handBack(playing.host, playing.session, playing.grantId);
+            }
+            this.cancel();
+        }
+        this.unsubscribe?.();
+        this.unsubscribe = undefined;
+        this.setLowLatency(false);
+        this.transport = transport;
+        this.mediaGeneration++;
+        this.setLowLatency(true);
+        if (transport) {
+            this.unsubscribe = transport.subscribe(this.onTransport);
+            // A new transport may already be connected, or not yet: a game follows what it says now.
+            this.mediaChanged(transport.connected);
+        } else {
+            this.offersByIdentity.clear();
+            this.watchExpiry();
+        }
+        this.emit(GuestEvent.Changed);
+    }
+
+    private readonly onTransport = (kind: TransportEventKind, payload: Uint8Array | null, identity: string): void => {
+        if (kind === "online" || kind === "offline") {
+            this.mediaChanged(kind === "online");
+            return;
+        }
+        if (kind === "reset") {
+            this.mediaGeneration++;
+            return;
+        }
+        if (kind === "left") {
+            if (this.offersByIdentity.delete(identity)) {
+                this.watchExpiry();
+                this.emit(GuestEvent.Changed);
+            }
+            return;
+        }
+        if (!payload) return;
+        if (kind === "offer") this.takeOffer(payload, identity);
+        else if (kind === "input") void this.takeAck(payload, identity);
+    };
+
+    /**
+     * This device's call media dropped or came back. A game waits for it: nothing is sent meanwhile, so the host
+     * rests the controller, and once back the current state goes out at once. Anything still being sealed or opened
+     * from before the drop is void.
+     */
+    private mediaChanged(online: boolean): void {
+        if (!online) this.mediaGeneration++;
+        const playing = this.playing;
+        if (!playing || playing.offline === !online) return;
+        playing.offline = !online;
+        if (online) playing.repeats = REPEATS + 1;
+        else playing.droppedSinceAck = true;
+        this.publishPlaying();
+        if (online) this.poll();
+    }
+
+    private takeOffer(payload: Uint8Array, identity: string): void {
+        const offer = parseOffer(payload);
+        const host = this.deps.routes.deviceOf(identity);
+        if (!offer || !host) return;
+        const entry: HostOffer = {
+            host,
+            identity,
+            session: offer.session,
+            open: offer.open,
+            seats: offer.seats,
+            players: offer.players,
+        };
+        this.offersByIdentity.set(identity, { offer: entry, at: this.now() });
+        this.watchExpiry();
+        // A host that stopped hosting has ended any game with it, in case its message saying so is lost. An
+        // announcement sent just before the grant can arrive after it, so a new game waits for a later one.
+        const playing = this.playing;
+        if (playing && sameDevice(playing.host, host) && this.now() - playing.startedAt > OFFER_INTERVAL_MS) {
+            const { userId, deviceId } = this.deps.self;
+            const seated = offer.players.some(
+                (player) => player.seat === playing.seat && player.user_id === userId && player.device_id === deviceId,
+            );
+            if (!seated && (!offer.open || offer.session !== playing.session)) this.end(host, "stopped");
+        }
+        this.emit(GuestEvent.Changed);
+    }
+
+    private async takeAck(payload: Uint8Array, identity: string): Promise<void> {
+        const playing = this.playing;
+        if (!playing || this.deps.routes.identityOf(playing.host) !== identity) return;
+        const generation = this.mediaGeneration;
+        const opened = await playing.channel.open(payload);
+        if (!opened || opened.kind !== PacketKind.Ack || this.playing !== playing) return;
+        if (generation !== this.mediaGeneration) return;
+        const nowMs = Math.floor(this.now()) >>> 0;
+        const roundTrip = ((nowMs - opened.ack.echo) >>> 0) - opened.ack.held;
+        playing.roundTripMs = roundTrip >= 0 && roundTrip < 10_000 ? roundTrip : playing.roundTripMs;
+        playing.status = opened.ack.status;
+        playing.lastAckAt = this.now();
+        playing.droppedSinceAck = playing.offline;
+        this.publishPlaying();
+    }
+
+    /**
+     * Asks a host to play, with the controller at `padIndex` (the one whose button press asked). Only one request or
+     * game at a time.
+     */
+    public async request(host: Device, padIndex = 0): Promise<void> {
+        const offer = this.offerFrom(host);
+        if (!offer?.open || this._phase.kind === "requesting" || this._phase.kind === "playing") return;
+        const requestId = randomId();
+        this.requestPad = padIndex;
+        this.requestSession = offer.session;
+        this.setPhase({ kind: "requesting", host, requestId });
+        clearTimeout(this.requestTimer);
+        this.requestTimer = setTimeout(() => {
+            if (!this.isRequesting(requestId)) return;
+            // The request may still reach the host late: its grant is given straight back.
+            this.takeBack();
+            this.end(host, "timeout");
+        }, REQUEST_TIMEOUT_MS);
+        try {
+            await this.deps.control.send(host, { op: "request", session: offer.session, request_id: requestId });
+        } catch (error) {
+            logger.warn("Remote play: could not ask to play", error);
+            if (!this.isRequesting(requestId)) return;
+            this.takeBack();
+            this.end(host, "unreachable");
+        }
+    }
+
+    private isRequesting(requestId: string): boolean {
+        const phase = this._phase;
+        return phase.kind === "requesting" && phase.requestId === requestId;
+    }
+
+    /** Takes back a request the host has not answered. */
+    public cancel(): void {
+        if (this._phase.kind !== "requesting") return;
+        this.takeBack();
+        this.setPhase({ kind: "idle" });
+    }
+
+    /**
+     * Tells the host a request is taken back, and makes sure a grant for it is given back, whether it is already
+     * here with its keys being made or arrives later.
+     */
+    private takeBack(): void {
+        const phase = this._phase;
+        if (phase.kind !== "requesting") return;
+        clearTimeout(this.requestTimer);
+        void this.deps.control
+            .send(phase.host, { op: "cancel", session: this.requestSession, request_id: phase.requestId })
+            .catch((error) => logger.warn("Remote play: could not cancel a request", error));
+        // A grant may already be here, its keys still being made: give its seat back now, while messages still go.
+        this.cancelledRequests.add(phase.requestId);
+        if (this.cancelledRequests.size > 16)
+            this.cancelledRequests.delete(this.cancelledRequests.values().next().value!);
+        const granting = this.granting;
+        if (granting && !granting.revoked && !granting.handedBack) {
+            granting.handedBack = true;
+            this.handBack(granting.host, granting.session, granting.grantId);
+        }
+    }
+
+    /** Stops playing. The controller is released at once; the host is told. */
+    public leave(): void {
+        const playing = this.playing;
+        if (!playing) return;
+        this.stopPlaying();
+        this.handBack(playing.host, playing.session, playing.grantId);
+        this.setPhase({ kind: "idle" });
+    }
+
+    /** Clears a finished game's message. */
+    public dismiss(): void {
+        if (this._phase.kind === "ended") this.setPhase({ kind: "idle" });
+    }
+
+    /** Whether the app has focus; without it the controller is held at rest. */
+    public setFocused(focused: boolean): void {
+        const focus = focused ? "focused" : "unfocused";
+        if (this.focus === focus) return;
+        this.focus = focus;
+        if (!focused && this.playing) this.release(this.playing);
+        // Buttons held on coming back were pressed elsewhere: they do not ask to play.
+        if (focused) this.joinPressed = this.pressedByPad();
+    }
+
+    /**
+     * Focus is moving between the app's windows, such as to a popped-out stage, and no window has it yet. Until
+     * {@link setFocused} says where it went, the state last sent is held: nothing new is read or sent, nothing asks to
+     * play, and a controller only the other window sees is not taken for unplugged.
+     */
+    public focusMoving(): void {
+        if (this.focus !== "focused") return;
+        this.focus = "moving";
+        // A press still being sealed was read just as focus left: it is not sent.
+        if (this.playing) this.playing.epoch++;
+    }
+
+    /**
+     * The controller stopped being usable: drops any press still being sealed, sends a resting state at once (a few
+     * times, as packets can be lost), and waits for the controller to be at rest again before sending anything else.
+     */
+    private release(playing: Playing, copies = 1, publish = true): void {
+        playing.epoch++;
+        if (playing.armed) {
+            playing.armed = false;
+            if (publish) this.publishPlaying();
+        }
+        playing.repeats = REPEATS + 1 - copies;
+        for (let i = 0; i < copies; i++) void this.sendState(playing, NEUTRAL_PAD, true);
+    }
+
+    private readonly onControl = (message: ControlMessage, from: Device): void => {
+        if (this.disposed) return;
+        const phase = this._phase;
+        if (message.op === "grant" && this.cancelledRequests.delete(message.request_id)) {
+            this.handBack(from, message.session, message.grant_id);
+            return;
+        }
+        if (message.op === "grant" || message.op === "deny") {
+            if (
+                phase.kind !== "requesting" ||
+                phase.requestId !== message.request_id ||
+                message.session !== this.requestSession ||
+                !sameDevice(phase.host, from)
+            ) {
+                return;
+            }
+            if (message.op === "deny") {
+                this.end(from, message.reason);
+                return;
+            }
+            const revoked = this.earlyRevokes.get(message.grant_id);
+            if (revoked) {
+                this.earlyRevokes.delete(message.grant_id);
+                this.end(from, revoked);
+                return;
+            }
+            // The request still times out while the keys are made: a game never starts after the guest gave up.
+            this.granting = { grantId: message.grant_id, host: from, session: message.session };
+            const requestId = phase.requestId;
+            this.startPlaying(from, message.seat, message.grant_id, message.secret, requestId).catch((error) => {
+                logger.warn("Remote play: could not set up a granted seat", error);
+                if (!this.isRequesting(requestId)) return;
+                this.takeBack();
+                this.end(from, "unreachable");
+            });
+            return;
+        }
+        if (message.op === "revoke") {
+            const playing = this.playing;
+            if (playing?.grantId === message.grant_id && sameDevice(playing.host, from)) {
+                this.end(from, message.reason);
+            } else if (this.granting?.grantId === message.grant_id && sameDevice(this.granting.host, from)) {
+                this.granting.revoked = message.reason;
+            } else if (
+                phase.kind === "requesting" &&
+                sameDevice(phase.host, from) &&
+                message.session === this.requestSession
+            ) {
+                this.earlyRevokes.set(message.grant_id, message.reason);
+                if (this.earlyRevokes.size > 16) this.earlyRevokes.delete(this.earlyRevokes.keys().next().value!);
+            }
+        }
+    };
+
+    private async startPlaying(
+        host: Device,
+        seat: number,
+        grantId: string,
+        secret: string,
+        requestId: string,
+    ): Promise<void> {
+        const channel = await RemotePlayChannel.create("guest", decodeBase64(grantId), decodeBase64(secret));
+        const granting = this.granting?.grantId === grantId ? this.granting : null;
+        if (granting) this.granting = null;
+        const phase = this._phase;
+        // The request may have been cancelled while the keys were made: hand the seat straight back.
+        if (this.disposed || phase.kind !== "requesting" || phase.requestId !== requestId) {
+            if (granting && !granting.revoked && !granting.handedBack) {
+                this.handBack(host, granting.session, grantId);
+            }
+            return;
+        }
+        // Or the host took it back.
+        if (granting?.revoked) {
+            this.end(host, granting.revoked);
+            return;
+        }
+        clearTimeout(this.requestTimer);
+        this.playing = {
+            host,
+            session: granting?.session ?? this.requestSession,
+            seat,
+            grantId,
+            channel,
+            padIndex: this.requestPad,
+            startedAt: this.now(),
+            status: null,
+            roundTripMs: null,
+            controllerConnected: true,
+            lastAckAt: this.now(),
+            droppedSinceAck: this.transport?.connected === false,
+            offline: this.transport?.connected === false,
+            lastSent: NEUTRAL_PAD,
+            lastHanded: NEUTRAL_PAD,
+            handOrder: 0,
+            lastSentAt: -Infinity,
+            repeats: 0,
+            inFlight: 0,
+            armed: false,
+            epoch: 0,
+        };
+        this.setLowLatency(true);
+        this.publishPlaying();
+        this.pollTimer = setInterval(this.poll, POLL_MS);
+    }
+
+    /** While playing, the host's stream is shown as soon as each frame arrives. */
+    private setLowLatency(enabled: boolean): void {
+        const previous = this.lowLatency;
+        this.lowLatency = null;
+        previous?.transport.setLowLatency?.(previous.identity, false);
+        if (!enabled) return;
+        const identity = this.playing && this.deps.routes.identityOf(this.playing.host);
+        if (!identity || !this.transport) return;
+        this.lowLatency = { transport: this.transport, identity };
+        this.transport.setLowLatency?.(identity, true);
+    }
+
+    private publishPlaying(): void {
+        const playing = this.playing;
+        if (!playing) return;
+        this.setPhase({
+            kind: "playing",
+            host: playing.host,
+            seat: playing.seat,
+            grantId: playing.grantId,
+            // Until the controller has been at rest here, the host is not getting its input either.
+            status: playing.status !== "paused" && !playing.armed ? "waiting" : playing.status,
+            roundTripMs: playing.roundTripMs,
+            controllerConnected: playing.controllerConnected,
+            stalled: this.now() - playing.lastAckAt > STALL_MS,
+            reconnecting: playing.offline,
+        });
+    }
+
+    /** Controllers were connected or disconnected: look at once rather than at the next poll. */
+    public checkControllers(): void {
+        this.poll();
+    }
+
+    private readonly poll = (): void => {
+        const playing = this.playing;
+        if (!playing) return;
+        if (!this.deps.routes.identityOf(playing.host)) {
+            this.end(playing.host, "host_left");
+            return;
+        }
+        const patience = playing.droppedSinceAck ? LOST_SEAT_MS : ACK_TIMEOUT_MS;
+        if (this.now() - playing.lastAckAt > patience) {
+            // The host may still hear control messages: give the seat back rather than leave it held.
+            this.end(playing.host, "unreachable");
+            this.handBack(playing.host, playing.session, playing.grantId);
+            return;
+        }
+        if (this.focus === "moving") {
+            // Hold what the transport took last: keep it alive for the host without reading anything new.
+            if (playing.inFlight > 0 || playing.offline) return;
+            if (playing.repeats > 0 || this.now() - playing.lastSentAt >= HEARTBEAT_MS) {
+                if (playing.repeats > 0) playing.repeats--;
+                void this.sendState(playing, playing.lastHanded);
+            }
+            return;
+        }
+        const focused = this.focus === "focused";
+        const pad = this.deps.gamepads()[playing.padIndex] ?? null;
+        const read = pad ? padStateFromGamepad(pad) : null;
+        const connected = read !== null;
+        if (!connected && playing.controllerConnected) this.release(playing);
+        const stalled = this.now() - playing.lastAckAt > STALL_MS;
+        let changed = connected !== playing.controllerConnected;
+        playing.controllerConnected = connected;
+        if (read && focused && !playing.armed && isPadResting(read)) {
+            playing.armed = true;
+            changed = true;
+        }
+        if (changed || stalled !== (this._phase.kind === "playing" && this._phase.stalled)) this.publishPlaying();
+        const state = read && focused && playing.armed ? read : NEUTRAL_PAD;
+        // One packet in flight at a time: the next poll carries anything newer. Nothing can go out while reconnecting.
+        if (playing.inFlight > 0 || playing.offline) return;
+        if (!samePadState(state, playing.lastSent)) playing.repeats = REPEATS + 1;
+        if (playing.repeats > 0 || this.now() - playing.lastSentAt >= HEARTBEAT_MS) {
+            if (playing.repeats > 0) playing.repeats--;
+            void this.sendState(playing, state);
+        }
+    };
+
+    /**
+     * Seals and sends a state. Waits its turn behind a packet in flight unless `urgent`. A state other than rest is
+     * dropped if the controller stopped being usable, or this device's media dropped or moved, while it was sealed:
+     * the next poll sends whatever is held then.
+     */
+    private async sendState(playing: Playing, state: PadState, urgent = false): Promise<void> {
+        if (playing.inFlight > 0 && !urgent) return;
+        const identity = this.deps.routes.identityOf(playing.host);
+        const transport = this.transport;
+        if (!identity || !transport) return;
+        const epoch = playing.epoch;
+        const generation = this.mediaGeneration;
+        playing.inFlight++;
+        playing.lastSent = state;
+        playing.lastSentAt = this.now();
+        let sealing = true;
+        try {
+            const packet = await playing.channel.sealPad({ sentAt: Math.floor(this.now()) >>> 0, state });
+            // Sealed: the next state may be sealed now, whatever the network does with this one.
+            sealing = false;
+            playing.inFlight--;
+            const moved = generation !== this.mediaGeneration;
+            // Letting go of controls is never held back: a focus move that voids presses still passes a release, or
+            // the fuller state before it would be held instead.
+            const lettingGo = moved ? samePadState(state, NEUTRAL_PAD) : onlyLetsGo(state, playing.lastHanded);
+            if ((moved || epoch !== playing.epoch) && !lettingGo) {
+                // After a media change, whatever is held now goes on the next polls instead.
+                if (moved) playing.repeats = REPEATS + 1;
+                return;
+            }
+            const order = ++playing.handOrder;
+            const handed = await transport.sendInput(identity, packet);
+            // What a focus move holds: a press the transport refused is not repeated, unless newer states came since.
+            if (order === playing.handOrder && (handed || onlyLetsGo(state, playing.lastHanded))) {
+                playing.lastHanded = state;
+            }
+        } catch (error) {
+            logger.warn("Remote play: could not send controller input", error);
+        } finally {
+            if (sealing) playing.inFlight--;
+        }
+    }
+
+    /** Tells a host this device gave up its seat. */
+    private handBack(host: Device, session: string, grantId: string): void {
+        void this.deps.control
+            .send(host, { op: "leave", session, grant_id: grantId })
+            .catch((error) => logger.warn("Remote play: could not give a seat back", error));
+    }
+
+    private stopPlaying(): void {
+        // However the game ends, a press still being sealed must not reach it, and the controller goes to rest. No more
+        // polls will repeat that, so every copy goes now.
+        if (this.playing) this.release(this.playing, REPEATS + 1, false);
+        this.setLowLatency(false);
+        clearInterval(this.pollTimer);
+        this.pollTimer = undefined;
+        this.playing = null;
+    }
+
+    private end(host: Device, reason: GuestEndReason): void {
+        clearTimeout(this.requestTimer);
+        this.stopPlaying();
+        this.setPhase({ kind: "ended", host, reason });
+    }
+
+    /**
+     * While enabled, calls `onPress` with a controller's index when a button is pressed on it: the gesture that asks
+     * to play. Only a new press counts, not a button already held when watching starts, though another button pressed
+     * while that one is held does. Nothing counts while the app has no focus, say while the person plays something
+     * else with the controller, nor a button still held when focus comes back.
+     */
+    public watchForJoin(enabled: boolean, onPress?: (padIndex: number) => void): void {
+        clearInterval(this.joinTimer);
+        this.joinTimer = undefined;
+        if (!enabled || !onPress) return;
+        this.joinPressed = this.pressedByPad();
+        this.joinTimer = setInterval(() => {
+            const previous = this.joinPressed;
+            this.joinPressed = this.pressedByPad();
+            if (this.focus !== "focused") return;
+            for (const [index, pressed] of this.joinPressed) {
+                // A controller that appeared since watching started has nothing held from before.
+                if (pressed & ~(previous.get(index) ?? 0)) {
+                    onPress(index);
+                    return;
+                }
+            }
+        }, JOIN_WATCH_MS);
+    }
+
+    private pressedByPad(): Map<number, number> {
+        const pressed = new Map<number, number>();
+        this.deps.gamepads().forEach((pad, index) => {
+            const state = pad && padStateFromGamepad(pad);
+            if (state) pressed.set(index, pressedControls(state));
+        });
+        return pressed;
+    }
+
+    /** Whether any controller this app can use is connected. */
+    public get hasController(): boolean {
+        return this.deps.gamepads().some((pad) => pad !== null && padStateFromGamepad(pad) !== null);
+    }
+
+    public dispose(): void {
+        if (this.disposed) return;
+        if (this.playing) this.leave();
+        if (this._phase.kind === "requesting") this.cancel();
+        this.disposed = true;
+        clearTimeout(this.requestTimer);
+        clearTimeout(this.expiryTimer);
+        this.watchForJoin(false);
+        this.stopPlaying();
+        this.setTransport(null);
+        this.deps.control.off(ControlEvent.Message, this.onControl);
+        this.removeAllListeners();
+    }
+}
