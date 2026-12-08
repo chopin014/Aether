@@ -1,11 +1,4 @@
 /*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
-/*
  * The room state each sliding sync request asks for, by what the room is used for.
  *
  * Every room on the account is listed with a small catalog of state, enough to draw it in the room list, the server

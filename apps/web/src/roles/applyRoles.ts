@@ -1,11 +1,4 @@
 /*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
-/*
  * Changing a server's roles and carrying the change into the power levels of every room of the server.
  *
  * A change is two steps: the role state is written into the Space, then every room's power levels are compiled from

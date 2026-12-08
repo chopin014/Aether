@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import React, { type ReactNode } from "react";
 import { fn } from "storybook/test";
 
@@ -48,6 +41,6 @@ export const SendTooBig: Story = {
     args: { items: [{ name: "world-backup.zip", kind: "file", size: 2.4 * 1024 * 1024 * 1024 }], serverLimit: 10e6 },
 };
 
-export const Download: Story = { args: { mode: "download", items: [], sharerName: "Gabriel" } };
+export const Download: Story = { args: { mode: "download", items: [], sharerName: "Caio" } };
 
 export const Explain: Story = { args: { mode: "explain", items: [] } };

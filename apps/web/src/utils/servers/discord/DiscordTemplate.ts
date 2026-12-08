@@ -1,11 +1,4 @@
 /*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
-/*
  * A Discord server template as Discord's public API serves it (`GET /guilds/templates/{code}`), reduced to what an
  * import reads. Its ids are small placeholder numbers, not real Discord ids; role 0 is @everyone. Templates carry no
  * icon, banner, emoji, stickers, members, messages, onboarding, welcome screen or events.

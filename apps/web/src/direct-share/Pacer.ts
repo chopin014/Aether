@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 /** The slowest an upload goes, so that it always moves. */
 export const MIN_RATE = 64 * 1024;
 const START_RATE = 2 * 1024 * 1024;

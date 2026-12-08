@@ -1,11 +1,4 @@
 /*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
-/*
  * Carrying View Channel into Matrix.
  *
  * Matrix has no permission to see a room: whoever is in a room sees it. So a private channel is one only its viewers

@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 /** The arrival's sky, and the soft light of its text, as the window's colours while it is on screen. */
 const ARRIVAL_SKY = "#05060c";
 const ARRIVAL_SYMBOLS = "#9a9cc0";
