@@ -277,6 +277,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
             clearTimeout(this.clipboardTimer);
         });
         this.disposables.track(this.stopHosting);
+        this.disposables.track(() => this.props.call.setSharingComputer(false));
         // Last: the guest and host above still tell the other side they are going.
         this.disposables.track(() => this.control.dispose());
         this.guest.setFocused(typeof document === "undefined" || this.hasFocus());
@@ -615,8 +616,10 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
     private readonly refresh = (): void => {
         const host = this.host;
         const hostState = this.hostState();
+        const shareComputer = this.shareComputerState(hostState);
+        this.props.call.setSharingComputer(shareComputer === "on" || shareComputer === "starting");
         this.snapshot.merge({
-            shareComputer: this.shareComputerState(hostState),
+            shareComputer,
             host: hostState,
             requests: (host?.requests ?? []).map((request) => ({
                 ...this.person(request.from.userId),

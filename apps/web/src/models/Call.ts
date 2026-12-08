@@ -125,6 +125,8 @@ export enum CallEvent {
     SpeakingUsers = "speaking_users",
     SoundboardUsers = "soundboard_users",
     ScreenShare = "screen_share",
+    /** Whether this device shares its computer for people in the call to play and use changed. */
+    ComputerShare = "computer_share",
     VoiceStates = "voice_states",
     ConnectionStats = "connection_stats",
     ComponentRestart = "component_restart",
@@ -147,6 +149,7 @@ interface CallEventHandlerMap {
     [CallEvent.SpeakingUsers]: (userIds: ReadonlySet<string>) => void;
     [CallEvent.SoundboardUsers]: () => void;
     [CallEvent.ScreenShare]: (state: ScreenShareState) => void;
+    [CallEvent.ComputerShare]: (sharing: boolean) => void;
     [CallEvent.VoiceStates]: (states: ReadonlyMap<string, VoiceState>) => void;
     [CallEvent.ConnectionStats]: (stats: CallConnectionStats) => void;
     [CallEvent.ComponentRestart]: () => void;
@@ -1811,6 +1814,22 @@ export class ElementCall extends Call {
      */
     public get floatsOffScreen(): boolean {
         return !ElementCall.usesReactComponent || this._screenShare.remoteSharerIds.length > 0;
+    }
+
+    private _sharingComputer = false;
+
+    /**
+     * Whether this device shares its computer for people in the call to play and use, rather than only showing its
+     * screen. Remote play reports it, so every view of the call shows the same mode.
+     */
+    public get sharingComputer(): boolean {
+        return this._sharingComputer;
+    }
+
+    public setSharingComputer(sharing: boolean): void {
+        if (sharing === this._sharingComputer) return;
+        this._sharingComputer = sharing;
+        this.emit(CallEvent.ComputerShare, sharing);
     }
 
     /** Starts or stops sharing our screen, using Element Call's own screen picker. */

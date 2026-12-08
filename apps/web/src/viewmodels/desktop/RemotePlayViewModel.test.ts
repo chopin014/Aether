@@ -61,6 +61,11 @@ class FakeElementCall extends EventEmitter {
         this.emit(CallEvent.ScreenShare, this.screenShare);
     }
 
+    public sharingComputer = false;
+    public setSharingComputer(sharing: boolean): void {
+        this.sharingComputer = sharing;
+    }
+
     public share(sharing: boolean): void {
         this.screenShare = { ...this.screenShare, sharing };
         this.emit(CallEvent.ScreenShare, this.screenShare);
@@ -186,8 +191,11 @@ describe("RemotePlayViewModel", () => {
             await settle();
             expect(vm.getSnapshot().host?.kind).toBe("on");
             expect(vm.getSnapshot().shareComputer).toBe("on");
+            // The call tells its other views, such as the voice panel, that the computer is shared.
+            expect(call.sharingComputer).toBe(true);
             call.share(false);
             expect(vm.getSnapshot().shareComputer).toBe("off");
+            expect(call.sharingComputer).toBe(false);
         });
 
         it("does not turn a later screen share into a shared computer once it stopped waiting", async () => {
