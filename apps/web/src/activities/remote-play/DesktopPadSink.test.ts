@@ -20,6 +20,12 @@ function fakeApi(): RemotePlayPadApi {
 }
 
 describe("DesktopPadSink", () => {
+    it("passes the controller type to the desktop app", () => {
+        const api = fakeApi();
+        new DesktopPadSink(api).open(2, "dualshock4");
+        expect(api.open).toHaveBeenCalledExactlyOnceWith(2, expect.any(Number), "dualshock4");
+    });
+
     it("knows which open a seat's controller came from", () => {
         const api = fakeApi();
         const sink = new DesktopPadSink(api);

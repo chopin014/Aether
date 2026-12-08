@@ -50,6 +50,9 @@ export type RemotePlayDriverInstallResult =
     | "cancelled"
     | "failed";
 
+/** The gamepad presented to the host's game. */
+export type RemotePlayPadType = "xbox360" | "dualshock4";
+
 /**
  * Narrow bridge to the virtual controllers on the host. Seats are 2 to 4; a state is the 14-byte encoding of a
  * complete controller state. The app releases every controller when input stops being renewed.
@@ -57,7 +60,7 @@ export type RemotePlayDriverInstallResult =
 export interface RemotePlayPadApi {
     status: () => Promise<RemotePlayPadStatus>;
     /** Makes a seat's controller; `id` comes back with its answer. */
-    open: (seat: number, id: number) => void;
+    open: (seat: number, id: number, padType?: RemotePlayPadType) => void;
     apply: (seat: number, state: Uint8Array) => void;
     close: (seat: number) => void;
     /** Must be called at least every 250 ms while any controller is open, or they are all put at rest. */

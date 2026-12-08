@@ -30,6 +30,7 @@ export const PadButton = {
     LeftShoulder: 0x0100,
     RightShoulder: 0x0200,
     Guide: 0x0400,
+    Touchpad: 0x0800,
     A: 0x1000,
     B: 0x2000,
     X: 0x4000,
@@ -151,12 +152,14 @@ const trigger = (button: { pressed: boolean; value: number } | undefined): numbe
  * Reads a controller as the Gamepad API reports it, or null if the browser does not know its layout: guessing
  * would map buttons wrongly, which is worse than not offering the controller.
  */
-export function padStateFromGamepad(gamepad: GamepadLike): PadState | null {
+export function padStateFromGamepad(gamepad: GamepadLike, touchpad = false): PadState | null {
     if (!gamepad.connected || gamepad.mapping !== "standard") return null;
     let buttons = 0;
     STANDARD_BUTTONS.forEach((bit, index) => {
         if (bit && gamepad.buttons[index]?.pressed) buttons |= bit;
     });
+    // Chromium exposes the DS4 touchpad click after the standard buttons.
+    if (touchpad && gamepad.buttons[STANDARD_BUTTONS.length]?.pressed) buttons |= PadButton.Touchpad;
     // The Gamepad API's vertical axes grow downwards; XInput's grow upwards. 32767 keeps -1 in range.
     return {
         buttons,

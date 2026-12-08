@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { accessSync, constants, existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -366,9 +366,10 @@ describe("RemotePlayPads", () => {
 
         const pad = listeners.get("aether:remote-play-pad")!;
         pad({ sender: {}, senderFrame: owner.mainFrame }, "open", 2, 1);
-        pad({ sender: owner, senderFrame: owner.mainFrame }, "open", 3, 2);
+        pad({ sender: owner, senderFrame: owner.mainFrame }, "open", 3, 2, "dualshock4");
+        pad({ sender: owner, senderFrame: owner.mainFrame }, "open", 4, 3, "unsupported");
         await settle();
-        expect(helpers[0].frames.map((frame) => frame.slice(0, 2))).toEqual([[1, 3]]);
+        expect(helpers[0].frames.map((frame) => frame.slice(0, 3))).toEqual([[1, 3, 1]]);
 
         helpers[0].reply(1, 3);
         await settle();
@@ -629,7 +630,24 @@ const canMakeDevices = ((): boolean => {
 describe.skipIf(!canMakeDevices)("aether-pad on this kernel", () => {
     const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../native/aether-pad.c");
 
-    it("makes an Xbox controller that games can read, releases it on its deadline and removes it", async () => {
+    it.each([
+        {
+            type: "xbox360",
+            name: "Microsoft X-Box 360 pad",
+            vendor: "045e",
+            product: "028e",
+            pressed: ["1 307 1", "1 316 1", "3 1 -32768", "3 5 255", "3 16 -1"],
+            released: ["1 307 0", "1 316 0", "3 5 0", "3 16 0"],
+        },
+        {
+            type: "dualshock4",
+            name: "Sony Interactive Entertainment Wireless Controller",
+            vendor: "054c",
+            product: "09cc",
+            pressed: ["1 308 1", "1 313 1", "1 316 1", "3 1 0", "3 5 255", "3 16 -1"],
+            released: ["1 308 0", "1 313 0", "1 316 0", "3 1 128", "3 5 0", "3 16 0"],
+        },
+    ] as const)("reports $type inputs and rumble through a grabbed device", async (pad) => {
         const directory = mkdtempSync(path.join(tmpdir(), "aether-pad-"));
         const binary = path.join(directory, "aether-pad");
         execFileSync("cc", ["-O2", "-Wall", "-Wextra", "-Werror", source, "-o", binary]);
@@ -644,7 +662,7 @@ describe.skipIf(!canMakeDevices)("aether-pad on this kernel", () => {
         );
         try {
             expect(await pads.status()).toEqual({ available: true });
-            pads.openSeat(4, 1);
+            pads.openSeat(4, 1, pad.type);
             await vi.waitFor(() => expect(events).toContainEqual({ type: "opened", seat: 4, id: 1 }));
             const node = readdirSync("/sys/class/input").find((name) => {
                 try {
@@ -656,28 +674,32 @@ describe.skipIf(!canMakeDevices)("aether-pad on this kernel", () => {
                 }
             });
             expect(node).toMatch(/^event\d+$/);
-            expect(readFileSync(`/sys/class/input/${node}/device/name`, "utf8").trim()).toBe("Microsoft X-Box 360 pad");
-            expect(readFileSync(`/sys/class/input/${node}/device/id/vendor`, "utf8").trim()).toBe("045e");
+            const device = `/sys/class/input/${node}/device`;
+            expect(readFileSync(`${device}/name`, "utf8").trim()).toBe(pad.name);
+            expect(readFileSync(`${device}/id/vendor`, "utf8").trim()).toBe(pad.vendor);
+            expect(readFileSync(`${device}/id/product`, "utf8").trim()).toBe(pad.product);
             const reader = startGrabber(grabber, node!, "rumble");
             try {
                 await vi.waitFor(() => expect(reader.lines()).toContain("grabbed"));
-                // A pressed, left stick fully up, right trigger fully pressed.
-                pads.apply(4, Uint8Array.from([0x00, 0x10, 0, 0, 0xff, 0x7f, 0, 0, 0, 0, 0, 255, 0, 0]));
-                await vi.waitFor(() =>
-                    expect(reader.lines()).toEqual(expect.arrayContaining(["1 304 1", "3 1 -32768", "3 5 255"])),
-                );
+                // Left face and Home pressed, left stick up, right trigger fully pressed, D-pad left.
+                pads.apply(4, Uint8Array.from([0x04, 0x44, 0, 0, 0xff, 0x7f, 0, 0, 0, 0, 0, 255, 0, 0]));
+                await vi.waitFor(() => expect(reader.lines()).toEqual(expect.arrayContaining([...pad.pressed])));
                 await vi.waitFor(() =>
                     expect(events).toContainEqual({ type: "rumble", seat: 4, id: 1, strong: 255, weak: 64 }),
                 );
-                // The effect expires, and with no renewal the helper releases the controller as well.
+                await vi.waitFor(() => expect(reader.lines()).toContain("stopped and erased"));
+                // The force feedback stops, and with no renewal the helper releases the controller as well.
                 await vi.waitFor(() =>
                     expect(events).toContainEqual({ type: "rumble", seat: 4, id: 1, strong: 0, weak: 0 }),
                 );
-                await vi.waitFor(() => expect(reader.lines()).toEqual(expect.arrayContaining(["1 304 0", "3 5 0"])));
-                pads.closeSeat(4);
-                await vi.waitFor(() => expect(existsSync(`/sys/class/input/${node}`)).toBe(false));
+                await vi.waitFor(() => expect(reader.lines()).toEqual(expect.arrayContaining([...pad.released])));
             } finally {
-                reader.child.kill();
+                pads.closeSeat(4);
+                try {
+                    await vi.waitFor(() => expect(existsSync(`/sys/class/input/${node}`)).toBe(false));
+                } finally {
+                    reader.child.kill();
+                }
             }
         } finally {
             pads.stop();
@@ -686,8 +708,7 @@ describe.skipIf(!canMakeDevices)("aether-pad on this kernel", () => {
 });
 
 /**
- * Takes an input device for itself (EVIOCGRAB) and prints its key and relative events, so a test can press keys and
- * move the pointer without any of it reaching the desktop it runs on.
+ * Takes an input device for itself (EVIOCGRAB) before reporting events or issuing force-feedback requests.
  */
 const GRABBER = `
 #include <fcntl.h>
@@ -717,6 +738,12 @@ int main(int argc, char **argv) {
         if (ioctl(fd, EVIOCSFF, &effect) != 0) { perror("upload"); return 1; }
         struct input_event play = {.type = EV_FF, .code = effect.id, .value = 1};
         if (write(fd, &play, sizeof(play)) != sizeof(play)) { perror("play"); return 1; }
+        usleep(110000);
+        play.value = 0;
+        if (write(fd, &play, sizeof(play)) != sizeof(play)) { perror("stop"); return 1; }
+        if (ioctl(fd, EVIOCRMFF, effect.id) != 0) { perror("erase"); return 1; }
+        printf("stopped and erased\\n");
+        fflush(stdout);
     }
     struct input_event event;
     struct pollfd input = {.fd = fd, .events = POLLIN};
@@ -818,6 +845,7 @@ describe.skipIf(!canMakeDevices)("aether-pad keyboard and mouse on this kernel",
  * The Windows helper's protocol, with its bus kept in memory: natively on Windows with clang, or elsewhere through Wine
  * when AETHER_PAD_ZIG names a zig compiler to build it with.
  */
+const windowsSource = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../native/aether-pad-windows.c");
 const windowsHelper = ((): { build: (source: string, binary: string) => void; command: string[] } | null => {
     const flags = ["-O2", "-Wall", "-Wextra", "-Werror", "-DAETHER_PAD_FAKE_BUS"];
     try {
@@ -828,7 +856,7 @@ const windowsHelper = ((): { build: (source: string, binary: string) => void; co
                     execFileSync("clang", [
                         ...flags,
                         "-I",
-                        path.join(path.dirname(source), "vigem/include"),
+                        path.join(path.dirname(windowsSource), "vigem/include"),
                         source,
                         "-lsetupapi",
                         "-o",
@@ -848,7 +876,7 @@ const windowsHelper = ((): { build: (source: string, binary: string) => void; co
                     "x86_64-windows-gnu",
                     ...flags,
                     "-I",
-                    path.join(path.dirname(source), "vigem/include"),
+                    path.join(path.dirname(windowsSource), "vigem/include"),
                     source,
                     "-lsetupapi",
                     "-o",
@@ -862,12 +890,11 @@ const windowsHelper = ((): { build: (source: string, binary: string) => void; co
 })();
 
 describe.skipIf(!windowsHelper)("aether-pad for Windows", () => {
-    const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../native/aether-pad-windows.c");
     let binary: string;
 
     beforeAll(() => {
         binary = path.join(mkdtempSync(path.join(tmpdir(), "aether-pad-")), "aether-pad.exe");
-        windowsHelper!.build(source, binary);
+        windowsHelper!.build(windowsSource, binary);
     }, 120_000);
 
     function start(env: NodeJS.ProcessEnv = {}): () => Helper {
@@ -883,25 +910,70 @@ describe.skipIf(!windowsHelper)("aether-pad for Windows", () => {
                   })) as Helper;
     }
 
-    it("makes controllers, puts them at rest on its deadline and closes them", async () => {
-        const events: RemotePlayPadEvent[] = [];
-        const pads = new RemotePlayPads((event) => events.push(event), start(), "win32");
-        try {
-            expect(await waitForStatus(pads)).toEqual({ available: true });
-            pads.openSeat(3, 7);
-            await vi.waitFor(() => expect(events).toContainEqual({ type: "opened", seat: 3, id: 7 }), {
-                timeout: 5000,
-            });
-            // A pressed, then no renewal: the helper lets go by itself.
-            pads.apply(3, Uint8Array.from([0x00, 0x10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
-            await vi.waitFor(() => expect(events).toContainEqual({ type: "rested", seat: 3, id: 7 }), {
-                timeout: 3000,
-            });
-            pads.closeSeat(3);
-        } finally {
-            pads.stop();
-        }
+    it("maps the wire state to the ViGEm DS4 report", async () => {
+        const directory = mkdtempSync(path.join(tmpdir(), "aether-pad-ds4-"));
+        const source = path.join(directory, "report.c");
+        const reportBinary = path.join(directory, "report.exe");
+        writeFileSync(
+            source,
+            `
+#undef NDEBUG
+#define AETHER_PAD_TEST_REPORT
+#define main helper_main
+#include ${JSON.stringify(windowsSource.replaceAll(path.sep, "/"))}
+#undef main
+#include <assert.h>
+
+int main(void) {
+    const uint8_t bytes[14] = {0x99, 0x5d, 0x00, 0x80, 0xff, 0x7f, 0xff, 0x7f, 0x00, 0x80, 231, 25};
+    struct pad_state state;
+    assert(parse_state(bytes, &state) == 0);
+    DS4_REPORT mapped = ds4_report(&state);
+    assert(mapped.wButtons == (DS4_BUTTON_CROSS | DS4_BUTTON_SQUARE | DS4_BUTTON_OPTIONS |
+        DS4_BUTTON_DPAD_NORTHEAST | DS4_BUTTON_SHOULDER_LEFT | DS4_BUTTON_THUMB_RIGHT | DS4_BUTTON_TRIGGER_LEFT));
+    assert(mapped.bSpecial == (DS4_SPECIAL_BUTTON_PS | DS4_SPECIAL_BUTTON_TOUCHPAD));
+    assert(mapped.bThumbLX == 0 && mapped.bThumbLY == 0 && mapped.bThumbRX == 255 && mapped.bThumbRY == 255);
+    assert(mapped.bTriggerL == 231 && mapped.bTriggerR == 25);
+    struct pad_state opposing = {.buttons = 0x000f};
+    DS4_REPORT centred = ds4_report(&opposing);
+    assert(centred.wButtons == DS4_BUTTON_DPAD_NONE && centred.bThumbLY == 128);
+    return 0;
+}
+        `,
+        );
+        windowsHelper!.build(source, reportBinary);
+        const [runner, ...args] = windowsHelper!.command;
+        expect(() =>
+            execFileSync(runner ?? reportBinary, runner ? [...args, reportBinary] : [], {
+                env: { ...process.env, WINEDEBUG: "-all" },
+                timeout: 20_000,
+            }),
+        ).not.toThrow();
     }, 60_000);
+
+    it.each(["xbox360", "dualshock4"])(
+        "makes a %s controller and releases it on its deadline",
+        async (type) => {
+            const events: RemotePlayPadEvent[] = [];
+            const pads = new RemotePlayPads((event) => events.push(event), start(), "win32");
+            try {
+                expect(await waitForStatus(pads)).toEqual({ available: true });
+                pads.openSeat(3, 7, type);
+                await vi.waitFor(() => expect(events).toContainEqual({ type: "opened", seat: 3, id: 7 }), {
+                    timeout: 5000,
+                });
+                // A pressed, then no renewal: the helper lets go by itself.
+                pads.apply(3, Uint8Array.from([0x00, 0x10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+                await vi.waitFor(() => expect(events).toContainEqual({ type: "rested", seat: 3, id: 7 }), {
+                    timeout: 3000,
+                });
+                pads.closeSeat(3);
+            } finally {
+                pads.stop();
+            }
+        },
+        60_000,
+    );
 
     it("takes keyboard and mouse frames, lets go on its deadline and closes them", async () => {
         const events: RemotePlayPadEvent[] = [];

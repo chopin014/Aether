@@ -1,5 +1,6 @@
 import { TypedEventEmitter } from "matrix-js-sdk/src/matrix";
 import { logger } from "matrix-js-sdk/src/logger";
+import type { RemotePlayPadType } from "shared-types";
 
 import type { RumbleState } from "./RemotePlayChannel";
 import { ControlEvent, type ControlLink } from "./RemotePlayControl";
@@ -21,6 +22,8 @@ export type DeviceTrust =
 /** Someone asking the host to play. */
 export interface PendingRequest {
     readonly requestId: string;
+    /** Requested controller type, when given. */
+    readonly padType?: RemotePlayPadType;
     readonly from: Device;
     readonly trust: DeviceTrust;
     /** Whether they ask to use the keyboard and mouse too. */
@@ -427,7 +430,7 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
         if (this.stopped || message.session !== this.sessionId) return;
         switch (message.op) {
             case "request":
-                void this.takeRequest(message.request_id, from, message.control);
+                void this.takeRequest(message.request_id, from, message.control, message.pad_type);
                 return;
             case "cancel": {
                 this.cancelled.add(message.request_id);
@@ -476,7 +479,12 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
         return null;
     }
 
-    private async takeRequest(requestId: string, from: Device, control: boolean): Promise<void> {
+    private async takeRequest(
+        requestId: string,
+        from: Device,
+        control: boolean,
+        padType?: RemotePlayPadType,
+    ): Promise<void> {
         if (this.cancelled.has(requestId)) return;
         // A device asks again (it may have missed the answer): its newest request replaces the old one.
         let replaced = false;
@@ -500,7 +508,7 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
         if (!this.checking.delete(requestId) || this.stopped || !this.deps.control.isMember(from)) return;
         const late = this.refusalFor(from);
         if (late) return this.refuse(requestId, from, late);
-        const request: PendingRequest = { requestId, from, trust, control, at: this.now() };
+        const request: PendingRequest = { requestId, from, trust, control, padType, at: this.now() };
         this.pending.set(requestId, request);
         this.changed();
         this.emit(HostEvent.Requested, request);
@@ -536,7 +544,7 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
         this.pending.delete(requestId);
         this.changed();
         if (!this.deps.control.isMember(request.from)) return null;
-        const grant = await this.seats.grant(request.from, withControl);
+        const grant = await this.seats.grant(request.from, withControl, request.padType);
         if (!grant) {
             void this.refuse(requestId, request.from, "full");
             return null;
@@ -557,6 +565,7 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
                 grant_id: grant.grantId,
                 secret: grant.secret,
                 seat: grant.seat,
+                pad_type: request.padType === "dualshock4" ? request.padType : undefined,
                 control: grant.control,
             });
         } catch (error) {

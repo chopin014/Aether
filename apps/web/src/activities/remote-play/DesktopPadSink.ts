@@ -1,4 +1,4 @@
-import type { RemotePlayPadApi } from "shared-types";
+import type { RemotePlayPadApi, RemotePlayPadType } from "shared-types";
 
 import { encodeDeskFrame, type DeskFrame } from "./RemotePlayDesk";
 import { PAD_STATE_BYTES, writePadState, type PadState } from "./RemotePlayPad";
@@ -19,10 +19,10 @@ export class DesktopPadSink implements PadSink {
 
     public constructor(private readonly api: RemotePlayPadApi) {}
 
-    public open(seat: number): void {
+    public open(seat: number, padType: RemotePlayPadType = "xbox360"): void {
         const id = nextOpenId++;
         this.opens.set(seat, id);
-        this.api.open(seat, id);
+        this.api.open(seat, id, padType);
     }
 
     /**

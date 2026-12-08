@@ -1,4 +1,5 @@
 import { decodeBase64, TypedEventEmitter } from "matrix-js-sdk/src/matrix";
+import type { RemotePlayPadType } from "shared-types";
 
 import {
     GRANT_ID_BYTES,
@@ -34,7 +35,7 @@ export const sameDevice = (a: Device, b: Device): boolean => a.userId === b.user
  * ends. Implemented by the desktop app. A state is always complete.
  */
 export interface PadSink {
-    open(seat: number): void;
+    open(seat: number, padType?: RemotePlayPadType): void;
     apply(seat: number, state: PadState): void;
     close(seat: number): void;
     /** Says the watchdog here is alive; without it, the desktop app puts every controller at rest by itself. */
@@ -106,6 +107,7 @@ interface Seat {
     readonly holder: Device;
     readonly grantId: string;
     readonly channel: RemotePlayChannel;
+    readonly padType: RemotePlayPadType;
     phase: SeatPhase;
     /** Whether the virtual controller exists. */
     opened: boolean;
@@ -219,7 +221,11 @@ export class RemotePlaySeats extends TypedEventEmitter<SeatsEvent, Events> {
      * most: granting it again replaces its seat, which ends the old grant. With `control`, the guest may also use the
      * keyboard and mouse, unless another seat has that already: then the grant gives a controller only.
      */
-    public async grant(holder: Device, control = false): Promise<NewGrant | null> {
+    public async grant(
+        holder: Device,
+        control = false,
+        padType: RemotePlayPadType = "xbox360",
+    ): Promise<NewGrant | null> {
         if (this.disposed) return null;
         const previous = this.holderOf(holder);
         if (previous) this.end(previous.grantId);
@@ -236,6 +242,7 @@ export class RemotePlaySeats extends TypedEventEmitter<SeatsEvent, Events> {
             holder,
             grantId,
             channel,
+            padType,
             phase: "waiting",
             opened: false,
             applied: NEUTRAL_PAD,
@@ -451,7 +458,7 @@ export class RemotePlaySeats extends TypedEventEmitter<SeatsEvent, Events> {
         if (before === "waiting" && !isPadResting(state)) return;
         if (!entry.opened) {
             entry.opened = true;
-            this.sink.open(entry.seat);
+            this.sink.open(entry.seat, entry.padType);
         }
         entry.phase = "active";
         if (!entry.applied || !samePadState(entry.applied, state) || before !== "active") {

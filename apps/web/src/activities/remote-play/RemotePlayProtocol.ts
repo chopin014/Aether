@@ -1,4 +1,5 @@
 import { decodeBase64, encodeUnpaddedBase64 } from "matrix-js-sdk/src/matrix";
+import type { RemotePlayPadType } from "shared-types";
 
 import { GRANT_ID_BYTES, GRANT_SECRET_BYTES } from "./RemotePlayChannel";
 import { MAX_SDP_LENGTH } from "./RemotePlayStream";
@@ -58,6 +59,8 @@ interface Base {
 export interface RequestMessage extends Base {
     readonly op: "request";
     readonly request_id: string;
+    /** The controller to present to the game. Older peers use the default Xbox controller. */
+    readonly pad_type?: RemotePlayPadType;
     /** Whether the guest asks for control of the host's keyboard and mouse. Hosts that predate it ignore it. */
     readonly control: boolean;
 }
@@ -72,6 +75,8 @@ export interface CancelMessage extends Base {
 export interface GrantMessage extends Base {
     readonly op: "grant";
     readonly request_id: string;
+    /** Which controller the host will open, so the guest can send its extra buttons. */
+    readonly pad_type?: RemotePlayPadType;
     /** Unpadded base64 of {@link GRANT_ID_BYTES} random bytes. */
     readonly grant_id: string;
     /** Unpadded base64 of {@link GRANT_SECRET_BYTES} random bytes. Only ever sent Olm encrypted, to one device. */
@@ -187,10 +192,12 @@ export function parseControl(content: unknown, now = Date.now()): ControlMessage
         return null;
     }
     const base = { id: raw.id, ts: raw.ts, room_id: raw.room_id, session: raw.session };
+    const padType: Pick<RequestMessage, "pad_type"> =
+        raw.pad_type === "dualshock4" || raw.pad_type === "xbox360" ? { pad_type: raw.pad_type } : {};
     switch (raw.op) {
         case "request":
             return isId(raw.request_id)
-                ? { ...base, op: "request", request_id: raw.request_id, control: raw.control === true }
+                ? { ...base, ...padType, op: "request", request_id: raw.request_id, control: raw.control === true }
                 : null;
         case "cancel":
             return isId(raw.request_id) ? { ...base, op: "cancel", request_id: raw.request_id } : null;
@@ -199,6 +206,7 @@ export function parseControl(content: unknown, now = Date.now()): ControlMessage
             if (!decodeExact(raw.grant_id, GRANT_ID_BYTES) || !decodeExact(raw.secret, GRANT_SECRET_BYTES)) return null;
             return {
                 ...base,
+                ...padType,
                 op: "grant",
                 request_id: raw.request_id,
                 grant_id: raw.grant_id as string,

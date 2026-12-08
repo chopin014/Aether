@@ -7,9 +7,8 @@
  * sent with SendInput: Aether opens it only after the host agreed in Aether's own dialog, and it presses only the keys
  * of an ordinary keyboard listed here. The program cannot be asked to open any file or make any other kind of device.
  *
- * Controllers are wired Xbox 360 controllers on the ViGEm bus, which Windows' own driver and XInput then serve to games
- * like real ones. ViGEmBus must be installed; when it is not, the first reply says so (ENOENT) and Aether offers to
- * install it.
+ * Controllers are wired Xbox 360 or DualShock 4 targets on the ViGEm bus. ViGEmBus must be installed; when it is
+ * not, the first reply says so (ENOENT) and Aether offers to install it.
  *
  * It keeps controllers safe on its own, as the Linux helper does: when nothing arrives from Aether for DEADLINE_MS it
  * puts every controller at rest and lets go of every key and mouse button, and says so for each one it moved. When Aether goes away (its end of the pipe closes)
@@ -56,8 +55,10 @@ enum { OP_DESK_OPEN = 5, OP_DESK_KEY = 6, OP_DESK_BUTTON = 7, OP_DESK_MOVE = 8, 
 #define KEY_VIRTUAL 0x8000
 enum { REPLY_READY = 0, REPLY_OPENED = 1, REPLY_FAILED = 2, REPLY_CLOSED = 3, REPLY_RESTED = 4, REPLY_RUMBLE = 5 };
 
-/* XInput button bits, as Aether sends them and as the bus takes them. */
-#define KNOWN_BUTTONS 0xF7FF
+enum { PAD_XBOX360, PAD_DS4 };
+
+/* The wire uses XInput bits plus the touchpad click in its unused bit. */
+#define PAD_TOUCHPAD 0x0800
 
 struct pad_state {
     uint16_t buttons;
@@ -68,10 +69,14 @@ struct pad_state {
 struct seat {
     /* The controller's slot on the bus, 0 while the seat has none. */
     ULONG serial;
+    uint8_t type;
     struct pad_state state;
 #ifndef AETHER_PAD_FAKE_BUS
     OVERLAPPED notification;
-    XUSB_REQUEST_NOTIFICATION motors;
+    union {
+        XUSB_REQUEST_NOTIFICATION xbox;
+        DS4_REQUEST_NOTIFICATION ds4;
+    } motors;
     BOOL notification_pending;
     uint16_t rumble;
 #endif
@@ -117,6 +122,51 @@ static void reply(uint8_t kind, uint8_t seat, int code) {
     WriteFile(output, out, sizeof(out), &written, NULL);
 }
 
+#if !defined(AETHER_PAD_FAKE_BUS) || defined(AETHER_PAD_TEST_REPORT)
+static BYTE ds4_axis(int32_t axis) {
+    return axis == 32768 ? 255 : (BYTE)((axis + 32768) / 256);
+}
+
+static DS4_REPORT ds4_report(const struct pad_state *state) {
+    static const struct { USHORT input, report; } buttons[] = {
+        {XUSB_GAMEPAD_A, DS4_BUTTON_CROSS},
+        {XUSB_GAMEPAD_B, DS4_BUTTON_CIRCLE},
+        {XUSB_GAMEPAD_X, DS4_BUTTON_SQUARE},
+        {XUSB_GAMEPAD_Y, DS4_BUTTON_TRIANGLE},
+        {XUSB_GAMEPAD_LEFT_SHOULDER, DS4_BUTTON_SHOULDER_LEFT},
+        {XUSB_GAMEPAD_RIGHT_SHOULDER, DS4_BUTTON_SHOULDER_RIGHT},
+        {XUSB_GAMEPAD_BACK, DS4_BUTTON_SHARE},
+        {XUSB_GAMEPAD_START, DS4_BUTTON_OPTIONS},
+        {XUSB_GAMEPAD_LEFT_THUMB, DS4_BUTTON_THUMB_LEFT},
+        {XUSB_GAMEPAD_RIGHT_THUMB, DS4_BUTTON_THUMB_RIGHT},
+    };
+    static const DS4_DPAD_DIRECTIONS hats[3][3] = {
+        {DS4_BUTTON_DPAD_NORTHWEST, DS4_BUTTON_DPAD_NORTH, DS4_BUTTON_DPAD_NORTHEAST},
+        {DS4_BUTTON_DPAD_WEST, DS4_BUTTON_DPAD_NONE, DS4_BUTTON_DPAD_EAST},
+        {DS4_BUTTON_DPAD_SOUTHWEST, DS4_BUTTON_DPAD_SOUTH, DS4_BUTTON_DPAD_SOUTHEAST},
+    };
+    int x = !!(state->buttons & XUSB_GAMEPAD_DPAD_RIGHT) - !!(state->buttons & XUSB_GAMEPAD_DPAD_LEFT);
+    int y = !!(state->buttons & XUSB_GAMEPAD_DPAD_DOWN) - !!(state->buttons & XUSB_GAMEPAD_DPAD_UP);
+
+    DS4_REPORT report;
+    DS4_REPORT_INIT(&report);
+    DS4_SET_DPAD(&report, hats[y + 1][x + 1]);
+    for (size_t i = 0; i < sizeof(buttons) / sizeof(buttons[0]); i++)
+        if (state->buttons & buttons[i].input) report.wButtons |= buttons[i].report;
+    if (state->lt >= 128) report.wButtons |= DS4_BUTTON_TRIGGER_LEFT;
+    if (state->rt >= 128) report.wButtons |= DS4_BUTTON_TRIGGER_RIGHT;
+    if (state->buttons & XUSB_GAMEPAD_GUIDE) report.bSpecial |= DS4_SPECIAL_BUTTON_PS;
+    if (state->buttons & PAD_TOUCHPAD) report.bSpecial |= DS4_SPECIAL_BUTTON_TOUCHPAD;
+    report.bTriggerL = state->lt;
+    report.bTriggerR = state->rt;
+    report.bThumbLX = ds4_axis(state->lx);
+    report.bThumbLY = ds4_axis(-(int32_t)state->ly);
+    report.bThumbRX = ds4_axis(state->rx);
+    report.bThumbRY = ds4_axis(-(int32_t)state->ry);
+    return report;
+}
+#endif
+
 #ifdef AETHER_PAD_FAKE_BUS
 
 static int connect_bus(void) {
@@ -124,7 +174,8 @@ static int connect_bus(void) {
     return mode && strcmp(mode, "missing") == 0 ? E_NOENT : 0;
 }
 
-static int plug(ULONG *serial) {
+static int plug(ULONG *serial, uint8_t type) {
+    (void)type;
     static ULONG next = 1;
     *serial = next++;
     return 0;
@@ -134,8 +185,8 @@ static void unplug(ULONG serial) {
     (void)serial;
 }
 
-static void submit(ULONG serial, const struct pad_state *state) {
-    (void)serial;
+static void submit(const struct seat *entry, const struct pad_state *state) {
+    (void)entry;
     (void)state;
 }
 
@@ -211,12 +262,18 @@ static void unplug(ULONG serial) {
 }
 
 /* Plugs a controller into the first free slot and waits until games can see it. */
-static int plug(ULONG *serial) {
+static int plug(ULONG *serial, uint8_t type) {
     for (ULONG slot = 1; slot <= LAST_SERIAL; slot++) {
         VIGEM_PLUGIN_TARGET request;
-        VIGEM_PLUGIN_TARGET_INIT(&request, slot, Xbox360Wired);
-        request.VendorId = 0x045e;
-        request.ProductId = 0x028e;
+        if (type == PAD_DS4) {
+            VIGEM_PLUGIN_TARGET_INIT(&request, slot, DualShock4Wired);
+            request.VendorId = 0x054c;
+            request.ProductId = 0x05c4;
+        } else {
+            VIGEM_PLUGIN_TARGET_INIT(&request, slot, Xbox360Wired);
+            request.VendorId = 0x045e;
+            request.ProductId = 0x028e;
+        }
         /* Fails while another program holds the slot. */
         if (!control(IOCTL_VIGEM_PLUGIN_TARGET, &request, request.Size)) continue;
         VIGEM_WAIT_DEVICE_READY ready;
@@ -244,23 +301,32 @@ static void take_notification(uint8_t seat) {
         if (!operation->hEvent) return;
     }
     DWORD transferred = 0;
-    if (!entry->notification_pending) {
-        XUSB_REQUEST_NOTIFICATION_INIT(&entry->motors, entry->serial);
-        if (!DeviceIoControl(bus, IOCTL_XUSB_REQUEST_NOTIFICATION, &entry->motors, entry->motors.Size,
-                             &entry->motors, entry->motors.Size, &transferred, operation)) {
-            entry->notification_pending = GetLastError() == ERROR_IO_PENDING;
-            return;
+    BOOL ok;
+    if (entry->notification_pending) {
+        ok = GetOverlappedResult(bus, operation, &transferred, FALSE);
+        entry->notification_pending = !ok && GetLastError() == ERROR_IO_INCOMPLETE;
+    } else {
+        DWORD code, size;
+        void *request = &entry->motors;
+        if (entry->type == PAD_DS4) {
+            DS4_REQUEST_NOTIFICATION_INIT(&entry->motors.ds4, entry->serial);
+            code = IOCTL_DS4_REQUEST_NOTIFICATION;
+            size = entry->motors.ds4.Size;
+        } else {
+            XUSB_REQUEST_NOTIFICATION_INIT(&entry->motors.xbox, entry->serial);
+            code = IOCTL_XUSB_REQUEST_NOTIFICATION;
+            size = entry->motors.xbox.Size;
         }
-    } else if (!GetOverlappedResult(bus, operation, &transferred, FALSE)) {
-        entry->notification_pending = GetLastError() == ERROR_IO_INCOMPLETE;
-        if (!entry->notification_pending && entry->rumble) {
-            entry->rumble = 0;
-            reply(REPLY_RUMBLE, seat, 0);
-        }
-        return;
+        ok = DeviceIoControl(bus, code, request, size, request, size, &transferred, operation);
+        entry->notification_pending = !ok && GetLastError() == ERROR_IO_PENDING;
     }
-    entry->notification_pending = FALSE;
-    uint16_t motors = (uint16_t)(entry->motors.LargeMotor | (entry->motors.SmallMotor << 8));
+    if (entry->notification_pending) return;
+    uint16_t motors = 0;
+    if (ok && entry->type == PAD_DS4 && transferred == sizeof(entry->motors.ds4)) {
+        motors = (uint16_t)(entry->motors.ds4.Report.LargeMotor | (entry->motors.ds4.Report.SmallMotor << 8));
+    } else if (ok && entry->type == PAD_XBOX360 && transferred == sizeof(entry->motors.xbox)) {
+        motors = (uint16_t)(entry->motors.xbox.LargeMotor | (entry->motors.xbox.SmallMotor << 8));
+    }
     if (motors != entry->rumble) {
         entry->rumble = motors;
         reply(REPLY_RUMBLE, seat, motors);
@@ -280,10 +346,17 @@ static void cancel_notification(struct seat *entry) {
     if (entry->notification.hEvent) CloseHandle(entry->notification.hEvent);
 }
 
-static void submit(ULONG serial, const struct pad_state *state) {
+static void submit(const struct seat *entry, const struct pad_state *state) {
+    if (entry->type == PAD_DS4) {
+        DS4_SUBMIT_REPORT request;
+        DS4_SUBMIT_REPORT_INIT(&request, entry->serial);
+        request.Report = ds4_report(state);
+        control(IOCTL_DS4_SUBMIT_REPORT, &request, request.Size);
+        return;
+    }
     XUSB_SUBMIT_REPORT request;
-    XUSB_SUBMIT_REPORT_INIT(&request, serial);
-    request.Report.wButtons = state->buttons;
+    XUSB_SUBMIT_REPORT_INIT(&request, entry->serial);
+    request.Report.wButtons = state->buttons & ~PAD_TOUCHPAD;
     request.Report.bLeftTrigger = state->lt;
     request.Report.bRightTrigger = state->rt;
     /* XInput, like Aether, reports up as positive. */
@@ -449,7 +522,7 @@ static void close_pad(uint8_t seat) {
     if (entry->serial == 0) return;
     struct pad_state rest;
     memset(&rest, 0, sizeof(rest));
-    submit(entry->serial, &rest);
+    submit(entry, &rest);
     unplug(entry->serial);
     cancel_notification(entry);
     memset(entry, 0, sizeof(*entry));
@@ -457,7 +530,7 @@ static void close_pad(uint8_t seat) {
 
 static int parse_state(const uint8_t *bytes, struct pad_state *state) {
     state->buttons = read_u16(bytes);
-    if ((state->buttons & ~KNOWN_BUTTONS) != 0 || read_u16(bytes + 12) != 0) return -1;
+    if (read_u16(bytes + 12) != 0) return -1;
     state->lx = (int16_t)read_u16(bytes + 2);
     state->ly = (int16_t)read_u16(bytes + 4);
     state->rx = (int16_t)read_u16(bytes + 6);
@@ -485,14 +558,19 @@ static void handle(const uint8_t *frame) {
             reply(REPLY_OPENED, seat, 0);
             return;
         }
-        int error = plug(&entry->serial);
+        if (frame[2] > PAD_DS4) {
+            reply(REPLY_FAILED, seat, E_INVAL);
+            return;
+        }
+        entry->type = frame[2];
+        int error = plug(&entry->serial, entry->type);
         if (error != 0) {
             entry->serial = 0;
             reply(REPLY_FAILED, seat, error);
             return;
         }
         memset(&entry->state, 0, sizeof(entry->state));
-        submit(entry->serial, &entry->state);
+        submit(entry, &entry->state);
         reply(REPLY_OPENED, seat, 0);
         return;
     }
@@ -500,7 +578,7 @@ static void handle(const uint8_t *frame) {
         struct pad_state state;
         if (entry->serial == 0 || parse_state(frame + 2, &state) < 0) return;
         entry->state = state;
-        submit(entry->serial, &state);
+        submit(entry, &state);
         return;
     }
     case OP_CLOSE:
@@ -520,7 +598,7 @@ static void rest_all(void) {
         memset(&rest, 0, sizeof(rest));
         if (memcmp(&entry->state, &rest, sizeof(rest)) == 0) continue;
         entry->state = rest;
-        submit(entry->serial, &rest);
+        submit(entry, &rest);
         reply(REPLY_RESTED, (uint8_t)seat, 0);
     }
     if (desk_release()) reply(REPLY_RESTED, DESK_SEAT, 0);

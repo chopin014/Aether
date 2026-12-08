@@ -20,7 +20,7 @@ describe("RemotePlayProtocol", () => {
         const grantId = randomBase64(16);
         const bodies = [
             { op: "request", session, request_id: randomId(), control: false },
-            { op: "request", session, request_id: randomId(), control: true },
+            { op: "request", session, request_id: randomId(), control: true, pad_type: "dualshock4" },
             { op: "cancel", session, request_id: randomId() },
             {
                 op: "grant",
@@ -30,6 +30,7 @@ describe("RemotePlayProtocol", () => {
                 secret: randomBase64(32),
                 seat: 2,
                 control: true,
+                pad_type: "dualshock4",
             },
             { op: "deny", session, request_id: randomId(), reason: "full" },
             { op: "revoke", session, grant_id: grantId, reason: "removed" },
@@ -47,6 +48,13 @@ describe("RemotePlayProtocol", () => {
                 room_id: ROOM,
             });
         }
+    });
+
+    it("reads a default or unknown controller type without rejecting the request", () => {
+        const request = controlContent(ROOM, { op: "request", session: randomId(), request_id: randomId() }, NOW);
+        expect(parseControl(request, NOW)).not.toHaveProperty("pad_type");
+        expect(parseControl({ ...request, pad_type: "future-pad" }, NOW)).not.toHaveProperty("pad_type");
+        expect(parseControl({ ...request, pad_type: "xbox360" }, NOW)).toMatchObject({ pad_type: "xbox360" });
     });
 
     it("reads requests and grants from apps without control as asking and giving none", () => {

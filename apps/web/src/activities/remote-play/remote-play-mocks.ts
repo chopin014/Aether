@@ -1,5 +1,6 @@
 // Stand-ins for the call, its devices and controllers, shared by the remote play tests.
 
+import type { RemotePlayPadType } from "shared-types";
 import { vi } from "vitest";
 import { TypedEventEmitter } from "matrix-js-sdk/src/matrix";
 
@@ -195,7 +196,7 @@ export class FakeTransport implements RemotePlayTransport {
 
 export class RecordingSink implements PadSink {
     public readonly log: string[] = [];
-    public open(seat: number): void {
+    public open(seat: number, _padType?: RemotePlayPadType): void {
         this.log.push(`open ${seat}`);
     }
     public apply(seat: number, state: PadState): void {

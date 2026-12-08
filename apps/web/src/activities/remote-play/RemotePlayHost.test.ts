@@ -96,6 +96,24 @@ describe("RemotePlayHost", () => {
         guest.dispose();
     });
 
+    it("opens the requested DS4 and confirms the touchpad bit to the guest", async () => {
+        const { guest, pad } = startGuest();
+        const open = vi.spyOn(sink, "open");
+        await settle();
+        await guest.request(alice, 0, false, "dualshock4");
+        await settle();
+        expect(host.requests[0]).toMatchObject({ padType: "dualshock4" });
+        await host.allow(host.requests[0].requestId);
+        await advance(100);
+        expect(open).toHaveBeenCalledOnce();
+        expect(open).toHaveBeenCalledWith(2, "dualshock4");
+        expect(call.lastTo(bob, "grant")).toMatchObject({ pad_type: "dualshock4" });
+        pad.press(17);
+        await advance(60);
+        expect(sink.log).toContain(`apply 2 ${PadButton.Touchpad}`);
+        guest.dispose();
+    });
+
     it("sends rumble only to the holder of the seat over the call", async () => {
         const first = await playing(bob);
         const second = await playing(carol);

@@ -1,5 +1,6 @@
 import { decodeBase64, TypedEventEmitter } from "matrix-js-sdk/src/matrix";
 import { logger } from "matrix-js-sdk/src/logger";
+import type { RemotePlayPadType } from "shared-types";
 
 import { PacketKind, RemotePlayChannel, type RumbleState, type SeatStatus } from "./RemotePlayChannel";
 import { ControlEvent, type ControlLink } from "./RemotePlayControl";
@@ -149,6 +150,7 @@ interface Playing {
     readonly grantId: string;
     readonly channel: RemotePlayChannel;
     readonly padIndex: number;
+    readonly touchpad: boolean;
     readonly startedAt: number;
     status: SeatStatus | null;
     roundTripMs: number | null;
@@ -432,7 +434,12 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
      * Asks a host to play, with the controller at `padIndex` (the one whose button press asked), and with `control`
      * to use their keyboard and mouse too. Only one request or game at a time.
      */
-    public async request(host: Device, padIndex = 0, control = false): Promise<void> {
+    public async request(
+        host: Device,
+        padIndex = 0,
+        control = false,
+        padType: RemotePlayPadType = "xbox360",
+    ): Promise<void> {
         const offer = this.offerFrom(host);
         if (!offer?.open || this._phase.kind === "requesting" || this._phase.kind === "playing") return;
         if (control && !offer.control) return;
@@ -454,6 +461,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
                 session: offer.session,
                 request_id: requestId,
                 control,
+                pad_type: padType === "dualshock4" ? padType : undefined,
             });
         } catch (error) {
             logger.warn("Remote play: could not ask to play", error);
@@ -727,6 +735,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
                 message.secret,
                 requestId,
                 message.control && this.requestControl,
+                message.pad_type === "dualshock4",
             ).catch((error) => {
                 logger.warn("Remote play: could not set up a granted seat", error);
                 if (!this.isRequesting(requestId)) return;
@@ -759,6 +768,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         secret: string,
         requestId: string,
         control: boolean,
+        touchpad: boolean,
     ): Promise<void> {
         const channel = await RemotePlayChannel.create("guest", decodeBase64(grantId), decodeBase64(secret));
         const granting = this.granting?.grantId === grantId ? this.granting : null;
@@ -784,6 +794,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             grantId,
             channel,
             padIndex: this.requestPad,
+            touchpad,
             startedAt: this.now(),
             status: null,
             roundTripMs: null,
@@ -1012,7 +1023,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         }
         const focused = this.focus === "focused";
         const pad = this.deps.gamepads()[playing.padIndex] ?? null;
-        const read = pad ? padStateFromGamepad(pad) : null;
+        const read = pad ? padStateFromGamepad(pad, playing.touchpad) : null;
         const connected = read !== null;
         if (!connected && playing.controllerConnected) this.release(playing);
         const stalled = this.now() - playing.lastAckAt > STALL_MS;

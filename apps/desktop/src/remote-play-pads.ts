@@ -9,6 +9,7 @@ import type {
     RemotePlayPadEvent,
     RemotePlayPadProblem,
     RemotePlayPadStatus,
+    RemotePlayPadType,
 } from "shared-types";
 
 import { installDriverOnce } from "./remote-play-driver.js";
@@ -87,6 +88,7 @@ const isOpenId = (id: unknown): id is number => typeof id === "number" && Number
 /** One open of a seat, with the renderer's name for it. Each is its own object, even if a reloaded page reuses ids. */
 interface Reservation {
     readonly id: number;
+    readonly padType: RemotePlayPadType;
     /** Whether its Open frame went to the helper. Until then, states wait here: the helper would drop them. */
     sent: boolean;
     /** The latest state given before the Open frame went. */
@@ -289,7 +291,7 @@ export class RemotePlayPads {
     }
 
     private sendOpen(seat: number, reservation: Reservation): void {
-        if (!this.send(Op.Open, seat)) return;
+        if (!this.send(Op.Open, seat, Uint8Array.of(reservation.padType === "dualshock4" ? 1 : 0))) return;
         reservation.sent = true;
         const queue = this.awaiting.get(seat) ?? [];
         queue.push(reservation);
@@ -300,9 +302,10 @@ export class RemotePlayPads {
         if (pending) this.send(Op.State, seat, pending);
     }
 
-    public openSeat(seat: unknown, id: unknown): void {
+    public openSeat(seat: unknown, id: unknown, padType: unknown = "xbox360"): void {
         if (!isSeat(seat) || !isOpenId(id) || this.open.has(seat)) return;
-        const reservation: Reservation = { id, sent: false };
+        if (padType !== "xbox360" && padType !== "dualshock4") return;
+        const reservation: Reservation = { id, padType, sent: false };
         this.open.set(seat, reservation);
         // Usually the host checked the status before seating anyone: open at once, so the first state follows it.
         if (this.available) {
@@ -525,9 +528,9 @@ export function setupRemotePlayPads(
         return platform === "win32" ? installDriver() : Promise.resolve("failed");
     });
     ipcMain.removeAllListeners("aether:remote-play-pad");
-    ipcMain.on("aether:remote-play-pad", (event, op: unknown, seat: unknown, extra: unknown) => {
+    ipcMain.on("aether:remote-play-pad", (event, op: unknown, seat: unknown, extra: unknown, padType: unknown) => {
         if (!fromOwner(event)) return;
-        if (op === "open") pads.openSeat(seat, extra);
+        if (op === "open") pads.openSeat(seat, extra, padType);
         else if (op === "apply") pads.apply(seat, extra);
         else if (op === "close") pads.closeSeat(seat);
         else if (op === "renew") pads.renew();

@@ -7,8 +7,7 @@
  * agreed in Aether's own dialog, and they can press only the keys of an ordinary keyboard listed here, never power or
  * sleep keys. The program cannot be asked to open any file or make any other kind of device.
  *
- * Controllers look like a wired Xbox 360 controller to games, the way the kernel's own driver presents one, which
- * every game and game library recognises.
+ * Controllers use the device IDs and input layouts of a wired Xbox 360 controller or DualShock 4.
  *
  * It keeps controllers safe on its own: when nothing arrives from Aether for DEADLINE_MS it puts every controller at
  * rest and lets go of every key and mouse button, and says so for each one it moved, so Aether applies the next state
@@ -41,7 +40,9 @@ enum { OP_OPEN = 1, OP_STATE = 2, OP_CLOSE = 3, OP_RENEW = 4 };
 enum { OP_DESK_OPEN = 5, OP_DESK_KEY = 6, OP_DESK_BUTTON = 7, OP_DESK_MOVE = 8, OP_DESK_WHEEL = 9, OP_DESK_CLOSE = 10 };
 enum { REPLY_READY = 0, REPLY_OPENED = 1, REPLY_FAILED = 2, REPLY_CLOSED = 3, REPLY_RESTED = 4, REPLY_RUMBLE = 5 };
 
-/* XInput button bits, as Aether sends them. */
+enum { PAD_XBOX360, PAD_DS4 };
+
+/* XInput button bits, as Aether sends them, plus a bit for the touchpad click. */
 enum {
     PAD_UP = 0x0001,
     PAD_DOWN = 0x0002,
@@ -54,6 +55,7 @@ enum {
     PAD_LEFT_SHOULDER = 0x0100,
     PAD_RIGHT_SHOULDER = 0x0200,
     PAD_GUIDE = 0x0400,
+    PAD_TOUCHPAD = 0x0800,
     PAD_A = 0x1000,
     PAD_B = 0x2000,
     PAD_X = 0x4000,
@@ -85,6 +87,7 @@ struct rumble_effect {
 
 struct seat {
     int fd;
+    uint8_t type;
     struct pad_state state;
     struct rumble_effect effects[FF_SLOTS];
     uint16_t rumble;
@@ -224,10 +227,11 @@ static int emit(int fd, uint16_t type, uint16_t code, int32_t value) {
     return write(fd, &event, sizeof(event)) == (ssize_t)sizeof(event) ? 0 : -1;
 }
 
-static int set_axis(int fd, uint16_t code, int32_t min, int32_t max, int32_t fuzz, int32_t flat) {
+static int set_axis(int fd, uint16_t code, int32_t min, int32_t max, int32_t fuzz, int32_t flat, int32_t value) {
     struct uinput_abs_setup abs;
     memset(&abs, 0, sizeof(abs));
     abs.code = code;
+    abs.absinfo.value = value;
     abs.absinfo.minimum = min;
     abs.absinfo.maximum = max;
     abs.absinfo.fuzz = fuzz;
@@ -241,14 +245,32 @@ static int32_t flip(int16_t value) {
     return ~(int32_t)value;
 }
 
-static void write_state(int fd, const struct pad_state *state) {
+/* The two drivers swap the Linux codes for the upper and left face buttons. */
+static uint16_t button_code(size_t index, uint8_t type) {
+    if (type == PAD_DS4 && BUTTONS[index].bit == PAD_X) return BTN_WEST;
+    if (type == PAD_DS4 && BUTTONS[index].bit == PAD_Y) return BTN_NORTH;
+    return BUTTONS[index].code;
+}
+
+static int32_t stick_value(int16_t value, uint8_t type, int vertical) {
+    if (type == PAD_XBOX360) return vertical ? flip(value) : value;
+    int32_t axis = vertical ? -(int32_t)value : value;
+    return axis == 32768 ? 255 : (axis + 32768) / 256;
+}
+
+static void write_state(const struct seat *entry, const struct pad_state *state) {
+    int fd = entry->fd;
     for (size_t i = 0; i < BUTTON_COUNT; i++) {
-        emit(fd, EV_KEY, BUTTONS[i].code, (state->buttons & BUTTONS[i].bit) ? 1 : 0);
+        emit(fd, EV_KEY, button_code(i, entry->type), (state->buttons & BUTTONS[i].bit) ? 1 : 0);
     }
-    emit(fd, EV_ABS, ABS_X, state->lx);
-    emit(fd, EV_ABS, ABS_Y, flip(state->ly));
-    emit(fd, EV_ABS, ABS_RX, state->rx);
-    emit(fd, EV_ABS, ABS_RY, flip(state->ry));
+    emit(fd, EV_ABS, ABS_X, stick_value(state->lx, entry->type, 0));
+    emit(fd, EV_ABS, ABS_Y, stick_value(state->ly, entry->type, 1));
+    emit(fd, EV_ABS, ABS_RX, stick_value(state->rx, entry->type, 0));
+    emit(fd, EV_ABS, ABS_RY, stick_value(state->ry, entry->type, 1));
+    if (entry->type == PAD_DS4) {
+        emit(fd, EV_KEY, BTN_TL2, state->lt >= 128);
+        emit(fd, EV_KEY, BTN_TR2, state->rt >= 128);
+    }
     emit(fd, EV_ABS, ABS_Z, state->lt);
     emit(fd, EV_ABS, ABS_RZ, state->rt);
     int hat_x = (state->buttons & PAD_RIGHT) ? 1 : (state->buttons & PAD_LEFT) ? -1 : 0;
@@ -261,17 +283,25 @@ static void write_state(int fd, const struct pad_state *state) {
     emit(fd, EV_SYN, SYN_REPORT, 0);
 }
 
-static int open_pad(uint8_t seat) {
+static int open_pad(uint8_t seat, uint8_t type) {
     int fd = open("/dev/uinput", O_RDWR | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) return -errno;
     int ok = ioctl(fd, UI_SET_EVBIT, EV_KEY) == 0 && ioctl(fd, UI_SET_EVBIT, EV_ABS) == 0 &&
              ioctl(fd, UI_SET_EVBIT, EV_SYN) == 0 && ioctl(fd, UI_SET_EVBIT, EV_FF) == 0 &&
              ioctl(fd, UI_SET_FFBIT, FF_RUMBLE) == 0;
-    for (size_t i = 0; ok && i < BUTTON_COUNT; i++) ok = ioctl(fd, UI_SET_KEYBIT, BUTTONS[i].code) == 0;
-    ok = ok && set_axis(fd, ABS_X, -32768, 32767, 16, 128) == 0 && set_axis(fd, ABS_Y, -32768, 32767, 16, 128) == 0 &&
-         set_axis(fd, ABS_RX, -32768, 32767, 16, 128) == 0 && set_axis(fd, ABS_RY, -32768, 32767, 16, 128) == 0 &&
-         set_axis(fd, ABS_Z, 0, 255, 0, 0) == 0 && set_axis(fd, ABS_RZ, 0, 255, 0, 0) == 0 &&
-         set_axis(fd, ABS_HAT0X, -1, 1, 0, 0) == 0 && set_axis(fd, ABS_HAT0Y, -1, 1, 0, 0) == 0;
+    for (size_t i = 0; ok && i < BUTTON_COUNT; i++) ok = ioctl(fd, UI_SET_KEYBIT, button_code(i, type)) == 0;
+    if (type == PAD_DS4) {
+        ok = ok && ioctl(fd, UI_SET_KEYBIT, BTN_TL2) == 0 && ioctl(fd, UI_SET_KEYBIT, BTN_TR2) == 0;
+    }
+    const uint16_t sticks[] = {ABS_X, ABS_Y, ABS_RX, ABS_RY};
+    for (size_t i = 0; ok && i < sizeof(sticks) / sizeof(sticks[0]); i++) {
+        int vertical = sticks[i] == ABS_Y || sticks[i] == ABS_RY;
+        int value = stick_value(0, type, vertical);
+        ok = (type == PAD_DS4 ? set_axis(fd, sticks[i], 0, 255, 0, 0, value)
+                             : set_axis(fd, sticks[i], -32768, 32767, 16, 128, value)) == 0;
+    }
+    ok = ok && set_axis(fd, ABS_Z, 0, 255, 0, 0, 0) == 0 && set_axis(fd, ABS_RZ, 0, 255, 0, 0, 0) == 0 &&
+         set_axis(fd, ABS_HAT0X, -1, 1, 0, 0, 0) == 0 && set_axis(fd, ABS_HAT0Y, -1, 1, 0, 0, 0) == 0;
     char phys[32];
     snprintf(phys, sizeof(phys), "aether/remote-play/%u", seat);
     ok = ok && ioctl(fd, UI_SET_PHYS, phys) == 0;
@@ -279,10 +309,17 @@ static int open_pad(uint8_t seat) {
     memset(&setup, 0, sizeof(setup));
     setup.ff_effects_max = FF_SLOTS;
     setup.id.bustype = BUS_USB;
-    setup.id.vendor = 0x045e;
-    setup.id.product = 0x028e;
-    setup.id.version = 0x0114;
-    snprintf(setup.name, sizeof(setup.name), "Microsoft X-Box 360 pad");
+    if (type == PAD_DS4) {
+        setup.id.vendor = 0x054c;
+        setup.id.product = 0x09cc;
+        setup.id.version = 0x8111;
+        snprintf(setup.name, sizeof(setup.name), "Sony Interactive Entertainment Wireless Controller");
+    } else {
+        setup.id.vendor = 0x045e;
+        setup.id.product = 0x028e;
+        setup.id.version = 0x0114;
+        snprintf(setup.name, sizeof(setup.name), "Microsoft X-Box 360 pad");
+    }
     ok = ok && ioctl(fd, UI_DEV_SETUP, &setup) == 0 && ioctl(fd, UI_DEV_CREATE) == 0;
     if (!ok) {
         int error = errno ? errno : EIO;
@@ -297,7 +334,7 @@ static void close_pad(uint8_t seat) {
     if (entry->fd < 0) return;
     struct pad_state rest;
     memset(&rest, 0, sizeof(rest));
-    write_state(entry->fd, &rest);
+    write_state(entry, &rest);
     ioctl(entry->fd, UI_DEV_DESTROY);
     close(entry->fd);
     memset(entry, 0, sizeof(*entry));
@@ -439,8 +476,8 @@ static void handle_desk(const uint8_t *frame) {
 
 static int parse_state(const uint8_t *bytes, struct pad_state *state) {
     const uint16_t known = PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT | PAD_START | PAD_BACK | PAD_LEFT_STICK |
-                           PAD_RIGHT_STICK | PAD_LEFT_SHOULDER | PAD_RIGHT_SHOULDER | PAD_GUIDE | PAD_A | PAD_B |
-                           PAD_X | PAD_Y;
+                           PAD_RIGHT_STICK | PAD_LEFT_SHOULDER | PAD_RIGHT_SHOULDER | PAD_GUIDE | PAD_TOUCHPAD |
+                           PAD_A | PAD_B | PAD_X | PAD_Y;
     state->buttons = read_u16(bytes);
     if ((state->buttons & ~known) != 0 || read_u16(bytes + 12) != 0) return -1;
     state->lx = (int16_t)read_u16(bytes + 2);
@@ -470,21 +507,25 @@ static void handle(const uint8_t *frame) {
             reply(REPLY_OPENED, seat, 0);
             return;
         }
-        entry->fd = open_pad(seat);
+        if (frame[2] > PAD_DS4) {
+            reply(REPLY_FAILED, seat, EINVAL);
+            return;
+        }
+        entry->type = frame[2];
+        entry->fd = open_pad(seat, entry->type);
         if (entry->fd < 0) {
             reply(REPLY_FAILED, seat, -entry->fd);
             entry->fd = -1;
             return;
         }
         memset(&entry->state, 0, sizeof(entry->state));
-        write_state(entry->fd, &entry->state);
         reply(REPLY_OPENED, seat, 0);
         return;
     case OP_STATE: {
         struct pad_state state;
         if (entry->fd < 0 || parse_state(frame + 2, &state) < 0) return;
         entry->state = state;
-        write_state(entry->fd, &state);
+        write_state(entry, &state);
         return;
     }
     case OP_CLOSE:
@@ -504,7 +545,7 @@ static void rest_all(void) {
         memset(&rest, 0, sizeof(rest));
         if (memcmp(&entry->state, &rest, sizeof(rest)) == 0) continue;
         entry->state = rest;
-        write_state(entry->fd, &rest);
+        write_state(entry, &rest);
         reply(REPLY_RESTED, (uint8_t)seat, 0);
     }
     if (desk_release()) reply(REPLY_RESTED, DESK_SEAT, 0);
