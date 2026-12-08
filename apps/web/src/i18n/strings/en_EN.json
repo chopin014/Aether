@@ -619,6 +619,9 @@
             "emoji_a11y": "Emoji Autocomplete",
             "notification_a11y": "Notification Autocomplete",
             "notification_description": "Room Notification",
+            "role_a11y": "Role Autocomplete",
+            "role_description": "Roles",
+            "role_notifies": "Notify users with this role who have permission to view this channel.",
             "room_a11y": "Room Autocomplete",
             "space_a11y": "Server Autocomplete",
             "user_a11y": "User Autocomplete",
@@ -671,6 +674,7 @@
         "stop_voice_message": "Stop recording",
         "timed_out_notice": "You're in timeout until %(time)s. You can read this server, but not send messages or react.",
         "upload_folder": "Share a folder",
+        "viewing_as_role_notice": "You do not have permission to send messages in this channel.",
         "voice_message_button": "Voice Message"
     },
     "console_scam_warning": "If someone told you to copy/paste something here, there is a high likelihood you're being scammed!",
@@ -4143,6 +4147,13 @@
             "in_reply_to": "<a>In reply to</a> <pill>",
             "in_reply_to_for_export": "In reply to <a>this message</a>"
         },
+        "role_mention": {
+            "members": {
+                "one": "%(name)s — %(count)s",
+                "other": "%(name)s — %(count)s"
+            },
+            "unknown": "@unknown-role"
+        },
         "self_redaction": "Message deleted",
         "send_state_encrypting": "Encrypting your message…",
         "send_state_failed": "Failed to send",
@@ -4534,6 +4545,8 @@
         "on_hold": "%(name)s on hold",
         "open_slot_failed_title": "Couldn't enable calls for this room",
         "output_devices": "Output devices",
+        "remote_play_request_body": "They're waiting for you in the call.",
+        "remote_play_request_title": "%(name)s wants to play your game",
         "resize_call": "Resize call area",
         "screenshare_monitor": "Share entire screen",
         "screenshare_title": "Share content",

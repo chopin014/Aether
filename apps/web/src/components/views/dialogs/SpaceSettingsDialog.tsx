@@ -48,10 +48,12 @@ export enum SpaceSettingsTab {
 interface IProps {
     matrixClient: MatrixClient;
     space: Room;
+    /** The tab to open on, the General tab by default. */
+    initialTabId?: SpaceSettingsTab;
     onFinished(this: void): void;
 }
 
-const SpaceSettingsDialog: React.FC<IProps> = ({ matrixClient: cli, space, onFinished }) => {
+const SpaceSettingsDialog: React.FC<IProps> = ({ matrixClient: cli, space, initialTabId, onFinished }) => {
     // Under sliding sync, a Space someone has not looked at has only the state the server rail needs. It stays
     // subscribed while its settings are mounted, so their tabs fill in. Unmounting releases it, however the dialog
     // closes.
@@ -63,7 +65,7 @@ const SpaceSettingsDialog: React.FC<IProps> = ({ matrixClient: cli, space, onFin
         }
     });
 
-    const [activeTabId, setActiveTabId] = React.useState(SpaceSettingsTab.General);
+    const [activeTabId, setActiveTabId] = React.useState(initialTabId ?? SpaceSettingsTab.General);
 
     // Discovery only applies to public servers, and only people who may list the server can change it.
     const showDiscovery = useRoomState(
@@ -83,7 +85,12 @@ const SpaceSettingsDialog: React.FC<IProps> = ({ matrixClient: cli, space, onFin
                 SpaceSettingsTab.ServerRoles,
                 _td("roles|tab_title"),
                 <ShieldIcon key={SpaceSettingsTab.ServerRoles} />,
-                <ServerRolesTab key={SpaceSettingsTab.ServerRoles} client={cli} space={space} />,
+                <ServerRolesTab
+                    key={SpaceSettingsTab.ServerRoles}
+                    client={cli}
+                    space={space}
+                    closeSettings={onFinished}
+                />,
             ),
             new Tab(
                 SpaceSettingsTab.Visibility,

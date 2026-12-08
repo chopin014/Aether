@@ -50,6 +50,7 @@ import {
     unmuteServer,
 } from "../../stores/notifications/ServerNotifications";
 import { isDesktopChannelList } from "./DesktopChannelSections";
+import { viewedAsPermissions, ViewAsRoleStore, ViewAsRoleStoreEvent } from "../../roles/ViewAsRoleStore";
 
 export interface Props {
     /**
@@ -124,6 +125,8 @@ export class RoomListHeaderViewModel
         // its channels are muted by it.
         this.disposables.trackListener(props.matrixClient, RoomEvent.AccountData, this.onAccountData);
         this.disposables.trackListener(TimedMutes.instance, TimedMutesEvent.Changed, this.refreshServerMenu);
+        // Viewing the server as some roles, the header offers only what they may do.
+        this.disposables.trackListener(ViewAsRoleStore.instance, ViewAsRoleStoreEvent.Changed, this.onSpaceChange);
         this.disposables.track(() => clearTimeout(this.muteEndTimer));
         this.refreshServerMenu();
     }
@@ -147,7 +150,9 @@ export class RoomListHeaderViewModel
         const mute = space ? getServerMute(space) : undefined;
         const serverMenu = space
             ? {
-                  canCreateCategory: store.canEditLayout(space),
+                  canCreateCategory:
+                      store.canEditLayout(space) &&
+                      (viewedAsPermissions(this.props.matrixClient, space)?.has("manage_channels") ?? true),
                   hideMutedChannels: store.isHidingMutedChannels(space),
                   isMuted: !!mute,
                   ...(mute?.until !== undefined ? { mutedUntil: mute.until } : {}),
@@ -451,10 +456,16 @@ function computeHeaderSpaceState(
     const canCreateRoom = hasCreateRoomRights(matrixClient, activeSpace);
     const canCreateVideoRoom = getCanCreateVideoRoom(canCreateRoom);
     const displaySpaceMenu = Boolean(activeSpace);
-    const canInviteInSpace = Boolean(
-        activeSpace?.getJoinRule() === JoinRule.Public || activeSpace?.canInvite(matrixClient.getSafeUserId()),
-    );
-    const canAccessSpaceSettings = Boolean(activeSpace && shouldShowSpaceSettings(activeSpace));
+    // Viewing the server as some roles, only what those roles may do is offered, as on Discord.
+    const viewedAs = activeSpace ? viewedAsPermissions(matrixClient, activeSpace) : undefined;
+    const canInviteInSpace =
+        Boolean(
+            activeSpace?.getJoinRule() === JoinRule.Public || activeSpace?.canInvite(matrixClient.getSafeUserId()),
+        ) &&
+        (viewedAs?.has("create_invite") ?? true);
+    const canAccessSpaceSettings =
+        Boolean(activeSpace && shouldShowSpaceSettings(activeSpace)) &&
+        (viewedAs ? viewedAs.has("manage_server") || viewedAs.has("manage_roles") : true);
     const parent = parentServerOf(spaceStore, matrixClient);
 
     return {

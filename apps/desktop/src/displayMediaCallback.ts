@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only OR GPL-3.0-only OR LicenseRef-Element-Com
 Please see LICENSE files in the repository root for full details.
 */
 
-import type { Streams } from "electron";
+import type { DesktopCapturerSource, Streams } from "electron";
 
 type DisplayMediaCallback = (streams: Streams | null) => void;
 
@@ -29,3 +29,11 @@ export const consumeDisplayMediaCallback = (): DisplayMediaCallback | null => {
     displayMediaCallback = null;
     return callback;
 };
+
+/** The desktop source actually passed to the display-media callback. */
+export let selectedDisplayMediaSource: Pick<DesktopCapturerSource, "id" | "display_id"> | undefined;
+
+/** Records the selection from the main process's source list for Remote Play. */
+export function setSelectedDisplayMediaSource(source: typeof selectedDisplayMediaSource): void {
+    selectedDisplayMediaSource = source;
+}

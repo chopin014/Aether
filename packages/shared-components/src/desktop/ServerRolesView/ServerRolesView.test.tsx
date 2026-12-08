@@ -22,6 +22,7 @@ function makeActions(): ServerRolesViewActions {
         deleteRole: vi.fn(),
         reorderRoles: vi.fn(),
         applyNow: vi.fn(),
+        viewAsRole: vi.fn(),
         setTab: vi.fn(),
         setName: vi.fn(),
         setStyle: vi.fn(),
@@ -101,6 +102,7 @@ const editor: RoleEditorSnapshot = {
     memberQuery: "",
     candidates: [],
     canManageMembers: true,
+    viewable: true,
     dirty: false,
     saving: false,
     nag: 0,
@@ -116,14 +118,29 @@ function makeVm(
             setupSummary: [],
             query: "",
             roles: [
-                { id: "admin", name: "Admin", colours: { primary: "#e74c3c" }, memberCount: 1, editable: false },
-                { id: "mod", name: "Moderator", colours: { primary: "#3498db" }, memberCount: 2, editable: true },
+                {
+                    id: "admin",
+                    name: "Admin",
+                    colours: { primary: "#e74c3c" },
+                    memberCount: 1,
+                    editable: false,
+                    viewable: false,
+                },
+                {
+                    id: "mod",
+                    name: "Moderator",
+                    colours: { primary: "#3498db" },
+                    memberCount: 2,
+                    editable: true,
+                    viewable: true,
+                },
                 {
                     id: "vip",
                     name: "VIP",
                     colours: { primary: "#9e6bff", secondary: "#9fc1ff" },
                     memberCount: 0,
                     editable: true,
+                    viewable: true,
                 },
             ],
             memberCount: 10,
@@ -169,7 +186,9 @@ describe("ServerRolesView", () => {
         });
 
         it("hides management for people who can't manage roles", () => {
-            render(<ServerRolesView vm={makeVm({ canManage: false })} />);
+            const vm = makeVm({ canManage: false });
+            const roles = vm.getSnapshot().roles.map((role) => ({ ...role, editable: false, viewable: false }));
+            render(<ServerRolesView vm={makeVm({ canManage: false, roles })} />);
             expect(screen.queryByRole("button", { name: "Create role" })).not.toBeInTheDocument();
             expect(screen.queryByRole("button", { name: /More options/ })).not.toBeInTheDocument();
         });
@@ -196,6 +215,25 @@ describe("ServerRolesView", () => {
             expect(vm.deleteRole).not.toHaveBeenCalled();
             await userEvent.click(screen.getByRole("button", { name: "Delete" }));
             expect(vm.deleteRole).toHaveBeenCalledWith("vip");
+        });
+
+        it("views the server as a role from its menu, between Duplicate and Delete as on Discord", async () => {
+            const vm = makeVm();
+            render(<ServerRolesView vm={vm} />);
+            await userEvent.click(screen.getByRole("button", { name: "More options for VIP" }));
+            expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+                "Duplicate",
+                "View Server As Role",
+                "Delete role",
+            ]);
+            await userEvent.click(screen.getByRole("menuitem", { name: "View Server As Role" }));
+            expect(vm.viewAsRole).toHaveBeenCalledWith("vip");
+        });
+
+        it("offers viewing as a role only for the roles the user may view the server as", async () => {
+            render(<ServerRolesView vm={makeVm()} />);
+            await userEvent.click(screen.getByRole("button", { name: "More options for Admin" }));
+            expect(screen.queryByRole("menuitem", { name: "View Server As Role" })).not.toBeInTheDocument();
         });
 
         it("shows progress, channels left behind and notes", async () => {
@@ -239,6 +277,20 @@ describe("ServerRolesView", () => {
             expect(vm.setHoist).toHaveBeenCalledWith(false);
             await userEvent.click(screen.getByRole("switch", { name: /Allow anyone to @mention/ }));
             expect(vm.setMentionable).toHaveBeenCalledWith(true);
+        });
+
+        it("views the server as the role from the foot of the Display tab", async () => {
+            const vm = makeVm({ editor });
+            const { rerender } = render(<ServerRolesView vm={vm} />);
+            const section = screen.getByRole("region", { name: "View Server As Role" });
+            expect(section.textContent).toContain(
+                "This will let you test what actions this role can take and what channels it can see.",
+            );
+            await userEvent.click(within(section).getByRole("button", { name: "View Server As Role" }));
+            expect(vm.viewAsRole).toHaveBeenCalledWith("mod");
+
+            rerender(<ServerRolesView vm={makeVm({ editor: { ...editor, viewable: false } })} />);
+            expect(screen.queryByRole("region", { name: "View Server As Role" })).not.toBeInTheDocument();
         });
 
         it("offers gradient presets for gradient roles", async () => {

@@ -19,6 +19,7 @@ import { timeout } from "../utils/promise";
 import { type ICommand } from "./AutocompleteProvider";
 import type AutocompleteProvider from "./AutocompleteProvider";
 import SpaceProvider from "./SpaceProvider";
+import RoleProvider from "./RoleProvider";
 import { TimelineRenderingType } from "../contexts/RoomContext";
 import { filterBoolean } from "../utils/arrays";
 
@@ -29,7 +30,7 @@ export interface ISelectionRange {
 }
 
 export interface ICompletion {
-    type?: "at-room" | "command" | "community" | "room" | "user" | "custom-emoji";
+    type?: "at-room" | "command" | "community" | "room" | "user" | "role" | "custom-emoji";
     completion: string;
     completionId?: string;
     component: ReactElement<RefAttributes<HTMLElement> & HTMLAttributes<HTMLElement>>;
@@ -54,7 +55,15 @@ export interface ICompletion {
     getUserStatus?: () => UserStatus | undefined;
 }
 
-const PROVIDERS = [UserProvider, RoomProvider, EmojiProvider, NotifProvider, CommandProvider, SpaceProvider];
+const PROVIDERS = [
+    UserProvider,
+    RoleProvider,
+    RoomProvider,
+    EmojiProvider,
+    NotifProvider,
+    CommandProvider,
+    SpaceProvider,
+];
 
 // Providers will get rejected if they take longer than this.
 const PROVIDER_COMPLETION_TIMEOUT = 3000;

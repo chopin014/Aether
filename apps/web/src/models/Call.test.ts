@@ -1227,6 +1227,29 @@ describe("ElementCall with the React component embedding", () => {
         expect(changed).toHaveBeenCalledTimes(2);
     });
 
+    it("clears the remote play transport when closing and refuses it after destruction", () => {
+        const transport = {
+            localIdentity: "me",
+            connected: true,
+            sendInput: vi.fn(),
+            sendOffer: vi.fn(),
+            subscribe: vi.fn(),
+            remoteIdentities: vi.fn(),
+        };
+        const changed = vi.fn();
+        call.on(CallEvent.RemotePlayTransport, changed);
+        call.handleRemotePlayTransport(transport);
+        call.handleRemotePlayTransport(transport);
+        expect(call.remotePlayTransport).toBe(transport);
+        expect(changed).toHaveBeenCalledOnce();
+        call.close();
+        expect(call.remotePlayTransport).toBeNull();
+        expect(changed).toHaveBeenCalledTimes(2);
+        call.destroy();
+        call.handleRemotePlayTransport(transport);
+        expect(call.remotePlayTransport).toBeNull();
+    });
+
     /** Runs with the real Element Call component selected, which the test setup otherwise swaps for its mock. */
     function withRealComponent(): () => void {
         const getValue = vi.mocked(SettingsStore.getValue).getMockImplementation()!;
@@ -1621,7 +1644,12 @@ describe("ElementCall with the React component embedding", () => {
     });
 
     describe("screen sharing", () => {
-        const sharing = { available: true, sharing: false, remoteSharerIds: ["@alice:example.org"] };
+        const sharing = {
+            available: true,
+            sharing: false,
+            remoteSharerIds: ["@alice:example.org"],
+            remoteSharerIdentities: ["@alice:example.org:ALICE"],
+        };
 
         it("publishes each change in screen sharing once", () => {
             const changed = vi.fn();
@@ -1633,6 +1661,14 @@ describe("ElementCall with the React component embedding", () => {
             call.handleScreenShare({ ...sharing, sharing: true });
             expect(changed).toHaveBeenCalledTimes(2);
             expect(call.screenShare.sharing).toBe(true);
+        });
+
+        it("publishes a share moving to another of the same person's devices", () => {
+            const changed = vi.fn();
+            call.handleScreenShare(sharing);
+            call.on(CallEvent.ScreenShare, changed);
+            call.handleScreenShare({ ...sharing, remoteSharerIdentities: ["@alice:example.org:PHONE"] });
+            expect(changed).toHaveBeenCalledOnce();
         });
 
         it("floats only while someone else is sharing a screen", () => {

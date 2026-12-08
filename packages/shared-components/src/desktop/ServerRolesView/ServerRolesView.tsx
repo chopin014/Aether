@@ -18,6 +18,8 @@ export interface RoleListItem {
     memberCount: number;
     /** Whether the user may edit it: it ranks below their highest role, or they own the server. */
     editable: boolean;
+    /** Whether the user may view the server as someone holding it, to check what it can see and do. */
+    viewable: boolean;
 }
 
 /** Where a permission is enforced, shown as a badge beside it. */
@@ -79,6 +81,8 @@ export interface RoleEditorSnapshot {
     candidates: RoleMemberItem[];
     /** Whether the user may give and take this role. */
     canManageMembers: boolean;
+    /** Whether the user may view the server as someone holding this role. */
+    viewable: boolean;
     /** Whether there are changes to save. */
     dirty: boolean;
     saving: boolean;
@@ -128,6 +132,11 @@ export interface ServerRolesViewActions {
     /** Reorder roles, listed from the highest, after a drag. */
     reorderRoles: (order: string[]) => void;
     applyNow: () => void;
+    /**
+     * See the server as someone holding just this role would, leaving the settings. With unsaved changes it flashes
+     * the unsaved-changes bar instead.
+     */
+    viewAsRole: (roleId: string) => void;
     setTab: (tab: RoleEditorSnapshot["tab"]) => void;
     setName: (name: string) => void;
     setStyle: (style: RoleStyle) => void;

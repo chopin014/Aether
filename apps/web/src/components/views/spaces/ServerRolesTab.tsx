@@ -8,11 +8,13 @@ import { ServerRolesViewModel } from "../../../viewmodels/roles/ServerRolesViewM
 interface Props {
     client: MatrixClient;
     space: Room;
+    /** Closes the server's settings. */
+    closeSettings?: () => void;
 }
 
 /** The Roles page of a server's settings. */
-export function ServerRolesTab({ client, space }: Props): JSX.Element {
-    const vm = useCreateAutoDisposedViewModel(() => new ServerRolesViewModel({ client, space }));
+export function ServerRolesTab({ client, space, closeSettings }: Props): JSX.Element {
+    const vm = useCreateAutoDisposedViewModel(() => new ServerRolesViewModel({ client, space, closeSettings }));
     return (
         <SettingsTab>
             <ServerRolesView vm={vm} />

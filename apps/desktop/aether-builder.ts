@@ -39,7 +39,11 @@ const config = {
     protocols: { name: "Aether", schemes: ["im.aetherspace.desktop", "aether", "matrix"] },
     linux: {
         ...base.linux,
-        extraResources: [{ from: "native-dist", to: "native/nvenc" }],
+        extraResources: [
+            { from: "native-dist", to: "native/nvenc" },
+            // Remote play's virtual controllers (see src/remote-play-pads.ts).
+            { from: "native-pad", to: "native/remote-play" },
+        ],
         // Both formats update in the app: the AppImage replaces itself, the .deb installs through the package manager.
         target: ["AppImage", "deb"],
         executableName: "aether",
@@ -52,6 +56,8 @@ const config = {
         target: ["nsis"],
         icon: "aether/icon.ico",
         forceCodeSigning: false,
+        // Remote play's virtual controllers (see src/remote-play-pads.ts).
+        extraResources: [{ from: "native-pad", to: "native/remote-play" }],
     },
     nsis: {
         oneClick: false,

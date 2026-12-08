@@ -17,6 +17,7 @@ import { bodyToNode } from "../../HtmlUtils";
 import {
     combineRenderers,
     mentionPillRenderer,
+    roleMentionRenderer,
     keywordPillRenderer,
     ambiguousLinkTooltipRenderer,
     spoilerRenderer,
@@ -34,6 +35,7 @@ vi.mock("../../HtmlUtils", async () => ({
 vi.mock("../../renderer", () => ({
     combineRenderers: vi.fn(),
     mentionPillRenderer: vi.fn(),
+    roleMentionRenderer: vi.fn(),
     keywordPillRenderer: vi.fn(),
     ambiguousLinkTooltipRenderer: vi.fn(),
     codeBlockRenderer: vi.fn(),
@@ -446,6 +448,7 @@ describe("EventContentBodyViewModel", () => {
 
         expect(mockedCombineRenderers).toHaveBeenCalledWith(
             mentionPillRenderer,
+            roleMentionRenderer,
             keywordPillRenderer,
             ambiguousLinkTooltipRenderer,
             spoilerRenderer,
@@ -471,6 +474,6 @@ describe("EventContentBodyViewModel", () => {
             }),
         );
 
-        expect(mockedCombineRenderers).toHaveBeenCalledWith(mentionPillRenderer);
+        expect(mockedCombineRenderers).toHaveBeenCalledWith(mentionPillRenderer, roleMentionRenderer);
     });
 });

@@ -10,10 +10,12 @@ import {
     ReactionIcon,
     ScreenShareIcon,
     SendIcon,
+    ShareComputerIcon,
     SignalIcon,
     StickerIcon,
 } from ".";
 import { SoundboardIcon } from "../SoundboardView";
+import { WatchTogetherIcon } from "../WatchTogetherView/WatchTogetherIcon";
 
 describe("LiveIcons", () => {
     it.each([
@@ -21,6 +23,7 @@ describe("LiveIcons", () => {
         ["noise suppression", <NoiseSuppressionIcon key="noise" />],
         ["reaction", <ReactionIcon key="reaction" />],
         ["screen share", <ScreenShareIcon key="share" />],
+        ["share computer", <ShareComputerIcon key="computer" />],
         ["signal", <SignalIcon key="signal" bars={4} />],
         ["add", <AddIcon key="add" />],
         ["sticker", <StickerIcon key="sticker" />],
@@ -55,6 +58,8 @@ describe("LiveIcons", () => {
 
     it.each([
         ["screen share", () => <ScreenShareIcon />],
+        ["share computer", () => <ShareComputerIcon />],
+        ["watch together", () => <WatchTogetherIcon />],
         ["reaction", () => <ReactionIcon />],
         ["sticker", () => <StickerIcon />],
     ])("gives each %s icon its own mask", (_name, Icon) => {

@@ -538,7 +538,7 @@ index 0000000..1496bec
 +    };
 +}
 diff --git a/dist/element-call.js b/dist/element-call.js
-index e597a18..f370f4c 100644
+index e597a18..4bd56d2 100644
 --- a/dist/element-call.js
 +++ b/dist/element-call.js
 @@ -1,3 +1,4 @@
@@ -634,13 +634,18 @@ index e597a18..f370f4c 100644
  				} else n.value?.case === "user" && kb(n, n.value.value), this.emit(Y.DataPacketReceived, n, Pu.NONE);
  			} finally {
  				t();
-@@ -16782,14 +16827,15 @@ var Db = 64e3, Ob = class extends mp.EventEmitter {
+@@ -16782,14 +16827,20 @@ var Db = 64e3, Ob = class extends mp.EventEmitter {
  	}
  	sendDataPacket(e, t) {
  		return K(this, void 0, void 0, function* () {
 -			if (yield this.ensurePublisherConnected(t), this.e2eeManager && this.e2eeManager.isDataChannelEncryptionEnabled) {
++			// Aether: a controller state is sent now or not at all. It must not wait behind another message's publisher
++			// setup and go out after newer states, so it skips the shared wait and is dropped unless the channel is open.
++			const aetherInputNow = t === My.LOSSY && e.value?.case === "user" && e.value.value?.topic === aetherRemotePlayInputTopic;
++			if (aetherInputNow && !(this.pcManager?.publisher?.isICEConnected && this.dataChannelForKind(My.LOSSY)?.readyState === "open")) throw new Wm("remote play input dropped: the data channel is not open");
 +			// Aether: sealed messages are Olm ciphertext already, and must be readable before the sender's media key is.
-+			if (yield this.ensurePublisherConnected(t), this.e2eeManager && this.e2eeManager.isDataChannelEncryptionEnabled && !(e.value?.case === "user" && e.value.value?.topic === aetherSealedTopic)) {
++			// Remote play's controller packets are sealed end to end by their own per-grant keys.
++			if (aetherInputNow || (yield this.ensurePublisherConnected(t)), this.e2eeManager && this.e2eeManager.isDataChannelEncryptionEnabled && !(e.value?.case === "user" && (e.value.value?.topic === aetherSealedTopic || e.value.value?.topic === aetherRemotePlayInputTopic))) {
  				let t = b_(e);
  				if (t) {
  					let n = yield this.e2eeManager.encryptData(t.toBinary());
@@ -652,7 +657,7 @@ index e597a18..f370f4c 100644
  							iv: n.iv,
  							keyIndex: n.keyIndex
  						})
-@@ -16843,7 +16889,17 @@ var Db = 64e3, Ob = class extends mp.EventEmitter {
+@@ -16843,7 +16894,17 @@ var Db = 64e3, Ob = class extends mp.EventEmitter {
  	}
  	ensurePublisherConnected(e) {
  		return K(this, void 0, void 0, function* () {
@@ -671,7 +676,7 @@ index e597a18..f370f4c 100644
  		});
  	}
  	verifyTransport() {
-@@ -19409,6 +19465,8 @@ var AS = class extends mp.EventEmitter {
+@@ -19409,6 +19470,8 @@ var AS = class extends mp.EventEmitter {
  	}
  	setVolume(e) {
  		var t;
@@ -680,7 +685,7 @@ index e597a18..f370f4c 100644
  		for (let n of this.attachedElements) this.audioContext ? (t = this.gainNode) == null || t.gain.setTargetAtTime(e, 0, .1) : n.volume = e;
  		ug() && this._mediaStreamTrack._setVolume(e), this.elementVolume = e;
  	}
-@@ -19422,6 +19480,8 @@ var AS = class extends mp.EventEmitter {
+@@ -19422,6 +19485,8 @@ var AS = class extends mp.EventEmitter {
  	}
  	setSinkId(e) {
  		return K(this, void 0, void 0, function* () {
@@ -689,7 +694,7 @@ index e597a18..f370f4c 100644
  			this.sinkId = e, yield Promise.all(this.attachedElements.map((t) => {
  				if (Zh(t)) return t.setSinkId(e);
  			}));
-@@ -19438,6 +19498,8 @@ var AS = class extends mp.EventEmitter {
+@@ -19438,6 +19503,8 @@ var AS = class extends mp.EventEmitter {
  		return e ? (t = super.detach(e), this.audioContext && (this.attachedElements.length > 0 ? this.connectWebAudio(this.audioContext, this.attachedElements[0]) : this.disconnectWebAudio())) : (t = super.detach(), this.disconnectWebAudio()), t;
  	}
  	setAudioContext(e) {
@@ -698,7 +703,7 @@ index e597a18..f370f4c 100644
  		this.audioContext = e, e && this.attachedElements.length > 0 ? this.connectWebAudio(e, this.attachedElements[0]) : e || this.disconnectWebAudio();
  	}
  	setWebAudioPlugins(e) {
-@@ -19863,7 +19925,10 @@ var BS = class extends RS {
+@@ -19863,7 +19930,10 @@ var BS = class extends RS {
  				} catch {}
  				e.isMuted || (this.log.debug("track ended, attempting to use a different device", Th(e)), Vg(e) ? yield e.restartTrack({ deviceId: "default" }) : yield e.restartTrack());
  			} catch {
@@ -710,7 +715,7 @@ index e597a18..f370f4c 100644
  			}
  		}), this.audioTrackPublications = /* @__PURE__ */ new Map(), this.videoTrackPublications = /* @__PURE__ */ new Map(), this.trackPublications = /* @__PURE__ */ new Map(), this.engine = n, this.roomOptions = r, this.setupEngine(n), this.activeDeviceMap = /* @__PURE__ */ new Map([
  			["audioinput", "default"],
-@@ -21148,7 +21213,8 @@ var KS = 4e3, qS = 3e4, JS = class e extends mp.EventEmitter {
+@@ -21148,7 +21218,8 @@ var KS = 4e3, qS = 3e4, JS = class e extends mp.EventEmitter {
  			n && n.setSubscriptionError(e.err);
  		}, this.handleDataPacket = (e, t) => {
  			let n = this.remoteParticipants.get(e.participantIdentity);
@@ -720,7 +725,7 @@ index e597a18..f370f4c 100644
  			else if (e.value.case === "transcription") this.handleTranscription(n, e.value.value);
  			else if (e.value.case === "sipDtmf") this.handleSipDtmf(n, e.value.value);
  			else if (e.value.case === "chatMessage") this.handleChatMessage(n, e.value.value);
-@@ -21169,8 +21235,8 @@ var KS = 4e3, qS = 3e4, JS = class e extends mp.EventEmitter {
+@@ -21169,8 +21240,8 @@ var KS = 4e3, qS = 3e4, JS = class e extends mp.EventEmitter {
  					default: this.log.warn(`Unknown rpcResponse.value.case: ${t.value.case}`, this.logContext);
  				}
  			} else e.value.case === "rpcAck" && this.rpcClientManager.handleIncomingRpcAck(e.value.value.requestId);
@@ -731,7 +736,7 @@ index e597a18..f370f4c 100644
  		}, this.handleSipDtmf = (e, t) => {
  			this.emit(q.SipDTMFReceived, t, e), e?.emit(J.SipDTMFReceived, t);
  		}, this.handleTranscription = (e, t) => {
-@@ -21711,7 +21777,7 @@ var KS = 4e3, qS = 3e4, JS = class e extends mp.EventEmitter {
+@@ -21711,7 +21782,7 @@ var KS = 4e3, qS = 3e4, JS = class e extends mp.EventEmitter {
  				}), this.localParticipant.trackPublications.forEach((t) => {
  					var n, r, i;
  					t.track && this.localParticipant.unpublishTrack(t.track, e), e ? ((n = t.track) == null || n.detach(), (r = t.track) == null || r.stop()) : (i = t.track) == null || i.stopMonitor();
@@ -740,7 +745,7 @@ index e597a18..f370f4c 100644
  			} finally {
  				this.setAndEmitConnectionState(GS.Disconnected), this.emit(q.Disconnected, t);
  			}
-@@ -37062,11 +37128,12 @@ var fX = qi.createInstance(), pX = /* @__PURE__ */ function(e) {
+@@ -37062,11 +37133,12 @@ var fX = qi.createInstance(), pX = /* @__PURE__ */ function(e) {
  async function kX(e, t, n, r, i, a) {
  	let o;
  	try {
@@ -755,7 +760,7 @@ index e597a18..f370f4c 100644
  	let s, c = i?.matrixRTCMode === void 0, l = i?.matrixRTCMode === x.Matrix_2_0;
  	if (c || l) try {
  		return a?.info(`Trying to get JWT via default endpoint for focus ${n}...`), AX(await NX(t, n, r, o, i?.delayEndpointBaseUrl, i?.delayId));
-@@ -42205,17 +42272,244 @@ function y4(e, t) {
+@@ -42205,17 +42277,244 @@ function y4(e, t) {
  	};
  }
  //#endregion
@@ -1009,7 +1014,7 @@ index e597a18..f370f4c 100644
  		rtsSession$: s
  	};
  }
-@@ -42228,7 +42522,7 @@ var x4 = /* @__PURE__ */ function(e) {
+@@ -42228,7 +42527,7 @@ var x4 = /* @__PURE__ */ function(e) {
  		return this._livekitAlias;
  	}
  	constructor(e, t) {
@@ -1018,7 +1023,7 @@ index e597a18..f370f4c 100644
  		let { transport: n, client: r, scope: i } = e;
  		this.scope = i, this.livekitRoom = e.livekitRoomFactory(), this.transport = n, this.client = r, this.remoteParticipants$ = i.behavior(oL(this.livekitRoom)), this.logRemoteTrackEvents(), i.onEnd(() => {
  			this.logger.info("Connection scope ended, stopping connection"), this.stop();
-@@ -42249,9 +42543,19 @@ var x4 = /* @__PURE__ */ function(e) {
+@@ -42249,9 +42548,19 @@ var x4 = /* @__PURE__ */ function(e) {
  		try {
  			this._state$.next("FetchingConfig");
  			let { url: e, jwt: t, livekitAlias: n } = this.existingSFUConfig ?? await this.getSFUConfigForRemoteConnection();
@@ -1040,7 +1045,7 @@ index e597a18..f370f4c 100644
  			});
  			try {
  				this.logger.info(`livekitRoom.connect ${e}`), await this.livekitRoom.connect(e, t), this.logger.info(`livekitRoom.connect SUCCESS ${e}`);
-@@ -42264,6 +42568,8 @@ var x4 = /* @__PURE__ */ function(e) {
+@@ -42264,6 +42573,8 @@ var x4 = /* @__PURE__ */ function(e) {
  				this.logger.debug("Connect aborted because the connection was stopped");
  				return;
  			}
@@ -1049,7 +1054,7 @@ index e597a18..f370f4c 100644
  			throw this.logger.debug(`Failed to connect to LiveKit room: ${e}`), this._state$.next(e instanceof hX ? e : e instanceof Error ? new xX(e) : new xX(/* @__PURE__ */ Error(`${e}`))), e;
  		}
  	}
-@@ -42275,28 +42581,67 @@ var x4 = /* @__PURE__ */ function(e) {
+@@ -42275,28 +42586,67 @@ var x4 = /* @__PURE__ */ function(e) {
  	}
  }, C4 = /* @__PURE__ */ function(e) {
  	return e.Waiting = "transport_waiting", e;
@@ -1132,7 +1137,7 @@ index e597a18..f370f4c 100644
  		_.info(`Local connection updated: ${e?.transport?.livekit_service_url}`);
  	})), null);
  	C.pipe(wA((e) => e ? Yk(e.livekitRoom, q.MediaDevicesError, (e) => Xm.getFailure(e) ?? null) : Ck(null))).pipe(e.bind()).subscribe((e) => {
-@@ -42392,6 +42737,12 @@ var x4 = /* @__PURE__ */ function(e) {
+@@ -42392,6 +42742,12 @@ var x4 = /* @__PURE__ */ function(e) {
  	let ue = e.behavior(C.pipe(F((e) => e?.livekitRoom?.localParticipant ?? null), kA((e) => {
  		_.debug("participant$ updated:", e?.identity);
  	})));
@@ -1145,7 +1150,7 @@ index e597a18..f370f4c 100644
  	e.reconcile(e.behavior(Lk([S, h])), async ([e, t]) => {
  		if (e?.delegationSupported && t !== null) try {
  			await kX(c, m, e.transport.livekit_service_url, d, {
-@@ -42415,8 +42766,41 @@ var x4 = /* @__PURE__ */ function(e) {
+@@ -42415,8 +42771,41 @@ var x4 = /* @__PURE__ */ function(e) {
  			_.info(`Pausing ${t} track (uncertain MatrixRTC connection)`), e.track.pauseUpstream().catch((e) => _.error(`Failed to pause ${t} track after entering uncertain MatrixRTC connection`, e));
  		}
  	});
@@ -1189,7 +1194,7 @@ index e597a18..f370f4c 100644
  		let e = {
  			audio: {
  				autoGainControl: !1,
-@@ -42452,6 +42836,16 @@ var x4 = /* @__PURE__ */ function(e) {
+@@ -42452,6 +42841,16 @@ var x4 = /* @__PURE__ */ function(e) {
  		_.info(`toggleScreenSharing called. Switching ${n ? "On" : "Off"}`);
  		let r = ue.value;
  		r && T4(r.setScreenShareEnabled(n, e, t), n, _, (e) => fe.next(e));
@@ -1206,7 +1211,7 @@ index e597a18..f370f4c 100644
  	}), {
  		startTracks: D,
  		requestJoinAndPublish: k,
-@@ -42490,6 +42884,7 @@ function D4(e, t, n, { encryptMedia: r, matrixRTCMode: i, delayedLeaveTimings: a
+@@ -42490,6 +42889,7 @@ function D4(e, t, n, { encryptMedia: r, matrixRTCMode: i, delayedLeaveTimings: a
  		delayedLeaveEventRestartLocalTimeoutMs: a.restart_timeout_ms,
  		networkErrorRetryMs: l.network_error_retry_ms,
  		membershipEventExpiryMs: l.membership_event_expiry_ms,
@@ -1214,7 +1219,7 @@ index e597a18..f370f4c 100644
  		keyRotationParticipantLimit: l.key_rotation_participant_limit,
  		unstableSendStickyEvents: i === x.Matrix_2_0,
  		maximumNetworkErrorRetryCount: f
-@@ -42497,6 +42892,11 @@ function D4(e, t, n, { encryptMedia: r, matrixRTCMode: i, delayedLeaveTimings: a
+@@ -42497,6 +42897,11 @@ function D4(e, t, n, { encryptMedia: r, matrixRTCMode: i, delayedLeaveTimings: a
  }
  //#endregion
  //#region src/state/CallViewModel/localMember/RtcTransportAutoDiscovery.ts
@@ -1226,7 +1231,7 @@ index e597a18..f370f4c 100644
  var O4 = class {
  	constructor({ client: e, resolvedConfig: t, logger: n }) {
  		this.client = e, this.resolvedConfig = t, this.logger = n.getChild("[RtcTransportAutoDiscovery]");
-@@ -42504,6 +42904,12 @@ var O4 = class {
+@@ -42504,6 +42909,12 @@ var O4 = class {
  	async discoverPreferredTransport() {
  		let e = await this.tryBackendTransports();
  		if (e) return this.logger.info(`Found backend transport: ${e.livekit_service_url}`), e;
@@ -1239,7 +1244,7 @@ index e597a18..f370f4c 100644
  		let t = this.tryConfigTransport();
  		return t ? (this.logger.info(`Found app config transport: ${t.livekit_service_url}`), t) : null;
  	}
-@@ -42511,7 +42917,8 @@ var O4 = class {
+@@ -42511,7 +42922,8 @@ var O4 = class {
  		let e = this.client;
  		this.logger.info("First try to use getRTCTransports end point ...");
  		try {
@@ -1249,7 +1254,7 @@ index e597a18..f370f4c 100644
  			if (n) return n;
  			this.logger.info("No livekit transport found in getRTCTransports end point", t);
  		} catch (e) {
-@@ -42532,7 +42939,92 @@ var O4 = class {
+@@ -42532,7 +42944,92 @@ var O4 = class {
  function k4(e) {
  	return "transport" in e && "sfuConfig" in e;
  }
@@ -1343,7 +1348,7 @@ index e597a18..f370f4c 100644
  	let i = V.getChild("[LocalTransport]"), a = new O4({
  		client: t,
  		resolvedConfig: ce.get(),
-@@ -42548,7 +43040,30 @@ async function A4({ ownMembershipIdentity: e, client: t, roomId: n, matrixRTCMod
+@@ -42548,7 +43045,30 @@ async function A4({ ownMembershipIdentity: e, client: t, roomId: n, matrixRTCMod
  		throw i.error(`Failed to authenticate to transport ${s.livekit_service_url}`, e), M4(e);
  	}
  }
@@ -1374,7 +1379,7 @@ index e597a18..f370f4c 100644
  	return {
  		transport: e,
  		sfuConfig: await kX(i, n, e.livekit_service_url, r, { matrixRTCMode: t }, a)
-@@ -42571,7 +43086,7 @@ var N4 = (e, t) => {
+@@ -42571,7 +43091,7 @@ var N4 = (e, t) => {
  		membershipsWithTransport$: n,
  		transports$: e.behavior(n.pipe(SL((e) => e.flatMap(({ transport: e }) => e ? [e] : []))))
  	};
@@ -1383,7 +1388,7 @@ index e597a18..f370f4c 100644
  function R4(e) {
  	let t;
  	try {
-@@ -42634,6 +43149,33 @@ function H4() {
+@@ -42634,6 +43154,33 @@ function H4() {
  }
  //#endregion
  //#region src/state/CallViewModel/remoteMembers/ConnectionFactory.ts
@@ -1417,7 +1422,7 @@ index e597a18..f370f4c 100644
  var U4 = class {
  	constructor(e, t, n, r, i, a, o) {
  		this.client = e, this.roomId = t, this.devices = n, this.processorState$ = r, this.controlledAudioDevices = a;
-@@ -42647,7 +43189,11 @@ var U4 = class {
+@@ -42647,7 +43194,11 @@ var U4 = class {
  				},
  				controlledAudioDevices: this.controlledAudioDevices
  			});
@@ -1430,7 +1435,7 @@ index e597a18..f370f4c 100644
  		};
  		this.livekitRoomFactory = o ?? s;
  	}
-@@ -42699,7 +43245,7 @@ function W4({ devices: e, processorState: t, e2eeLivekitOptions: n, controlledAu
+@@ -42699,7 +43250,7 @@ function W4({ devices: e, processorState: t, e2eeLivekitOptions: n, controlledAu
  			autoGainControl: b.getValue()
  		},
  		audioOutput: { deviceId: r ? void 0 : e.audioOutput.selected$.value?.id },
@@ -1439,7 +1444,7 @@ index e597a18..f370f4c 100644
  	};
  }
  //#endregion
-@@ -42895,7 +43441,8 @@ var c3 = class {
+@@ -42895,7 +43446,8 @@ var c3 = class {
  	constructor(e, t, n, r, i, a) {
  		this.connection = e, this.muteStates = n, this.logger = i, this.shouldPublish = !1, this.scope = new yL();
  		let o = e.livekitRoom;
@@ -1449,7 +1454,7 @@ index e597a18..f370f4c 100644
  			this.logger.error("Failed to set E2EE enabled on room", e);
  		}), this.observeTrackProcessors(this.scope, o, r), this.observeMediaDevices(this.scope, t, a), this.workaroundRestartAudioInputTrackChrome(t, this.scope), this.connection.livekitRoom.localParticipant.on(J.LocalTrackPublished, this.onLocalTrackPublished.bind(this));
  	}
-@@ -42935,6 +43482,21 @@ var c3 = class {
+@@ -42935,6 +43487,21 @@ var c3 = class {
  		let e = this.connection.livekitRoom;
  		this.observeMuteStates();
  		let t = this.muteStates.audio.enabled$.value, n = this.muteStates.video.enabled$.value;
@@ -1471,7 +1476,7 @@ index e597a18..f370f4c 100644
  		return t && n ? e.localParticipant.enableCameraAndMicrophone() : t ? e.localParticipant.setMicrophoneEnabled(!0) : n && e.localParticipant.setCameraEnabled(!0), Promise.resolve();
  	}
  	async pauseUpstreams(e, t) {
-@@ -43118,6 +43680,462 @@ function _3(e, t) {
+@@ -43118,6 +43685,635 @@ function _3(e, t) {
  }
  //#endregion
  //#region src/state/media/UserMediaViewModel.ts
@@ -1772,6 +1777,179 @@ index e597a18..f370f4c 100644
 +		session.aetherSetCarrier(void 0);
 +	};
 +}
++// Aether: remote play's call data (Aether's `activities/remote-play`). Controller packets go to one participant,
++// unordered and never resent (a newer state replaces a lost one), and are sealed by the host and guest themselves with
++// keys they exchanged over Olm, so they skip LiveKit's data encryption. Announcements of open seats are reliable and
++// use LiveKit's data encryption. Senders are the LiveKit identities the media server reports; the host maps them to
++// call memberships itself and trusts only what the per-grant keys prove.
++const aetherRemotePlayInputTopic = "io.aether.remote_play.input";
++const aetherRemotePlayOfferTopic = "io.aether.remote_play.offer";
++const aetherRemotePlayMaxInput = 128;
++const aetherRemotePlayMaxOffer = 4096;
++function aetherCreateRemotePlayTransport(local) {
++	// Remote play needs the media room's data channels only: a Matrix sync interruption must not stop a game while
++	// they keep working. While just the signalling connection reconnects, data still flows.
++	const roomOnline = (room) => room?.state === "connected" || room?.state === "signalReconnecting";
++	const currentRoom = () => local.connection$.value?.livekitRoom;
++	const publisher = () => {
++		const participant = local.participant$.value;
++		return roomOnline(currentRoom()) && participant?.publishData ? participant : null;
++	};
++	const sent = (operation) => Promise.resolve(operation).then(() => true, () => false);
++	const lossyOpen = (room) => {
++		const engine = room?.engine;
++		if (engine?.pcManager?.publisher?.isICEConnected && engine.dataChannelForKind(My.LOSSY)?.readyState === "open") return true;
++		// Not ready: start setting it up, as a send would, without waiting for it. A muted guest with its camera off
++		// may publish nothing else that would.
++		engine?.ensurePublisherConnected?.(My.LOSSY)?.catch(() => {});
++		return false;
++	};
++	// Sharers whose stream this device plays a game on: their frames are shown as soon as they arrive.
++	const fastPlayout = /* @__PURE__ */ new Set();
++	const applyPlayout = (room, identity) => {
++		const participant = room?.remoteParticipants.get(identity);
++		if (!participant) return;
++		const fast = fastPlayout.has(identity);
++		for (const publication of participant.trackPublications.values()) {
++			if (publication.source !== Z.Source.ScreenShare && publication.source !== Z.Source.ScreenShareAudio) continue;
++			const receiver = publication.track?.receiver;
++			if (!receiver) continue;
++			if ("jitterBufferTarget" in receiver) receiver.jitterBufferTarget = fast ? 0 : null;
++			if ("playoutDelayHint" in receiver) receiver.playoutDelayHint = fast ? 0 : null;
++		}
++	};
++	// Sharers whose picture this device gets straight from them while playing: the media server stops sending it here.
++	// With nobody else watching, the sharer then stops encoding and sending it to the server too. The same for their
++	// share's sound, while that comes straight too.
++	const quietShares = /* @__PURE__ */ new Set();
++	const quietSound = /* @__PURE__ */ new Set();
++	const applyQuiet = (room, identity) => {
++		const participant = room?.remoteParticipants.get(identity);
++		if (!participant) return;
++		for (const publication of participant.trackPublications.values()) {
++			const quiet = publication.source === Z.Source.ScreenShare ? quietShares.has(identity) : publication.source === Z.Source.ScreenShareAudio ? quietSound.has(identity) : null;
++			if (quiet === null || !publication.isDesired) continue;
++			if (quiet) publication.setEnabled(false);
++			else if (publication.requestedDisabled !== void 0) {
++				// Back to the call's own rule: sent while the tile is visible.
++				publication.requestedDisabled = void 0;
++				publication.emitTrackUpdate();
++			}
++		}
++	};
++	return {
++		get localIdentity() {
++			return local.participant$.value?.identity ?? null;
++		},
++		/** Whether this device's media room is connected, so data can be sent now. */
++		get connected() {
++			return roomOnline(currentRoom());
++		},
++		sendInput(identity, payload, reliable) {
++			const participant = publisher();
++			if (!participant || typeof identity !== "string" || !(payload instanceof Uint8Array) || payload.byteLength > aetherRemotePlayMaxInput) return Promise.resolve(false);
++			// A controller state is only worth sending now: LiveKit would otherwise wait up to its peer connection
++			// timeout for the data channel and send it late, after newer states, or after the room changed. Never on
++			// the ordered channel instead, which would queue states and replay them after a reconnection.
++			if (reliable !== true && !lossyOpen(currentRoom())) return Promise.resolve(false);
++			return sent(participant.publishData(payload, { reliable: reliable === true, topic: aetherRemotePlayInputTopic, destinationIdentities: [identity] }));
++		},
++		sendOffer(payload, identities) {
++			const participant = publisher();
++			const room = currentRoom();
++			if (!participant || !(payload instanceof Uint8Array) || payload.byteLength > aetherRemotePlayMaxOffer) return Promise.resolve(false);
++			// An announcement names the people playing: never send it in the clear in an encrypted call.
++			if (room?.isE2EEEnabled && !room.engine?.e2eeManager?.isDataChannelEncryptionEnabled) return Promise.resolve(false);
++			const options = { reliable: true, topic: aetherRemotePlayOfferTopic };
++			if (Array.isArray(identities)) options.destinationIdentities = identities.filter((identity) => typeof identity === "string");
++			return sent(participant.publishData(payload, options));
++		},
++		/** Trades smoothness for the least delay on a sharer's stream, while playing on it. */
++		setLowLatency(identity, enabled) {
++			if (typeof identity !== "string") return;
++			if (enabled) fastPlayout.add(identity);
++			else fastPlayout.delete(identity);
++			applyPlayout(local.connection$.value?.livekitRoom, identity);
++		},
++		/** Stops or resumes the media server sending a sharer's picture here, and its sound if asked, while they come another way. */
++		setShareQuiet(identity, quiet, sound) {
++			if (typeof identity !== "string") return;
++			if (quiet) quietShares.add(identity);
++			else quietShares.delete(identity);
++			if (quiet && sound === true) quietSound.add(identity);
++			else quietSound.delete(identity);
++			applyQuiet(local.connection$.value?.livekitRoom, identity);
++		},
++		subscribe(listener) {
++			let room = null;
++			const onSubscribed = (_track, _publication, participant) => {
++				if (fastPlayout.has(participant?.identity)) applyPlayout(room, participant.identity);
++				if (quietShares.has(participant?.identity)) applyQuiet(room, participant.identity);
++			};
++			const onData = (payload, participant, _kind, topic, encryptionType, senderIdentity) => {
++				const identity = participant?.identity ?? senderIdentity;
++				if (typeof identity !== "string" || !(payload instanceof Uint8Array)) return;
++				if (topic === aetherRemotePlayInputTopic) {
++					if (payload.byteLength <= aetherRemotePlayMaxInput) listener("input", payload, identity);
++				} else if (topic === aetherRemotePlayOfferTopic) {
++					if (payload.byteLength > aetherRemotePlayMaxOffer || (room?.isE2EEEnabled && encryptionType !== Pu.GCM)) return;
++					listener("offer", payload, identity);
++				}
++			};
++			// Tell remote play when the media drops and comes back in place, which keeps this transport bound.
++			let online = !1;
++			const onState = () => {
++				if (roomOnline(room) === online) return;
++				online = !online;
++				listener(online ? "online" : "offline", null, local.participant$.value?.identity ?? "");
++			};
++			const onJoined = (participant) => typeof participant?.identity === "string" && listener("joined", null, participant.identity);
++			const onLeft = (participant) => typeof participant?.identity === "string" && listener("left", null, participant.identity);
++			// Follow the media room across reconnections and transport changes. A new room voids anything still on its
++			// way from the old one; unsubscribing only stops listening.
++			const attach = (next, quietly) => {
++				if (next === room) return;
++				const replaced = room !== null;
++				room?.off(q.DataReceived, onData);
++				room?.off(q.ParticipantConnected, onJoined);
++				room?.off(q.ParticipantDisconnected, onLeft);
++				room?.off(q.TrackSubscribed, onSubscribed);
++				room?.off(q.ConnectionStateChanged, onState);
++				room = next ?? null;
++				room?.on(q.DataReceived, onData);
++				room?.on(q.ParticipantConnected, onJoined);
++				room?.on(q.ParticipantDisconnected, onLeft);
++				room?.on(q.TrackSubscribed, onSubscribed);
++				room?.on(q.ConnectionStateChanged, onState);
++				if (quietly) return;
++				if (replaced) listener("reset", null, local.participant$.value?.identity ?? "");
++				onState();
++			};
++			// The first state is reported too, so a listener bound while offline hears when the media comes back.
++			const subscription = local.connection$.subscribe((connection) => attach(connection?.livekitRoom));
++			return () => {
++				subscription.unsubscribe();
++				attach(null, !0);
++			};
++		},
++		/** This device's own screen share as published, video and sound, to stream it straight to a player too. */
++		localShareTracks() {
++			const participant = local.participant$.value;
++			if (!participant?.getTrackPublication) return [];
++			const tracks = [];
++			for (const source of [Z.Source.ScreenShare, Z.Source.ScreenShareAudio]) {
++				const track = participant.getTrackPublication(source)?.track?.mediaStreamTrack;
++				if (track?.readyState === "live") tracks.push(track);
++			}
++			return tracks;
++		},
++		/** The LiveKit identities of everyone else in the media room right now. */
++		remoteIdentities() {
++			const room = local.connection$.value?.livekitRoom;
++			return room ? [...room.remoteParticipants.keys()] : [];
++		}
++	};
++}
 +// Aether: sound triggers travel with the call, without Matrix message rate limits or history replay.
 +function aetherCreateSoundboardTransport(scope, local, media$) {
 +    return {
@@ -1934,7 +2112,7 @@ index e597a18..f370f4c 100644
  function v3(e, { rtcBackendIdentity: t, handRaised$: n, reaction$: r, statsType: i, ...a }) {
  	let { participant$: o } = a, s = e.behavior(o.pipe(wA((e) => (e && aL(e)) ?? Ck(void 0)))), c = new He(), l = new Rt(NaN), u = (e, t) => e.behavior(Lk([o, Et.value$]).pipe(wA(([e, n]) => e && n ? p3(e, t, i) : Ck(void 0))));
  	return {
-@@ -43127,6 +44145,7 @@ function v3(e, { rtcBackendIdentity: t, handRaised$: n, reaction$: r, statsType:
+@@ -43127,6 +44323,7 @@ function v3(e, { rtcBackendIdentity: t, handRaised$: n, reaction$: r, statsType:
  			videoSource: Z.Source.Camera
  		}),
  		type: "user",
@@ -1942,7 +2120,7 @@ index e597a18..f370f4c 100644
  		speaking$: e.behavior(o.pipe(wA((e) => e ? iL(e, J.IsSpeakingChanged).pipe(F((e) => e.isSpeaking)) : Ck(!1)))),
  		audioEnabled$: e.behavior(s.pipe(F((e) => e?.microphoneTrack?.isMuted === !1))),
  		videoEnabled$: e.behavior(s.pipe(F((e) => e?.cameraTrack?.isMuted === !1))),
-@@ -43153,7 +44172,7 @@ function y3(e, { mediaDevices: t, ...n }) {
+@@ -43153,7 +44350,7 @@ function y3(e, { mediaDevices: t, ...n }) {
  	return {
  		...r,
  		local: !0,
@@ -1951,7 +2129,7 @@ index e597a18..f370f4c 100644
  		alwaysShow$: se.value$,
  		setAlwaysShow: se.setValue,
  		switchCamera$: e.behavior(Wt === "desktop" ? Ck(null) : i.pipe(F((e) => {
-@@ -43209,7 +44228,7 @@ function x3(e, { pretendToBeDisconnected$: t, ...n }) {
+@@ -43209,7 +44406,7 @@ function x3(e, { pretendToBeDisconnected$: t, ...n }) {
  		...r,
  		...b3(e, {
  			pretendToBeDisconnected$: t,
@@ -1960,7 +2138,7 @@ index e597a18..f370f4c 100644
  		}),
  		local: !1,
  		speaking$: e.behavior(t.pipe(wA((e) => e ? Ck(!1) : r.speaking$))),
-@@ -43234,6 +44253,7 @@ function S3(e, t) {
+@@ -43234,6 +44431,7 @@ function S3(e, t) {
  function C3(e, t) {
  	return {
  		...S3(e, t),
@@ -1968,7 +2146,7 @@ index e597a18..f370f4c 100644
  		local: !0
  	};
  }
-@@ -43244,7 +44264,7 @@ function w3(e, { pretendToBeDisconnected$: t, ...n }) {
+@@ -43244,9 +44442,14 @@ function w3(e, { pretendToBeDisconnected$: t, ...n }) {
  		...S3(e, n),
  		...b3(e, {
  			pretendToBeDisconnected$: t,
@@ -1976,8 +2154,15 @@ index e597a18..f370f4c 100644
 +			sink$: e.behavior(Lk([n.participant$, aetherPlaybackVolume$]).pipe(F(([e, master]) => (t) => e?.setVolume(t * master, Z.Source.ScreenShareAudio))))
  		}),
  		local: !1,
++		// Aether: the sharer's identity as the media server knows it, so a host component can tell which of a person's
++		// devices shares. The share exists only once its participant publishes, so the participant is known by then.
++		get aetherIdentity() {
++			return n.participant$.value?.identity ?? null;
++		},
  		videoEnabled$: e.behavior(t.pipe(F((e) => !e))),
-@@ -43344,7 +44364,7 @@ function k3(e, t, n, r, i, a, o, s, c) {
+ 		audioEnabled$: e.behavior(n.participant$.pipe(wA((e) => e ? s3(e, Z.Source.ScreenShareAudio) : Ck(null)), F(Boolean)))
+ 	};
+@@ -43344,7 +44547,7 @@ function k3(e, t, n, r, i, a, o, s, c) {
  		}
  	}), A = w4({
  		scope: e,
@@ -1986,7 +2171,7 @@ index e597a18..f370f4c 100644
  		muteStates: i,
  		joinMatrixRTC: (e, n) => D4(t, E, e, {
  			encryptMedia: b !== void 0,
-@@ -43611,7 +44631,112 @@ function k3(e, t, n, r, i, a, o, s, c) {
+@@ -43611,7 +44814,118 @@ function k3(e, t, n, r, i, a, o, s, c) {
  		let t = {};
  		return e instanceof hX ? { transportError: e } : e === C4.Waiting ? null : (e.matrix instanceof hX && (t.matrixError = e.matrix), e.media instanceof hX ? t.publishError = e.media : typeof e.media == "object" && e.media.connection instanceof hX && (t.connectionError = e.media.connection), t);
  	})), null);
@@ -2026,12 +2211,13 @@ index e597a18..f370f4c 100644
 +		Lk([fe, _t], (shares, sharing) => ({
 +			available: vt !== null,
 +			sharing,
-+			remoteSharerIds: [...new Set(shares.filter((share) => !share.local).map((share) => share.userId))].sort()
++			remoteSharerIds: [...new Set(shares.filter((share) => !share.local).map((share) => share.userId))].sort(),
++			remoteSharerIdentities: [...new Set(shares.filter((share) => !share.local && typeof share.aetherIdentity === "string").map((share) => share.aetherIdentity))].sort()
 +		})).pipe(
-+			$e((previous, next) => previous.available === next.available && previous.sharing === next.sharing && previous.remoteSharerIds.length === next.remoteSharerIds.length && previous.remoteSharerIds.every((userId, index) => userId === next.remoteSharerIds[index])),
++			$e((previous, next) => previous.available === next.available && previous.sharing === next.sharing && previous.remoteSharerIds.length === next.remoteSharerIds.length && previous.remoteSharerIds.every((userId, index) => userId === next.remoteSharerIds[index]) && previous.remoteSharerIdentities.length === next.remoteSharerIdentities.length && previous.remoteSharerIdentities.every((identity, index) => identity === next.remoteSharerIdentities[index])),
 +			e.bind()
 +		).subscribe(notifyScreenShare);
-+		e.onEnd(() => notifyScreenShare({ available: false, sharing: false, remoteSharerIds: [] }));
++		e.onEnd(() => notifyScreenShare({ available: false, sharing: false, remoteSharerIds: [], remoteSharerIdentities: [] }));
 +	}
 +	p.screenShareToggle$?.pipe(e.bind()).subscribe(({ reply }) => {
 +		vt?.();
@@ -2042,6 +2228,11 @@ index e597a18..f370f4c 100644
 +        notify(aetherCreateSoundboardTransport(e, A, ue));
 +        e.onEnd(() => notify(null));
 +    }
++	if (p.notifyRemotePlayTransport) {
++		const notify = (transport) => Promise.resolve(p.notifyRemotePlayTransport(transport)).catch((error) => l.warn("Could not bind the remote play transport", error));
++		notify(aetherCreateRemotePlayTransport(A));
++		e.onEnd(() => notify(null));
++	}
 +	// Aether: deafening only silences the deafened device, so each device announces it to the call. A LiveKit
 +	// attribute needs the JWT service to let participants update their own metadata, which not every deployment
 +	// grants, so each device also sends it as a data message, repeated while deafened for people who join later.
@@ -2099,7 +2290,7 @@ index e597a18..f370f4c 100644
  		autoLeave$: ie,
  		ringingVm$: de,
  		ringingStatusLocation: h === Ut.AppBar ? "app_bar" : "tile",
-@@ -45408,18 +46533,31 @@ function J8(e, t, n, r, i) {
+@@ -45408,18 +46722,31 @@ function J8(e, t, n, r, i) {
  		s?.abort(), await a, await o;
  	};
  }
@@ -2134,7 +2325,7 @@ index e597a18..f370f4c 100644
  		};
  	}, c = [e.sounds, e.latencyHint], t[0] = e.latencyHint, t[1] = e.sounds, t[2] = s, t[3] = c) : (s = t[2], c = t[3]), z(s, c);
  	let l = P(XL().audioOutput.selected$)?.id, { controlledAudioDevices: u } = k(), d, f;
-@@ -45955,7 +47093,7 @@ var k5 = (e) => {
+@@ -45955,7 +47282,7 @@ var k5 = (e) => {
  		n
  	], t[30] = u, t[31] = e.client, t[32] = e.e2eeSystem, t[33] = e.matrixRoom, t[34] = e.muteStates, t[35] = e.onLeft, t[36] = e.rtcSession, t[37] = d, t[38] = c, t[39] = n, t[40] = g) : g = t[40], z(h, g), n === null || i === null || o === null) return null;
  	let _;
@@ -2143,7 +2334,7 @@ index e597a18..f370f4c 100644
  		...e,
  		vm: n,
  		footerVm: i,
-@@ -45967,6 +47105,315 @@ var k5 = (e) => {
+@@ -45967,6 +47294,316 @@ var k5 = (e) => {
  		rtcSession: e.rtcSession,
  		children: _
  	}), t[46] = e.rtcSession, t[47] = _, t[48] = n, t[49] = v) : v = t[49], v;
@@ -2382,6 +2573,7 @@ index e597a18..f370f4c 100644
 +	let screenShares = (t.screenShareMedia$?.value ?? []).map((s) => ({
 +		id: s.id,
 +		userId: s.userId,
++		identity: s.local ? null : (s.aetherIdentity ?? null),
 +		displayName: s.displayName$?.value ?? s.userId,
 +		avatarMxcUrl: s.mxcAvatarUrl$?.value,
 +		local: !!s.local,
@@ -2459,7 +2651,7 @@ index e597a18..f370f4c 100644
  }, A5 = ({ client: e, vm: t, footerVm: n, developerSettingsVm: r, matrixInfo: i, matrixRoom: a, muteStates: o, onShareClick: s }) => {
  	let c = V.getChild("[InCallView]"), { t: l } = Je(), u = pe(), { sendReaction: d, toggleRaisedHand: f } = rZ();
  	N2();
-@@ -47656,6 +49103,8 @@ var L5 = /* @__PURE__ */ c(((e, t) => {
+@@ -47656,6 +49293,8 @@ var L5 = /* @__PURE__ */ c(((e, t) => {
  	}) }), t[23] = n.localisedTitle, t[24] = a, t[25] = c, t[26] = u, t[27] = d, t[28] = f, t[29] = p) : p = t[29], p;
  }, v7 = (e) => {
  	let t = I(8), { recoveryActionHandler: n, onError: r, children: i } = e, a;
@@ -2468,7 +2660,7 @@ index e597a18..f370f4c 100644
  	t[0] === n ? a = t[1] : (a = (e) => {
  		let { error: t, resetError: r } = e, i = t instanceof hX ? t : new xX(t instanceof Error ? t : /* @__PURE__ */ Error());
  		return /* @__PURE__ */ H(_7, {
-@@ -47692,8 +49141,14 @@ var b7 = async (e) => Promise.resolve(e), x7 = class {
+@@ -47692,8 +49331,14 @@ var b7 = async (e) => Promise.resolve(e), x7 = class {
  	unsetHandler() {
  		this.handler$.next(b7);
  	}
@@ -2485,7 +2677,7 @@ index e597a18..f370f4c 100644
  			if (V.info(`MuteState: canControlDevices: ${e}, enabled by default: ${this.enabledByDefault}`), !e) return V.info(`MuteState: devices connected: ${e}, disabling`), this.handler$.value(!1).catch((e) => {
  				V.error("MuteState-disable: handler error", e);
  			}), {
-@@ -47737,7 +49192,7 @@ var b7 = async (e) => Promise.resolve(e), x7 = class {
+@@ -47737,7 +49382,7 @@ var b7 = async (e) => Promise.resolve(e), x7 = class {
  			if (!t?.id) return !1;
  			let n = e.get(t.id);
  			return V.info("MuteStates: selected audio output device:", n), n?.type === "earpiece";
@@ -2494,7 +2686,7 @@ index e597a18..f370f4c 100644
  		let i = Lk([this.audio.enabled$, this.video.enabled$], (e, t) => ({
  			audio_enabled: e,
  			video_enabled: t
-@@ -47874,8 +49329,8 @@ var T7 = (e) => {
+@@ -47874,8 +49519,8 @@ var T7 = (e) => {
  		s
  	]);
  	let [ee, te] = B(!1), ne = st(), M = nn((e) => {
@@ -2505,7 +2697,7 @@ index e597a18..f370f4c 100644
  			case "allOthersLeft":
  				r = g.current?.playSound("left", 0);
  				break;
-@@ -47925,7 +49380,8 @@ var T7 = (e) => {
+@@ -47925,7 +49570,8 @@ var T7 = (e) => {
  		a
  	]);
  	let ie = F5(_), [ae, oe] = B(!1), se = nn(() => oe(!1), [oe]), ce = nn(() => oe(!0), [oe]), le = ie === Hn.Public ? ce : null;
@@ -2515,7 +2707,7 @@ index e597a18..f370f4c 100644
  	let ue = /* @__PURE__ */ H(g7, {
  		room: _,
  		open: ae,
-@@ -47940,9 +49396,26 @@ var T7 = (e) => {
+@@ -47940,9 +49586,26 @@ var T7 = (e) => {
  		participantCount: D,
  		onShareClick: le
  	})] }), fe;
@@ -2543,7 +2735,7 @@ index e597a18..f370f4c 100644
  		client: e,
  		matrixInfo: E,
  		rtcSession: a,
-@@ -47950,6 +49423,7 @@ var T7 = (e) => {
+@@ -47950,6 +49613,7 @@ var T7 = (e) => {
  		onLeft: M,
  		muteStates: c,
  		e2eeSystem: T,
@@ -2551,7 +2743,7 @@ index e597a18..f370f4c 100644
  		onShareClick: le
  	})] }) : ee && !m ? t || tt.instance.isEnabled() ? /* @__PURE__ */ H(sQ, {
  		endedCallId: a.room.roomId,
-@@ -47964,7 +49438,10 @@ var T7 = (e) => {
+@@ -47964,7 +49628,10 @@ var T7 = (e) => {
  			}));
  		},
  		onError: (e) => {
@@ -2563,7 +2755,7 @@ index e597a18..f370f4c 100644
  		},
  		children: fe
  	});
-@@ -48021,7 +49498,9 @@ function j7(e, t, n) {
+@@ -48021,7 +49688,9 @@ function j7(e, t, n) {
  		themeChange$: new FO(1),
  		join$: new He(),
  		hangUp$: new He(),
@@ -2574,7 +2766,7 @@ index e597a18..f370f4c 100644
  	}));
  	z(() => {
  		n !== void 0 && i.themeChange$.next({
-@@ -48045,6 +49524,28 @@ function j7(e, t, n) {
+@@ -48045,6 +49714,32 @@ function j7(e, t, n) {
  		notifyDeviceMute: async (e) => {
  			await r.current.notifyDeviceMute?.(e);
  		},
@@ -2589,6 +2781,10 @@ index e597a18..f370f4c 100644
 +            let e = r.current.notifySoundboardTransport;
 +            return e === void 0 ? void 0 : async (transport) => await e(transport);
 +        },
++		get notifyRemotePlayTransport() {
++			let e = r.current.notifyRemotePlayTransport;
++			return e === void 0 ? void 0 : async (transport) => await e(transport);
++		},
 +		get notifyConnectionStats() {
 +			let e = r.current.notifyConnectionStats;
 +			return e === void 0 ? void 0 : async (stats) => await e(stats);
@@ -2603,7 +2799,7 @@ index e597a18..f370f4c 100644
  		get close() {
  			let e = r.current.close;
  			return e === void 0 ? void 0 : async () => await e();
-@@ -48061,7 +49562,20 @@ function j7(e, t, n) {
+@@ -48061,7 +49756,20 @@ function j7(e, t, n) {
  	return on(t, () => ({
  		join: async (e) => await A7(i.join$, "join a call", e),
  		hangUp: async () => await A7(i.hangUp$, "hang up", {}),
@@ -2625,7 +2821,7 @@ index e597a18..f370f4c 100644
  	}), [i]), a;
  }
  //#endregion
-@@ -48173,7 +49687,7 @@ var I7 = (e) => {
+@@ -48173,7 +49881,7 @@ var I7 = (e) => {
  		children: /* @__PURE__ */ H(dt, {
  			value: m,
  			children: /* @__PURE__ */ H(oo, {
@@ -2634,7 +2830,7 @@ index e597a18..f370f4c 100644
  				onError: () => void d.setAlwaysOnScreen(!1),
  				children: /* @__PURE__ */ H(I7, { children: /* @__PURE__ */ H(zn, { children: /* @__PURE__ */ H(Mt, {
  					client: n,
-@@ -48219,6 +49733,6 @@ function z7(e) {
+@@ -48219,6 +49927,6 @@ function z7(e) {
  	return /* @__PURE__ */ H(S, { error: e });
  }
  //#endregion
@@ -2670,7 +2866,7 @@ index 3136052..a93d113 100644
  export type { JoinCallData } from "../src/widget";
  export type { ConfigOptions } from "../src/config/ConfigOptions";
 diff --git a/dist/types/component/host.d.ts b/dist/types/component/host.d.ts
-index 0d9ec1b..6b9675b 100644
+index 0d9ec1b..9447c35 100644
 --- a/dist/types/component/host.d.ts
 +++ b/dist/types/component/host.d.ts
 @@ -9,9 +9,10 @@
@@ -2686,7 +2882,7 @@ index 0d9ec1b..6b9675b 100644
  /**
   * What Element Call tells the application hosting it as a component.
   * Everything is optional: a host implements what it wants to hear about.
-@@ -33,6 +34,16 @@ export interface ElementCallHostBridge {
+@@ -33,6 +34,18 @@ export interface ElementCallHostBridge {
      notifyHungUp?(): Promise<void>;
      /** Tells the host the user's current audio and video mute state. */
      notifyDeviceMute?(state: DeviceMuteState): Promise<void>;
@@ -2700,10 +2896,12 @@ index 0d9ec1b..6b9675b 100644
 +    notifyConnectionStats?(stats: ConnectionStats): Promise<void>;
 +    /** Reliable, encrypted call data for soundboard playback. Null when the engine is disposed. */
 +    notifySoundboardTransport?(transport: unknown): Promise<void>;
++    /** Call data for remote play: targeted controller packets and seat announcements. Null when the engine is disposed. */
++    notifyRemotePlayTransport?(transport: unknown): Promise<void>;
      /**
       * Asks the host to close Element Call: to unmount the component. Its
       * presence is what makes Element Call offer a close button on its error
-@@ -41,6 +52,8 @@ export interface ElementCallHostBridge {
+@@ -41,6 +54,8 @@ export interface ElementCallHostBridge {
       * the situation, or nothing.
       */
      close?(): Promise<void>;
@@ -2712,7 +2910,7 @@ index 0d9ec1b..6b9675b 100644
      /**
       * Whether Element Call may send and receive reactions in this room.
       * Defaults to true.
-@@ -74,6 +87,59 @@ export interface ElementCallHandle {
+@@ -74,6 +89,59 @@ export interface ElementCallHandle {
       * reports the state that results.
       */
      setDeviceMute(request: DeviceMuteRequest): Promise<DeviceMuteState>;
@@ -2832,10 +3030,10 @@ index 31d5f31..59df74d 100644
 +    stillWanted?: () => boolean,
 +): Promise<boolean>;
 diff --git a/dist/types/src/HostBridge.d.ts b/dist/types/src/HostBridge.d.ts
-index b95e092..4c668bf 100644
+index b95e092..b5e87d2 100644
 --- a/dist/types/src/HostBridge.d.ts
 +++ b/dist/types/src/HostBridge.d.ts
-@@ -1,5 +1,22 @@
+@@ -1,5 +1,24 @@
  import { type Observable } from "rxjs";
  import { type JoinCallData, type WidgetHelpers } from "./widget";
 +/** Screen sharing in a call, as a component host is told about it. */
@@ -2846,6 +3044,8 @@ index b95e092..4c668bf 100644
 +    readonly sharing: boolean;
 +    /** The other Matrix users sharing a screen, sorted and deduplicated across devices. */
 +    readonly remoteSharerIds: readonly string[];
++    /** The media identities of the other devices sharing a screen, sorted and deduplicated. */
++    readonly remoteSharerIdentities: readonly string[];
 +}
 +/** Whether a Matrix user in the call can be heard, and can hear, across all of their devices. */
 +export interface VoiceState {
@@ -2858,7 +3058,7 @@ index b95e092..4c668bf 100644
  /** The mute state Element Call and its host exchange. */
  export type DeviceMuteState = {
      audio_enabled: boolean;
-@@ -22,6 +39,15 @@ export interface HostRequest<Data, Reply = void> {
+@@ -22,6 +41,15 @@ export interface HostRequest<Data, Reply = void> {
      /** Acknowledges the request. Should be called exactly once. */
      reply(reply: Reply): void;
  }
@@ -2874,7 +3074,7 @@ index b95e092..4c668bf 100644
  /**
   * Element Call's view of the application hosting it.
   *
-@@ -48,6 +74,15 @@ export interface HostBridge {
+@@ -48,6 +76,16 @@ export interface HostBridge {
      notifyHungUp(): Promise<void>;
      /** Tells the host the user's current audio and video mute state. */
      notifyDeviceMute(state: DeviceMuteState): Promise<void>;
@@ -2887,10 +3087,11 @@ index b95e092..4c668bf 100644
 +    /** Media transport health for component hosts. Independent of Matrix membership. */
 +    readonly notifyConnectionStats?: (stats: ConnectionStats) => Promise<void>;
 +    readonly notifySoundboardTransport?: (transport: unknown) => Promise<void>;
++    readonly notifyRemotePlayTransport?: (transport: unknown) => Promise<void>;
      /**
       * Asks the host to close Element Call, and stops communicating with it. No
       * further calls should be made on this bridge afterwards.
-@@ -67,6 +102,12 @@ export interface HostBridge {
+@@ -67,6 +105,12 @@ export interface HostBridge {
      hangUp$: Observable<HostRequest<Record<string, never>>>;
      /** The host wants to change, or read back, the device mute state. */
      deviceMute$: Observable<HostRequest<DeviceMuteRequest, DeviceMuteState>>;
