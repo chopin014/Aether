@@ -88,6 +88,7 @@ const remotePlay = vi.hoisted(() => {
     return {
         vm: {
             getSnapshot: () => snapshot,
+            setShareSound: vi.fn(),
             subscribe: (listener: () => void) => {
                 listeners.add(listener);
                 return () => listeners.delete(listener);
@@ -1136,6 +1137,7 @@ describe("DesktopCallStageViewModel", () => {
         const share: AetherScreenShareMediaItem = {
             id: "s-bob",
             userId: "@bob:example.org",
+            identity: "bob-media",
             displayName: "Bob",
             local: false,
             videoEnabled: true,
@@ -1152,12 +1154,17 @@ describe("DesktopCallStageViewModel", () => {
             bridge: createBridge({ participants: [participant], screenShares: [share] }),
         });
 
+        // A game straight from Bob plays as loud as his share's sound is set here.
+        const levels = (): unknown => vi.mocked(remotePlay.vm.setShareSound).mock.lastCall?.[0];
+        expect(levels()).toEqual(new Map([["bob-media", { volume: 1, muted: false }]]));
         vm.setScreenShareAudioVolume("s-bob", 35);
+        expect(levels()).toEqual(new Map([["bob-media", { volume: 0.35, muted: false }]]));
         expect(streamVol.setVolume).toHaveBeenCalledWith(0.35);
         expect(micVol.setVolume).not.toHaveBeenCalled();
         expect(vm.getSnapshot().screenShares[0].streamAudioVolumePercent).toBe(35);
 
         vm.toggleScreenShareAudioMuted("s-bob");
+        expect(levels()).toEqual(new Map([["bob-media", { volume: 0.35, muted: true }]]));
         expect(streamVol.toggleMuted).toHaveBeenCalledTimes(1);
         expect(micVol.toggleMuted).not.toHaveBeenCalled();
 

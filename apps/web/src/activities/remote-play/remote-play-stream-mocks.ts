@@ -26,6 +26,8 @@ export const fakeDirect = {
 
 /** Stands in for the game's picture. */
 export const FAKE_PICTURE = { id: "picture" } as unknown as MediaStream;
+/** Stands in for the game's sound. */
+export const FAKE_SOUND = { id: "sound" } as unknown as MediaStream;
 
 abstract class FakeLink extends TypedEventEmitter<keyof Events, Events> {
     public peer: FakeLink | null = null;
@@ -109,6 +111,12 @@ export class FakeGuestStream extends FakeLink {
 
     public get picture(): MediaStream | null {
         return this.ready ? FAKE_PICTURE : null;
+    }
+
+    /** The host's sound, when it sends one. */
+    public get sound(): MediaStream | null {
+        const host = this.peer instanceof FakeHostStream ? this.peer : null;
+        return this.ready && host?.tracks.some((track) => track.kind === "audio") ? FAKE_SOUND : null;
     }
 
     public get stats(): StreamStats | null {

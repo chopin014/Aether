@@ -40,6 +40,7 @@ import { padStateFromGamepad, type GamepadLike } from "../../activities/remote-p
 import type { Device } from "../../activities/remote-play/RemotePlaySeats";
 import { Routes } from "../../activities/remote-play/RemotePlayTransport";
 import type { StreamOptions } from "../../activities/remote-play/RemotePlayStream";
+import { RemotePlaySound, type SoundLevel } from "../../activities/remote-play/RemotePlaySound";
 
 interface Props {
     client: MatrixClient;
@@ -167,6 +168,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
             streamOptions: this.streamOptions,
         });
         this.disposables.track(() => this.guest.dispose());
+        this.disposables.track(() => this.sound.dispose());
         this.disposables.trackListener(this.guest, GuestEvent.Changed, this.onGuestChanged);
 
         this.disposables.trackListener(call, CallEvent.RemotePlayTransport, this.bindTransport);
@@ -282,6 +284,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         }
         this.lastGuestPhase = phase;
         this.showPicture();
+        this.playSound();
         this.refresh();
     };
 
@@ -312,6 +315,25 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         const video = this.pictureElement;
         const picture = this.guest.directPicture;
         if (video && video.srcObject !== picture) video.srcObject = picture;
+    }
+
+    /** Plays the game's sound straight from its host, while it comes that way. */
+    private readonly sound = new RemotePlaySound();
+    /** How loud each sharer's sound is set to in the call, by their media identity. */
+    private shareSound: ReadonlyMap<string, SoundLevel> = new Map();
+
+    /** Takes how loud each sharer's sound is set to in the call, so a game straight from its host plays as loud. */
+    public setShareSound(levels: ReadonlyMap<string, SoundLevel>): void {
+        this.shareSound = levels;
+        this.playSound();
+    }
+
+    private playSound(): void {
+        const phase = this.guest.phase;
+        const identity = phase.kind === "playing" ? this.routes.identityOf(phase.host) : undefined;
+        const level = identity ? this.shareSound.get(identity) : undefined;
+        if (level) this.sound.setLevel(level);
+        this.sound.play(this.guest.directSound);
     }
 
     /**

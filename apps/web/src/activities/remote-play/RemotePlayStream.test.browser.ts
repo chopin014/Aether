@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { userEvent } from "vitest/browser";
 
 import { GuestStream, HostStream, STREAM_FPS, StreamEvent, streamBitrate } from "./RemotePlayStream";
 
@@ -19,6 +20,35 @@ function shareCanvas(): { track: MediaStreamTrack; stop: () => void } {
         track.stop();
     };
     return { track, stop };
+}
+
+/** A tone to share as the game's sound. */
+async function shareSound(): Promise<{ track: MediaStreamTrack; stop: () => void }> {
+    // The browser makes no sound before someone has used the page.
+    const button = document.body.appendChild(document.createElement("button"));
+    await userEvent.click(button);
+    button.remove();
+    const context = new AudioContext();
+    await context.resume();
+    const tone = context.createOscillator();
+    const out = context.createMediaStreamDestination();
+    tone.connect(out);
+    tone.start();
+    const track = out.stream.getAudioTracks()[0];
+    const stop = (): void => {
+        track.stop();
+        void context.close();
+    };
+    return { track, stop };
+}
+
+/** Peer connections made by a test, to look into. */
+function recordPeers(list: RTCPeerConnection[]): (config: RTCConfiguration) => RTCPeerConnection {
+    return (config) => {
+        const pc = new RTCPeerConnection(config);
+        list.push(pc);
+        return pc;
+    };
 }
 
 async function connect(track: MediaStreamTrack): Promise<{ host: HostStream; guest: GuestStream }> {
@@ -105,6 +135,63 @@ describe("RemotePlayStream", () => {
         expect(answered.stream.isClosed).toBe(true);
         expect(answered.stream.picture).toBeNull();
         expect(answered.stream.send(new Uint8Array([1]))).toBe(false);
+    });
+
+    it("sends the game's sound too, in stereo and 10 ms packets, as a copy", async () => {
+        const share = shareCanvas();
+        const sound = await shareSound();
+        cleanups.push(share.stop, sound.stop);
+        const hosts: RTCPeerConnection[] = [];
+        const guests: RTCPeerConnection[] = [];
+        const offered = await HostStream.offer([share.track, sound.track], {
+            ...OPTIONS,
+            createPeer: recordPeers(hosts),
+        });
+        const answered = await GuestStream.answer(offered.sdp, { ...OPTIONS, createPeer: recordPeers(guests) });
+        await offered.stream.accept(answered.sdp);
+        cleanups.push(
+            () => offered.stream.close(),
+            () => answered.stream.close(),
+        );
+        const guest = answered.stream;
+        await expect.poll(() => guest.sound, { timeout: 10_000 }).not.toBeNull();
+        expect(guest.sound?.getAudioTracks()).toHaveLength(1);
+        // The sound has a stream of its own, so the picture is never held back to line up with it.
+        expect(guest.picture?.getAudioTracks()).toEqual([]);
+        const sender = hosts[0].getSenders().find((s) => s.track?.kind === "audio")!;
+        expect(sender.track).not.toBe(sound.track);
+
+        const audioIn = async (): Promise<{ packets: number; channels?: number }> => {
+            const report = await guests[0].getStats();
+            let found = { packets: 0, channels: undefined as number | undefined };
+            report.forEach((entry) => {
+                if (entry.type !== "inbound-rtp" || entry.kind !== "audio") return;
+                found = { packets: entry.packetsReceived ?? 0, channels: report.get(entry.codecId)?.channels };
+            });
+            return found;
+        };
+        await expect.poll(async () => (await audioIn()).packets, { timeout: 10_000 }).toBeGreaterThan(0);
+        const first = await audioIn();
+        const at = performance.now();
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        const second = await audioIn();
+        const perSecond = ((second.packets - first.packets) * 1000) / (performance.now() - at);
+        // 10 ms packets come about 100 times a second; the usual 20 ms ones, 50.
+        expect(perSecond).toBeGreaterThan(80);
+        expect(second.channels).toBe(2);
+
+        offered.stream.close();
+        expect(sender.track?.readyState ?? "ended").toBe("ended");
+        expect(sound.track.readyState).toBe("live");
+    });
+
+    it("sends no sound without a picture", async () => {
+        const sound = await shareSound();
+        cleanups.push(sound.stop);
+        const hosts: RTCPeerConnection[] = [];
+        const offered = await HostStream.offer([sound.track], { ...OPTIONS, createPeer: recordPeers(hosts) });
+        cleanups.push(() => offered.stream.close());
+        expect(hosts[0].getSenders().filter((s) => s.track)).toEqual([]);
     });
 
     it("refuses a description that is not one", async () => {

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { advance, FakeCall, FakeGamepad, RecordingSink, settle } from "./remote-play-mocks";
-import { FAKE_PICTURE, fakeDirect, FakeGuestStream, FakeHostStream } from "./remote-play-stream-mocks";
+import { FAKE_PICTURE, FAKE_SOUND, fakeDirect, FakeGuestStream, FakeHostStream } from "./remote-play-stream-mocks";
 import { GuestEvent, RemotePlayGuest } from "./RemotePlayGuest";
 import { RemotePlayHost } from "./RemotePlayHost";
 import { PadButton } from "./RemotePlayPad";
@@ -22,6 +22,7 @@ const carol = { userId: "@carol:example.org", deviceId: "CAROL" };
 
 const A = 0;
 const VIDEO = { kind: "video", readyState: "live" } as MediaStreamTrack;
+const AUDIO = { kind: "audio", readyState: "live" } as MediaStreamTrack;
 const OPTIONS = { iceServers: [] };
 
 describe("direct game connections", () => {
@@ -94,6 +95,9 @@ describe("direct game connections", () => {
         // The call stops sending its copy of the picture meanwhile.
         expect([...transport.quiet]).toEqual([FakeCall.identityOf(alice)]);
         expect([...fakeDirect.hosts.values()][0].tracks).toEqual([VIDEO]);
+        // Without a sound to send, the call keeps carrying the share's sound.
+        expect(guest.directSound).toBeNull();
+        expect(transport.quietSound.size).toBe(0);
 
         throughCall.mockClear();
         pad.press(A);
@@ -106,6 +110,23 @@ describe("direct game connections", () => {
         expect(hostEnd.sent.length).toBeGreaterThan(0);
         expect(guest.phase).toMatchObject({ kind: "playing", status: "applying" });
         if (guest.phase.kind === "playing") expect(guest.phase.roundTripMs).not.toBeNull();
+        guest.dispose();
+    });
+
+    it("sends the game's sound straight too, and the call stops sending its own while it does", async () => {
+        tracks = [VIDEO, AUDIO];
+        const { guest, transport } = startGuest();
+        await play(guest);
+        expect([...fakeDirect.hosts.values()][0].tracks).toEqual([VIDEO, AUDIO]);
+        expect(guest.directSound).toBe(FAKE_SOUND);
+        expect([...transport.quietSound]).toEqual([FakeCall.identityOf(alice)]);
+
+        // The call's sound comes back the moment the direct connection drops.
+        [...fakeDirect.guests.values()][0].close();
+        await settle();
+        expect(guest.directSound).toBeNull();
+        expect(transport.quietSound.size).toBe(0);
+        expect(transport.quiet.size).toBe(0);
         guest.dispose();
     });
 
@@ -175,6 +196,7 @@ describe("direct game connections", () => {
         const [guestEnd] = fakeDirect.guests.values();
         guest.leave();
         await advance(100);
+        expect(transport.quietSound.size).toBe(0);
         expect(guestEnd.isClosed).toBe(true);
         expect(hostEnd.isClosed).toBe(true);
         expect(host.seats.list).toEqual([]);

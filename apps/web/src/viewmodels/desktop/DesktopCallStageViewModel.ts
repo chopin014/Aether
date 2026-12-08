@@ -41,6 +41,7 @@ import { appearanceFromRichProfile } from "../../profile/richProfileView";
 import { SoundboardViewModel } from "./SoundboardViewModel";
 import { WatchTogetherViewModel } from "./WatchTogetherViewModel";
 import { RemotePlayViewModel } from "./RemotePlayViewModel";
+import type { SoundLevel } from "../../activities/remote-play/RemotePlaySound";
 import { VoiceUserMenuViewModel } from "./VoiceUserMenuViewModel";
 import {
     MAX_USER_VOLUME,
@@ -399,6 +400,7 @@ export class DesktopCallStageViewModel
         this.remotePlay = remotePlay.vm;
         this.snapshot.merge({ remotePlay: remotePlay.vm });
         this.disposables.track(remotePlay.vm.subscribe(this.onRemotePlayChanged));
+        this.syncGameSound();
         if (watchTogether.vm.getSnapshot().active) {
             this.snapshot.merge({ layoutMode: "spotlight", spotlightTileId: WATCH_TOGETHER_TILE_ID });
         }
@@ -635,6 +637,7 @@ export class DesktopCallStageViewModel
                 presented.participants,
             ),
         });
+        this.syncGameSound();
     };
 
     /**
@@ -715,6 +718,19 @@ export class DesktopCallStageViewModel
             this.profileSubscriptions.set(userId, store.subscribe(userId, this.refreshProfiles));
             void store.request(userId);
         }
+    }
+
+    /** Tells remote play how loud each sharer's sound is set to here, for a game whose sound comes straight. */
+    private syncGameSound(): void {
+        const levels = new Map<string, SoundLevel>();
+        for (const share of this.snapshot.current.screenShares) {
+            if (!share.sharerIdentity || !share.hasStreamAudioVolumeControl) continue;
+            levels.set(share.sharerIdentity, {
+                volume: share.streamAudioVolumePercent / 100,
+                muted: share.streamAudioMuted,
+            });
+        }
+        this.remotePlay?.setShareSound(levels);
     }
 
     private syncVolumeMaps(
@@ -1054,6 +1070,7 @@ export class DesktopCallStageViewModel
                 s.id === tileId ? { ...s, streamAudioVolumePercent: clamped, streamAudioMuted: clamped === 0 } : s,
             ),
         });
+        this.syncGameSound();
     };
 
     public toggleScreenShareAudioMuted = (tileId: string): void => {
@@ -1065,6 +1082,7 @@ export class DesktopCallStageViewModel
                 s.id === tileId ? { ...s, streamAudioMuted: !s.streamAudioMuted } : s,
             ),
         });
+        this.syncGameSound();
     };
 
     public openInviteDialog = (): void => {

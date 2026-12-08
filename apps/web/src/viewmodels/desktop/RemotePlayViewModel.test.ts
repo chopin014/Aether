@@ -14,6 +14,8 @@ import { GuestEvent, type RemotePlayGuest } from "../../activities/remote-play/R
 import { HostEvent, type PendingRequest, type RemotePlayHost } from "../../activities/remote-play/RemotePlayHost";
 import { DeskButton } from "../../activities/remote-play/RemotePlayDesk";
 import { sameDevice, type Device, type PadSink, type SeatInfo } from "../../activities/remote-play/RemotePlaySeats";
+import { RemotePlaySound } from "../../activities/remote-play/RemotePlaySound";
+import type { Routes } from "../../activities/remote-play/RemotePlayTransport";
 
 const me = { userId: "@me:example.org", deviceId: "ME" };
 const alice = { userId: "@alice:example.org", deviceId: "ALICE" };
@@ -829,6 +831,49 @@ describe("RemotePlayViewModel", () => {
             expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ kind: "playing", direct: null });
             expect(video.srcObject).toBeNull();
             vm.attachPicture(null);
+        });
+
+        it("plays its sound as loud as the sharer's sound is set in the call", () => {
+            const internals = vm as unknown as { guest: RemotePlayGuest; routes: Routes };
+            const guest = internals.guest;
+            const play = vi.spyOn(RemotePlaySound.prototype, "play");
+            const setLevel = vi.spyOn(RemotePlaySound.prototype, "setLevel");
+            const sound = new MediaStream();
+            let direct: MediaStream | null = null;
+            vi.spyOn(guest, "phase", "get").mockReturnValue({
+                kind: "playing",
+                host: alice,
+                seat: 2,
+                grantId: "grant",
+                status: "applying",
+                roundTripMs: 6,
+                controllerConnected: true,
+                stalled: false,
+                reconnecting: false,
+                control: false,
+                captured: false,
+            });
+            vi.spyOn(guest, "directSound", "get").mockImplementation(() => direct);
+            const identity = internals.routes.identityOf(alice)!;
+            expect(identity).toBeTruthy();
+            vm.setShareSound(new Map([[identity, { volume: 0.3, muted: false }]]));
+            expect(setLevel).toHaveBeenLastCalledWith({ volume: 0.3, muted: false });
+
+            direct = sound;
+            guest.emit(GuestEvent.Changed);
+            expect(play).toHaveBeenLastCalledWith(sound);
+
+            // Someone else's level leaves this game's alone.
+            setLevel.mockClear();
+            vm.setShareSound(new Map([["someone-else", { volume: 0, muted: true }]]));
+            expect(setLevel).not.toHaveBeenCalled();
+
+            vm.setShareSound(new Map([[identity, { volume: 0.3, muted: true }]]));
+            expect(setLevel).toHaveBeenLastCalledWith({ volume: 0.3, muted: true });
+
+            direct = null;
+            guest.emit(GuestEvent.Changed);
+            expect(play).toHaveBeenLastCalledWith(null);
         });
 
         it("routes direct connections through the homeserver's relays, or the allowed fallback", () => {

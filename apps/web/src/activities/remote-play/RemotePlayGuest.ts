@@ -237,7 +237,7 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
     /** Where the host's stream is shown with the least delay, so it is undone there even if the host has gone. */
     private lowLatency: { transport: RemotePlayTransport; identity: string } | null = null;
     /** Where the call stopped sending the host's picture because it comes straight from the host. */
-    private quiet: { transport: RemotePlayTransport; identity: string } | null = null;
+    private quiet: { transport: RemotePlayTransport; identity: string; sound: boolean } | null = null;
     private readonly now: () => number;
 
     public constructor(private readonly deps: GuestDeps) {
@@ -819,22 +819,32 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
 
     /**
      * While the host's picture comes straight from the host, the call stops sending its own copy here, which saves the
-     * host sending it at all when nobody else watches. It resumes the moment the direct picture stops.
+     * host sending it at all when nobody else watches; the same for its sound, when that comes straight too. Each
+     * resumes the moment its direct copy stops.
      */
     private updateQuiet(): void {
         const playing = this.playing;
         const identity = playing?.direct?.picture ? this.deps.routes.identityOf(playing.host) : undefined;
+        const sound = !!playing?.direct?.sound;
         const transport = this.transport;
         const previous = this.quiet;
-        if (previous && previous.transport === transport && previous.identity === identity) return;
-        this.quiet = identity && transport ? { transport, identity } : null;
-        previous?.transport.setShareQuiet?.(previous.identity, false);
-        if (this.quiet) this.quiet.transport.setShareQuiet?.(this.quiet.identity, true);
+        if (previous?.transport === transport && previous.identity === identity && previous.sound === sound) return;
+        this.quiet = identity && transport ? { transport, identity, sound } : null;
+        const next = this.quiet;
+        if (previous && (previous.transport !== next?.transport || previous.identity !== next.identity)) {
+            previous.transport.setShareQuiet?.(previous.identity, false);
+        }
+        if (next) next.transport.setShareQuiet?.(next.identity, true, next.sound);
     }
 
     /** The host's game straight from the host while playing, once its picture arrives. */
     public get directPicture(): MediaStream | null {
         return this.playing?.direct?.picture ?? null;
+    }
+
+    /** The host's game sound straight from the host, while the picture comes that way too. */
+    public get directSound(): MediaStream | null {
+        return this.playing?.direct?.picture ? this.playing.direct.sound : null;
     }
 
     /** The direct connection's figures while playing on it. */

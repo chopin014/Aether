@@ -32,6 +32,15 @@ const STATS_MS = 1000;
  */
 export const START_KBPS = 6000;
 
+/**
+ * The game sound's Opus settings, which the player asks for in its answer: stereo at a bitrate that keeps music and
+ * effects clean, in 10 ms packets, half the usual, so each sound leaves the host sooner.
+ */
+export const SOUND_PARAMETERS = "stereo=1;sprop-stereo=1;maxaveragebitrate=192000;cbr=0";
+const SOUND_PTIME = 10;
+/** The game sound's bitrate ceiling, in bits a second. */
+const SOUND_BITRATE = 192_000;
+
 /** Codecs in order of preference: hardware H.264 encodes and decodes fastest on most computers. */
 const CODEC_ORDER = ["video/H264", "video/AV1", "video/VP8", "video/VP9"];
 
@@ -131,6 +140,55 @@ export function withStartBitrate(sdp: string): string {
         // A codec without parameters of its own gets a line for this one, after its name.
         const codec = inVideo && /^a=rtpmap:(\d+) /.exec(line);
         if (codec && codecs.has(codec[1]) && !withParameters.has(codec[1])) out.push(`a=fmtp:${codec[1]} ${parameter}`);
+    }
+    return out.join("\r\n");
+}
+
+/**
+ * Asks the host's sender for the game sound in stereo, at a higher bitrate and in shorter packets than a voice: see
+ * {@link SOUND_PARAMETERS}. Like the start bitrate, the player adds this to its answer.
+ */
+export function withGameSound(sdp: string): string {
+    const lines = sdp.split("\r\n");
+    const opus = new Set<string>();
+    const withParameters = new Set<string>();
+    let inAudio = false;
+    for (const line of lines) {
+        if (line.startsWith("m=")) inAudio = line.startsWith("m=audio");
+        if (!inAudio) continue;
+        const codec = /^a=rtpmap:(\d+) opus\/48000/i.exec(line);
+        if (codec) opus.add(codec[1]);
+        const fmtp = /^a=fmtp:(\d+) /.exec(line);
+        if (fmtp) withParameters.add(fmtp[1]);
+    }
+    if (opus.size === 0) return sdp;
+    // The parameters this sets replace any the line had, so none is named twice.
+    const names = new Set(SOUND_PARAMETERS.split(";").map((pair) => pair.split("=")[0]));
+    const out: string[] = [];
+    inAudio = false;
+    for (const line of lines) {
+        if (line.startsWith("m=")) {
+            // The packet length goes last in the sound's section, replacing any it had.
+            if (inAudio) out.push(`a=ptime:${SOUND_PTIME}`);
+            inAudio = line.startsWith("m=audio");
+        }
+        if (inAudio && line.startsWith("a=ptime:")) continue;
+        const fmtp = inAudio && /^a=fmtp:(\d+) (.*)$/.exec(line);
+        if (fmtp && opus.has(fmtp[1])) {
+            const kept = fmtp[2].split(";").filter((pair) => pair && !names.has(pair.split("=")[0]));
+            out.push(`a=fmtp:${fmtp[1]} ${[...kept, SOUND_PARAMETERS].join(";")}`);
+            continue;
+        }
+        out.push(line);
+        const codec = inAudio && /^a=rtpmap:(\d+) /.exec(line);
+        if (codec && opus.has(codec[1]) && !withParameters.has(codec[1])) {
+            out.push(`a=fmtp:${codec[1]} ${SOUND_PARAMETERS}`);
+        }
+    }
+    if (inAudio) {
+        // The description ends with an empty line, after the last section.
+        const end = out.at(-1) === "" ? out.length - 1 : out.length;
+        out.splice(end, 0, `a=ptime:${SOUND_PTIME}`);
     }
     return out.join("\r\n");
 }
@@ -237,20 +295,25 @@ export class HostStream extends DirectLink {
         options: StreamOptions,
     ): Promise<{ stream: HostStream; sdp: string }> {
         const pc = (options.createPeer ?? defaultPeer)({ iceServers: options.iceServers, bundlePolicy: "max-bundle" });
-        const video = tracks.find((track) => track.kind === "video" && track.readyState === "live");
-        const copies = video ? [video.clone()] : [];
-        const stream = new HostStream(pc, copies);
+        const live = (kind: string): MediaStreamTrack | undefined =>
+            tracks.find((track) => track.kind === kind && track.readyState === "live");
+        const video = live("video")?.clone();
+        // No sound without a picture: the connection is for playing, and the call still carries the share's sound.
+        const sound = video ? live("audio")?.clone() : undefined;
+        const stream = new HostStream(
+            pc,
+            [video, sound].filter((copy) => copy !== undefined),
+        );
         try {
-            const copy = copies[0];
-            if (copy) {
+            if (video) {
                 // Smooth motion over sharp detail: the encoder keeps the frame rate and gives up resolution first.
-                copy.contentHint = "motion";
+                video.contentHint = "motion";
                 // The copy keeps the share's own frame rate cap, which the call may have set lower for watching.
-                await copy
-                    .applyConstraints({ ...copy.getConstraints(), frameRate: { ideal: STREAM_FPS } })
+                await video
+                    .applyConstraints({ ...video.getConstraints(), frameRate: { ideal: STREAM_FPS } })
                     .catch((error) => logger.debug("Remote play: frame rate not raised", error));
-                const { width = 1920, height = 1080 } = copy.getSettings();
-                const transceiver = pc.addTransceiver(copy, {
+                const { width = 1920, height = 1080 } = video.getSettings();
+                const transceiver = pc.addTransceiver(video, {
                     direction: "sendonly",
                     sendEncodings: [
                         {
@@ -262,6 +325,13 @@ export class HostStream extends DirectLink {
                     ],
                 });
                 preferCodecs(transceiver);
+            }
+            if (sound) {
+                // Without a shared stream, the player does not hold the picture back to line it up with the sound.
+                pc.addTransceiver(sound, {
+                    direction: "sendonly",
+                    sendEncodings: [{ maxBitrate: SOUND_BITRATE, priority: "high", networkPriority: "high" }],
+                });
             }
             await pc.setLocalDescription(await pc.createOffer());
             await stream.keepFrameRate();
@@ -298,6 +368,7 @@ export class HostStream extends DirectLink {
 /** The player's end: shows the host's game as soon as each frame is decoded, and sends input straight to it. */
 export class GuestStream extends DirectLink {
     private readonly media = new MediaStream();
+    private readonly soundMedia = new MediaStream();
     private statsTimer?: ReturnType<typeof setInterval>;
     private lastStats: StreamStats | null = null;
     private previous: { at: number; bytes: number } | null = null;
@@ -310,7 +381,7 @@ export class GuestStream extends DirectLink {
             // No smoothing buffer: each frame is shown as soon as it is decoded.
             if ("jitterBufferTarget" in receiver) receiver.jitterBufferTarget = 0;
             if ("playoutDelayHint" in receiver) (receiver as { playoutDelayHint: number | null }).playoutDelayHint = 0;
-            this.media.addTrack(event.track);
+            (event.track.kind === "audio" ? this.soundMedia : this.media).addTrack(event.track);
             event.track.addEventListener("unmute", () => this.emit(StreamEvent.Changed));
             this.emit(StreamEvent.Changed);
         });
@@ -324,7 +395,7 @@ export class GuestStream extends DirectLink {
         try {
             await pc.setRemoteDescription({ type: "offer", sdp });
             await pc.setLocalDescription(await pc.createAnswer());
-            return { stream, sdp: withStartBitrate(await gathered(pc)) };
+            return { stream, sdp: withGameSound(withStartBitrate(await gathered(pc))) };
         } catch (error) {
             stream.close();
             throw error;
@@ -335,6 +406,12 @@ export class GuestStream extends DirectLink {
     public get picture(): MediaStream | null {
         const live = this.media.getVideoTracks().some((track) => track.readyState === "live" && !track.muted);
         return live && this.pc.connectionState === "connected" ? this.media : null;
+    }
+
+    /** The host's game sound, while the connection is up and the host sends one; null otherwise. */
+    public get sound(): MediaStream | null {
+        const live = this.soundMedia.getAudioTracks().some((track) => track.readyState === "live");
+        return live && this.pc.connectionState === "connected" ? this.soundMedia : null;
     }
 
     public get stats(): StreamStats | null {
@@ -379,6 +456,6 @@ export class GuestStream extends DirectLink {
 
     protected onClose(): void {
         clearInterval(this.statsTimer);
-        for (const track of this.media.getTracks()) track.stop();
+        for (const track of [...this.media.getTracks(), ...this.soundMedia.getTracks()]) track.stop();
     }
 }
