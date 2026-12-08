@@ -886,13 +886,22 @@ export class DesktopCallStageViewModel
         const remotePlay = this.remotePlay;
         if (!remotePlay) return;
         const stopWaiting = remotePlay.hostWhenShared();
-        if (this.snapshot.current.sharingScreen) return;
-        // Players hear the game: this share carries the computer's sound, without changing the usual share's choice.
+        // Players hear the game: sharing the computer turns the share's sound on, as the share menu would, so later
+        // quality changes keep it.
+        const { canShareSystemAudio, screenShareQuality } = this.snapshot.current;
+        if (this.snapshot.current.sharingScreen) {
+            if (canShareSystemAudio && !screenShareQuality.includeSystemAudio) {
+                void this.updateScreenShareQuality({ includeSystemAudio: true });
+            }
+            return;
+        }
         const resolved = resolveScreenShareQuality(
-            this.snapshot.current.screenShareQuality,
+            { ...screenShareQuality, includeSystemAudio: true },
             this.snapshot.current.screenSharePolicyLimits,
         );
-        const quality = { ...resolved, includeSystemAudio: this.snapshot.current.canShareSystemAudio };
+        const quality = { ...resolved, includeSystemAudio: canShareSystemAudio };
+        this.saveScreenShareQuality(quality);
+        this.snapshot.merge({ screenShareQuality: quality });
         void Promise.resolve(this.bridge.actions.startScreenShare(quality)).then(
             () => {
                 // Started, or did nothing; a share that never comes must not start sharing the computer later.

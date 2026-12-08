@@ -315,8 +315,6 @@ describe("DesktopCallStageViewModel", () => {
                 expect(bridge.actions.startScreenShare).toHaveBeenCalledExactlyOnceWith(
                     expect.objectContaining({ includeSystemAudio: true }),
                 );
-                // The usual screen share keeps its own choice about sound.
-                expect(vm.getSnapshot().screenShareQuality.includeSystemAudio).toBe(false);
                 await vi.advanceTimersByTimeAsync(4_000);
                 expect(remotePlay.vm.stopWaiting).not.toHaveBeenCalled();
                 // A share that never shows as on does not turn a later one into a shared computer.
@@ -326,6 +324,48 @@ describe("DesktopCallStageViewModel", () => {
             } finally {
                 vi.useRealTimers();
             }
+        });
+
+        it("keeps the computer's sound through later quality changes, such as the frame rate for players", async () => {
+            const bridge = createBridge({
+                screenShareQuality: {
+                    resolutionHeight: 1080,
+                    frameRate: 30,
+                    maxBitrate: null,
+                    includeSystemAudio: false,
+                },
+            });
+            vi.mocked(bridge.actions.startScreenShare).mockResolvedValue(undefined);
+            vi.mocked(bridge.actions.updateScreenShareQuality).mockImplementation(async (quality) => quality as never);
+            const vm = new DesktopCallStageViewModel({ client: mockClient, call: mockCall, bridge });
+            vm.shareComputer();
+            await vm.updateScreenShareQuality({ frameRate: 60 });
+            expect(bridge.actions.updateScreenShareQuality).toHaveBeenLastCalledWith(
+                expect.objectContaining({ frameRate: 60, includeSystemAudio: true }),
+            );
+            // The share menu shows the sound as on, as it is.
+            expect(vm.getSnapshot().screenShareQuality.includeSystemAudio).toBe(true);
+            vm.dispose();
+        });
+
+        it("turns the sound on for a screen share that is already on without it", async () => {
+            const bridge = createBridge({
+                sharingScreen: true,
+                screenShareQuality: {
+                    resolutionHeight: 1080,
+                    frameRate: 30,
+                    maxBitrate: null,
+                    includeSystemAudio: false,
+                },
+            });
+            vi.mocked(bridge.actions.updateScreenShareQuality).mockImplementation(async (quality) => quality as never);
+            const vm = new DesktopCallStageViewModel({ client: mockClient, call: mockCall, bridge });
+            vm.shareComputer();
+            await vm.updateScreenShareQuality({});
+            expect(bridge.actions.updateScreenShareQuality).toHaveBeenCalledWith(
+                expect.objectContaining({ includeSystemAudio: true }),
+            );
+            vm.dispose();
         });
 
         it("stops waiting when the screen share is cancelled, without an error", async () => {
