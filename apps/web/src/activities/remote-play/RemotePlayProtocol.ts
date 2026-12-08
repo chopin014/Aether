@@ -1,6 +1,10 @@
-import type { RemotePlayCursorShape, RemotePlayCursorStatus } from "shared-types";
+import type {
+    RemotePlayCursorShape,
+    RemotePlayCursorStatus,
+    RemotePlayPadType,
+    RemotePlayPermissions,
+} from "shared-types";
 import { decodeBase64, encodeUnpaddedBase64 } from "matrix-js-sdk/src/matrix";
-import type { RemotePlayPadType, RemotePlayPermissions } from "shared-types";
 
 import { GRANT_ID_BYTES, GRANT_SECRET_BYTES } from "./RemotePlayChannel";
 import { MAX_SDP_LENGTH } from "./RemotePlayStream";

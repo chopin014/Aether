@@ -408,6 +408,7 @@ export const HostWithGuestPermissions: Story = {
                 seat: 2,
                 phase: "waiting",
                 control: true,
+                direct: null,
                 permissions: { controller: false, keyboard: false, mouse: true, clipboard: true },
                 canChangeControl: true,
                 canShareClipboard: true,

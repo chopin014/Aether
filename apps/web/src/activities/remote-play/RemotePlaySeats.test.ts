@@ -138,7 +138,7 @@ describe("RemotePlaySeats", () => {
     });
 
     it("releases only withdrawn input and filters sealed packets from the current seat", async () => {
-        const grant = (await seats.grant(bob, true, true))!;
+        const grant = (await seats.grant(bob, true, "xbox360", true))!;
         const guest = await guestFor(grant);
         const w = usageOfCode("KeyW")!;
         const held = { ...NEUTRAL_DESK, keys: withKey(NEUTRAL_DESK.keys, w, true), buttons: DeskButton.Left, x: 10 };
@@ -185,7 +185,7 @@ describe("RemotePlaySeats", () => {
     });
 
     it("does not apply an authenticated input from an old permission revision", async () => {
-        const grant = (await seats.grant(bob, false, true))!;
+        const grant = (await seats.grant(bob, false, "xbox360", true))!;
         const guest = await guestFor(grant);
         await send(guest, NEUTRAL_PAD);
         const stale = await guest.sealPad({ sentAt: now, state: HOLD_A, revision: 0 });

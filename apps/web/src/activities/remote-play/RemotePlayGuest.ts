@@ -1,7 +1,12 @@
-import type { RemotePlayCursor, RemotePlayCursorShape } from "shared-types";
+import type {
+    RemotePlayClipboardValue,
+    RemotePlayCursor,
+    RemotePlayCursorShape,
+    RemotePlayPadType,
+    RemotePlayPermissions,
+} from "shared-types";
 import { decodeBase64, TypedEventEmitter } from "matrix-js-sdk/src/matrix";
 import { logger } from "matrix-js-sdk/src/logger";
-import type { RemotePlayClipboardValue, RemotePlayPadType, RemotePlayPermissions } from "shared-types";
 
 import { PacketKind, RemotePlayChannel, type RumbleState, type SeatStatus } from "./RemotePlayChannel";
 import { ControlEvent, type ControlLink } from "./RemotePlayControl";

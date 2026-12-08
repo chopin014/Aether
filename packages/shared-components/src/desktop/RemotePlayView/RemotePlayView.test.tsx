@@ -327,6 +327,7 @@ describe("RemotePlayTileOverlay on the host's own share", () => {
                     seat: 2,
                     phase: "active",
                     control: true,
+                    direct: null,
                     permissions: { controller: true, keyboard: false, mouse: true, clipboard: false },
                     canChangeControl: true,
                     canShareClipboard: true,
@@ -358,6 +359,7 @@ describe("RemotePlayTileOverlay on the host's own share", () => {
                     seat: 2,
                     phase: "active",
                     control: true,
+                    direct: null,
                     permissions: { controller: true, keyboard: false, mouse: true, clipboard: false },
                     canChangeControl: true,
                     canShareClipboard: true,
@@ -866,16 +868,30 @@ describe("keyboard and mouse control, for a guest", () => {
         });
 
         it("captures only the keyboard without locking or forwarding the pointer", async () => {
-            const { vm } = renderGuest(
-                playing({
-                    permissions: { controller: false, keyboard: true, mouse: false, clipboard: false },
-                }),
-            );
+            const keyboardOnly = { controller: false, keyboard: true, mouse: false, clipboard: false };
+            const { vm } = renderGuest(playing({ permissions: keyboardOnly }));
             const layer = screen.getByRole("button", { name: "Click to control Bob's computer" });
             expect(layer).toHaveAccessibleDescription("Press Esc to release your keyboard.");
             await userEvent.click(layer);
             expect(HTMLElement.prototype.requestPointerLock).not.toHaveBeenCalled();
             expect(vm.setControlCaptured).toHaveBeenLastCalledWith(true);
+            expect(layer).toHaveFocus();
+            // No pointer mode to pick, even when the host reports its cursor.
+            act(() =>
+                vm.setSnapshot({
+                    ...vm.getSnapshot(),
+                    guests: {
+                        [bob.userId]: playing({
+                            permissions: keyboardOnly,
+                            captured: true,
+                            cursor: { status: "visible" },
+                        }),
+                    },
+                }),
+            );
+            expect(screen.queryByRole("combobox", { name: "Mouse mode" })).not.toBeInTheDocument();
+            fireEvent.keyDown(layer, { code: "F8" });
+            expect(vm.controlKey).toHaveBeenLastCalledWith("F8", true);
             fireEvent.keyDown(layer, { code: "KeyW" });
             expect(vm.controlKey).toHaveBeenCalledWith("KeyW", true);
             fireEvent.mouseDown(layer, { button: 0 });
