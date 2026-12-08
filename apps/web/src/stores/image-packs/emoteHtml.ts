@@ -1,11 +1,4 @@
 /*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
-/*
  * How a custom emoji is written into a message, and how it is found again.
  *
  * The spec sends a custom emoji as an `<img data-mx-emoticon>` in the message's HTML and as `:shortcode:` in its plain

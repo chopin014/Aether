@@ -37,6 +37,6 @@ See the [translation guide](docs/translating.md) to improve a language and the
 
 Contribute only work you have the right to submit under the applicable project licenses.
 No contributor license agreement is required for Aether contributions.
-Keep existing copyright, license, and third-party notices intact. For new files, use your own name or organization
-as the copyright holder and follow the header guidance in [code_style.md](code_style.md).
+Keep existing copyright, license, and third-party notices intact. New files get no copyright header; see
+[code_style.md](code_style.md).
 See [NOTICE.md](NOTICE.md) for inherited notices and the license texts in the repository root.

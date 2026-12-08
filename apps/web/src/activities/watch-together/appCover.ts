@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 /**
  * The app's pop-up UI that is looked for by name. These are found the moment they open, and some of them (tooltips)
  * take no clicks, so the sampling in {@link appPaintsOver} cannot see them.

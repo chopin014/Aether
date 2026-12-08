@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { page, userEvent as browserUserEvent } from "vitest/browser";
@@ -31,8 +24,8 @@ class AccountModel extends BaseViewModel<UserMenuViewSnapshot, void> implements 
         super(undefined, {
             open: false,
             expanded: true,
-            displayName: "Gabriel",
-            userId: "@gabriel:example.org",
+            displayName: "Caio",
+            userId: "@caio:example.org",
             showAvatar: true,
             showUserStatus: false,
             presence,
@@ -184,7 +177,7 @@ describe("PresenceMenuView in the account dock", () => {
         );
         const trigger = getByRole("button", { name: "User menu" });
         const status = getByText("Online");
-        const id = getByText("@gabriel:example.org");
+        const id = getByText("@caio:example.org");
         const locator = page.getByRole("button", { name: "User menu", exact: true });
         await locator.unhover();
         trigger.blur();
@@ -228,7 +221,7 @@ describe("PresenceMenuView in the account dock", () => {
                 await page.screenshot({ path: `../../../../.artifacts/presence-dock-${theme}-pt.png` });
             }
             await page.elementLocator(trigger).hover();
-            expect(getByText("@gabriel:example.org")).toBeVisible();
+            expect(getByText("@caio:example.org")).toBeVisible();
             expect(dot).toBeVisible();
             for (const control of dock.querySelectorAll("button")) {
                 expect(control.getBoundingClientRect().right).toBeLessThanOrEqual(400);

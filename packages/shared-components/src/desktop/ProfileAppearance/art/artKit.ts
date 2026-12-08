@@ -1,11 +1,4 @@
 /*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
-/*
  * Small drawing kit for Aether's procedural artwork: seeded randomness, smooth noise, and the light primitives
  * (glows, round stars, sparkles) every scene is built from. Everything draws with the 2D canvas API, so artwork works
  * wherever the app does and never needs a download.

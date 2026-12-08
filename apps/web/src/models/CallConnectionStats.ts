@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 /** Measurements of this device's media connection to the call server, rather than mouth-to-ear latency. */
 export interface CallConnectionStats {
     /** The media transport state, independently of Matrix room membership. */

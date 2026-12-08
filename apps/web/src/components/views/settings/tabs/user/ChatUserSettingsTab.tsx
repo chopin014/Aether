@@ -1,5 +1,4 @@
 /*
-Copyright 2026 Gabriel
 Copyright 2024, 2025 New Vector Ltd.
 Copyright 2019-2023 The Matrix.org Foundation C.I.C.
 Copyright 2019 Michael Telatynski <7t3chguy@gmail.com>

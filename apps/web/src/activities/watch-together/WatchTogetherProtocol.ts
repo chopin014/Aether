@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 /** The whole shared player, sent after every change and in answer to a sync request. */
 export const WATCH_STATE = "io.aether.watch.state";
 /** Sent by someone who just joined, so the people already watching tell them where the player is. */

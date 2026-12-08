@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import React, { type JSX, type PointerEvent, useEffect, useRef } from "react";
 import { Button, Text } from "@vector-im/compound-web";
 import { PlaySolidIcon, PauseSolidIcon } from "@vector-im/compound-design-tokens/assets/web/icons";

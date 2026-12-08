@@ -1,11 +1,4 @@
 /*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
-/*
  * How joining and leaving a call looks, sounds and feels, measured on a local homeserver with LiveKit. Every frame
  * records what the user sees (main view, call stage and its phase, the voice panel and its status, who is listed in
  * the voice channel, spinners), every cue that starts playing, and long tasks. It runs only when
