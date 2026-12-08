@@ -558,6 +558,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
                     permissions: phase.permissions,
                     clipboardEnabled: phase.clipboardEnabled,
                     canShareClipboard: !!this.pads?.clipboard || !!navigator.clipboard,
+                    ...(phase.cursor && { cursor: phase.cursor }),
                     direct: this.guest.directPicture ? (this.guest.directStats ?? NO_STATS) : null,
                 };
                 break;
@@ -712,6 +713,9 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
                 host.reclaimControl();
                 break;
             }
+            case "desk-cursor":
+                if (sink.isCurrentDesk(event.id)) host.updateCursor(event.cursor);
+                break;
             case "desk-rested":
                 if (sink.isCurrentDesk(event.id)) host.deskRested();
                 break;
@@ -974,6 +978,10 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
     public controlButton = (button: number, down: boolean): void => {
         const bit = buttonOfMouseButton(button);
         if (bit) this.guest.deskButton(bit, down);
+    };
+
+    public controlPoint = (point: { x: number; y: number } | undefined): void => {
+        this.guest.deskPoint(point);
     };
 
     public controlMove = (dx: number, dy: number): void => {

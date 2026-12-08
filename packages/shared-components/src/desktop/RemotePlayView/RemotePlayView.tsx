@@ -1,6 +1,6 @@
 import React, { type JSX, useEffect, useId, useRef, useState } from "react";
 import { Text } from "@vector-im/compound-web";
-import type { RemotePlayPadType, RemotePlayPermission, RemotePlayPermissions } from "shared-types";
+import type { RemotePlayCursor, RemotePlayPadType, RemotePlayPermission, RemotePlayPermissions } from "shared-types";
 import {
     ChevronDownIcon,
     CloseIcon,
@@ -160,6 +160,8 @@ export type RemotePlayGuestState =
           readonly permissions?: RemotePlayPermissions;
           readonly clipboardEnabled?: boolean;
           readonly canShareClipboard?: boolean;
+          /** The host cursor, when the desktop helper supports reporting it. */
+          readonly cursor?: RemotePlayCursor;
           /**
            * The game comes straight from the sharer's computer, with these figures, and shows in the picture that
            * {@link RemotePlayViewActions.attachPicture} gets; null while it comes through the call.
@@ -272,6 +274,8 @@ export interface RemotePlayViewActions {
     controlButton(button: number, down: boolean): void;
     /** The mouse moved while captured, by its `movementX` and `movementY`. */
     controlMove(dx: number, dy: number): void;
+    /** Updates the pointer in unsigned 16-bit picture coordinates, or clears it outside the picture. */
+    controlPoint(point: { x: number; y: number } | undefined): void;
     /** The wheel turned while captured, as a `WheelEvent` reports it. */
     controlWheel(deltaX: number, deltaY: number, deltaMode: number): void;
     setVoiceOverlay(overlay: RemotePlayVoiceOverlay): void;

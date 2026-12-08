@@ -1,5 +1,6 @@
 import type { RemotePlayPermission } from "shared-types";
 import React, {
+    type CSSProperties,
     type JSX,
     type PointerEvent as ReactPointerEvent,
     useCallback,
@@ -34,6 +35,10 @@ import type {
 } from "./RemotePlayView";
 import styles from "./RemotePlayGame.module.css";
 
+const POINTER_PREFERENCES = ["automatic", "relative", "absolute"] as const;
+type PointerPreference = (typeof POINTER_PREFERENCES)[number];
+const POINTER_HOTKEY = "F8";
+
 type Playing = Extract<RemotePlayGuestState, { kind: "playing" }>;
 type Translate = ReturnType<typeof useI18n>["translate"];
 
@@ -51,6 +56,76 @@ interface KeyboardLock {
 /** The window's keyboard lock: missing in some browsers, whatever the types say. */
 function keyboardOf(win: Window | null): KeyboardLock | undefined {
     return win ? (Reflect.get(win.navigator, "keyboard") as KeyboardLock | undefined) : undefined;
+}
+
+/** Maps through a centred object-fit: contain picture, excluding the bars. */
+export function picturePoint(
+    box: Pick<DOMRectReadOnly, "left" | "top" | "width" | "height">,
+    videoWidth: number,
+    videoHeight: number,
+    clientX: number,
+    clientY: number,
+): { x: number; y: number } | undefined {
+    if (box.width <= 0 || box.height <= 0 || videoWidth <= 0 || videoHeight <= 0) return undefined;
+    const scale = Math.min(box.width / videoWidth, box.height / videoHeight);
+    const width = videoWidth * scale;
+    const height = videoHeight * scale;
+    const x = (clientX - box.left - (box.width - width) / 2) / width;
+    const y = (clientY - box.top - (box.height - height) / 2) / height;
+    if (x < 0 || x >= 1 || y < 0 || y >= 1) return undefined;
+    return { x: Math.floor(x * 65536), y: Math.floor(y * 65536) };
+}
+
+function pointOnVideo(layer: HTMLElement, clientX: number, clientY: number): ReturnType<typeof picturePoint> {
+    const parent = layer.parentElement;
+    const video =
+        parent?.querySelector<HTMLVideoElement>('video[data-remote-play-video="direct"]') ??
+        parent?.querySelector<HTMLVideoElement>('video[data-remote-play-video="call"]');
+    return video
+        ? picturePoint(video.getBoundingClientRect(), video.videoWidth, video.videoHeight, clientX, clientY)
+        : undefined;
+}
+
+function absolutePointer(preference: PointerPreference, cursor: Playing["cursor"]): boolean {
+    if (!cursor || cursor.status === "wayland" || cursor.status === "unavailable") return false;
+    return preference === "absolute" || (preference === "automatic" && cursor.status === "visible");
+}
+
+function PointerMode({
+    cursor,
+    preference,
+    onChange,
+}: {
+    cursor: Playing["cursor"];
+    preference: PointerPreference;
+    onChange: (value: PointerPreference) => void;
+}): JSX.Element | null {
+    const { translate: _t } = useI18n();
+    if (cursor?.status === "wayland") {
+        return (
+            <Text size="xs" className={styles.muted}>
+                {_t("desktop|remote_play|pointer_wayland")}
+            </Text>
+        );
+    }
+    if (!cursor || cursor.status === "unavailable") return null;
+    return (
+        <select
+            className={styles.secondaryButton}
+            aria-label={_t("desktop|remote_play|pointer_mode")}
+            aria-keyshortcuts={POINTER_HOTKEY}
+            title={_t("desktop|remote_play|pointer_hotkey", { key: POINTER_HOTKEY })}
+            value={preference}
+            onChange={(event) => {
+                const value = POINTER_PREFERENCES.find((mode) => mode === event.target.value);
+                if (value) onChange(value);
+            }}
+        >
+            <option value="automatic">{_t("desktop|remote_play|pointer_automatic")}</option>
+            <option value="relative">{_t("desktop|remote_play|pointer_relative")}</option>
+            <option value="absolute">{_t("desktop|remote_play|pointer_absolute")}</option>
+        </select>
+    );
 }
 
 function statusHint(_t: Translate, state: Playing, hostName: string): { text: string; warn: boolean } | null {
@@ -98,6 +173,7 @@ function DirectPicture({ vm }: { vm: RemotePlayViewModel }): JSX.Element {
             playsInline
             disablePictureInPicture
             aria-hidden="true"
+            data-remote-play-video="direct"
             data-testid="remote-play-picture"
         />
     );
@@ -126,6 +202,18 @@ export function RemotePlayGame({ vm, state, hostName, stage }: RemotePlayGamePro
     const [win, setWin] = useState<Window | null>(null);
     const anchor = useCallback((element: HTMLElement | null) => setWin(element?.ownerDocument.defaultView ?? null), []);
     useStatsShortcut(vm, win);
+    const [preference, setPreference] = useState<PointerPreference>("automatic");
+    // Without the mouse the pointer has no mode: only the keyboard goes to the game.
+    const mouseGranted = state.permissions?.mouse !== false;
+    const absolute = mouseGranted && absolutePointer(preference, state.cursor);
+    const modeControl = mouseGranted ? (
+        <PointerMode cursor={state.cursor} preference={preference} onChange={setPreference} />
+    ) : null;
+    const cyclePreference = useCallback(() => {
+        setPreference(
+            (mode) => POINTER_PREFERENCES[(POINTER_PREFERENCES.indexOf(mode) + 1) % POINTER_PREFERENCES.length],
+        );
+    }, []);
     const fullscreen = !!stage?.fullscreen;
     const hint = statusHint(_t, state, hostName);
     const capture = (): void => captureRef.current?.click();
@@ -150,6 +238,9 @@ export function RemotePlayGame({ vm, state, hostName, stage }: RemotePlayGamePro
                     hostName={hostName}
                     captured={state.captured}
                     fullscreen={fullscreen}
+                    absolute={absolute}
+                    cursor={state.cursor}
+                    cyclePreference={cyclePreference}
                 />
             )}
             {fullscreen && stage ? (
@@ -163,6 +254,7 @@ export function RemotePlayGame({ vm, state, hostName, stage }: RemotePlayGamePro
                         hint={hint}
                         voiceOverlay={voiceOverlay}
                         onCapture={capture}
+                        modeControl={modeControl}
                     />
                 </>
             ) : (
@@ -182,6 +274,7 @@ export function RemotePlayGame({ vm, state, hostName, stage }: RemotePlayGamePro
                             {_t("desktop|remote_play|control_badge")}
                         </span>
                     )}
+                    {state.control && modeControl}
                     {state.roundTripMs !== null && state.permissions?.controller !== false && !hint?.warn && (
                         <Latency ms={state.roundTripMs} />
                     )}
@@ -261,14 +354,21 @@ interface ControlCaptureProps {
     hostName: string;
     captured: boolean;
     fullscreen: boolean;
+    /** Whether the host lets keys through. */
     keyboard: boolean;
+    /** Whether the host lets the mouse through; without it, only the keyboard is taken. */
     mouse: boolean;
+    /** Whether the pointer goes to where it is over the picture, rather than by how far it moves. */
+    absolute: boolean;
+    cursor: Playing["cursor"];
+    cyclePreference: () => void;
 }
 
 /**
- * The layer over the game that takes this device's keyboard and mouse: a click locks the pointer to it, and every key
- * and mouse movement then goes to the sharer instead of this app. Escape gives them back; while the game is
- * fullscreen and the keyboard is locked to it, a tap of Escape goes to the game and holding it gives them back.
+ * The layer over the game that takes this device's keyboard and mouse, and sends them to the sharer instead of this
+ * app. Moving by how far the mouse moves locks the pointer to the layer; going to where the pointer is over the picture,
+ * or taking only the keyboard, keeps the focus on it instead. Escape gives them back; while the game is fullscreen and
+ * the keyboard is locked to it, a tap of Escape goes to the game and holding it gives them back.
  */
 function ControlCapture({
     layerRef,
@@ -278,23 +378,63 @@ function ControlCapture({
     fullscreen,
     keyboard: keyboardGranted,
     mouse,
+    absolute,
+    cursor,
+    cyclePreference,
 }: ControlCaptureProps): JSX.Element {
     const { translate: _t } = useI18n();
     const [locked, setLocked] = useState(false);
     const [keyboardLocked, setKeyboardLocked] = useState(false);
     const [toast, setToast] = useState(false);
     const hintId = useId();
+    // Capturing by focus rather than by the pointer lock.
+    const focused = absolute || !mouse;
+    const active = locked || (captured && focused);
+    const mode = useRef(focused);
+    const requesting = useRef<symbol | undefined>(undefined);
+    const wasLocked = useRef(false);
+    const canSwitch = mouse && (cursor?.status === "visible" || cursor?.status === "hidden");
 
-    // The pointer lock is what capturing is: follow it, and give it up when this layer goes.
+    const requestLock = useCallback(
+        async (layer: HTMLButtonElement): Promise<void> => {
+            if (requesting.current || !layer.isConnected) return;
+            const request = Symbol();
+            requesting.current = request;
+            try {
+                try {
+                    // Games want raw relative movement when the browser supports it.
+                    await layer.requestPointerLock({ unadjustedMovement: true });
+                } catch {
+                    if (layer.isConnected && !mode.current && requesting.current === request) {
+                        await layer.requestPointerLock();
+                    }
+                }
+            } catch {
+                // A browser may require another click before locking again after Escape.
+                if (layer.isConnected && !mode.current && requesting.current === request) vm.setControlCaptured(false);
+            } finally {
+                if (requesting.current === request) requesting.current = undefined;
+            }
+        },
+        [vm],
+    );
+
+    // The pointer lock is what capturing is when moving by how far the mouse moves: follow it, and give it up when
+    // this layer goes.
     useEffect(() => {
         const layer = layerRef.current;
         const doc = layer?.ownerDocument;
         if (!layer || !doc) return;
-        if (!mouse) return () => vm.setControlCaptured(false);
         const onChange = (): void => {
             const isLocked = doc.pointerLockElement === layer;
+            if (isLocked) requesting.current = undefined;
+            if (isLocked && mode.current) {
+                doc.exitPointerLock();
+                return;
+            }
             setLocked(isLocked);
-            vm.setControlCaptured(isLocked);
+            if (isLocked || (wasLocked.current && !mode.current)) vm.setControlCaptured(isLocked);
+            wasLocked.current = isLocked;
         };
         doc.addEventListener("pointerlockchange", onChange);
         return () => {
@@ -302,24 +442,33 @@ function ControlCapture({
             if (doc.pointerLockElement === layer) doc.exitPointerLock();
             vm.setControlCaptured(false);
         };
-    }, [vm, layerRef, mouse]);
+    }, [vm, layerRef]);
 
-    // The game let go by itself, say when the window lost focus: the pointer goes back too.
+    // Follows a switch of pointer mode, and the game letting go by itself, say when the window lost focus.
     const wasCaptured = useRef(false);
     useEffect(() => {
         const layer = layerRef.current;
-        if (wasCaptured.current && !captured && layer && layer.ownerDocument.pointerLockElement === layer) {
-            layer.ownerDocument.exitPointerLock();
+        if (!layer) return;
+        const switched = mode.current !== focused;
+        mode.current = focused;
+        if (switched) {
+            vm.controlPoint(undefined);
+            if (focused) requesting.current = undefined;
+            delete layer.dataset.inPicture;
+            if (!focused && captured) void requestLock(layer);
         }
-        if (!mouse && wasCaptured.current && !captured) setLocked(false);
+        const doc = layer.ownerDocument;
+        if ((focused || (wasCaptured.current && !captured)) && doc.pointerLockElement === layer) {
+            doc.exitPointerLock();
+        }
         wasCaptured.current = captured;
-    }, [captured, layerRef, mouse]);
+    }, [focused, captured, layerRef, requestLock, vm]);
 
     // In fullscreen, ask for the keyboard too, so Escape and system shortcuts reach the game.
     useEffect(() => {
         const layer = layerRef.current;
         const keyboard = keyboardOf(layer?.ownerDocument.defaultView ?? null);
-        if (!locked || !fullscreen || !keyboard || !keyboardGranted || !mouse) {
+        if (!active || !fullscreen || !keyboard || !keyboardGranted) {
             setKeyboardLocked(false);
             return;
         }
@@ -333,41 +482,64 @@ function ControlCapture({
             keyboard.unlock();
             setKeyboardLocked(false);
         };
-    }, [locked, fullscreen, layerRef, keyboardGranted, mouse]);
+    }, [active, fullscreen, layerRef, keyboardGranted]);
 
     useEffect(() => {
-        if (!locked) return;
+        if (!active) return;
         setToast(true);
         const timer = setTimeout(() => setToast(false), CAPTURED_TOAST_MS);
         return () => clearTimeout(timer);
-    }, [locked]);
+    }, [active]);
 
-    // While captured, every key and mouse event belongs to the game, not to this app's shortcuts.
+    // While captured, every key and mouse event the host allows belongs to the game, not to this app's shortcuts.
     useEffect(() => {
         const layer = layerRef.current;
         const doc = layer?.ownerDocument;
-        if (!locked || !layer || !doc) return;
+        if (!active || !layer || !doc) return;
         let escapeTimer: ReturnType<typeof setTimeout> | undefined;
         let escapeDown = false;
-        // The lock can go before this listener does: input after that is this app's again.
-        const held = (): boolean => (mouse ? doc.pointerLockElement === layer : doc.activeElement === layer);
+        // The lock or focus can go before this listener does: input after that is this app's again.
+        const held = (): boolean => (focused ? doc.activeElement === layer : doc.pointerLockElement === layer);
+        const release = (): void => {
+            if (focused) vm.setControlCaptured(false);
+            else doc.exitPointerLock();
+        };
+        const nodeClass = doc.defaultView?.Node;
+        const locate = (event: MouseEvent): ReturnType<typeof picturePoint> =>
+            nodeClass && event.target instanceof nodeClass && layer.contains(event.target)
+                ? pointOnVideo(layer, event.clientX, event.clientY)
+                : undefined;
+        const updatePoint = (point: ReturnType<typeof picturePoint>): void => {
+            if (point) layer.dataset.inPicture = "true";
+            else delete layer.dataset.inPicture;
+            vm.controlPoint(point);
+        };
         const onKey = (event: KeyboardEvent): void => {
-            if (!held() || !keyboardGranted) return;
-            event.preventDefault();
-            event.stopPropagation();
+            if (!held()) return;
             const down = event.type === "keydown";
+            if (canSwitch && event.code === POINTER_HOTKEY) {
+                event.preventDefault();
+                event.stopPropagation();
+                if (down && !event.repeat) cyclePreference();
+                return;
+            }
             if (event.code === "Escape") {
-                if (!mouse) {
-                    layer.blur();
+                // With the pointer locked, the browser gives it back on Escape itself, unless the keyboard is locked.
+                if (!keyboardLocked) {
+                    if (focused) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        if (down) release();
+                    }
                     return;
                 }
-                // Without the keyboard lock, the browser gives the pointer back on Escape itself.
-                if (!keyboardLocked) return;
+                event.preventDefault();
+                event.stopPropagation();
                 if (down && !event.repeat) {
                     escapeDown = true;
                     escapeTimer = setTimeout(() => {
                         escapeDown = false;
-                        doc.exitPointerLock();
+                        release();
                     }, RELEASE_HOLD_MS);
                 } else if (!down && escapeDown) {
                     // A tap: the game gets the whole press now.
@@ -378,24 +550,42 @@ function ControlCapture({
                 }
                 return;
             }
+            if (!keyboardGranted) return;
+            event.preventDefault();
+            event.stopPropagation();
             if (down && event.repeat) return;
             vm.controlKey(event.code, down);
         };
         const onMouse = (event: MouseEvent): void => {
             if (!mouse || !held()) return;
+            const up = event.type === "mouseup";
+            if (absolute) {
+                const point = locate(event);
+                updatePoint(point);
+                if (!point && !up) return;
+            }
             event.preventDefault();
-            if (event.type === "mousemove") vm.controlMove(event.movementX, event.movementY);
-            else if (event.type === "mousedown" || event.type === "mouseup") {
-                vm.controlButton(event.button, event.type === "mousedown");
+            if (event.type === "mousemove") {
+                if (!absolute) vm.controlMove(event.movementX, event.movementY);
+            } else {
+                vm.controlButton(event.button, !up);
             }
         };
         const onWheel = (event: WheelEvent): void => {
             if (!mouse || !held()) return;
+            if (absolute) {
+                const point = locate(event);
+                if (!point) return;
+                updatePoint(point);
+            }
             event.preventDefault();
             vm.controlWheel(event.deltaX, event.deltaY, event.deltaMode);
         };
-        const prevent = (event: Event): void => {
-            if (mouse && held()) event.preventDefault();
+        const prevent = (event: MouseEvent): void => {
+            if (mouse && held() && (!absolute || locate(event))) event.preventDefault();
+        };
+        const leave = (): void => {
+            if (absolute) updatePoint(undefined);
         };
         const options = { capture: true, passive: false };
         doc.addEventListener("keydown", onKey, options);
@@ -406,6 +596,7 @@ function ControlCapture({
         doc.addEventListener("wheel", onWheel, options);
         doc.addEventListener("contextmenu", prevent, options);
         doc.addEventListener("auxclick", prevent, options);
+        layer.addEventListener("mouseleave", leave);
         return () => {
             clearTimeout(escapeTimer);
             doc.removeEventListener("keydown", onKey, options);
@@ -416,9 +607,12 @@ function ControlCapture({
             doc.removeEventListener("wheel", onWheel, options);
             doc.removeEventListener("contextmenu", prevent, options);
             doc.removeEventListener("auxclick", prevent, options);
+            layer.removeEventListener("mouseleave", leave);
+            delete layer.dataset.inPicture;
         };
-    }, [locked, keyboardLocked, vm, layerRef, keyboardGranted, mouse]);
+    }, [active, focused, absolute, mouse, keyboardGranted, keyboardLocked, canSwitch, cyclePreference, vm, layerRef]);
 
+    const shape = absolute && cursor?.status === "visible" ? cursor.shape : undefined;
     const release = keyboardLocked ? _t("desktop|remote_play|release_hold_esc") : _t("desktop|remote_play|release_esc");
     return (
         <>
@@ -426,42 +620,44 @@ function ControlCapture({
                 ref={layerRef}
                 type="button"
                 className={styles.captureLayer}
-                data-captured={locked || undefined}
+                data-captured={active || undefined}
                 data-pointer={mouse || undefined}
+                data-absolute={absolute || undefined}
+                aria-keyshortcuts={canSwitch ? POINTER_HOTKEY : undefined}
+                style={
+                    shape
+                        ? ({
+                              "--remote-play-cursor": `url("data:image/png;base64,${shape.png}") ${shape.x} ${shape.y}, auto`,
+                          } as CSSProperties)
+                        : undefined
+                }
                 aria-label={
-                    locked
+                    active
                         ? _t("desktop|remote_play|captured_toast", { name: hostName })
                         : _t("desktop|remote_play|capture_prompt", { name: hostName })
                 }
                 aria-describedby={hintId}
                 onBlur={() => {
-                    if (!mouse && locked) {
-                        setLocked(false);
-                        vm.setControlCaptured(false);
-                    }
+                    if (focused && captured) vm.setControlCaptured(false);
                 }}
                 onClick={(event) => {
-                    if (locked) return;
+                    if (active) return;
                     const layer = event.currentTarget;
-                    if (!mouse) {
-                        layer.focus();
-                        setLocked(true);
+                    layer.focus();
+                    if (focused) {
                         vm.setControlCaptured(true);
-                        return;
-                    }
-                    try {
-                        // Raw movement where the browser has it: games want the mouse's own motion, unaccelerated.
-                        const result = layer.requestPointerLock({ unadjustedMovement: true }) as unknown;
-                        if (result instanceof Promise) {
-                            result.catch(() => layer.isConnected && void layer.requestPointerLock());
+                        if (absolute && event.detail) {
+                            const point = pointOnVideo(layer, event.clientX, event.clientY);
+                            vm.controlPoint(point);
+                            if (point) layer.dataset.inPicture = "true";
                         }
-                    } catch {
-                        void layer.requestPointerLock();
+                    } else {
+                        void requestLock(layer);
                     }
                 }}
                 data-testid="remote-play-capture"
             >
-                {!locked && (
+                {!active && (
                     <span className={styles.capturePrompt} aria-hidden="true">
                         <KeyboardIcon width={24} height={24} aria-hidden="true" />
                         <Text as="span" size="md" weight="semibold">
@@ -469,11 +665,11 @@ function ControlCapture({
                         </Text>
                     </span>
                 )}
-                <span id={hintId} className={locked ? styles.visuallyHidden : styles.captureHint} aria-hidden="true">
+                <span id={hintId} className={active ? styles.visuallyHidden : styles.captureHint} aria-hidden="true">
                     {mouse ? _t("desktop|remote_play|capture_hint") : _t("desktop|remote_play|capture_keyboard_hint")}
                 </span>
             </button>
-            {locked && (
+            {active && (
                 <div className={styles.toast} data-visible={toast || undefined} role="status">
                     <KeyboardIcon width={16} height={16} aria-hidden="true" />
                     <Text as="span" size="sm" weight="medium">
@@ -543,6 +739,7 @@ interface PlayAppletProps {
     hint: { text: string; warn: boolean } | null;
     voiceOverlay: RemotePlayVoiceOverlay;
     onCapture: () => void;
+    modeControl: JSX.Element | null;
 }
 
 /** Moving the applet less than this is a click, not a drag. */
@@ -552,7 +749,16 @@ const DRAG_THRESHOLD_PX = 4;
  * The fullscreen game's controls, folded into a small button that can be dragged out of the game's way: the
  * input, the connection, the view, the call and stopping.
  */
-function PlayApplet({ vm, state, hostName, stage, hint, voiceOverlay, onCapture }: PlayAppletProps): JSX.Element {
+function PlayApplet({
+    vm,
+    state,
+    hostName,
+    stage,
+    hint,
+    voiceOverlay,
+    onCapture,
+    modeControl,
+}: PlayAppletProps): JSX.Element {
     const { translate: _t } = useI18n();
     const { statsOverlay } = useViewModel(vm);
     const [open, setOpen] = useState(false);
@@ -735,6 +941,7 @@ function PlayApplet({ vm, state, hostName, stage, hint, voiceOverlay, onCapture 
                                 </button>
                             </div>
                         )}
+                        {state.control && modeControl}
                     </section>
 
                     <section className={styles.section} aria-label={_t("desktop|remote_play|section_view")}>

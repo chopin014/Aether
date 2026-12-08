@@ -15,6 +15,8 @@ import {
     type RemotePlayViewSnapshot,
 } from "./RemotePlayView";
 
+import { picturePoint } from "./RemotePlayGame";
+
 const bob = { userId: "@bob:example.org", displayName: "Bob", initialLetter: "B" };
 /** A direct connection before its first figures. */
 const NO_FIGURES: RemotePlayDirect = {
@@ -63,6 +65,7 @@ function makeVm(overrides: Partial<RemotePlayViewSnapshot> = {}) {
         controlKey: vi.fn(),
         controlButton: vi.fn(),
         controlMove: vi.fn(),
+        controlPoint: vi.fn(),
         controlWheel: vi.fn(),
         setVoiceOverlay: vi.fn(),
         toggleStatsOverlay: vi.fn(),
@@ -881,6 +884,78 @@ describe("keyboard and mouse control, for a guest", () => {
             expect(vm.setControlCaptured).toHaveBeenLastCalledWith(false);
         });
 
+        it("automatically locks and unlocks and lets F8 override the host's cursor visibility", () => {
+            const { vm } = renderGuest(playing({ captured: true, cursor: { status: "visible" } }));
+            const layer = screen.getByTestId("remote-play-capture");
+            layer.focus();
+            expect(document.pointerLockElement).toBeNull();
+            const showCursor = (status: "visible" | "hidden"): void => {
+                act(() =>
+                    vm.setSnapshot({
+                        ...vm.getSnapshot(),
+                        guests: { [bob.userId]: playing({ captured: true, cursor: { status } }) },
+                    }),
+                );
+            };
+            showCursor("hidden");
+            expect(document.pointerLockElement).toBe(layer);
+            showCursor("visible");
+            expect(document.pointerLockElement).toBeNull();
+            expect(vm.setControlCaptured).not.toHaveBeenCalledWith(false);
+
+            const mode = screen.getByRole("combobox", { name: "Mouse mode" });
+            fireEvent.keyDown(document, { code: "F8" });
+            expect(mode).toHaveValue("relative");
+            expect(document.pointerLockElement).toBe(layer);
+            fireEvent.keyDown(document, { code: "F8" });
+            expect(mode).toHaveValue("absolute");
+            expect(document.pointerLockElement).toBeNull();
+            showCursor("hidden");
+            expect(document.pointerLockElement).toBeNull();
+            expect(vm.controlKey).not.toHaveBeenCalledWith("F8", true);
+        });
+
+        it("positions the local cursor on the call picture and ignores clicks and wheel input in the bars", () => {
+            const shape = { hash: "a".repeat(64), png: "CURSOR", x: 2, y: 3 };
+            const vm = makeVm({
+                guests: { [bob.userId]: playing({ captured: true, cursor: { status: "visible", shape } }) },
+            });
+            const view = render(
+                <div>
+                    <video data-remote-play-video="call" />
+                    <RemotePlayTileOverlay vm={vm} share={bob.userId} displayName="Bob" local={false} />
+                </div>,
+            );
+            const video = view.container.querySelector("video")!;
+            vi.spyOn(video, "videoWidth", "get").mockReturnValue(400);
+            vi.spyOn(video, "videoHeight", "get").mockReturnValue(200);
+            vi.spyOn(video, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 200, 400, 400));
+            const layer = screen.getByTestId("remote-play-capture");
+            layer.focus();
+
+            fireEvent.mouseMove(layer, { clientX: 300, clientY: 400 });
+            expect(vm.controlPoint).toHaveBeenLastCalledWith({ x: 32768, y: 32768 });
+            expect(layer).toHaveAttribute("data-in-picture", "true");
+            expect(layer.style.getPropertyValue("--remote-play-cursor")).toContain("CURSOR");
+            fireEvent.mouseDown(layer, { button: 0, clientX: 300, clientY: 320 });
+            expect(vm.controlButton).toHaveBeenLastCalledWith(0, true);
+            fireEvent.mouseUp(layer, { button: 0, clientX: 300, clientY: 220 });
+            expect(vm.controlButton).toHaveBeenLastCalledWith(0, false);
+
+            vi.mocked(vm.controlButton).mockClear();
+            fireEvent.mouseDown(layer, { button: 0, clientX: 300, clientY: 220 });
+            fireEvent.wheel(layer, { deltaY: 100, clientX: 300, clientY: 220 });
+            expect(vm.controlButton).not.toHaveBeenCalled();
+            expect(vm.controlWheel).not.toHaveBeenCalled();
+            expect(layer).not.toHaveAttribute("data-in-picture");
+        });
+
+        it("offers only relative input when the host uses Wayland", () => {
+            renderGuest(playing({ cursor: { status: "wayland" } }));
+            expect(screen.getByText("Wayland hosts support relative mouse mode only")).toBeInTheDocument();
+            expect(screen.queryByRole("combobox", { name: "Mouse mode" })).not.toBeInTheDocument();
+        });
+
         it("gives the pointer back when the game lets go by itself", async () => {
             const { vm, rerender } = renderGuest(playing());
             await userEvent.click(screen.getByRole("button", { name: "Click to control Bob's computer" }));
@@ -1082,5 +1157,17 @@ describe("keyboard and mouse control, for a guest", () => {
             />,
         );
         expect(screen.queryByRole("list", { name: "Voice" })).not.toBeInTheDocument();
+    });
+});
+
+describe("picturePoint", () => {
+    it("maps through vertical and horizontal bars using the video's displayed origin", () => {
+        const box = { left: 50, top: 100, width: 400, height: 400 };
+        expect(picturePoint(box, 1920, 960, 50, 199)).toBeUndefined();
+        expect(picturePoint(box, 1920, 960, 50, 200)).toEqual({ x: 0, y: 0 });
+        expect(picturePoint(box, 1920, 960, 449.99, 399.999)).toEqual({ x: 65534, y: 65535 });
+        expect(picturePoint(box, 100, 200, 149, 300)).toBeUndefined();
+        expect(picturePoint(box, 100, 200, 250, 300)).toEqual({ x: 32768, y: 32768 });
+        expect(picturePoint(box, 0, 0, 250, 300)).toBeUndefined();
     });
 });

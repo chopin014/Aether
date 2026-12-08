@@ -229,6 +229,7 @@ function makeRemotePlay() {
         controlKey: vi.fn(),
         controlButton: vi.fn(),
         controlMove: vi.fn(),
+        controlPoint: vi.fn(),
         controlWheel: vi.fn(),
         setVoiceOverlay: vi.fn(),
         toggleStatsOverlay: vi.fn(),

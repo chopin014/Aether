@@ -273,10 +273,12 @@ export type DesktopCallStageViewModel = ViewModel<DesktopCallStageViewSnapshot, 
 function AttachedVideo({
     attachment,
     mirror,
+    screenShare,
     testId,
 }: {
     attachment: DesktopCallStageVideoAttachment;
     mirror?: boolean;
+    screenShare?: boolean;
     testId: string;
 }): JSX.Element {
     const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -293,6 +295,7 @@ function AttachedVideo({
             ref={videoRef}
             className={styles.videoElement}
             data-mirror={mirror ? "true" : undefined}
+            data-remote-play-video={screenShare ? "call" : undefined}
             data-testid={testId}
             autoPlay
             playsInline
@@ -661,6 +664,7 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
                 {tile.video && tile.videoEnabled ? (
                     <AttachedVideo
                         attachment={tile.video}
+                        screenShare
                         testId={
                             preview ? `screenshare-preview-video-${tile.userId}` : `screenshare-video-${tile.userId}`
                         }

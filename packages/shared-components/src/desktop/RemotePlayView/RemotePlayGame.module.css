@@ -199,7 +199,7 @@
 
 /*
  * The layer that takes the keyboard and mouse covers the game's picture, under the bars. Until it has them it shows
- * how to start; with them, it shows nothing and hides the pointer.
+ * how to start; with them, only relative mode hides the pointer.
  */
 .captureLayer {
     position: absolute;
@@ -216,9 +216,17 @@
     color: var(--cpd-color-text-primary);
     cursor: pointer;
 }
-.captureLayer[data-pointer="true"][data-captured="true"] {
+.captureLayer[data-pointer="true"][data-captured="true"]:not([data-absolute]) {
     cursor: none;
 }
+.captureLayer[data-captured="true"][data-absolute] {
+    cursor: auto;
+}
+
+.captureLayer[data-captured="true"][data-absolute][data-in-picture] {
+    cursor: var(--remote-play-cursor, auto);
+}
+
 .capturePrompt {
     display: inline-flex;
     align-items: center;

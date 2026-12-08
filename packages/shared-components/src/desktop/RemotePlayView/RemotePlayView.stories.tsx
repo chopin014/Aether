@@ -31,6 +31,7 @@ const actions = {
     controlKey: fn(),
     controlButton: fn(),
     controlMove: fn(),
+    controlPoint: fn(),
     controlWheel: fn(),
     setVoiceOverlay: fn(),
     toggleStatsOverlay: fn(),
@@ -71,6 +72,8 @@ interface Args extends RemotePlayViewSnapshot {
 /** A screen share tile, sized like one on the call stage. */
 function Stage({ local, fullscreen, ...snapshot }: Args): JSX.Element {
     const [padType, setPadType] = useState<Args["padType"]>();
+    const guest = snapshot.guests[bob.userId];
+    const hasDemoCursor = guest?.kind === "playing" && guest.cursor?.status === "visible";
     const vm = useMockedViewModel({ ...snapshot, padType: padType ?? snapshot.padType }, { ...actions, setPadType });
     const stage: RemotePlayStage = {
         fullscreen,
@@ -94,6 +97,19 @@ function Stage({ local, fullscreen, ...snapshot }: Args): JSX.Element {
                 background: "linear-gradient(135deg, #1b2735, #3a1c4a)",
             }}
         >
+            {hasDemoCursor && (
+                <video
+                    data-remote-play-video="call"
+                    ref={(video) => {
+                        if (video)
+                            Object.defineProperties(video, {
+                                videoWidth: { value: 1280, configurable: true },
+                                videoHeight: { value: 720, configurable: true },
+                            });
+                    }}
+                    style={{ position: "absolute", inset: 0, width: "100%", height: "100%", pointerEvents: "none" }}
+                />
+            )}
             <RemotePlayTileOverlay
                 vm={vm}
                 share={local ? "@alice:example.org:ALICE" : bob.userId}
@@ -410,4 +426,30 @@ export const WatchingWithClipboard: Story = {
             canShareClipboard: true,
         }),
     },
+};
+
+/** Move the pointer over the picture to see the host cursor and its hotspot. */
+export const GuestAbsoluteCursor: Story = {
+    args: {
+        guests: playing({
+            control: true,
+            captured: true,
+            cursor: {
+                status: "visible",
+                shape: {
+                    hash: "a".repeat(64),
+                    png: "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAATklEQVR4nK3RQQoAIAhE0bn/pSdaCFEqjvahnT4CAYAYxinC3QSh1UV41kF4pyIPoCIuoCAhUEVSoIJ4w9GLARtqXeFa0K+Q/KjdH6QCLMaR2Sez4kx0AAAAAElFTkSuQmCC",
+                    x: 0,
+                    y: 0,
+                },
+            },
+        }),
+    },
+    play: ({ canvasElement }) => {
+        within(canvasElement).getByTestId("remote-play-capture").focus();
+    },
+};
+
+export const GuestWayland: Story = {
+    args: { guests: playing({ control: true, cursor: { status: "wayland" } }) },
 };
