@@ -60,6 +60,8 @@ export interface DesktopCallStageViewModelProps {
 
 /** The frame rate of a share others play a game on. */
 const REMOTE_PLAY_FRAME_RATE = 60;
+/** How long a screen share started to share the computer may take to show as on, once the engine says it started. */
+const SHARE_COMPUTER_WAIT_MS = 5_000;
 
 const clampVolumePercent = (percent: number): number =>
     Number.isFinite(percent) ? Math.max(0, Math.min(MAX_USER_VOLUME * 100, Math.round(percent))) : 100;
@@ -398,7 +400,7 @@ export class DesktopCallStageViewModel
             }
         });
         this.remotePlay = remotePlay.vm;
-        this.snapshot.merge({ remotePlay: remotePlay.vm });
+        this.snapshot.merge({ remotePlay: remotePlay.vm, shareComputer: remotePlay.vm.getSnapshot().shareComputer });
         this.disposables.track(remotePlay.vm.subscribe(this.onRemotePlayChanged));
         this.syncGameSound();
         if (watchTogether.vm.getSnapshot().active) {
@@ -481,6 +483,8 @@ export class DesktopCallStageViewModel
      * while others can play, and back to the sharer's own choice after.
      */
     private readonly onRemotePlayChanged = (): void => {
+        // The call controls show whether the computer is shared or only its screen.
+        this.snapshot.merge({ shareComputer: this.remotePlay?.getSnapshot().shareComputer });
         const hosting = this.remotePlay?.getSnapshot().host?.kind === "on";
         if (hosting === this.remotePlayHosting) return;
         this.remotePlayHosting = hosting;
@@ -876,6 +880,41 @@ export class DesktopCallStageViewModel
         };
         this.saveScreenShareQuality(merged);
         void Promise.resolve(this.bridge.actions.startScreenShare(merged)).catch(this.reportActionError);
+    };
+
+    public shareComputer = (): void => {
+        const remotePlay = this.remotePlay;
+        if (!remotePlay) return;
+        const stopWaiting = remotePlay.hostWhenShared();
+        if (this.snapshot.current.sharingScreen) return;
+        // Players hear the game: this share carries the computer's sound, without changing the usual share's choice.
+        const resolved = resolveScreenShareQuality(
+            this.snapshot.current.screenShareQuality,
+            this.snapshot.current.screenSharePolicyLimits,
+        );
+        const quality = { ...resolved, includeSystemAudio: this.snapshot.current.canShareSystemAudio };
+        void Promise.resolve(this.bridge.actions.startScreenShare(quality)).then(
+            () => {
+                // Started, or did nothing; a share that never comes must not start sharing the computer later.
+                setTimeout(stopWaiting, SHARE_COMPUTER_WAIT_MS);
+            },
+            (error: unknown) => {
+                stopWaiting();
+                if (!(error instanceof Error && error.name === "ScreenShareCancelledError"))
+                    this.reportActionError(error);
+            },
+        );
+    };
+
+    public stopSharingComputer = (): void => {
+        this.remotePlay?.stopHosting();
+        if (this.snapshot.current.sharingScreen) {
+            void Promise.resolve(this.bridge.actions.stopScreenShare()).catch(this.reportActionError);
+        }
+    };
+
+    public shareScreenOnly = (): void => {
+        this.remotePlay?.stopHosting();
     };
 
     public updateScreenShareQuality = (quality: Partial<DesktopCallStageQualityState>): Promise<void> => {

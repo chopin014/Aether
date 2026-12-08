@@ -7,6 +7,7 @@ import {
     type RemotePlayControlBlock,
     type RemotePlayGuestState,
     type RemotePlayHostState,
+    type RemotePlayShareComputerState,
     type RemotePlayPerson,
     type RemotePlayDriverState,
     type RemotePlayUnavailableReason,
@@ -184,6 +185,8 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
     /** Why the last attempt to host failed, until the next attempt. */
     private unavailable: RemotePlayUnavailableReason | null = null;
     private starting = false;
+    /** Whether to let others ask to play once this device's screen share starts: it is being started for that. */
+    private hostOnShare = false;
     /** Installing the missing controller driver, while it is missing. */
     private driver: RemotePlayDriverState = "ready";
     /** Whether the driver installer finished, so a driver still missing needs a restart rather than another install. */
@@ -214,6 +217,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
 
     public constructor(props: Props) {
         super(props, {
+            shareComputer: window.electron?.remotePlay ? "off" : "unavailable",
             host: null,
             requests: [],
             guests: {},
@@ -379,8 +383,37 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
     private readonly onScreenShare = (): void => {
         // A game share ends with the screen share: every player's controller goes with it.
         if (!this.props.call.screenShare.sharing && this.host) this.stopHosting();
-        else this.refresh();
+        else if (this.props.call.screenShare.sharing && this.hostOnShare) {
+            this.hostOnShare = false;
+            void this.startHosting();
+        } else this.refresh();
     };
+
+    /**
+     * Lets others ask to play as soon as this device's screen share starts, for a share being started to share the
+     * computer; at once if it is already on.
+     * @returns a function that stops waiting, such as when the share is cancelled.
+     */
+    public hostWhenShared = (): (() => void) => {
+        if (this.props.call.screenShare.sharing) {
+            void this.startHosting();
+            return () => {};
+        }
+        this.hostOnShare = true;
+        this.refresh();
+        return () => {
+            if (!this.hostOnShare || this.isDisposed) return;
+            this.hostOnShare = false;
+            this.refresh();
+        };
+    };
+
+    private shareComputerState(host: RemotePlayHostState | null): RemotePlayShareComputerState {
+        if (!this.pads) return "unavailable";
+        if (host?.kind === "on") return "on";
+        if (this.hostOnShare || (host?.kind === "off" && host.starting)) return "starting";
+        return "off";
+    }
 
     private readonly onGuestChanged = (): void => {
         const phase = this.guest.phase;
@@ -581,8 +614,10 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
 
     private readonly refresh = (): void => {
         const host = this.host;
+        const hostState = this.hostState();
         this.snapshot.merge({
-            host: this.hostState(),
+            shareComputer: this.shareComputerState(hostState),
+            host: hostState,
             requests: (host?.requests ?? []).map((request) => ({
                 ...this.person(request.from.userId),
                 id: request.requestId,

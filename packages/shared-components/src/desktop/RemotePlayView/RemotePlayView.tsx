@@ -10,6 +10,7 @@ import {
 
 import { type ViewModel, useViewModel } from "../../core/viewmodel";
 import { useI18n } from "../../core/i18n/i18nContext";
+import { ShareComputerIcon } from "../LiveIcons";
 import { GamepadIcon } from "./GamepadIcon";
 import { RemotePlayGame } from "./RemotePlayGame";
 import { directSummary, linkLabel } from "./RemotePlayStats";
@@ -222,8 +223,16 @@ export interface RemotePlayClipboardNotice {
     readonly kind: "received" | "too_large";
 }
 
+/**
+ * Sharing this computer so people in the call can play and use it: not possible here, off, starting (the screen
+ * share or the virtual controllers are being set up), or on.
+ */
+export type RemotePlayShareComputerState = "unavailable" | "off" | "starting" | "on";
+
 export interface RemotePlayViewSnapshot {
     readonly clipboardNotice?: RemotePlayClipboardNotice | null;
+    /** Whether this computer is shared for people in the call to play and use, as the call controls show it. */
+    readonly shareComputer: RemotePlayShareComputerState;
     /** The host's controls; null unless this device shares its screen. */
     readonly host: RemotePlayHostState | null;
     /** Requests waiting for the host's answer, oldest first. */
@@ -508,6 +517,46 @@ export interface RemotePlayStage {
     readonly members: readonly RemotePlayVoiceMember[];
 }
 
+/** Props for {@link RemotePlayTileName}. */
+export interface RemotePlayTileNameProps {
+    readonly vm: RemotePlayViewModel;
+    /** The sharer's media identity, as {@link RemotePlayTileOverlayProps.share}. */
+    readonly share: string;
+    readonly displayName: string;
+    /** Whether this is this device's own screen share. */
+    readonly local: boolean;
+    /** The name text style. */
+    readonly textClassName: string;
+    /** The usual name, for a screen share nobody can join in on. */
+    readonly children: React.ReactNode;
+}
+
+/** A screen share's name: a shared computer says so, so people know they can join in rather than only watch. */
+export function RemotePlayTileName({
+    vm,
+    share,
+    displayName,
+    local,
+    textClassName,
+    children,
+}: RemotePlayTileNameProps): JSX.Element {
+    const { translate: _t } = useI18n();
+    const { host, guests } = useViewModel(vm);
+    const guest = guests[share];
+    const shared = local ? host?.kind === "on" : !!guest && guest.kind !== "ended";
+    if (!shared) return <>{children}</>;
+    return (
+        <>
+            <ShareComputerIcon width={14} height={14} aria-hidden="true" />
+            <span className={textClassName} data-testid="remote-play-tile-name">
+                {local
+                    ? _t("desktop|remote_play|your_computer")
+                    : _t("desktop|remote_play|computer_of", { name: displayName })}
+            </span>
+        </>
+    );
+}
+
 /** Props for {@link RemotePlayTileOverlay}. */
 export interface RemotePlayTileOverlayProps {
     vm: RemotePlayViewModel;
@@ -672,7 +721,7 @@ function HostControls({ vm }: RemotePlayTileOverlayProps): JSX.Element | null {
                     onClick={() => vm.startHosting()}
                     data-testid="remote-play-start"
                 >
-                    <GamepadIcon width={16} height={16} aria-hidden="true" />
+                    <ShareComputerIcon width={16} height={16} aria-hidden="true" />
                     {host.starting ? _t("desktop|remote_play|starting") : _t("desktop|remote_play|let_others_play")}
                 </button>
                 {reason && (
@@ -698,7 +747,7 @@ function HostControls({ vm }: RemotePlayTileOverlayProps): JSX.Element | null {
                 onClick={() => setMenuOpen(!menuOpen)}
                 data-testid="remote-play-host-menu"
             >
-                <GamepadIcon width={16} height={16} aria-hidden="true" />
+                <ShareComputerIcon width={16} height={16} aria-hidden="true" />
                 {host.paused
                     ? _t("desktop|remote_play|host_paused")
                     : _t("desktop|remote_play|host_players", { count: playing + 1, seats: host.seats })}
@@ -1022,8 +1071,8 @@ function GuestStatus({ vm, share, displayName, stage }: RemotePlayTileOverlayPro
 }
 
 /**
- * A sharer's invitation to play: with a controller, and, where the sharer can give it, with this device's keyboard
- * and mouse on their computer. With no controller, control is the way to play, so it leads.
+ * A sharer's invitation to join in on their computer: with a controller, and, where the sharer can give it, with this
+ * device's keyboard and mouse. With no controller, the keyboard and mouse are how to join in.
  */
 function Offer({
     vm,
@@ -1043,24 +1092,11 @@ function Offer({
     const controlLeads = state.control && !state.hasController;
     let text: string;
     if (state.pressToJoin) text = _t("desktop|remote_play|offer_press_any_button");
-    else if (controlLeads) text = _t("desktop|remote_play|offer_control", { name: displayName });
-    else if (state.hasController) text = _t("desktop|remote_play|offer_ask", { name: displayName });
+    else if (state.hasController || state.control) text = _t("desktop|remote_play|offer_ask", { name: displayName });
     else text = _t("desktop|remote_play|offer_connect_controller", { name: displayName });
-    const askControl = state.control && (
-        <button
-            type="button"
-            className={controlLeads ? styles.primaryButton : styles.secondaryButton}
-            aria-describedby={controlId}
-            onClick={() => vm.requestControl(share)}
-            data-testid="remote-play-ask-control"
-        >
-            <KeyboardIcon width={16} height={16} aria-hidden="true" />
-            {_t("desktop|remote_play|ask_for_control")}
-        </button>
-    );
     return (
         <div className={styles.guestBar} data-invite="true" data-testid="remote-play-offer">
-            <GamepadIcon width={18} height={18} aria-hidden="true" className={styles.pulse} />
+            <ShareComputerIcon width={18} height={18} aria-hidden="true" className={styles.pulse} />
             <Text size="sm" weight="medium">
                 {text}
             </Text>
@@ -1075,15 +1111,28 @@ function Offer({
                     <option value="dualshock4">{_t("desktop|remote_play|controller_dualshock4")}</option>
                 </select>
             )}
-            {controlLeads ? (
-                askControl
-            ) : (
-                <>
-                    {askControl}
-                    <button type="button" className={styles.primaryButton} onClick={() => vm.requestToPlay(share)}>
-                        {_t("desktop|remote_play|ask_to_play")}
-                    </button>
-                </>
+            {state.control && !controlLeads && (
+                <button
+                    type="button"
+                    className={styles.secondaryButton}
+                    aria-describedby={controlId}
+                    onClick={() => vm.requestControl(share)}
+                    data-testid="remote-play-ask-control"
+                >
+                    <KeyboardIcon width={16} height={16} aria-hidden="true" />
+                    {_t("desktop|remote_play|ask_for_control")}
+                </button>
+            )}
+            {(state.hasController || controlLeads) && (
+                <button
+                    type="button"
+                    className={styles.primaryButton}
+                    aria-describedby={controlLeads ? controlId : undefined}
+                    onClick={() => (controlLeads ? vm.requestControl(share) : vm.requestToPlay(share))}
+                    data-testid={controlLeads ? "remote-play-ask-control" : "remote-play-join"}
+                >
+                    {_t("desktop|remote_play|ask_to_play")}
+                </button>
             )}
             {state.control && (
                 <span id={controlId} className={styles.visuallyHidden}>

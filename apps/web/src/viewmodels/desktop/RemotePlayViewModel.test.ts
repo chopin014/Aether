@@ -175,6 +175,47 @@ describe("RemotePlayViewModel", () => {
         expect(vm.getSnapshot().host).toBeNull();
     });
 
+    describe("sharing the computer", () => {
+        it("lets others ask to join in once the screen share started for it comes on", async () => {
+            create();
+            expect(vm.getSnapshot().shareComputer).toBe("off");
+            vm.hostWhenShared();
+            expect(vm.getSnapshot().shareComputer).toBe("starting");
+            expect(vm.getSnapshot().host).toBeNull();
+            call.share(true);
+            await settle();
+            expect(vm.getSnapshot().host?.kind).toBe("on");
+            expect(vm.getSnapshot().shareComputer).toBe("on");
+            call.share(false);
+            expect(vm.getSnapshot().shareComputer).toBe("off");
+        });
+
+        it("does not turn a later screen share into a shared computer once it stopped waiting", async () => {
+            create();
+            const stopWaiting = vm.hostWhenShared();
+            stopWaiting();
+            expect(vm.getSnapshot().shareComputer).toBe("off");
+            call.share(true);
+            await settle();
+            expect(vm.getSnapshot().host).toEqual({ kind: "off", unavailable: null, starting: false, driver: null });
+            expect(pads.status).not.toHaveBeenCalled();
+        });
+
+        it("shares at once when the screen is already shared", async () => {
+            create();
+            call.share(true);
+            vm.hostWhenShared();
+            await settle();
+            expect(vm.getSnapshot().shareComputer).toBe("on");
+        });
+
+        it("cannot be shared outside the desktop app", () => {
+            window.electron = undefined;
+            create();
+            expect(vm.getSnapshot().shareComputer).toBe("unavailable");
+        });
+    });
+
     it("ends a seat only for a failure of its current controller", async () => {
         create();
         call.share(true);

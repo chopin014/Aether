@@ -32,6 +32,9 @@ class TestCallStageViewModel
     public toggleLocalVideo = vi.fn();
     public toggleScreenShare = vi.fn();
     public startScreenShareWithQuality = vi.fn();
+    public shareComputer = vi.fn();
+    public stopSharingComputer = vi.fn();
+    public shareScreenOnly = vi.fn();
     public updateScreenShareQuality = vi.fn();
     public dismissScreenShareError = vi.fn();
     public selectAudioInput = vi.fn();
@@ -209,7 +212,7 @@ function makeScreenShare(overrides: Partial<DesktopCallStageScreenShareTile> = {
     };
 }
 
-function makeRemotePlay() {
+function makeRemotePlay(overrides: Partial<RemotePlayViewSnapshot> = {}) {
     const actions: RemotePlayViewActions = {
         startHosting: vi.fn(),
         installDriver: vi.fn(),
@@ -249,12 +252,97 @@ function makeRemotePlay() {
             voiceOverlay: "speaking",
             statsOverlay: false,
             padType: "xbox360",
+            shareComputer: "off",
+            ...overrides,
         }),
         actions,
     );
 }
 
 describe("DesktopCallStageView", () => {
+    describe("sharing the computer", () => {
+        const hostOn = {
+            kind: "on",
+            open: true,
+            paused: false,
+            seats: 4,
+            players: [],
+            tookBackFrom: null,
+            stream: { frameRate: 60, maxHeight: null, maxKbps: null, codec: null },
+            codecs: ["H264"],
+        } as const;
+
+        it("offers to share the computer next to sharing the screen", () => {
+            const vm = new TestCallStageViewModel({ remotePlay: makeRemotePlay(), shareComputer: "off" });
+            render(<DesktopCallStageView vm={vm} />);
+            const share = screen.getByRole("button", { name: "Share Your Screen" });
+            const computer = screen.getByRole("button", { name: "Share computer" });
+            // Right after the screen share's own controls, so the two read as a pair.
+            expect(share.parentElement?.nextElementSibling).toBe(computer.parentElement);
+            expect(computer).toHaveAttribute(
+                "title",
+                "Share computer: Let people in this call play and use your computer with you",
+            );
+            expect(computer).toHaveAttribute("aria-pressed", "false");
+            fireEvent.click(computer);
+            expect(vm.shareComputer).toHaveBeenCalledOnce();
+        });
+
+        it("shows sharing the screen only as its own mode, which can become sharing the computer", () => {
+            const vm = new TestCallStageViewModel({
+                remotePlay: makeRemotePlay(),
+                shareComputer: "off",
+                sharingScreen: true,
+            });
+            render(<DesktopCallStageView vm={vm} />);
+            const share = screen.getByRole("button", { name: "Stop Streaming" });
+            expect(share).toHaveAttribute("aria-pressed", "true");
+            expect(share).toHaveTextContent("Sharing screen");
+            const computer = screen.getByRole("button", { name: "Share computer" });
+            expect(computer).toHaveAttribute("aria-pressed", "false");
+            expect(computer).not.toHaveTextContent("Sharing computer");
+            fireEvent.click(computer);
+            expect(vm.shareComputer).toHaveBeenCalledOnce();
+        });
+
+        it("shows sharing the computer as the one mode on, which can go back to sharing the screen only", () => {
+            const remotePlay = makeRemotePlay({ shareComputer: "on", host: hostOn });
+            const own = makeScreenShare({ id: "share-own", userId: "@me:example.org", local: true });
+            const vm = new TestCallStageViewModel({
+                screenShares: [own],
+                sharingScreen: true,
+                remotePlay,
+                shareComputer: "on",
+            });
+            render(<DesktopCallStageView vm={vm} />);
+            expect(screen.getByText("Your computer")).toBeInTheDocument();
+            const computer = screen.getByRole("button", { name: "Stop sharing computer" });
+            expect(computer).toHaveAttribute("aria-pressed", "true");
+            expect(computer).toHaveTextContent("Sharing computer");
+            const share = screen.getByRole("button", { name: "Share screen only" });
+            expect(share).toHaveAttribute("aria-pressed", "false");
+            expect(share).not.toHaveTextContent("Sharing screen");
+            fireEvent.click(share);
+            expect(vm.shareScreenOnly).toHaveBeenCalledOnce();
+            expect(vm.toggleScreenShare).not.toHaveBeenCalled();
+            fireEvent.click(computer);
+            expect(vm.stopSharingComputer).toHaveBeenCalledOnce();
+        });
+
+        it("shows a computer share that is starting as on", () => {
+            const vm = new TestCallStageViewModel({ remotePlay: makeRemotePlay(), shareComputer: "starting" });
+            render(<DesktopCallStageView vm={vm} />);
+            const computer = screen.getByRole("button", { name: "Stop sharing computer" });
+            expect(computer).toHaveAttribute("aria-busy", "true");
+        });
+
+        it("is not offered where this device cannot share its computer", () => {
+            const vm = new TestCallStageViewModel({ remotePlay: makeRemotePlay(), shareComputer: "unavailable" });
+            render(<DesktopCallStageView vm={vm} />);
+            expect(screen.queryByTestId("call-control-share-computer")).not.toBeInTheDocument();
+        });
+    });
+
     it("tells remote play which games the stage shows, and that none are once it goes", () => {
         const remotePlay = makeRemotePlay();
         const hidden: string[][] = [];

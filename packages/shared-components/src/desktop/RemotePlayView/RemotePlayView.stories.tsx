@@ -136,6 +136,7 @@ const meta = {
         voiceOverlay: "speaking",
         statsOverlay: false,
         padType: "xbox360",
+        shareComputer: "off",
     },
 } satisfies Meta<typeof Stage>;
 

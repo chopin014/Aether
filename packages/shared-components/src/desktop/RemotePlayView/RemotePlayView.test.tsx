@@ -7,6 +7,7 @@ import {
     RemotePlayControlBanner,
     RemotePlayDetachedStatus,
     RemotePlayRequests,
+    RemotePlayTileName,
     RemotePlayTileOverlay,
     type RemotePlayDirect,
     type RemotePlayPlayerEntry,
@@ -84,6 +85,7 @@ function makeVm(overrides: Partial<RemotePlayViewSnapshot> = {}) {
         voiceOverlay: "speaking",
         statsOverlay: false,
         padType: "xbox360",
+        shareComputer: "off",
         ...overrides,
     };
     const listeners = new Set<() => void>();
@@ -124,6 +126,46 @@ const hostOn = (
         codecs: ["H264", "AV1", "VP8"],
     }) as const;
 
+describe("RemotePlayTileName", () => {
+    const renderName = (vm: ReturnType<typeof makeVm>, local: boolean) =>
+        render(
+            <RemotePlayTileName vm={vm} share={bob.userId} displayName="Bob" local={local} textClassName="name">
+                <span>Bob&apos;s stream</span>
+            </RemotePlayTileName>,
+        );
+
+    it("names the host's own shared computer", () => {
+        renderName(makeVm({ host: hostOn([]) }), true);
+        expect(screen.getByText("Your computer")).toBeInTheDocument();
+    });
+
+    it("names someone else's shared computer, so people know they can join in", () => {
+        const offer = {
+            kind: "offer",
+            open: true,
+            full: false,
+            hasController: true,
+            pressToJoin: false,
+            busy: false,
+            control: false,
+        } as const;
+        renderName(makeVm({ guests: { [bob.userId]: offer } }), false);
+        expect(screen.getByText("Bob's computer")).toBeInTheDocument();
+    });
+
+    it("keeps a plain screen share's name", () => {
+        renderName(
+            makeVm({
+                host: { kind: "off", unavailable: null, starting: false, driver: null },
+                guests: { [bob.userId]: { kind: "ended", hostName: "Bob", reason: "stopped" } },
+            }),
+            false,
+        );
+        expect(screen.getByText("Bob's stream")).toBeInTheDocument();
+        expect(screen.queryByText("Bob's computer")).not.toBeInTheDocument();
+    });
+});
+
 describe("RemotePlayRequests", () => {
     it("asks the host about each request and answers it", async () => {
         const vm = makeVm({
@@ -136,10 +178,10 @@ describe("RemotePlayRequests", () => {
         render(<RemotePlayRequests vm={vm} />);
         const cards = screen.getAllByTestId("remote-play-request");
         expect(cards).toHaveLength(2);
-        expect(screen.getByText("Bob wants to play")).toBeInTheDocument();
+        expect(screen.getByText("Bob wants to join in")).toBeInTheDocument();
         expect(screen.getAllByText("They'll join your game as player 2, with their own controller.")).toHaveLength(2);
 
-        await userEvent.click(screen.getAllByRole("button", { name: "Let them play" })[0]);
+        await userEvent.click(screen.getAllByRole("button", { name: "Let them in" })[0]);
         expect(vm.allow).toHaveBeenCalledWith("r1", false);
         await userEvent.click(screen.getAllByRole("button", { name: "Decline" })[1]);
         expect(vm.decline).toHaveBeenCalledWith("r2");
@@ -165,14 +207,14 @@ describe("RemotePlayTileOverlay on the host's own share", () => {
     it("offers to let others play", async () => {
         const vm = makeVm({ host: { kind: "off", unavailable: null, starting: false, driver: null } });
         render(<RemotePlayTileOverlay vm={vm} share="@alice:example.org:ALICE" displayName="Alice" local />);
-        await userEvent.click(screen.getByRole("button", { name: "Let others play" }));
+        await userEvent.click(screen.getByRole("button", { name: "Share computer" }));
         expect(vm.startHosting).toHaveBeenCalled();
     });
 
     it("explains why it cannot", () => {
         const vm = makeVm({ host: { kind: "off", unavailable: "missing_driver", starting: false, driver: null } });
         render(<RemotePlayTileOverlay vm={vm} share="@alice:example.org:ALICE" displayName="Alice" local />);
-        const button = screen.getByRole("button", { name: "Let others play" });
+        const button = screen.getByRole("button", { name: "Share computer" });
         expect(button).toBeDisabled();
         expect(button).toHaveAccessibleDescription("Needs the virtual controller driver on Windows");
     });
@@ -220,7 +262,7 @@ describe("RemotePlayTileOverlay on the host's own share", () => {
     it("lets the host try again after a problem they can fix", async () => {
         const vm = makeVm({ host: { kind: "off", unavailable: "helper_failed", starting: false, driver: null } });
         render(<RemotePlayTileOverlay vm={vm} share="@alice:example.org:ALICE" displayName="Alice" local />);
-        const button = screen.getByRole("button", { name: "Let others play" });
+        const button = screen.getByRole("button", { name: "Share computer" });
         expect(button).toHaveAccessibleDescription(expect.any(String));
         await userEvent.click(button);
         expect(vm.startHosting).toHaveBeenCalled();
@@ -422,8 +464,8 @@ describe("RemotePlayTileOverlay on someone else's share", () => {
                 control: false,
             },
         });
-        expect(screen.getByText("Press any button on your controller to play")).toBeInTheDocument();
-        await userEvent.click(screen.getByRole("button", { name: "Ask to play" }));
+        expect(screen.getByText("Press any button on your controller to join in")).toBeInTheDocument();
+        await userEvent.click(screen.getByRole("button", { name: "Join in" }));
         expect(vm.requestToPlay).toHaveBeenCalledWith(bob.userId);
     });
 
@@ -439,8 +481,8 @@ describe("RemotePlayTileOverlay on someone else's share", () => {
                 control: false,
             },
         });
-        expect(screen.queryByText("Press any button on your controller to play")).not.toBeInTheDocument();
-        expect(screen.getByText("Play Bob's game with your controller")).toBeInTheDocument();
+        expect(screen.queryByText("Press any button on your controller to join in")).not.toBeInTheDocument();
+        expect(screen.getByText("Bob is sharing their computer")).toBeInTheDocument();
     });
 
     it("offers no button while this device asks to play, or plays, another game", () => {
@@ -456,7 +498,7 @@ describe("RemotePlayTileOverlay on someone else's share", () => {
             },
         });
         expect(screen.getByText("Bob is taking players too")).toBeInTheDocument();
-        expect(screen.queryByRole("button", { name: "Ask to play" })).not.toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Join in" })).not.toBeInTheDocument();
     });
 
     it("asks for a controller when none is connected", () => {
@@ -471,7 +513,7 @@ describe("RemotePlayTileOverlay on someone else's share", () => {
                 control: false,
             },
         });
-        expect(screen.getByText("Connect a controller to play with Bob")).toBeInTheDocument();
+        expect(screen.getByText("Bob is sharing their computer. Connect a controller to join in.")).toBeInTheDocument();
     });
 
     it("shows nothing for a closed game", () => {
@@ -649,7 +691,7 @@ describe("keyboard and mouse control, for the host", () => {
         });
         render(<RemotePlayRequests vm={vm} />);
         expect(screen.queryByRole("button", { name: "Allow control" })).not.toBeInTheDocument();
-        expect(screen.getAllByRole("button", { name: "Let them play" })).toHaveLength(2);
+        expect(screen.getAllByRole("button", { name: "Let them in" })).toHaveLength(2);
         expect(
             screen.getByText("Control needs a verified device. Bob can still play with a controller."),
         ).toBeInTheDocument();
@@ -751,7 +793,7 @@ describe("keyboard and mouse control, for a guest", () => {
         expect(vm.setPadType).toHaveBeenCalledWith("dualshock4");
         vm.setSnapshot({ ...vm.getSnapshot(), padType: "dualshock4" });
         expect(picker).toHaveDisplayValue("DualShock 4");
-        await userEvent.click(screen.getByRole("button", { name: "Ask to play" }));
+        await userEvent.click(screen.getByRole("button", { name: "Join in" }));
         expect(vm.requestToPlay).toHaveBeenCalledWith(bob.userId);
     });
 
@@ -773,25 +815,31 @@ describe("keyboard and mouse control, for a guest", () => {
 
     it("offers to ask for control next to asking to play, saying who decides", async () => {
         const { vm } = renderGuest(offer());
-        const button = screen.getByRole("button", { name: "Ask for control" });
+        const button = screen.getByRole("button", { name: "Use keyboard and mouse" });
         expect(button).toHaveAccessibleDescription(
             "Ask to use Bob's keyboard and mouse. They decide, and can take control back at any time.",
         );
-        expect(screen.getByRole("button", { name: "Ask to play" })).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Join in" })).toBeInTheDocument();
         await userEvent.click(button);
         expect(vm.requestControl).toHaveBeenCalledWith(bob.userId);
     });
 
-    it("leads with control when no controller is connected", () => {
-        renderGuest(offer({ hasController: false }));
-        expect(screen.getByText("Play Bob's game with your keyboard and mouse")).toBeInTheDocument();
-        expect(screen.getByRole("button", { name: "Ask for control" })).toBeInTheDocument();
-        expect(screen.queryByRole("button", { name: "Ask to play" })).not.toBeInTheDocument();
+    it("joins in with the keyboard and mouse when no controller is connected", async () => {
+        const { vm } = renderGuest(offer({ hasController: false }));
+        expect(screen.getByText("Bob is sharing their computer")).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Use keyboard and mouse" })).not.toBeInTheDocument();
+        const join = screen.getByRole("button", { name: "Join in" });
+        expect(join).toHaveAccessibleDescription(
+            "Ask to use Bob's keyboard and mouse. They decide, and can take control back at any time.",
+        );
+        await userEvent.click(join);
+        expect(vm.requestControl).toHaveBeenCalledWith(bob.userId);
+        expect(vm.requestToPlay).not.toHaveBeenCalled();
     });
 
     it("does not offer control the sharer cannot give", () => {
         renderGuest(offer({ control: false }));
-        expect(screen.queryByRole("button", { name: "Ask for control" })).not.toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Use keyboard and mouse" })).not.toBeInTheDocument();
     });
 
     it("waits for control", () => {
@@ -1136,7 +1184,7 @@ describe("keyboard and mouse control, for a guest", () => {
         const applet = screen.getByRole("button", { name: "Game controls" });
         expect(applet).toHaveAttribute("aria-expanded", "false");
         await userEvent.click(applet);
-        const panel = screen.getByRole("dialog", { name: "Bob's game" });
+        const panel = screen.getByRole("dialog", { name: "Bob's computer" });
         expect(applet).toHaveAttribute("aria-expanded", "true");
         expect(within(within(panel).getByRole("region", { name: "Input" })).getByText("Connected")).toBeInTheDocument();
         expect(panel).toContainElement(document.activeElement as HTMLElement);
@@ -1153,7 +1201,7 @@ describe("keyboard and mouse control, for a guest", () => {
         expect(withStage.toggleFullscreen).toHaveBeenCalled();
 
         await userEvent.keyboard("{Escape}");
-        expect(screen.queryByRole("dialog", { name: "Bob's game" })).not.toBeInTheDocument();
+        expect(screen.queryByRole("dialog", { name: "Bob's computer" })).not.toBeInTheDocument();
         expect(applet).toHaveFocus();
 
         await userEvent.click(applet);
