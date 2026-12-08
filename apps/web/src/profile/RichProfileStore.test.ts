@@ -328,5 +328,31 @@ describe("RichProfileStore", () => {
             );
             expect(client.queueToDevice).toHaveBeenCalled();
         });
+
+        it("still announces to everyone else when one device cannot be encrypted for", async () => {
+            const encryptToDeviceMessages = vi.fn(async (_type: string, devices: { deviceId: string }[]) => {
+                if (devices.some((d) => d.deviceId === "OLD")) throw new Error("no valid Olm session");
+                return { eventType: "m.room.encrypted", batch: devices.map((d) => ({ ...d, payload: {} })) };
+            });
+            const client = makeClient({
+                getCrypto: () => ({
+                    getUserDeviceInfo: vi.fn().mockResolvedValue(
+                        new Map([
+                            [
+                                ROBIN,
+                                new Map([
+                                    ["A", {}],
+                                    ["OLD", {}],
+                                ]),
+                            ],
+                        ]),
+                    ),
+                    encryptToDeviceMessages,
+                }),
+            });
+            await new RichProfileStore(client, clock).announceUpdate();
+            const [batch] = vi.mocked(client.queueToDevice).mock.calls[0];
+            expect(batch.batch.map((b) => b.deviceId)).toEqual(["A"]);
+        });
     });
 });
