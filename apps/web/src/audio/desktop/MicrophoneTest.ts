@@ -150,9 +150,12 @@ export class MicrophoneTest {
         this.playback = undefined;
     }
 
-    /** Push to talk is for calls; the test always shows what the sensitivity would let through. */
+    /**
+     * Push to talk is for calls; the test always shows what the sensitivity would let through. The test plays the
+     * microphone back, so the system's playback holds the user's own voice and cannot tell other sound apart from it.
+     */
     private gateConfig(): ReturnType<typeof getMicrophoneGateConfig> {
-        return { ...getMicrophoneGateConfig(), pushToTalk: false };
+        return { ...getMicrophoneGateConfig(), pushToTalk: false, cancelPlayback: false };
     }
 
     /** An element plays at most at full volume, so a speaker setting above 100% plays the test at full volume. */

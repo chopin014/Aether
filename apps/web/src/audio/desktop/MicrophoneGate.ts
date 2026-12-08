@@ -19,6 +19,12 @@ export interface MicrophoneGateConfig {
      * gate however loud they are. Has no effect without noise suppression.
      */
     voiceDetection?: boolean;
+    /**
+     * Keep the gate closed for sound that is only what the system plays, using the playback as a reference. It
+     * reaches the microphone through speakers, or inside a headset even while its microphone is muted. The sound
+     * itself is never changed.
+     */
+    cancelPlayback?: boolean;
 }
 
 /** The quietest level the meters and the sensitivity setting use. */
@@ -95,12 +101,20 @@ export class MicrophoneGate {
     /**
      * Applies the gate and volume to one block of samples. `output` may be the same array as `input`.
      * @param speechDetected whether the noise suppression hears speech, or undefined when it is not running.
+     * @param playbackOnly whether the microphone holds nothing but what the system plays (see
+     *     PlaybackLeakDetector). Such a block cannot open the gate or keep it open, though a hold already running
+     *     still ends as usual so that words are not cut short.
      */
-    public processBlock(input: Float32Array, output: Float32Array, speechDetected?: boolean): void {
+    public processBlock(
+        input: Float32Array,
+        output: Float32Array,
+        speechDetected?: boolean,
+        playbackOnly = false,
+    ): void {
         const durationMs = (input.length / this.sampleRate) * 1000;
         this._level = levelDb(input);
         this._threshold = this.resolveThreshold(durationMs);
-        this._open = this.shouldOpen(durationMs, speechDetected);
+        this._open = this.shouldOpen(durationMs, speechDetected, playbackOnly);
         // Explicit privacy controls close immediately, including the first block after a backend reset.
         if (this.shortcutMuted || this.config.volume === 0 || (this.config.pushToTalk && !this.pushToTalkActive)) {
             this._open = false;
@@ -137,10 +151,10 @@ export class MicrophoneGate {
         return threshold === null || threshold <= MIN_LEVEL_DB ? null : threshold;
     }
 
-    private shouldOpen(durationMs: number, speechDetected?: boolean): boolean {
+    private shouldOpen(durationMs: number, speechDetected: boolean | undefined, playbackOnly: boolean): boolean {
         if (this.config.pushToTalk) return this.pushToTalkActive;
         if (this._threshold === null) return true;
-        const speech = !this.config.voiceDetection || speechDetected !== false;
+        const speech = !playbackOnly && (!this.config.voiceDetection || speechDetected !== false);
         if (speech && this._level >= this._threshold)
             this.holdLeftMs = this.config.voiceDetection && speechDetected !== undefined ? VOICE_HOLD_MS : HOLD_MS;
         else this.holdLeftMs = Math.max(0, this.holdLeftMs - durationMs);

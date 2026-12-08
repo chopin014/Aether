@@ -154,6 +154,15 @@ describe("MicrophoneTest", () => {
         expect(onDenoiserStatus).toHaveBeenCalledWith("overloaded");
     });
 
+    it("never uses the system's playback, which holds the test's own voice, even with echo cancellation on", async () => {
+        vi.mocked(MediaDeviceHandler.getAudioEchoCancellation).mockReturnValue(true);
+        const test = new MicrophoneTest(vi.fn());
+        await test.start();
+        expect(nodeOptions?.processorOptions).toEqual(
+            expect.objectContaining({ config: expect.objectContaining({ cancelPlayback: false }) }),
+        );
+    });
+
     it("reports the level and applies the volume and sensitivity, ignoring push to talk", async () => {
         const onLevel = vi.fn();
         const test = new MicrophoneTest(onLevel);

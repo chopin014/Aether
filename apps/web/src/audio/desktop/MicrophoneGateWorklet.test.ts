@@ -253,4 +253,79 @@ describe("MicrophoneGateWorklet with noise suppression", { timeout: 30000 }, () 
         runNoise(processor, 2.1);
         expect(processor.port.postMessage).not.toHaveBeenCalledWith({ denoiser: "overloaded" });
     });
+    /**
+     * Runs a leaking headset through a processor: music-like playback whose loudness changes every 100 ms, leaking
+     * 80 ms later at -25 dB as a muted headset's leak does once the browser's gain control has raised it, with a
+     * voice-like tone from `voiceFromSeconds`. Returns the energy in and out over each of `windows` (in seconds).
+     */
+    function runLeak(
+        processor: TestProcessor,
+        connectPlayback: boolean,
+        voiceFromSeconds: number,
+        windows: [number, number][],
+    ): { input: number; output: number }[] {
+        let seed = 3;
+        const random = (): number => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+        const delay = 3840;
+        const history: number[] = [];
+        let gain = 0.1;
+        const energies = windows.map(() => ({ input: 0, output: 0 }));
+        const blocks = (Math.max(...windows.map(([, to]) => to)) * 48000) / 128;
+        for (let b = 0; b < blocks; b++) {
+            const reference = new Float32Array(128);
+            const mic = new Float32Array(128);
+            const output = new Float32Array(128);
+            for (let i = 0; i < 128; i++) {
+                const t = (b * 128 + i) / 48000;
+                if ((b * 128 + i) % 4800 === 0) gain = 0.1 * 10 ** ((random() * 20 - 10) / 20);
+                reference[i] = gain * (random() * 2 - 1);
+                history.push(reference[i]);
+                const past = history.length > delay ? history[history.length - 1 - delay] : 0;
+                mic[i] = past * 10 ** (-25 / 20) + (t >= voiceFromSeconds ? 0.03 * Math.sin(2 * Math.PI * 200 * t) : 0);
+            }
+            processor.process([[mic], connectPlayback ? [reference] : []], [[output]]);
+            windows.forEach(([from, to], w) => {
+                if (b < (from * 48000) / 128 || b >= (to * 48000) / 128) return;
+                for (let i = 0; i < 128; i++) {
+                    energies[w].input += mic[i] * mic[i];
+                    energies[w].output += output[i] * output[i];
+                }
+            });
+        }
+        return energies;
+    }
+
+    const leakingHeadset = (): TestProcessor =>
+        new Processor({
+            processorOptions: { ...state, config: { ...state.config, threshold: -60, pushToTalk: false } },
+        });
+    const db = ({ input, output }: { input: number; output: number }): number => 10 * Math.log10(output / input);
+
+    it("keeps the gate closed for the system's playback leaking into the microphone", () => {
+        const [leak] = runLeak(leakingHeadset(), true, Infinity, [[5, 6]]);
+        expect(db(leak)).toBeLessThan(-25);
+    });
+
+    it("lets the leak through as before without the playback, which is what it guards against", () => {
+        const [leak] = runLeak(leakingHeadset(), false, Infinity, [[5, 6]]);
+        expect(db(leak)).toBeGreaterThan(-6);
+    });
+
+    it("sends a voice over the leaking playback as it is", () => {
+        const [, voice] = runLeak(leakingHeadset(), true, 5, [
+            [4, 5],
+            [5, 7],
+        ]);
+        expect(Math.abs(db(voice))).toBeLessThan(0.5);
+    });
+
+    it("passes the microphone untouched while no playback is connected", () => {
+        const processor = new Processor({
+            processorOptions: { ...state, config: { ...state.config, pushToTalk: false } },
+        });
+        const input = new Float32Array(128).map((_, i) => Math.sin(i / 5) * 0.3);
+        const output = new Float32Array(128);
+        for (let b = 0; b < 20; b++) processor.process([[input], []], [[output]]);
+        for (let i = 0; i < 128; i++) expect(output[i]).toBeCloseTo(input[i], 6);
+    });
 });
