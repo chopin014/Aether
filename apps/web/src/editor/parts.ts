@@ -20,6 +20,7 @@ import { Action } from "../dispatcher/actions";
 import SettingsStore from "../settings/SettingsStore";
 import { getFirstGrapheme, graphemeSegmenter } from "../utils/strings";
 import { emoteImageUrl } from "../stores/image-packs/emoteMedia";
+import { mentionedRole, roleMentionText } from "../roles/roleMentions";
 
 const REGIONAL_EMOJI_SEPARATOR = String.fromCodePoint(0x200b);
 
@@ -29,7 +30,7 @@ interface ISerializedPart {
 }
 
 interface ISerializedPillPart {
-    type: Type.AtRoomPill | Type.RoomPill | Type.UserPill | Type.CustomEmoji;
+    type: Type.AtRoomPill | Type.RoomPill | Type.UserPill | Type.RolePill | Type.CustomEmoji;
     text: string;
     resourceId?: string;
 }
@@ -47,6 +48,8 @@ export enum Type {
     PillCandidate = "pill-candidate",
     /** A custom emoji from a pack: its text is `:shortcode:` and its resource the image's `mxc://` URL. */
     CustomEmoji = "custom-emoji",
+    /** A mention of a server role: its text is `@name` and its resource the role's ID. */
+    RolePill = "role-pill",
 }
 
 interface IBasePart {
@@ -75,7 +78,7 @@ interface IPillCandidatePart extends Omit<IBasePart, "type" | "createAutoComplet
 }
 
 interface IPillPart extends Omit<IBasePart, "type" | "resourceId"> {
-    type: Type.AtRoomPill | Type.RoomPill | Type.UserPill | Type.CustomEmoji;
+    type: Type.AtRoomPill | Type.RoomPill | Type.UserPill | Type.RolePill | Type.CustomEmoji;
     resourceId: string;
 }
 
@@ -541,6 +544,38 @@ class UserPillPart extends PillPart {
     };
 }
 
+/**
+ * A mention of a role of the room's server. Its text is `@name`, which plain text sends as it is, and on sending it
+ * notifies the role's members in the room (see roles/roleMentions.ts).
+ */
+export class RolePillPart extends PillPart {
+    public constructor(
+        roleId: string,
+        label: string,
+        /** The room it is written in, whose server's role it names. */
+        public readonly room: Room,
+        private readonly colour?: string,
+    ) {
+        super(roleId, label);
+    }
+
+    public get type(): IPillPart["type"] {
+        return Type.RolePill;
+    }
+
+    protected get className(): string {
+        return "mx_Pill mx_RolePill";
+    }
+
+    protected setAvatar(node: HTMLElement): void {
+        const colour = this.colour ?? "";
+        if (node.style.getPropertyValue("--mx-role-colour") !== colour) {
+            if (colour) node.style.setProperty("--mx-role-colour", colour);
+            else node.style.removeProperty("--mx-role-colour");
+        }
+    }
+}
+
 class PillCandidatePart extends PlainBasePart implements IPillCandidatePart {
     public constructor(
         text: string,
@@ -642,6 +677,8 @@ export class PartCreator {
                 return part.resourceId ? this.roomPill(part.resourceId) : undefined;
             case Type.UserPill:
                 return part.resourceId ? this.userPill(part.text, part.resourceId) : undefined;
+            case Type.RolePill:
+                return part.resourceId ? this.rolePill(part.resourceId, part.text) : this.plain(part.text);
             case Type.CustomEmoji:
                 return part.resourceId && part.text.length > 2
                     ? this.customEmoji(part.text.slice(1, -1), part.resourceId)
@@ -684,6 +721,15 @@ export class PartCreator {
      */
     public customEmoji(shortcode: string, url: string): CustomEmojiPart {
         return new CustomEmojiPart(url, shortcode, emoteImageUrl(url));
+    }
+
+    /**
+     * A mention of a role of the room's server, named as it is now, or as `fallbackText` says when the role is gone.
+     */
+    public rolePill(roleId: string, fallbackText: string): RolePillPart {
+        const role = mentionedRole(this.client, this.room, roleId);
+        const text = role ? roleMentionText(role.name) : fallbackText;
+        return new RolePillPart(roleId, text, this.room, role?.colours?.primary);
     }
 
     public atRoomPill(text: string): AtRoomPillPart {

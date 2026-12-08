@@ -1186,7 +1186,9 @@ body.mx_DesktopShell [class*="_arrow_"]:has(~ [class*="_caption_"] > [data-serve
      * colour is the readable accent pulled towards the body text, so it stays legible on the wash in every theme.
      */
     .mx_Pill.mx_Pill_desktopMention,
-    .mx_BasicMessageComposer .mx_BasicMessageComposer_input span:is(.mx_UserPill, .mx_RoomPill, .mx_SpacePill) {
+    .mx_BasicMessageComposer
+        .mx_BasicMessageComposer_input
+        span:is(.mx_UserPill, .mx_RoomPill, .mx_SpacePill, .mx_RolePill) {
         --mx-desktop-mention-text: color-mix(
             in srgb,
             var(--cpd-color-text-action-accent) 75%,
@@ -1218,6 +1220,94 @@ body.mx_DesktopShell [class*="_arrow_"]:has(~ [class*="_caption_"] > [data-serve
         background-color: var(--mx-desktop-mention-background) !important; /* To override .markdown-body */
     }
 
+    /*
+     * A role mention, as Discord draws it: a role without a colour reads like any mention and fills with the accent on
+     * hover; a coloured one has its text in the role's colour on a 10% wash of it, 30% on hover. A gradient role keeps
+     * the wash of its first colour behind gradient text. Clicking opens the role's members.
+     */
+    .mx_Pill.mx_Pill_desktopMention.mx_RolePill {
+        cursor: pointer;
+
+        &:is(:hover, :focus-visible):not([style*="--mx-role-colour"]) {
+            color: var(--cpd-color-text-on-solid-primary) !important; /* To override .markdown-body */
+            background-color: var(--cpd-color-bg-accent-rest) !important; /* To override .markdown-body */
+        }
+    }
+
+    .mx_Pill.mx_Pill_desktopMention.mx_RolePill[style*="--mx-role-colour"],
+    .mx_BasicMessageComposer .mx_BasicMessageComposer_input span.mx_RolePill[style*="--mx-role-colour"] {
+        --mx-desktop-mention-text: var(--mx-role-colour, var(--cpd-color-text-action-accent));
+        --mx-desktop-mention-background: color-mix(
+            in srgb,
+            var(--mx-role-colour, var(--cpd-color-bg-accent-rest)) 10%,
+            transparent
+        );
+    }
+
+    .mx_Pill.mx_Pill_desktopMention.mx_RolePill[style*="--mx-role-colour"]:is(:hover, :focus-visible) {
+        --mx-desktop-mention-background: color-mix(
+            in srgb,
+            var(--mx-role-colour, var(--cpd-color-bg-accent-rest)) 30%,
+            transparent
+        );
+    }
+
+    /* Discord's role popout: 240px beside the mention, the role's heading over its members as member list rows. */
+    .mx_RoleMentionPopout {
+        position: fixed;
+        z-index: 5000;
+        display: flex;
+        flex-direction: column;
+        box-sizing: border-box;
+        width: 240px;
+        max-height: calc(100vh - 20px);
+        border: 1px solid var(--cpd-color-border-interactive-secondary);
+        border-radius: 8px;
+        background-color: var(--cpd-color-bg-canvas-default);
+        box-shadow: 0 8px 16px rgb(0 0 0 / 24%);
+        overflow: hidden;
+
+        .mx_RoleMentionPopout_heading {
+            display: flex;
+            flex: none;
+            align-items: center;
+            gap: var(--cpd-space-1x);
+            box-sizing: border-box;
+            height: 40px;
+            margin: 0;
+            padding-block: 12px 0;
+            padding-inline: 16px 8px;
+            font: var(--cpd-font-body-sm-medium);
+            color: var(--cpd-color-text-secondary);
+
+            > span {
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+            }
+        }
+
+        .mx_RoleMentionPopout_members {
+            flex: 1 1 auto;
+            margin-block: 4px 8px;
+            overflow-y: auto;
+        }
+    }
+
+    /* A role in the "@" suggestions: "@Name" in its colours, kept whole, then what mentioning it does, at the end like
+       a user's ID. The autocomplete replaces the rows' own classes, so they are styled through their list. */
+    .mx_Autocomplete_roles .mx_Autocomplete_Completion_title {
+        flex: none;
+        max-width: 60%;
+        color: var(--cpd-color-text-primary);
+    }
+
+    .mx_Autocomplete_roles .mx_Autocomplete_Completion_description {
+        flex: 1 1 auto;
+        min-width: 0;
+        text-align: end;
+    }
+
     /* In the composer the avatar slot carries the mention's sigil instead. */
     .mx_BasicMessageComposer .mx_BasicMessageComposer_input span.mx_UserPill::before {
         all: unset;
@@ -1229,7 +1319,9 @@ body.mx_DesktopShell [class*="_arrow_"]:has(~ [class*="_caption_"] > [data-serve
         content: "#";
     }
 
-    .mx_BasicMessageComposer .mx_BasicMessageComposer_input span:is(.mx_UserPill, .mx_RoomPill, .mx_SpacePill):hover {
+    .mx_BasicMessageComposer
+        .mx_BasicMessageComposer_input
+        span:is(.mx_UserPill, .mx_RoomPill, .mx_SpacePill, .mx_RolePill):hover {
         background-color: var(--mx-desktop-mention-background) !important; /* To override the base composer rule */
     }
 

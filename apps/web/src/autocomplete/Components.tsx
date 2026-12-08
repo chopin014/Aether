@@ -16,7 +16,8 @@ presumably wrap them in a <div> before rendering but I think this is the better 
  */
 
 interface ITextualCompletionProps {
-    "title"?: string;
+    /** The completion's name, which may carry styling such as a role's colours. */
+    "title"?: React.ReactNode;
     "subtitle"?: string;
     "description"?: string;
     "className"?: string;

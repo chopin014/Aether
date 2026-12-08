@@ -23,7 +23,8 @@ import {
 import { type UrlPreview } from "shared-types";
 
 import type EditorModel from "../editor/model";
-import { Type } from "../editor/parts";
+import { type RolePillPart, Type } from "../editor/parts";
+import { MAX_ROLE_MENTION_USERS, roleMentionTargets } from "../roles/roleMentions";
 import { type UnstableBundledUrlPreviewSingle, type RoomMessageEventContent } from "../../@types/url-preview";
 import SettingsStore from "../settings/SettingsStore";
 import { uploadFile } from "../ContentMessages";
@@ -33,7 +34,8 @@ import { type EncryptedFile } from "matrix-js-sdk/src/types";
 /**
  * Build the mentions information based on the editor model (and any related events):
  *
- * 1. Search the model parts for room or user pills and fill in the mentions object.
+ * 1. Search the model parts for room, user or role pills and fill in the mentions object. A role pill mentions the
+ *    role's members in the room, when the sender may notify the role.
  * 2. If this is a reply to another event, include any user mentions from that
  *    (but do not include a room mention).
  *
@@ -73,6 +75,13 @@ export function attachMentions(
                 userMentions.add(part.resourceId);
             } else if (part.type === Type.AtRoomPill) {
                 roomMention = true;
+            } else if (part.type === Type.RolePill) {
+                const { room } = part as RolePillPart;
+                for (const userId of roleMentionTargets(room.client, room, part.resourceId, sender)) {
+                    // Everyone mentioned is listed in the event, which must stay under the homeserver's size limit.
+                    if (userMentions.size >= MAX_ROLE_MENTION_USERS) break;
+                    userMentions.add(userId);
+                }
             }
         }
     }

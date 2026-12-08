@@ -17,6 +17,7 @@ import Markdown from "../Markdown";
 import { textToHtmlRainbow } from "../utils/colour";
 import { stripPlainReply } from "../utils/Reply";
 import { isSafeEmoteUrl } from "../stores/image-packs/emoteHtml";
+import { isSafeRoleId, ROLE_MENTION_ATTRIBUTE } from "../roles/roleMentions";
 
 const LIST_TYPES = ["UL", "OL", "LI"];
 
@@ -262,7 +263,10 @@ function parseNode(n: Node, pc: PartCreator, opts: IParseOptions, mkListItem?: (
                     return parts;
                 }
                 case "DIV":
-                case "SPAN":
+                case "SPAN": {
+                    // Keep a role mention a mention when the message is edited or quoted.
+                    const roleId = n.nodeName === "SPAN" ? (n as Element).getAttribute(ROLE_MENTION_ATTRIBUTE) : null;
+                    if (roleId && isSafeRoleId(roleId)) return [pc.rolePill(roleId, n.textContent ?? "")];
                     // Math nodes are translated back into delimited latex strings
                     if ((n as Element).hasAttribute("data-mx-maths")) {
                         const delims = SdkConfig.get().latex_maths_delims;
@@ -280,6 +284,8 @@ function parseNode(n: Node, pc: PartCreator, opts: IParseOptions, mkListItem?: (
                     else if ((n as Element).hasAttribute("data-mx-spoiler")) {
                         return [pc.plain("/spoiler "), ...parseChildren(n, pc, opts)];
                     }
+                    break;
+                }
             }
     }
 

@@ -619,6 +619,9 @@
             "emoji_a11y": "Emoji Autocomplete",
             "notification_a11y": "Notification Autocomplete",
             "notification_description": "Room Notification",
+            "role_a11y": "Role Autocomplete",
+            "role_description": "Roles",
+            "role_notifies": "Notify users with this role who have permission to view this channel.",
             "room_a11y": "Room Autocomplete",
             "space_a11y": "Server Autocomplete",
             "user_a11y": "User Autocomplete",
@@ -4143,6 +4146,13 @@
             "error_loading": "Can't load the message this replies to. It may not exist, or you may not have permission to see it.",
             "in_reply_to": "<a>In reply to</a> <pill>",
             "in_reply_to_for_export": "In reply to <a>this message</a>"
+        },
+        "role_mention": {
+            "members": {
+                "one": "%(name)s — %(count)s",
+                "other": "%(name)s — %(count)s"
+            },
+            "unknown": "@unknown-role"
         },
         "self_redaction": "Message deleted",
         "send_state_encrypting": "Encrypting your message…",
