@@ -194,6 +194,35 @@ describe("RemotePlayStream", () => {
         expect(hosts[0].getSenders().filter((s) => s.track)).toEqual([]);
     });
 
+    it("takes a new route on the same connection, and carries on over it", async () => {
+        const share = shareCanvas();
+        const { host, guest } = await connect(share.track);
+        cleanups.push(
+            share.stop,
+            () => host.close(),
+            () => guest.close(),
+        );
+        await expect.poll(() => host.ready && guest.ready && !!guest.picture, { timeout: 10_000 }).toBe(true);
+        const picture = guest.picture;
+        expect(host.wasConnected).toBe(true);
+        expect(host.lost).toBe(false);
+
+        const offer = await host.restart();
+        expect(offer).toMatch(/a=ice-ufrag/);
+        await host.accept(await guest.renegotiate(offer!));
+        await expect.poll(() => host.ready && guest.ready, { timeout: 10_000 }).toBe(true);
+        expect(guest.picture).toBe(picture);
+        const atHost = new Promise<Uint8Array>((resolve) => host.once(StreamEvent.Packet, resolve));
+        expect(guest.send(new Uint8Array([7]))).toBe(true);
+        expect([...(await atHost)]).toEqual([7]);
+
+        // An unanswered try is withdrawn by the next.
+        expect(await host.restart()).not.toBeNull();
+        const again = await host.restart();
+        await host.accept(await guest.renegotiate(again!));
+        await expect.poll(() => host.ready && guest.ready, { timeout: 10_000 }).toBe(true);
+    });
+
     it("refuses a description that is not one", async () => {
         await expect(GuestStream.answer("not a description", OPTIONS)).rejects.toThrow(/./);
     });

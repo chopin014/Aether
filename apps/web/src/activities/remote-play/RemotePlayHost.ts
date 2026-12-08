@@ -34,6 +34,11 @@ const MAX_PENDING = 8;
 /** How many cancelled requests are remembered. */
 const MAX_CANCELLED = 64;
 const WATCHDOG_MS = 50;
+/** How often a direct connection that lost its route is offered a new one, until it has one again or closes. */
+export const RESTART_MS = 2000;
+/** How long after a working direct connection closed a new one is first offered; doubled each time, up to a cap. */
+export const REOPEN_MS = 1000;
+const MAX_REOPEN_MS = 30_000;
 
 export enum HostEvent {
     Changed = "changed",
@@ -69,6 +74,8 @@ export interface HostStreamDeps {
 interface DirectEntry {
     readonly holder: Device;
     stream: HostStream | null;
+    /** Offers the connection new routes while it has lost its own. */
+    restartTimer?: ReturnType<typeof setInterval>;
 }
 
 /**
@@ -97,6 +104,8 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
     private readonly cancelled = new Set<string>();
     /** Players' direct connections, by grant id. */
     private readonly direct = new Map<string, DirectEntry>();
+    /** Seats whose direct connection closed after working, and is made again: when, and how long the next wait is. */
+    private readonly reopening = new Map<string, { timer?: ReturnType<typeof setTimeout>; delay: number }>();
     private transport: RemotePlayTransport | null = null;
     /** Changes with every new or lost connection to the media room, and whenever someone leaves it. */
     private transportGeneration = 0;
@@ -152,9 +161,17 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
         const stream = made.stream;
         entry.stream = stream;
         stream.on(StreamEvent.Packet, (packet) => this.takeDirect(packet, seat.grantId, seat.holder, stream));
-        stream.on(StreamEvent.Changed, this.changed);
+        stream.on(StreamEvent.Changed, () => {
+            this.watchRoute(seat.grantId, entry, stream);
+            this.changed();
+        });
         stream.on(StreamEvent.Closed, () => {
-            if (this.direct.get(seat.grantId) === entry) this.direct.delete(seat.grantId);
+            clearInterval(entry.restartTimer);
+            if (this.direct.get(seat.grantId) === entry) {
+                this.direct.delete(seat.grantId);
+                // Made again if it worked, and kept being made while that fails, less and less often.
+                if (stream.wasConnected || this.reopening.has(seat.grantId)) this.reopen(seat.grantId);
+            }
             this.emit(HostEvent.Changed);
         });
         try {
@@ -169,6 +186,57 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
             logger.warn("Remote play: could not offer a direct connection", error);
             stream.close();
         }
+    }
+
+    /**
+     * While a direct connection has lost its route, say as the player's network changed, the game goes through the
+     * call and the host keeps offering the player a new route. The connection carries on once one works.
+     */
+    private watchRoute(grantId: string, entry: DirectEntry, stream: HostStream): void {
+        if (stream.lost) {
+            if (entry.restartTimer !== undefined) return;
+            const restart = async (): Promise<void> => {
+                let sdp: string | null;
+                try {
+                    sdp = await stream.restart();
+                } catch (error) {
+                    logger.warn("Remote play: could not restart a direct connection", error);
+                    return;
+                }
+                if (!sdp || this.direct.get(grantId) !== entry || this.stopped || !stream.lost) return;
+                await this.deps.control
+                    .send(entry.holder, {
+                        op: "stream",
+                        session: this.sessionId,
+                        grant_id: grantId,
+                        sdp_type: "offer",
+                        sdp,
+                        restart: true,
+                    })
+                    .catch((error) => logger.warn("Remote play: could not offer a new route", error));
+            };
+            entry.restartTimer = setInterval(() => void restart(), RESTART_MS);
+            void restart();
+        } else if (entry.restartTimer !== undefined) {
+            clearInterval(entry.restartTimer);
+            entry.restartTimer = undefined;
+        }
+        if (stream.ready) this.reopening.delete(grantId);
+    }
+
+    /** Makes a seat's direct connection again, after the one that worked closed: soon, then less and less often. */
+    private reopen(grantId: string): void {
+        if (this.stopped) return;
+        const state = this.reopening.get(grantId) ?? { delay: REOPEN_MS };
+        clearTimeout(state.timer);
+        state.timer = setTimeout(() => {
+            state.timer = undefined;
+            const seat = this.seats.list.find((s) => s.grantId === grantId);
+            if (!seat || this.stopped) return void this.reopening.delete(grantId);
+            void this.openStream(seat);
+        }, state.delay);
+        state.delay = Math.min(MAX_REOPEN_MS, state.delay * 2);
+        this.reopening.set(grantId, state);
     }
 
     /** Input that came straight from a player, taken as if it came through the call. */
@@ -188,10 +256,17 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
 
     /** Closes the direct connections of seats that ended. */
     private closeEndedStreams(): void {
+        const live = (grantId: string): boolean => this.seats.list.some((seat) => seat.grantId === grantId);
         for (const [grantId, entry] of this.direct) {
-            if (this.seats.list.some((seat) => seat.grantId === grantId)) continue;
+            if (live(grantId)) continue;
             this.direct.delete(grantId);
+            clearInterval(entry.restartTimer);
             entry.stream?.close();
+        }
+        for (const [grantId, state] of this.reopening) {
+            if (live(grantId)) continue;
+            clearTimeout(state.timer);
+            this.reopening.delete(grantId);
         }
     }
 
@@ -552,8 +627,13 @@ export class RemotePlayHost extends TypedEventEmitter<HostEvent, Events> {
         // The last announcement: closed, nobody playing.
         void this.announce();
         this.stopped = true;
-        for (const entry of this.direct.values()) entry.stream?.close();
+        for (const entry of this.direct.values()) {
+            clearInterval(entry.restartTimer);
+            entry.stream?.close();
+        }
         this.direct.clear();
+        for (const state of this.reopening.values()) clearTimeout(state.timer);
+        this.reopening.clear();
         this.setTransport(null);
         this.seats.dispose();
         this.deps.control.off(ControlEvent.Message, this.onControl);

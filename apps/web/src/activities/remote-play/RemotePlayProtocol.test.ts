@@ -97,6 +97,10 @@ describe("RemotePlayProtocol", () => {
         expect(parseControl({ ...stream, sdp: 42 }, NOW)).toBeNull();
         expect(parseControl({ ...stream, sdp: "x".repeat(MAX_SDP_LENGTH + 1) }, NOW)).toBeNull();
         expect(parseControl({ ...stream, sdp: "x".repeat(MAX_SDP_LENGTH) }, NOW)).not.toBeNull();
+        // A restart is an offer's flag; anything but true, or on an answer, is dropped.
+        expect(parseControl({ ...stream, restart: true }, NOW)).toMatchObject({ restart: true });
+        expect(parseControl({ ...stream, restart: "yes" }, NOW)).not.toHaveProperty("restart");
+        expect(parseControl({ ...stream, sdp_type: "answer", restart: true }, NOW)).not.toHaveProperty("restart");
         expect(parseControl({ ...stream, grant_id: randomBase64(15) }, NOW)).toBeNull();
     });
 

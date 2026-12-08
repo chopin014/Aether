@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { advance, FakeCall, FakeGamepad, RecordingSink, settle } from "./remote-play-mocks";
 import { FAKE_PICTURE, FAKE_SOUND, fakeDirect, FakeGuestStream, FakeHostStream } from "./remote-play-stream-mocks";
 import { GuestEvent, RemotePlayGuest } from "./RemotePlayGuest";
-import { RemotePlayHost } from "./RemotePlayHost";
+import { REOPEN_MS, RESTART_MS, RemotePlayHost } from "./RemotePlayHost";
 import { PadButton } from "./RemotePlayPad";
 import type { Device } from "./RemotePlaySeats";
 
@@ -168,6 +168,104 @@ describe("direct game connections", () => {
         expect(sink.log.at(-1)).toBe(`apply 2 ${PadButton.A}`);
         expect(throughCall).toHaveBeenCalled();
         expect(guest.phase).toMatchObject({ kind: "playing", status: "applying" });
+        guest.dispose();
+    });
+
+    it("finds a new route when the network changes, and carries on over the same connection", async () => {
+        tracks = [VIDEO, AUDIO];
+        const { guest, transport } = startGuest();
+        const grantId = await play(guest);
+        const [hostEnd] = fakeDirect.hosts.values();
+        const [guestEnd] = fakeDirect.guests.values();
+        const restartOffers = (): number =>
+            call.sent.filter((entry) => entry.body.op === "stream" && entry.body.restart === true).length;
+
+        hostEnd.dropRoute();
+        // Meanwhile everything goes through the call, the call's picture and sound included.
+        expect(host.isDirect(grantId)).toBe(false);
+        expect(guest.directPicture).toBeNull();
+        expect(transport.quiet.size).toBe(0);
+        expect(transport.quietSound.size).toBe(0);
+        await settle();
+
+        // The host offered a new route straight away, the player took it, and the same connection carries on.
+        expect(hostEnd.restarts).toHaveLength(1);
+        expect(restartOffers()).toBe(1);
+        expect(host.isDirect(grantId)).toBe(true);
+        expect(guest.directPicture).toBe(FAKE_PICTURE);
+        expect([...transport.quietSound]).toEqual([FakeCall.identityOf(alice)]);
+        expect(fakeDirect.hosts.size).toBe(2);
+        expect([...fakeDirect.guests.values()]).toEqual([guestEnd]);
+        expect(guestEnd.isClosed).toBe(false);
+
+        // Once it works, no more offers.
+        await advance(RESTART_MS * 3);
+        expect(restartOffers()).toBe(1);
+        guest.dispose();
+    });
+
+    it("keeps offering new routes while none works, until one does, and the game goes through the call meanwhile", async () => {
+        const { guest, pad, transport } = startGuest();
+        const grantId = await play(guest);
+        const [hostEnd] = fakeDirect.hosts.values();
+        fakeDirect.reachable = false;
+        hostEnd.dropRoute();
+        await advance(RESTART_MS * 2 + 100);
+        expect(hostEnd.restarts.length).toBe(3);
+        expect(host.isDirect(grantId)).toBe(false);
+        const throughCall = vi.spyOn(transport, "sendInput");
+        pad.press(A);
+        await advance(100);
+        expect(sink.log.at(-1)).toBe(`apply 2 ${PadButton.A}`);
+        expect(throughCall).toHaveBeenCalled();
+
+        fakeDirect.reachable = true;
+        await advance(RESTART_MS);
+        expect(host.isDirect(grantId)).toBe(true);
+        guest.dispose();
+    });
+
+    it("makes a new connection when one that worked closes, and keeps trying less and less often", async () => {
+        const { guest } = startGuest();
+        const grantId = await play(guest);
+        const offers = (): number =>
+            call.sent.filter((entry) => entry.body.op === "stream" && entry.body.sdp_type === "offer").length;
+        expect(offers()).toBe(1);
+
+        fakeDirect.reachable = false;
+        [...fakeDirect.guests.values()][0].close();
+        await settle();
+        expect(host.isDirect(grantId)).toBe(false);
+        await advance(REOPEN_MS + 100);
+        expect(offers()).toBe(2);
+        // That one cannot connect either: it closes and the next try waits twice as long.
+        [...fakeDirect.hosts.values()].at(-1)!.close();
+        await settle();
+        await advance(REOPEN_MS + 100);
+        expect(offers()).toBe(2);
+        await advance(REOPEN_MS);
+        expect(offers()).toBe(3);
+
+        fakeDirect.reachable = true;
+        [...fakeDirect.hosts.values()].at(-1)!.close();
+        await settle();
+        await advance(REOPEN_MS * 4 + 100);
+        expect(offers()).toBe(4);
+        expect(host.isDirect(grantId)).toBe(true);
+        expect(guest.directPicture).toBe(FAKE_PICTURE);
+        guest.dispose();
+    });
+
+    it("stops making connections for a seat that ended", async () => {
+        const { guest } = startGuest();
+        const grantId = await play(guest);
+        const offers = (): number =>
+            call.sent.filter((entry) => entry.body.op === "stream" && entry.body.sdp_type === "offer").length;
+        [...fakeDirect.guests.values()][0].close();
+        await settle();
+        host.remove(grantId);
+        await advance(REOPEN_MS * 4);
+        expect(offers()).toBe(1);
         guest.dispose();
     });
 

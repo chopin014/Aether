@@ -110,6 +110,11 @@ export interface StreamMessage extends Base {
     readonly grant_id: string;
     readonly sdp_type: "offer" | "answer";
     readonly sdp: string;
+    /**
+     * An offer that finds a new network route for the connection already made, after the old one dropped; the picture,
+     * sound and input carry on over it. Without it, an offer replaces the connection.
+     */
+    readonly restart?: boolean;
 }
 
 export type ControlMessage =
@@ -222,6 +227,7 @@ export function parseControl(content: unknown, now = Date.now()): ControlMessage
                 grant_id: raw.grant_id as string,
                 sdp_type: raw.sdp_type,
                 sdp: raw.sdp,
+                ...(raw.restart === true && raw.sdp_type === "offer" ? { restart: true } : {}),
             };
         default:
             return null;

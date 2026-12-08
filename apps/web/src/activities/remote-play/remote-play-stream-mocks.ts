@@ -35,9 +35,36 @@ abstract class FakeLink extends TypedEventEmitter<keyof Events, Events> {
     public readonly sent: Uint8Array[] = [];
     protected connected = false;
     private closed = false;
+    /** Whether the route between the two ends dropped, as a network change does. */
+    protected routeLost = false;
 
     public get ready(): boolean {
-        return this.connected && !this.closed;
+        return this.connected && !this.closed && !this.routeLost;
+    }
+
+    public get wasConnected(): boolean {
+        return this.connected;
+    }
+
+    public get lost(): boolean {
+        return this.connected && !this.closed && this.routeLost;
+    }
+
+    /** Drops the route between this end and the other, which stay open. */
+    public dropRoute(): void {
+        for (const end of [this, this.peer]) {
+            if (!end) continue;
+            end.routeLost = true;
+            end.emit("changed");
+        }
+    }
+
+    protected restoreRoute(): void {
+        for (const end of [this, this.peer]) {
+            if (!end) continue;
+            end.routeLost = false;
+            end.emit("changed");
+        }
     }
 
     public get isClosed(): boolean {
@@ -90,7 +117,22 @@ export class FakeHostStream extends FakeLink {
         return { stream, sdp };
     }
 
+    /** Every route restart this end offered. */
+    public readonly restarts: string[] = [];
+
+    public async restart(): Promise<string | null> {
+        if (this.isClosed) return null;
+        const sdp = `restart-${++FakeHostStream.count}`;
+        this.restarts.push(sdp);
+        fakeDirect.hosts.set(sdp, this);
+        return sdp;
+    }
+
     public async accept(sdp: string): Promise<void> {
+        if (sdp.startsWith("answer-to-restart-")) {
+            if (!this.isClosed && fakeDirect.reachable && this.peer) this.restoreRoute();
+            return;
+        }
         const guest = fakeDirect.guests.get(sdp);
         if (!guest || this.isClosed || guest.isClosed || !fakeDirect.reachable) return;
         FakeLink.link(this, guest);
@@ -111,6 +153,11 @@ export class FakeGuestStream extends FakeLink {
 
     public get picture(): MediaStream | null {
         return this.ready ? FAKE_PICTURE : null;
+    }
+
+    public async renegotiate(sdp: string): Promise<string> {
+        if (this.isClosed || fakeDirect.hosts.get(sdp) !== this.peer) throw new Error("Unknown offer");
+        return `answer-to-${sdp}`;
     }
 
     /** The host's sound, when it sends one. */

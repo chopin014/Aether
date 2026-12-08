@@ -20,6 +20,11 @@ export const MAX_SDP_LENGTH = 24_000;
 const GATHER_MS = 1500;
 /** Input is only worth sending now: when this much is still queued, a packet is not added. */
 const MAX_QUEUED_BYTES = 4096;
+/**
+ * How long a connection whose route failed waits to be given a new one before it closes. Each end gives up on its own,
+ * so a host or player that vanished does not hold the other's connection forever.
+ */
+const GIVE_UP_MS = 20_000;
 /** The game picture's frame rate. */
 export const STREAM_FPS = 60;
 /** How often the player's statistics are read. */
@@ -212,6 +217,8 @@ function preferCodecs(transceiver: RTCRtpTransceiver): void {
 abstract class DirectLink extends TypedEventEmitter<StreamEvent, Events> {
     protected channel: RTCDataChannel | null = null;
     private closed = false;
+    private connectedOnce = false;
+    private giveUpTimer?: ReturnType<typeof setTimeout>;
 
     protected constructor(protected readonly pc: RTCPeerConnection) {
         super();
@@ -220,9 +227,28 @@ abstract class DirectLink extends TypedEventEmitter<StreamEvent, Events> {
 
     private readonly onState = (): void => {
         const state = this.pc.connectionState;
-        if (state === "failed" || state === "closed") this.close();
-        else this.emit(StreamEvent.Changed);
+        if (state === "closed") return this.close();
+        if (state === "connected") {
+            this.connectedOnce = true;
+            clearTimeout(this.giveUpTimer);
+            this.giveUpTimer = undefined;
+        } else if (state === "failed" && this.giveUpTimer === undefined) {
+            // A failed route can be replaced: the host restarts it. Until then, everything goes through the call.
+            this.giveUpTimer = setTimeout(() => this.close(), GIVE_UP_MS);
+        }
+        this.emit(StreamEvent.Changed);
     };
+
+    /** Whether the connection has worked at some point, so it is worth making again if it closes. */
+    public get wasConnected(): boolean {
+        return this.connectedOnce;
+    }
+
+    /** Whether the connection worked but lost its route, which a restart can find again. */
+    public get lost(): boolean {
+        const state = this.pc.connectionState;
+        return !this.closed && this.connectedOnce && (state === "disconnected" || state === "failed");
+    }
 
     protected useChannel(channel: RTCDataChannel): void {
         if (channel.label !== INPUT_LABEL || this.channel) return;
@@ -261,6 +287,7 @@ abstract class DirectLink extends TypedEventEmitter<StreamEvent, Events> {
     public close(): void {
         if (this.closed) return;
         this.closed = true;
+        clearTimeout(this.giveUpTimer);
         this.pc.removeEventListener("connectionstatechange", this.onState);
         this.onClose();
         try {
@@ -354,6 +381,19 @@ export class HostStream extends DirectLink {
         }
     }
 
+    /**
+     * Looks for a new network route after the old one dropped: returns the offer to send the player, flagged as a
+     * restart, or null if the connection is closed. An offer still unanswered from an earlier try is withdrawn first.
+     */
+    public async restart(): Promise<string | null> {
+        if (this.isClosed) return null;
+        if (this.pc.signalingState === "have-local-offer") await this.pc.setLocalDescription({ type: "rollback" });
+        if (this.isClosed || this.pc.signalingState !== "stable") return null;
+        await this.pc.setLocalDescription(await this.pc.createOffer({ iceRestart: true }));
+        await this.keepFrameRate();
+        return this.isClosed ? null : gathered(this.pc);
+    }
+
     /** Takes the player's answer. */
     public async accept(sdp: string): Promise<void> {
         if (this.isClosed || this.pc.signalingState !== "have-local-offer") return;
@@ -400,6 +440,14 @@ export class GuestStream extends DirectLink {
             stream.close();
             throw error;
         }
+    }
+
+    /** Takes the host's offer of a new route for this connection, and makes the answer to send back. */
+    public async renegotiate(sdp: string): Promise<string> {
+        if (this.isClosed) throw new Error("Connection closed");
+        await this.pc.setRemoteDescription({ type: "offer", sdp });
+        await this.pc.setLocalDescription(await this.pc.createAnswer());
+        return withGameSound(withStartBitrate(await gathered(this.pc)));
     }
 
     /** The host's game, once its picture arrives; null before. */

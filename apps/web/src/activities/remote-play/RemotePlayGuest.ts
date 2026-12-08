@@ -630,8 +630,13 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             if (message.sdp_type !== "offer") return;
             const playing = this.playing;
             if (playing?.grantId === message.grant_id && sameDevice(playing.host, from)) {
-                void this.answerStream(playing, message);
-            } else if (this.granting?.grantId === message.grant_id && sameDevice(this.granting.host, from)) {
+                if (message.restart) void this.restartStream(playing, message);
+                else void this.answerStream(playing, message);
+            } else if (
+                !message.restart &&
+                this.granting?.grantId === message.grant_id &&
+                sameDevice(this.granting.host, from)
+            ) {
                 this.earlyStream = { host: from, message };
             }
             return;
@@ -815,6 +820,33 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             logger.warn("Remote play: could not answer a direct connection", error);
             stream.close();
         }
+    }
+
+    /**
+     * Takes the host's new route for the direct connection, after the old one dropped. Without a connection to carry
+     * on, there is nothing to restart: the host makes a new one once it notices.
+     */
+    private async restartStream(playing: Playing, message: StreamMessage): Promise<void> {
+        const stream = playing.direct;
+        if (!stream || stream.isClosed) return;
+        let sdp: string;
+        try {
+            sdp = await stream.renegotiate(message.sdp);
+        } catch (error) {
+            logger.warn("Remote play: could not take a new route for the direct connection", error);
+            stream.close();
+            return;
+        }
+        if (this.playing !== playing || playing.direct !== stream || stream.isClosed) return;
+        await this.deps.control
+            .send(playing.host, {
+                op: "stream",
+                session: playing.session,
+                grant_id: playing.grantId,
+                sdp_type: "answer",
+                sdp,
+            })
+            .catch((error) => logger.warn("Remote play: could not answer a new route", error));
     }
 
     /**
