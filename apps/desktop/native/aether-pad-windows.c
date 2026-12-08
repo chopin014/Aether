@@ -29,7 +29,16 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* The ViGEm headers set struct packing with pshpack1.h and undo it with poppack.h, as the Windows SDK does. Clang
+ * warns that the packing changes inside an included file, which -Werror turns into an error. */
+#ifdef __clang__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wpragma-pack"
+#endif
 #include "ViGEm/km/BusShared.h"
+#ifdef __clang__
+#pragma clang diagnostic pop
+#endif
 #include "aether-pointer.h"
 
 #define FRAME_BYTES 16
@@ -172,8 +181,10 @@ static DS4_REPORT ds4_report(const struct pad_state *state) {
 #ifdef AETHER_PAD_FAKE_BUS
 
 static int connect_bus(void) {
-    const char *mode = getenv("AETHER_PAD_FAKE_BUS");
-    return mode && strcmp(mode, "missing") == 0 ? E_NOENT : 0;
+    /* GetEnvironmentVariableA rather than getenv, which the Microsoft C runtime marks deprecated. */
+    char mode[16];
+    DWORD length = GetEnvironmentVariableA("AETHER_PAD_FAKE_BUS", mode, sizeof(mode));
+    return length > 0 && length < sizeof(mode) && strcmp(mode, "missing") == 0 ? E_NOENT : 0;
 }
 
 static int plug(ULONG *serial, uint8_t type) {
