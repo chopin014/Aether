@@ -147,6 +147,7 @@ describe("RemotePlayViewModel", () => {
     });
 
     afterEach(() => {
+        localStorage.removeItem("aether_remote_play_pad_type");
         release?.();
         window.electron = undefined;
         delete (navigator as { getGamepads?: unknown }).getGamepads;
@@ -756,6 +757,7 @@ describe("RemotePlayViewModel", () => {
 
         it("offers control and asks for it", async () => {
             expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ kind: "offer", control: true });
+            vm.setPadType("dualshock4");
             vm.requestControl(aliceShare);
             await vi.waitFor(() =>
                 expect(vm.getSnapshot().guests[aliceShare]).toEqual({
@@ -767,7 +769,9 @@ describe("RemotePlayViewModel", () => {
             expect(queueToDevice).toHaveBeenLastCalledWith(
                 expect.objectContaining({
                     batch: [
-                        expect.objectContaining({ payload: expect.objectContaining({ op: "request", control: true }) }),
+                        expect.objectContaining({
+                            payload: expect.objectContaining({ op: "request", control: true, pad_type: "dualshock4" }),
+                        }),
                     ],
                 }),
             );
@@ -902,6 +906,17 @@ describe("RemotePlayViewModel", () => {
             expect(options().iceServers).toEqual([{ urls: ["stun:turn.matrix.org"] }]);
             fallbackAllowed = false;
         });
+    });
+
+    it("remembers the requested controller type across calls on this device", () => {
+        create();
+        expect(vm.getSnapshot().padType).toBe("xbox360");
+        vm.setPadType("dualshock4");
+        expect(vm.getSnapshot().padType).toBe("dualshock4");
+        release();
+        create();
+        expect(vm.getSnapshot().padType).toBe("dualshock4");
+        localStorage.removeItem("aether_remote_play_pad_type");
     });
 
     it("remembers who shows over a fullscreen game", () => {

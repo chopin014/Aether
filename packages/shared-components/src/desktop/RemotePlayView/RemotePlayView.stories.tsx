@@ -1,4 +1,4 @@
-import React, { type JSX } from "react";
+import React, { type JSX, useState } from "react";
 import { type Meta, type StoryObj } from "@storybook/react-vite";
 import { fn, userEvent, within } from "storybook/test";
 
@@ -68,7 +68,8 @@ interface Args extends RemotePlayViewSnapshot {
 
 /** A screen share tile, sized like one on the call stage. */
 function Stage({ local, fullscreen, ...snapshot }: Args): JSX.Element {
-    const vm = useMockedViewModel(snapshot, actions);
+    const [padType, setPadType] = useState<Args["padType"]>();
+    const vm = useMockedViewModel({ ...snapshot, padType: padType ?? snapshot.padType }, { ...actions, setPadType });
     const stage: RemotePlayStage = {
         fullscreen,
         toggleFullscreen: fn(),
@@ -116,6 +117,7 @@ const meta = {
         guests: {},
         voiceOverlay: "speaking",
         statsOverlay: false,
+        padType: "xbox360",
     },
 } satisfies Meta<typeof Stage>;
 
@@ -178,6 +180,9 @@ const DIRECT: RemotePlayDirect = {
     limitedBy: null,
 };
 const SENDING: RemotePlayDirect = { ...DIRECT, decodeMs: null, bufferMs: null, encodeMs: 3.1 };
+export const DualShockControllerOffer: Story = {
+    args: { guests: offer({}), padType: "dualshock4" },
+};
 
 export const HostOff: Story = {
     args: { local: true, host: { kind: "off", unavailable: null, starting: false, driver: null } },

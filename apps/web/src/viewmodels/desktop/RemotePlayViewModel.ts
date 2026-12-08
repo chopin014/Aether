@@ -17,7 +17,12 @@ import {
     REMOTE_PLAY_FRAME_RATES,
     REMOTE_PLAY_HEIGHTS,
 } from "@element-hq/web-shared-components";
-import type { RemotePlayDriverInstallResult, RemotePlayPadApi, RemotePlayPadEvent } from "shared-types";
+import type {
+    RemotePlayDriverInstallResult,
+    RemotePlayPadApi,
+    RemotePlayPadEvent,
+    RemotePlayPadType,
+} from "shared-types";
 
 import { CallEvent, type ElementCall } from "../../models/Call";
 import { mediaFromMxc } from "../../customisations/Media";
@@ -62,7 +67,17 @@ const ENDED_MESSAGE_MS = 8_000;
 
 /** Where this device remembers who shows over a game played fullscreen. */
 const VOICE_OVERLAY_KEY = "aether_remote_play_voice_overlay";
+const PAD_TYPE_KEY = "aether_remote_play_pad_type";
 const VOICE_OVERLAYS: readonly RemotePlayVoiceOverlay[] = ["off", "always", "speaking"];
+
+function storedPadType(): RemotePlayPadType {
+    try {
+        if (localStorage.getItem(PAD_TYPE_KEY) === "dualshock4") return "dualshock4";
+    } catch {
+        // Storage can be unavailable in some contexts.
+    }
+    return "xbox360";
+}
 
 function storedVoiceOverlay(): RemotePlayVoiceOverlay {
     try {
@@ -198,6 +213,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
             guests: {},
             voiceOverlay: storedVoiceOverlay(),
             statsOverlay: storedStatsOverlay(),
+            padType: storedPadType(),
         });
         const call = props.call;
         // The call's session object can be replaced on reconnection; always ask the call for the current one.
@@ -564,7 +580,10 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
             this.guest.watchForJoin(false);
             return;
         }
-        this.guest.watchForJoin(true, (padIndex) => void this.guest.request(target, padIndex));
+        this.guest.watchForJoin(
+            true,
+            (padIndex) => void this.guest.request(target, padIndex, false, this.getSnapshot().padType),
+        );
     }
 
     private readonly trustOf = async (device: Device): Promise<DeviceTrust> => {
@@ -818,7 +837,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         // The first controller the app can read plays; a button press picks one instead.
         const pads = this.gamepads();
         const padIndex = pads.findIndex((pad) => pad !== null && padStateFromGamepad(pad) !== null);
-        void this.guest.request(offer.host, Math.max(0, padIndex));
+        void this.guest.request(offer.host, Math.max(0, padIndex), false, this.getSnapshot().padType);
     };
 
     public requestControl = (share: string): void => {
@@ -826,7 +845,16 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         if (!offer?.control) return;
         const pads = this.gamepads();
         const padIndex = pads.findIndex((pad) => pad !== null && padStateFromGamepad(pad) !== null);
-        void this.guest.request(offer.host, Math.max(0, padIndex), true);
+        void this.guest.request(offer.host, Math.max(0, padIndex), true, this.getSnapshot().padType);
+    };
+
+    public setPadType = (padType: RemotePlayPadType): void => {
+        try {
+            localStorage.setItem(PAD_TYPE_KEY, padType);
+        } catch {
+            // The choice still applies to this call when storage is unavailable.
+        }
+        this.snapshot.merge({ padType });
     };
 
     public setControlCaptured = (captured: boolean): void => {

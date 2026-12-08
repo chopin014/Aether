@@ -55,6 +55,7 @@ function makeVm(overrides: Partial<RemotePlayViewSnapshot> = {}) {
         removePlayer: vi.fn(),
         takeBackControl: vi.fn(),
         requestToPlay: vi.fn(),
+        setPadType: vi.fn(),
         requestControl: vi.fn(),
         setControlCaptured: vi.fn(),
         controlKey: vi.fn(),
@@ -77,6 +78,7 @@ function makeVm(overrides: Partial<RemotePlayViewSnapshot> = {}) {
         guests: {},
         voiceOverlay: "speaking",
         statsOverlay: false,
+        padType: "xbox360",
         ...overrides,
     };
     const listeners = new Set<() => void>();
@@ -657,6 +659,18 @@ describe("keyboard and mouse control, for a guest", () => {
         );
         return { vm, ...view };
     };
+
+    it("offers a controller type and remembers the selected option through the view model", async () => {
+        const { vm } = renderGuest(offer());
+        const picker = screen.getByRole("combobox", { name: "Controller type" });
+        expect(picker).toHaveDisplayValue("Xbox 360");
+        await userEvent.selectOptions(picker, "dualshock4");
+        expect(vm.setPadType).toHaveBeenCalledWith("dualshock4");
+        vm.setSnapshot({ ...vm.getSnapshot(), padType: "dualshock4" });
+        expect(picker).toHaveDisplayValue("DualShock 4");
+        await userEvent.click(screen.getByRole("button", { name: "Ask to play" }));
+        expect(vm.requestToPlay).toHaveBeenCalledWith(bob.userId);
+    });
 
     it("offers to ask for control next to asking to play, saying who decides", async () => {
         const { vm } = renderGuest(offer());

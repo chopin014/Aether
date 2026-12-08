@@ -1,4 +1,5 @@
 import React, { type JSX, useEffect, useId, useRef, useState } from "react";
+import type { RemotePlayPadType } from "shared-types";
 import { Text } from "@vector-im/compound-web";
 import {
     ChevronDownIcon,
@@ -217,6 +218,8 @@ export interface RemotePlayViewSnapshot {
     readonly voiceOverlay: RemotePlayVoiceOverlay;
     /** Whether a game played here shows its connection's figures over it. */
     readonly statsOverlay: boolean;
+    /** The controller the guest wants the host's game to see. */
+    readonly padType: RemotePlayPadType;
 }
 
 /** Who shows over a game played fullscreen: nobody, everyone in the call, or only people talking. */
@@ -239,6 +242,8 @@ export interface RemotePlayViewActions {
     takeBackControl(): void;
     /** Asks the device behind a screen share to play. */
     requestToPlay(share: string): void;
+    /** Remembers the controller type used for future requests from this device. */
+    setPadType(padType: RemotePlayPadType): void;
     /** Asks the device behind a screen share to play and use its keyboard and mouse. */
     requestControl(share: string): void;
     /** The game's view has this device's keyboard and mouse, or let go of them. */
@@ -889,7 +894,7 @@ function endText(_t: ReturnType<typeof useI18n>["translate"], reason: RemotePlay
 
 function GuestStatus({ vm, share, displayName, stage }: RemotePlayTileOverlayProps): JSX.Element | null {
     const { translate: _t } = useI18n();
-    const { guests } = useViewModel(vm);
+    const { guests, padType } = useViewModel(vm);
     const state = guests[share];
     if (!state) return null;
 
@@ -908,7 +913,7 @@ function GuestStatus({ vm, share, displayName, stage }: RemotePlayTileOverlayPro
                     </div>
                 );
             }
-            return <Offer vm={vm} share={share} displayName={displayName} state={state} />;
+            return <Offer vm={vm} share={share} displayName={displayName} state={state} padType={padType} />;
         case "requesting":
             return (
                 <div className={styles.guestBar} role="status" data-testid="remote-play-requesting">
@@ -951,11 +956,13 @@ function Offer({
     share,
     displayName,
     state,
+    padType,
 }: {
     vm: RemotePlayViewModel;
     share: string;
     displayName: string;
     state: Extract<RemotePlayGuestState, { kind: "offer" }>;
+    padType: RemotePlayPadType;
 }): JSX.Element {
     const { translate: _t } = useI18n();
     const controlId = useId();
@@ -983,6 +990,17 @@ function Offer({
             <Text size="sm" weight="medium">
                 {text}
             </Text>
+            {state.hasController && (
+                <select
+                    aria-label={_t("desktop|remote_play|controller_type")}
+                    className={styles.controllerSelect}
+                    value={padType}
+                    onChange={(event) => vm.setPadType(event.target.value === "dualshock4" ? "dualshock4" : "xbox360")}
+                >
+                    <option value="xbox360">{_t("desktop|remote_play|controller_xbox360")}</option>
+                    <option value="dualshock4">{_t("desktop|remote_play|controller_dualshock4")}</option>
+                </select>
+            )}
             {controlLeads ? (
                 askControl
             ) : (

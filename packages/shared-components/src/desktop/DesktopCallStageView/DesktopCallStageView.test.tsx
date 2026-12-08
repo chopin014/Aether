@@ -221,6 +221,7 @@ function makeRemotePlay() {
         removePlayer: vi.fn(),
         takeBackControl: vi.fn(),
         requestToPlay: vi.fn(),
+        setPadType: vi.fn(),
         requestControl: vi.fn(),
         setControlCaptured: vi.fn(),
         controlKey: vi.fn(),
@@ -244,6 +245,7 @@ function makeRemotePlay() {
             guests: {},
             voiceOverlay: "speaking",
             statsOverlay: false,
+            padType: "xbox360",
         }),
         actions,
     );
