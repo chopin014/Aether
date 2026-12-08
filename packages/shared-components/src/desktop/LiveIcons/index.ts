@@ -7,3 +7,4 @@ export * from "./ScreenShareIcon";
 export * from "./SendIcon";
 export * from "./SignalIcon";
 export * from "./StickerIcon";
+export * from "./ShareComputerIcon";
