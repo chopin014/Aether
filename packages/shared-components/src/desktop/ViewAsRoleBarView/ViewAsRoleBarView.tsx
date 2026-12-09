@@ -105,7 +105,15 @@ function RolePicker({ id, vm, anchor, onClose }: RolePickerProps): JSX.Element {
     const { roles, canChangeRoles } = useViewModel(vm);
     const [query, setQuery] = useState("");
     const panel = useRef<HTMLDivElement>(null);
+    const searchBox = useRef<HTMLInputElement>(null);
     const [position, setPosition] = useState<{ left: number; top: number }>();
+    const placed = !!position;
+
+    // The popout opens on purpose to pick roles, so typing goes straight to the search. It can only take focus once
+    // it is placed: until then it is hidden.
+    useEffect(() => {
+        if (placed) searchBox.current?.focus();
+    }, [placed]);
 
     // Below the button, kept inside the window.
     useLayoutEffect(() => {
@@ -163,13 +171,12 @@ function RolePicker({ id, vm, anchor, onClose }: RolePickerProps): JSX.Element {
             {canChangeRoles ? (
                 <>
                     <input
+                        ref={searchBox}
                         className={styles.search}
                         type="search"
                         value={query}
                         placeholder={_t("desktop|view_as_role|search")}
                         aria-label={_t("desktop|view_as_role|search")}
-                        // The popout opens on purpose to pick roles, so typing goes straight to the search.
-                        autoFocus
                         onChange={(event) => setQuery(event.target.value)}
                     />
                     <ul className={styles.options} role="listbox" aria-multiselectable="true">
