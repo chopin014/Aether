@@ -5,11 +5,13 @@ import React, {
     type ReactNode,
     useContext,
     useEffect,
+    useId,
     useMemo,
+    useRef,
     useState,
 } from "react";
 import classNames from "classnames";
-import { Avatar, Menu, MenuItem, Text, useIdColorHash } from "@vector-im/compound-web";
+import { Avatar, Text, useIdColorHash } from "@vector-im/compound-web";
 import VolumeOnIcon from "@vector-im/compound-design-tokens/assets/web/icons/volume-on";
 import { CloseIcon, PlusIcon } from "@vector-im/compound-design-tokens/assets/web/icons";
 
@@ -29,6 +31,7 @@ import {
     useProfileMotion,
 } from "../ProfileAppearance";
 import { RoleDot, RoleIcon, type RoleColoursValue, type RoleIconValue } from "../RoleAppearance";
+import { AddRolePicker } from "./AddRolePicker";
 import styles from "./DesktopProfileIdentity.module.css";
 
 /** Presence shown on a profile; the host maps unknown status to offline. */
@@ -108,6 +111,8 @@ export interface DesktopProfileIdentitySnapshot {
     roles: DesktopProfileRole[];
     /** Roles of the server the viewer may give the person, when they may manage roles. */
     assignableRoles?: DesktopProfileRole[];
+    /** Whether the viewer may give roles in the server shown, so the "+" is offered even with none left to give. */
+    canManageRoles?: boolean;
     /** The user's extended-profile status, when the server provides one. */
     status?: UserStatus;
     /** How the person chose to present their profile. */
@@ -383,24 +388,37 @@ interface DesktopProfileRolesProps {
     roles: DesktopProfileRole[];
     /** Roles the viewer may give the person, offered behind a "+" chip. */
     assignable?: DesktopProfileRole[];
+    /**
+     * Whether the viewer may give roles in this server at all. The "+" is offered whenever they may, as in Discord,
+     * even when every role they could give is already held.
+     */
+    canManageRoles?: boolean;
     onAdd?: (key: string) => void;
     /** Take a role from the person; offered on chips marked removable. */
     onRemove?: (key: string) => void;
+    /** Open the server's role settings, offered in the role picker. */
+    onManageRoles?: () => void;
 }
+
+const NO_ROLES: DesktopProfileRole[] = [];
 
 /**
  * The person's role chips, as in Discord: each with its colour (or icon), a "×" over the dot for roles the viewer may
- * take away, and a "+" to give more.
+ * take away, and a "+" that opens a role picker to give more.
  */
 export function DesktopProfileRoles({
     roles,
-    assignable,
+    assignable = NO_ROLES,
+    canManageRoles,
     onAdd,
     onRemove,
+    onManageRoles,
 }: DesktopProfileRolesProps): JSX.Element | null {
     const { translate: _t } = useI18n();
     const [adding, setAdding] = useState(false);
-    const canAdd = !!onAdd && !!assignable?.length;
+    const addButton = useRef<HTMLButtonElement>(null);
+    const pickerId = useId();
+    const canAdd = !!onAdd && (assignable.length > 0 || !!canManageRoles);
     if (!roles.length && !canAdd) return null;
     return (
         <ul className={styles.roles} aria-label={_t("desktop|profile|roles")}>
@@ -425,33 +443,29 @@ export function DesktopProfileRoles({
             ))}
             {canAdd && (
                 <li>
-                    <Menu
-                        open={adding}
-                        onOpenChange={setAdding}
+                    <button
+                        ref={addButton}
+                        type="button"
+                        className={classNames(styles.role, styles.roleAdd)}
+                        aria-label={_t("desktop|profile|add_role")}
                         title={_t("desktop|profile|add_role")}
-                        showTitle={false}
-                        side="bottom"
-                        align="start"
-                        trigger={
-                            <button
-                                type="button"
-                                className={classNames(styles.role, styles.roleAdd)}
-                                aria-label={_t("desktop|profile|add_role")}
-                                title={_t("desktop|profile|add_role")}
-                            >
-                                <PlusIcon aria-hidden="true" />
-                            </button>
-                        }
+                        aria-haspopup="dialog"
+                        aria-expanded={adding}
+                        aria-controls={adding ? pickerId : undefined}
+                        onClick={() => setAdding((open) => !open)}
                     >
-                        {assignable.map((role) => (
-                            <MenuItem
-                                key={role.key}
-                                label={role.label}
-                                Icon={() => <RoleChipMark role={role} />}
-                                onSelect={() => onAdd(role.key)}
-                            />
-                        ))}
-                    </Menu>
+                        <PlusIcon aria-hidden="true" />
+                    </button>
+                    {adding && (
+                        <AddRolePicker
+                            id={pickerId}
+                            roles={assignable}
+                            anchor={addButton}
+                            onPick={onAdd}
+                            onManageRoles={onManageRoles}
+                            onClose={() => setAdding(false)}
+                        />
+                    )}
                 </li>
             )}
         </ul>

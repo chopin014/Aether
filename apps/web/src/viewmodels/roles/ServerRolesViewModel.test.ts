@@ -88,6 +88,8 @@ describe("ServerRolesViewModel", () => {
         makeRoom(TEXT, false, "general");
         set(SPACE, EventType.SpaceChild, { via: ["test"] }, TEXT, OWNER);
         vi.spyOn(client, "sendStateEvent").mockImplementation(async (roomId, type, content, key = "") => {
+            // As Synapse does: canonical JSON has no fractions.
+            if (/\d\.\d/.test(JSON.stringify(content))) throw new Error("M_BAD_JSON: Bad JSON value: float");
             writes.push({ roomId, type, key, content: content as Record<string, unknown> });
             return { event_id: set(roomId, type, content as object, key).getId()! };
         });
@@ -248,26 +250,46 @@ describe("ServerRolesViewModel", () => {
             expect(vm.getSnapshot().editor).toMatchObject({ name: "Helper", dirty: false, error: undefined });
         });
 
-        it("creates a role at the bottom and duplicates one just above it", async () => {
+        it("creates a role at the bottom and duplicates one just above it, in whole positions", async () => {
             load();
             vm.createRole();
             await vi.waitFor(() => expect(vm.getSnapshot().editor?.name).toBe("new role"));
-            const created = written(ROLE_EVENT_TYPE).at(-1)!;
-            expect(created.content.position).toBeGreaterThan(0);
-            expect(created.content.position).toBeLessThan(1);
+            // Mod at 2 and Helper at 1 leave no whole number below Helper, so the roles are spread out first.
+            expect(written(ROLE_EVENT_TYPE).map((w) => [w.key, w.content.position])).toEqual([
+                ["mod", 300],
+                ["helper", 200],
+                [expect.any(String), 100],
+            ]);
+            expect(written(ROLE_EVENT_TYPE).at(-1)!.content).toMatchObject({ name: "new role", permissions: [] });
+            // The moved roles keep everything else.
+            expect(written(ROLE_EVENT_TYPE)[0].content).toMatchObject({ name: "Mod", hoist: true });
+            expect(vm.getSnapshot().roles.map((r) => r.name)).toEqual(["Mod", "Helper", "new role"]);
             vm.closeEditor();
 
+            writes = [];
             vm.duplicateRole("helper");
-            await vi.waitFor(() => expect(written(ROLE_EVENT_TYPE).at(-1)!.content.name).toBe("Helper (copy)"));
-            expect(written(ROLE_EVENT_TYPE).at(-1)!.content.position).toBe(1.5);
+            await vi.waitFor(() => expect(written(ROLE_EVENT_TYPE).at(-1)?.content.name).toBe("Helper (copy)"));
+            expect(written(ROLE_EVENT_TYPE)).toHaveLength(1);
+            expect(written(ROLE_EVENT_TYPE)[0].content.position).toBe(250);
         });
 
-        it("moves only the dragged role, halfway between its new neighbours", async () => {
-            roleEvent("vip", { name: "VIP", position: 0.5, permissions: [] });
+        it("moves only the dragged role when there is room above its new neighbour", async () => {
             load();
-            vm.reorderRoles(["mod", "vip", "helper"]);
+            vm.reorderRoles(["helper", "mod"]);
             await vi.waitFor(() => expect(written(ROLE_EVENT_TYPE)).toHaveLength(1));
-            expect(written(ROLE_EVENT_TYPE)[0]).toMatchObject({ key: "vip", content: { position: 1.5 } });
+            expect(written(ROLE_EVENT_TYPE)[0]).toMatchObject({
+                key: "helper",
+                content: { name: "Helper", position: 3 },
+            });
+        });
+
+        it("spreads the roles out when a dragged role has no room between its new neighbours", async () => {
+            roleEvent("vip", { name: "VIP", position: 3, permissions: [] });
+            load();
+            vm.reorderRoles(["mod", "helper", "vip"]);
+            await vi.waitFor(() => expect(vm.getSnapshot().roles.map((r) => r.id)).toEqual(["mod", "helper", "vip"]));
+            const positions = Object.fromEntries(written(ROLE_EVENT_TYPE).map((w) => [w.key, w.content.position]));
+            expect(positions).toEqual({ mod: 300, helper: 200, vip: 100 });
         });
 
         it("deletes a role and closes its editor", async () => {

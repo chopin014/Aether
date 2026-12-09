@@ -36,7 +36,9 @@ import {
     newRole,
     needsWrite,
     planServerRoles,
-    positionBetween,
+    moveRoles,
+    placeRole,
+    withMoves,
     proposeRoleSetup,
     saveRole,
     setRoleHeld,
@@ -486,9 +488,11 @@ export class ServerRolesViewModel
             return;
         }
         const role = newRole(roles, _t("roles|new_role"), this.me);
+        const moves = this.placeNew(roles, role, undefined);
+        if (!moves) return;
         void this.write(async () => {
-            await saveRole(this.props.client, this.props.space, role);
-            // A new role grants nothing and nobody holds it, so no room's levels change.
+            await this.writeNew(role, moves);
+            // A new role grants nothing and nobody holds it, and the others keep their order, so no room's levels change.
             this.open(this.roles.role(role.id) ?? role);
         });
     };
@@ -529,13 +533,34 @@ export class ServerRolesViewModel
         }
         const name = _t("roles|copy_name", { name: role.name }).slice(0, ROLE_NAME_MAX_LENGTH);
         const copy = newRole(roles, name, this.me, role);
-        // A copy above the editor's own highest role would be one they can't manage.
-        if (!roles.isOwner(this.me) && !roles.canManageRole(this.me, role))
-            copy.position = newRole(roles, name, this.me).position;
+        // The copy goes just above the role, unless that would be a role the editor can't manage: then at the bottom.
+        const moves = this.placeNew(roles, copy, roles.canManageRole(this.me, role) ? role.id : undefined);
+        if (!moves) return;
         void this.write(async () => {
-            await saveRole(this.props.client, this.props.space, copy);
+            await this.writeNew(copy, moves);
         });
     };
+
+    /**
+     * Where a new role goes, just above `aboveOf`, or above the everyone role without it, and which roles move to make
+     * room. Shows an error and gives undefined when the editor can't make room.
+     */
+    private placeNew(roles: ServerRoles, role: Role, aboveOf: string | undefined): Map<string, number> | undefined {
+        const order = roles.roles.map((r) => r.id);
+        const index = aboveOf ? order.indexOf(aboveOf) : -1;
+        order.splice(index < 0 ? order.length : index, 0, role.id);
+        const moves = placeRole(roles, order, role.id, this.me);
+        if (!moves) this.snapshot.merge({ status: { ...this.getSnapshot().status, error: _t("roles|error_no_room") } });
+        return moves;
+    }
+
+    /** Make room for a new role, then write it at its place. */
+    private async writeNew(role: Role, moves: ReadonlyMap<string, number>): Promise<void> {
+        const others = new Map([...moves].filter(([id]) => id !== role.id));
+        await moveRoles(this.props.client, this.props.space, others);
+        role.position = moves.get(role.id)!;
+        await saveRole(this.props.client, this.props.space, role);
+    }
 
     public deleteRole = (roleId: string): void => {
         const roles = this.roles;
@@ -558,20 +583,17 @@ export class ServerRolesViewModel
         const moved = movedRole(before, order);
         const role = moved ? roles.role(moved) : undefined;
         if (!role || !roles.canManageRole(this.me, role)) return;
-        const index = order.indexOf(role.id);
-        const above = roles.role(order[index - 1] ?? "");
-        const below = roles.role(order[index + 1] ?? "");
-        const position = positionBetween(above?.position, below?.position ?? 0);
+        const moves = placeRole(roles, order, role.id, this.me);
         // Nobody but an owner may lift a role to or above their own highest role.
         const mine = roles.highestRole(this.me);
-        if (!roles.isOwner(this.me) && (!mine || position >= mine.position)) {
+        if (!roles.isOwner(this.me) && (!mine || !moves || moves.get(role.id)! >= mine.position)) {
             this.snapshot.merge({ status: { ...this.getSnapshot().status, error: _t("roles|error_above_own") } });
             return;
         }
-        const placed = { ...role, position };
         void this.write(async () => {
-            const eventId = await saveRole(this.props.client, this.props.space, placed);
-            await this.afterWrite(eventId, () => roles.withRole(placed));
+            // Only positions change, so each role keeps everything else its event says.
+            const eventId = await moveRoles(this.props.client, this.props.space, moves!);
+            if (eventId) await this.afterWrite(eventId, () => withMoves(roles, moves!));
         });
     };
 
