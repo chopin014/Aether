@@ -318,7 +318,12 @@ export class ElementCallMockViewModel
 
     /** Screen sharing is possible while "in the call"; the mock never sees anyone else's screen. */
     private async notifyScreenShare(): Promise<void> {
-        const state = { available: this.snapshot.current.joined, sharing: this.sharingScreen, remoteSharerIds: [] };
+        const state = {
+            available: this.snapshot.current.joined,
+            sharing: this.sharingScreen,
+            remoteSharerIds: [],
+            remoteSharerIdentities: [],
+        };
         await this.props.hostBridge.notifyScreenShare?.(state);
         this.append(`→ notifyScreenShare ${JSON.stringify(state)}`);
     }

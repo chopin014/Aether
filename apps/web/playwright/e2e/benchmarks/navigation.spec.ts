@@ -1,11 +1,4 @@
 /*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
-/*
  * How fast Aether starts and navigates, measured on a local homeserver with an account seeded with rooms, Spaces
  * and history. It runs only when AETHER_BENCHMARK is set, so the normal end-to-end suite stays quick:
  *

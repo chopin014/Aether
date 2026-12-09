@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import { type Room } from "matrix-js-sdk/src/matrix";
 
 import { _t } from "../../languageHandler";
@@ -21,6 +14,7 @@ import {
     projectLayout,
 } from "../../stores/space-layout/SpaceLayout";
 import { SpaceLayoutStore } from "../../stores/space-layout/SpaceLayoutStore";
+import { viewedAsPermissions, ViewAsRoleStore } from "../../roles/ViewAsRoleStore";
 import DMRoomMap from "../../utils/DMRoomMap";
 
 /** Presentation groups of a server's channel list, never written as Matrix room tags. */
@@ -100,8 +94,14 @@ export function getDesktopChannelSections(result: RoomsResult, options: DesktopC
     if (!isDesktopChannelList(result.spaceId)) return result.sections;
     const space = channelListSpace(result);
     const hideMuted = !!space && SpaceLayoutStore.instance.isHidingMutedChannels(space);
-    const visible = (room: Room): boolean =>
+    const shownMuted = (room: Room): boolean =>
         !hideMuted || room.roomId === options.selectedRoomId || isConnectedTo(room) || !isRoomMuted(room);
+    // Viewing the server as some roles leaves out the channels they can't see.
+    const client = MatrixClientPeg.get();
+    const viewingAs = space && ViewAsRoleStore.instance.rolesFor(space.roomId) ? client : null;
+    const seenByRoles = (room: Room): boolean =>
+        !viewingAs || !!viewedAsPermissions(viewingAs, room)?.has("view_channel");
+    const visible = (room: Room): boolean => shownMuted(room) && seenByRoles(room);
 
     const kept: Section[] = [];
     const pool = new Map<string, Room>();

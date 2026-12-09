@@ -1,10 +1,3 @@
-/*
-Copyright 2026 chopin014
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 /** The message a navigation is to show: an event in a room's main timeline, with some of its text. */
 export interface ReadableTarget {
     /** The room whose main timeline shows it. */

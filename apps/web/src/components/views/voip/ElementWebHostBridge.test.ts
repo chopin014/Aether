@@ -32,6 +32,7 @@ describe("ElementWebHostBridge", () => {
         handleVoiceStates: ReturnType<typeof vi.fn>;
         handleConnectionStats: ReturnType<typeof vi.fn>;
         handleSoundboardTransport: ReturnType<typeof vi.fn>;
+        handleRemotePlayTransport: ReturnType<typeof vi.fn>;
     };
     let setWidgetPersistence: ReturnType<typeof vi.spyOn>;
     let bridge: ElementWebHostBridge;
@@ -49,6 +50,7 @@ describe("ElementWebHostBridge", () => {
             handleVoiceStates: vi.fn(),
             handleConnectionStats: vi.fn(),
             handleSoundboardTransport: vi.fn(),
+            handleRemotePlayTransport: vi.fn(),
         };
         setWidgetPersistence = vi
             .spyOn(ActiveWidgetStore.instance, "setWidgetPersistence")
@@ -68,6 +70,14 @@ describe("ElementWebHostBridge", () => {
         expect(call.handleSoundboardTransport).toHaveBeenLastCalledWith(null);
     });
 
+    it("binds and releases remote play's transport", async () => {
+        const transport = { sendInput: vi.fn(), subscribe: vi.fn() };
+        await bridge.notifyRemotePlayTransport(transport);
+        expect(call.handleRemotePlayTransport).toHaveBeenCalledWith(transport);
+        await bridge.notifyRemotePlayTransport(null);
+        expect(call.handleRemotePlayTransport).toHaveBeenLastCalledWith(null);
+    });
+
     it("forwards what Element Call tells the host to the call model", async () => {
         await bridge.contentLoaded();
         expect(call.markReady).toHaveBeenCalled();
@@ -81,7 +91,12 @@ describe("ElementWebHostBridge", () => {
         expect(call.handleSpeakingUsers).toHaveBeenCalledWith(["@alice:example.org", "@bob:example.org"]);
         await bridge.notifySpeakingUsers([]);
         expect(call.handleSpeakingUsers).toHaveBeenLastCalledWith([]);
-        const screenShare = { available: true, sharing: false, remoteSharerIds: ["@alice:example.org"] };
+        const screenShare = {
+            available: true,
+            sharing: false,
+            remoteSharerIds: ["@alice:example.org"],
+            remoteSharerIdentities: ["@alice:example.org:ALICE"],
+        };
         await bridge.notifyScreenShare(screenShare);
         expect(call.handleScreenShare).toHaveBeenCalledWith(screenShare);
         const voiceStates = [{ userId: "@alice:example.org", muted: true, deafened: true }];

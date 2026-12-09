@@ -1,0 +1,544 @@
+.visuallyHidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+.muted {
+    color: var(--cpd-color-text-secondary);
+}
+
+.warning {
+    color: var(--cpd-color-text-critical-primary);
+}
+
+.primaryButton,
+.secondaryButton,
+.dangerButton {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    gap: var(--cpd-space-1-5x);
+    min-height: var(--cpd-space-8x);
+    padding: 0 var(--cpd-space-3x);
+    border: 0;
+    border-radius: var(--cpd-space-1-5x);
+    font: var(--cpd-font-body-sm-semibold);
+    cursor: pointer;
+    transition: filter 120ms ease;
+}
+.primaryButton {
+    background: var(--cpd-color-bg-accent-rest);
+    color: var(--cpd-color-text-on-solid-primary);
+}
+.secondaryButton {
+    background: var(--cpd-color-bg-subtle-primary);
+    color: var(--cpd-color-text-primary);
+}
+.secondaryButton[data-on="true"] {
+    background: var(--cpd-color-bg-critical-subtle);
+    color: var(--cpd-color-text-critical-primary);
+}
+.dangerButton {
+    background: var(--cpd-color-bg-critical-primary);
+    color: var(--cpd-color-text-on-solid-primary);
+}
+:is(.primaryButton, .secondaryButton, .dangerButton, .iconButton, .appletButton):hover {
+    filter: brightness(1.12);
+}
+:is(.primaryButton, .secondaryButton, .dangerButton, .iconButton, .appletButton, .captureLayer):focus-visible {
+    outline: 2px solid var(--cpd-color-border-focused);
+    outline-offset: 2px;
+}
+
+.iconButton {
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    width: var(--cpd-space-8x);
+    height: var(--cpd-space-8x);
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: var(--cpd-color-bg-subtle-primary);
+    color: var(--cpd-color-icon-primary);
+    cursor: pointer;
+}
+
+/* The game's bar, centred above the name bar of the sharer's tile. */
+.bar {
+    position: absolute;
+    left: 50%;
+    bottom: calc(var(--cpd-space-2x) + var(--cpd-space-9x));
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-2x);
+    max-width: calc(100% - 2 * var(--cpd-space-4x));
+    padding: var(--cpd-space-1-5x) var(--cpd-space-1-5x) var(--cpd-space-1-5x) var(--cpd-space-1-5x);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--cpd-color-bg-canvas-default) 80%, transparent);
+    backdrop-filter: blur(10px);
+    box-shadow: 0 6px 20px rgb(0 0 0 / 30%);
+    color: var(--cpd-color-text-primary);
+    transform: translateX(-50%);
+    white-space: nowrap;
+}
+.bar[data-permissions="true"] {
+    box-sizing: border-box;
+    width: max-content;
+    flex-wrap: wrap;
+    justify-content: center;
+    border-radius: var(--cpd-space-4x);
+    white-space: normal;
+}
+.playerBadge,
+.controlBadge {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: var(--cpd-space-1x);
+    padding: 2px var(--cpd-space-2x);
+    border-radius: 999px;
+    font: var(--cpd-font-body-sm-semibold);
+}
+.playerBadge {
+    background: var(--cpd-color-bg-accent-rest);
+    color: var(--cpd-color-text-on-solid-primary);
+}
+.controlBadge {
+    background: var(--cpd-color-bg-subtle-primary);
+    color: var(--cpd-color-text-primary);
+}
+.latency {
+    font: var(--cpd-font-body-xs-semibold);
+    font-variant-numeric: tabular-nums;
+}
+.latency[data-quality="good"] {
+    color: var(--cpd-color-text-success-primary);
+}
+.latency[data-quality="fair"] {
+    color: var(--cpd-color-text-secondary);
+}
+.latency[data-quality="poor"] {
+    color: var(--cpd-color-text-critical-primary);
+}
+
+/* The game straight from the sharer: over the call's picture of it, under everything else. */
+.picture {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    background: #000;
+    pointer-events: none;
+}
+
+.directBadge {
+    padding: 0 var(--cpd-space-1-5x);
+    border: none;
+    border-radius: var(--cpd-space-1x);
+    background: var(--cpd-color-bg-success-subtle);
+    color: var(--cpd-color-text-success-primary);
+    font: var(--cpd-font-body-xs-semibold);
+    cursor: pointer;
+}
+
+.directBadge[aria-pressed="true"] {
+    outline: 1px solid var(--cpd-color-border-success-subtle);
+}
+
+.directBadge:focus-visible {
+    outline: 2px solid var(--cpd-color-border-focused);
+    outline-offset: 1px;
+}
+
+/*
+ * The connection's figures, over the top middle of the game, clear of the voice overlay and the applet. Clicks go
+ * through to the game. Light on dark in either theme, as game overlays are.
+ */
+.statsOverlay {
+    position: absolute;
+    top: var(--cpd-space-2x);
+    left: 50%;
+    transform: translateX(-50%);
+    min-width: 180px;
+    z-index: 4;
+    margin: 0;
+    padding: var(--cpd-space-1-5x) var(--cpd-space-2x);
+    border-radius: var(--cpd-space-2x);
+    background: rgb(0 0 0 / 70%);
+    color: #fff;
+    font: var(--cpd-font-body-xs-regular);
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+    display: grid;
+    gap: var(--cpd-space-0-5x);
+}
+
+.statsRow {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--cpd-space-4x);
+}
+
+.statsRow dt {
+    opacity: 0.75;
+}
+
+.statsRow dd {
+    margin: 0;
+    font: var(--cpd-font-body-xs-semibold);
+}
+
+/*
+ * The layer that takes the keyboard and mouse covers the game's picture, under the bars. Until it has them it shows
+ * how to start; with them, only relative mode hides the pointer.
+ */
+.captureLayer {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--cpd-space-2x);
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--cpd-color-text-primary);
+    cursor: pointer;
+}
+.captureLayer[data-pointer="true"][data-captured="true"]:not([data-absolute]) {
+    cursor: none;
+}
+.captureLayer[data-captured="true"][data-absolute] {
+    cursor: auto;
+}
+
+.captureLayer[data-captured="true"][data-absolute][data-in-picture] {
+    cursor: var(--remote-play-cursor, auto);
+}
+
+.capturePrompt {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--cpd-space-2x);
+    padding: var(--cpd-space-3x) var(--cpd-space-5x);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--cpd-color-bg-canvas-default) 82%, transparent);
+    backdrop-filter: blur(10px);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
+    transition: transform 120ms ease;
+}
+.captureLayer:hover .capturePrompt {
+    transform: scale(1.03);
+}
+.captureHint {
+    padding: 2px var(--cpd-space-2x);
+    border-radius: var(--cpd-space-1x);
+    background: color-mix(in srgb, var(--cpd-color-bg-canvas-default) 82%, transparent);
+    color: var(--cpd-color-text-primary);
+    font: var(--cpd-font-body-sm-medium);
+}
+
+/* How to let go, just after taking control: at the top centre, then out of the way. */
+.toast {
+    position: absolute;
+    top: var(--cpd-space-4x);
+    left: 50%;
+    z-index: 4;
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-2x);
+    padding: var(--cpd-space-2x) var(--cpd-space-3x);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--cpd-color-bg-canvas-default) 85%, transparent);
+    backdrop-filter: blur(10px);
+    box-shadow: 0 6px 20px rgb(0 0 0 / 30%);
+    color: var(--cpd-color-text-primary);
+    white-space: nowrap;
+    opacity: 0;
+    transform: translate(-50%, -8px);
+    transition:
+        opacity 200ms ease,
+        transform 200ms ease;
+    pointer-events: none;
+}
+.toast[data-visible="true"] {
+    opacity: 1;
+    transform: translate(-50%, 0);
+}
+.kbd {
+    padding: 1px var(--cpd-space-1-5x);
+    border-radius: var(--cpd-space-1x);
+    background: var(--cpd-color-bg-subtle-primary);
+    box-shadow: inset 0 -1px 0 var(--cpd-color-border-interactive-secondary);
+    font: var(--cpd-font-body-xs-semibold);
+}
+
+/* Voice members over a fullscreen game, at the top left as in a game overlay. */
+.voiceOverlay {
+    position: absolute;
+    top: var(--cpd-space-4x);
+    left: var(--cpd-space-4x);
+    z-index: 3;
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-1x);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    pointer-events: none;
+}
+.voiceMember {
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-2x);
+    max-width: 220px;
+    padding: 2px var(--cpd-space-2x) 2px 2px;
+    border-radius: 999px;
+    /* Over a game, in either theme: light text on a dark, see-through pill, as game overlays have. */
+    background: rgb(0 0 0 / 55%);
+    color: #fff;
+    opacity: 0.8;
+    transition: opacity 150ms ease;
+}
+.voiceMember[data-speaking="true"] {
+    opacity: 1;
+}
+.voiceAvatar {
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    overflow: hidden;
+    border-radius: 50%;
+    background: var(--cpd-color-bg-accent-rest);
+    color: var(--cpd-color-text-on-solid-primary);
+    font: var(--cpd-font-body-xs-semibold);
+    box-shadow: 0 0 0 2px transparent;
+    transition: box-shadow 120ms ease;
+}
+.voiceAvatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+.voiceMember[data-speaking="true"] .voiceAvatar {
+    box-shadow: 0 0 0 2px var(--cpd-color-icon-success-primary);
+}
+.voiceName {
+    overflow: hidden;
+    font: var(--cpd-font-body-sm-semibold);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.voiceIcon {
+    flex: none;
+    color: #ff6b6b;
+}
+
+/* The fullscreen applet: at the top centre until dragged, quiet until hovered or opened. */
+.applet {
+    position: absolute;
+    top: var(--cpd-space-4x);
+    left: 50%;
+    z-index: 5;
+    transform: translateX(-50%);
+}
+.applet[data-moved="true"] {
+    transform: none;
+}
+.appletButton {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--cpd-space-1-5x);
+    min-height: var(--cpd-space-9x);
+    padding: 0 var(--cpd-space-3x);
+    border: 0;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--cpd-color-bg-canvas-default) 70%, transparent);
+    backdrop-filter: blur(10px);
+    box-shadow: 0 4px 16px rgb(0 0 0 / 30%);
+    color: var(--cpd-color-text-primary);
+    opacity: 0.55;
+    cursor: grab;
+    touch-action: none;
+    transition: opacity 150ms ease;
+}
+.appletButton[data-warn="true"] {
+    box-shadow:
+        0 0 0 2px var(--cpd-color-border-critical-primary),
+        0 4px 16px rgb(0 0 0 / 30%);
+}
+.applet:hover .appletButton,
+.applet[data-open="true"] .appletButton,
+.appletButton:focus-visible,
+.appletButton[data-warn="true"] {
+    opacity: 1;
+}
+.panel {
+    position: absolute;
+    top: calc(100% + var(--cpd-space-2x));
+    left: 50%;
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-3x);
+    width: 280px;
+    max-height: calc(100vh - 120px);
+    overflow-y: auto;
+    padding: var(--cpd-space-3x);
+    border-radius: var(--cpd-space-3x);
+    background: var(--cpd-color-bg-canvas-default);
+    box-shadow:
+        0 0 0 var(--cpd-border-width-1) var(--cpd-color-border-interactive-secondary),
+        0 12px 32px rgb(0 0 0 / 40%);
+    color: var(--cpd-color-text-primary);
+    transform: translateX(-50%);
+}
+.applet[data-moved="true"][data-side="right"] .panel {
+    left: 0;
+    transform: none;
+}
+.applet[data-moved="true"][data-side="left"] .panel {
+    right: 0;
+    left: auto;
+    transform: none;
+}
+.panel:focus {
+    outline: none;
+}
+.panel p,
+.bar p {
+    margin: 0;
+}
+.panelHeader {
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-2x);
+}
+.panelTitle {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-2x);
+    padding-top: var(--cpd-space-3x);
+    border-top: var(--cpd-border-width-1) solid var(--cpd-color-border-interactive-secondary);
+}
+.sectionTitle {
+    margin-bottom: calc(-1 * var(--cpd-space-1x));
+    color: var(--cpd-color-text-secondary);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+.row {
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-2x);
+    min-height: var(--cpd-space-8x);
+}
+.rowLabel {
+    flex: 1;
+}
+.slider {
+    flex: 1;
+    accent-color: var(--cpd-color-bg-accent-rest);
+}
+.segmented {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--cpd-space-1x);
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+.segmentedLegend {
+    width: 100%;
+    margin-bottom: var(--cpd-space-1x);
+    padding: 0;
+    font: var(--cpd-font-body-sm-regular);
+}
+.segment {
+    position: relative;
+    flex: 1;
+}
+/* The radio covers its segment, unseen, so the segment is what people see and click. */
+.segment input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+}
+.segment span {
+    display: block;
+    padding: var(--cpd-space-1-5x) var(--cpd-space-2x);
+    border-radius: var(--cpd-space-1-5x);
+    background: var(--cpd-color-bg-subtle-secondary);
+    font: var(--cpd-font-body-sm-medium);
+    text-align: center;
+    cursor: pointer;
+}
+.segment input:checked + span {
+    background: var(--cpd-color-bg-accent-rest);
+    color: var(--cpd-color-text-on-solid-primary);
+}
+.segment input:focus-visible + span {
+    outline: 2px solid var(--cpd-color-border-focused);
+    outline-offset: 2px;
+}
+.buttonRow {
+    display: flex;
+    gap: var(--cpd-space-2x);
+}
+.buttonRow > * {
+    flex: 1;
+}
+
+.chevron {
+    margin-left: calc(-1 * var(--cpd-space-0-5x));
+    color: var(--cpd-color-icon-secondary);
+    transition: transform 150ms ease;
+}
+.applet[data-open="true"] .chevron {
+    transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .toast,
+    .voiceMember,
+    .voiceAvatar,
+    .appletButton,
+    .capturePrompt,
+    .chevron {
+        transition: none;
+    }
+}
+
+.clipboardNotice {
+    position: absolute;
+    inset-block-start: var(--cpd-space-2x);
+    inset-inline-end: var(--cpd-space-2x);
+    z-index: 2;
+    padding: var(--cpd-space-2x);
+    border-radius: var(--cpd-space-2x);
+    color: var(--cpd-color-text-primary);
+    background: var(--cpd-color-bg-canvas-default);
+    pointer-events: none;
+}

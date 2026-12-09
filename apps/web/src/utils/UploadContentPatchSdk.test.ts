@@ -1,10 +1,3 @@
-/*
-Copyright 2026 chopin014
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 // Tests for the patched SDK's upload timeout, which gives an upload whose body has all been handed to the network time
 // to reach the server before giving up.
 

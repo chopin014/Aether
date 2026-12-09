@@ -29,6 +29,7 @@ import {
     type RendererMap,
     keywordPillRenderer,
     mentionPillRenderer,
+    roleMentionRenderer,
     ambiguousLinkTooltipRenderer,
     codeBlockRenderer,
     spoilerRenderer,
@@ -157,6 +158,7 @@ const createReplacer = (props: EventContentBodyViewModelProps): Replacer => {
 
     const replacers = filterBoolean<RendererMap>([
         options.renderMentionPills ? mentionPillRenderer : undefined,
+        options.renderMentionPills ? roleMentionRenderer : undefined,
         options.renderKeywordPills && keywordRegexpPattern ? keywordPillRenderer : undefined,
         options.renderTooltipsForAmbiguousLinks && PlatformPeg.get()?.needsUrlTooltips()
             ? ambiguousLinkTooltipRenderer

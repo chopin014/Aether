@@ -1,5 +1,3 @@
-// Copyright 2026 Gabriel
-//
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Added to tract-linalg 0.21.4 for Aether; licensed like the rest of this crate.
 

@@ -73,6 +73,7 @@ import { afterNextPaint } from "../utils/afterNextPaint";
 import { VoiceStatePublisher } from "./VoiceStatePublisher";
 import { DmCallRinger, DmCallRingerEvent, type DmRingState } from "./DmCallRinger";
 import type { SoundboardTransport } from "../audio/soundboard/SoundboardTransport";
+import type { RemotePlayTransport } from "../activities/remote-play/RemotePlayTransport";
 
 export type { CallConnectionStats } from "./CallConnectionStats";
 
@@ -124,10 +125,13 @@ export enum CallEvent {
     SpeakingUsers = "speaking_users",
     SoundboardUsers = "soundboard_users",
     ScreenShare = "screen_share",
+    /** Whether this device shares its computer for people in the call to play and use changed. */
+    ComputerShare = "computer_share",
     VoiceStates = "voice_states",
     ConnectionStats = "connection_stats",
     ComponentRestart = "component_restart",
     SoundboardTransport = "soundboard_transport",
+    RemotePlayTransport = "remote_play_transport",
     JoinRequested = "join_requested",
     OutgoingRing = "outgoing_ring",
 }
@@ -145,10 +149,12 @@ interface CallEventHandlerMap {
     [CallEvent.SpeakingUsers]: (userIds: ReadonlySet<string>) => void;
     [CallEvent.SoundboardUsers]: () => void;
     [CallEvent.ScreenShare]: (state: ScreenShareState) => void;
+    [CallEvent.ComputerShare]: (sharing: boolean) => void;
     [CallEvent.VoiceStates]: (states: ReadonlyMap<string, VoiceState>) => void;
     [CallEvent.ConnectionStats]: (stats: CallConnectionStats) => void;
     [CallEvent.ComponentRestart]: () => void;
     [CallEvent.SoundboardTransport]: () => void;
+    [CallEvent.RemotePlayTransport]: () => void;
     [CallEvent.JoinRequested]: (requested: boolean) => void;
     [CallEvent.OutgoingRing]: (state: DmRingState) => void;
 }
@@ -160,6 +166,7 @@ export const NO_SCREEN_SHARE: ScreenShareState = Object.freeze({
     available: false,
     sharing: false,
     remoteSharerIds: [],
+    remoteSharerIdentities: [],
 });
 
 /**
@@ -808,6 +815,19 @@ export class ElementCall extends Call {
         if (this.destroyed || this._soundboardTransport === transport) return;
         this._soundboardTransport = transport;
         this.emit(CallEvent.SoundboardTransport);
+    }
+
+    private _remotePlayTransport: RemotePlayTransport | null = null;
+
+    /** Remote play's controller packets and announcements, supplied by the mounted call engine while connected. */
+    public get remotePlayTransport(): RemotePlayTransport | null {
+        return this._remotePlayTransport;
+    }
+
+    public handleRemotePlayTransport(transport: RemotePlayTransport | null): void {
+        if (this.destroyed || this._remotePlayTransport === transport) return;
+        this._remotePlayTransport = transport;
+        this.emit(CallEvent.RemotePlayTransport);
     }
     private stopFollowingVoiceSettings?: () => void;
     private _connectionStats = emptyCallConnectionStats("disconnected");
@@ -1533,6 +1553,7 @@ export class ElementCall extends Call {
         this.componentNeedsRestart = true;
         this._deviceMuteState = undefined;
         this.handleSoundboardTransport(null);
+        this.handleRemotePlayTransport(null);
         this.setConnectionStats(emptyCallConnectionStats("disconnected"));
         this.handleScreenShare(NO_SCREEN_SHARE);
         this.handleVoiceStates([]);
@@ -1547,6 +1568,7 @@ export class ElementCall extends Call {
         // close() above may re-enter here via checkDestroy while destroying
         if (this.destroyed) return;
         this.handleSoundboardTransport(null);
+        this.handleRemotePlayTransport(null);
         this.setConnectionStats(emptyCallConnectionStats("disconnected"));
         this.setJoinRequested(false);
         this.destroyed = true;
@@ -1794,6 +1816,22 @@ export class ElementCall extends Call {
         return !ElementCall.usesReactComponent || this._screenShare.remoteSharerIds.length > 0;
     }
 
+    private _sharingComputer = false;
+
+    /**
+     * Whether this device shares its computer for people in the call to play and use, rather than only showing its
+     * screen. Remote play reports it, so every view of the call shows the same mode.
+     */
+    public get sharingComputer(): boolean {
+        return this._sharingComputer;
+    }
+
+    public setSharingComputer(sharing: boolean): void {
+        if (sharing === this._sharingComputer) return;
+        this._sharingComputer = sharing;
+        this.emit(CallEvent.ComputerShare, sharing);
+    }
+
     /** Starts or stops sharing our screen, using Element Call's own screen picker. */
     public toggleScreenShare = async (): Promise<void> => {
         if (!this.componentHandle) throw new Error("Element Call component is not ready");
@@ -1807,7 +1845,9 @@ export class ElementCall extends Call {
             state.available === previous.available &&
             state.sharing === previous.sharing &&
             state.remoteSharerIds.length === previous.remoteSharerIds.length &&
-            state.remoteSharerIds.every((userId, index) => userId === previous.remoteSharerIds[index])
+            state.remoteSharerIds.every((userId, index) => userId === previous.remoteSharerIds[index]) &&
+            state.remoteSharerIdentities.length === previous.remoteSharerIdentities.length &&
+            state.remoteSharerIdentities.every((identity, index) => identity === previous.remoteSharerIdentities[index])
         ) {
             return;
         }

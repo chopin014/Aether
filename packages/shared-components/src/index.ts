@@ -161,6 +161,7 @@ export * from "./desktop/CategoryDialogView";
 export * from "./desktop/ServerNicknameDialogView";
 export * from "./desktop/MemberTimeoutDialogView";
 export * from "./desktop/ChannelPermissionsView";
+export * from "./desktop/ViewAsRoleBarView";
 export * from "./desktop/MuteMenu";
 export * from "./desktop/UnreadConversationsView";
 export * from "./desktop/ServerMenuView";
@@ -181,6 +182,7 @@ export * from "./desktop/DmOngoingCallView";
 
 export * from "./desktop/SoundboardView";
 export * from "./desktop/WatchTogetherView";
+export * from "./desktop/RemotePlayView";
 
 export * from "./activities/ActivityCard";
 export * from "./activities/ActivityStatusLine";

@@ -17,6 +17,7 @@ import SettingsStore from "../settings/SettingsStore";
 import SdkConfig from "../SdkConfig";
 import { type Part, Type } from "./parts";
 import { emoteHtml, isSafeEmoteUrl } from "../stores/image-packs/emoteHtml";
+import { isSafeRoleId, roleMentionHtml, roleMentionOpenTag } from "../roles/roleMentions";
 
 export function mdSerialize(model: EditorModel): string {
     return model.parts.reduce((html, part) => {
@@ -46,8 +47,23 @@ export function mdSerialize(model: EditorModel): string {
             case Type.CustomEmoji:
                 // The Markdown step keeps exactly this tag as HTML (see Markdown.ts).
                 return html + (customEmojiHtml(part) ?? part.text);
+            case Type.RolePill: {
+                if (!isSafeRoleId(part.resourceId)) return html + part.text;
+                // The Markdown step keeps exactly this opening tag as HTML (see Markdown.ts); the name is escaped so
+                // Markdown leaves it as it is.
+                const name = part.text.replace(/[\\`*_{}[\]()#+\-.!<>|~&"']/g, (c) => "\\" + c);
+                return html + `${roleMentionOpenTag(part.resourceId)}${name}</span>`;
+            }
         }
     }, "");
+}
+
+/** The HTML of a part that needs HTML even without Markdown, or undefined for other parts. */
+function partHtml(part: Part): string | undefined {
+    if (part.type === Type.CustomEmoji) return customEmojiHtml(part);
+    if (part.type === Type.RolePill && isSafeRoleId(part.resourceId))
+        return roleMentionHtml(part.resourceId, part.text);
+    return undefined;
 }
 
 /** The HTML of a custom emoji part, or undefined if its URL can't be written safely. */
@@ -66,21 +82,19 @@ export function htmlSerializeIfNeeded(
     { forceHTML = false, useMarkdown = true }: ISerializeOpts = {},
 ): string | undefined {
     if (!useMarkdown) {
-        // Custom emoji need HTML even without Markdown: everything else is escaped text.
-        if (model.parts.some((part) => part.type === Type.CustomEmoji)) {
+        // Custom emoji and role mentions need HTML even without Markdown: everything else is escaped text.
+        if (model.parts.some((part) => partHtml(part) !== undefined)) {
             return model.parts
-                .map(
-                    (part) =>
-                        (part.type === Type.CustomEmoji && customEmojiHtml(part)) ||
-                        escapeHtml(partText(part)).replace(/\n/g, "<br/>"),
-                )
+                .map((part) => partHtml(part) ?? escapeHtml(partText(part)).replace(/\n/g, "<br/>"))
                 .join("");
         }
         return escapeHtml(textSerialize(model)).replace(/\n/g, "<br/>");
     }
 
     const md = mdSerialize(model);
-    return htmlSerializeFromMdIfNeeded(md, { forceHTML });
+    // A role mention only shows as one with its HTML.
+    const hasRoleMention = model.parts.some((part) => part.type === Type.RolePill);
+    return htmlSerializeFromMdIfNeeded(md, { forceHTML: forceHTML || hasRoleMention });
 }
 
 export function htmlSerializeFromMdIfNeeded(md: string, { forceHTML = false } = {}): string | undefined {
@@ -199,6 +213,7 @@ function partText(part: Part): string {
             // See https://github.com/vector-im/element-web/issues/16660
             return part.resourceId;
         case Type.UserPill:
+        case Type.RolePill:
         case Type.CustomEmoji:
             // A custom emoji reads as its `:shortcode:`, as the spec asks for apps that can't show it.
             return part.text;

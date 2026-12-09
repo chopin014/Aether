@@ -16,6 +16,11 @@ import type {
     DesktopAudioPacket,
     HomeserverFetchRequest,
     HomeserverFetchResponse,
+    RemotePlayClipboardApi,
+    RemotePlayClipboardValue,
+    RemotePlayPadApi,
+    RemotePlayPadEvent,
+    RemotePlayPadType,
     SiteViewApi,
     SiteViewEvent,
     X509Api,
@@ -108,6 +113,38 @@ contextBridge.exposeInMainWorld("electron", {
                   },
               } satisfies DesktopAudioApi)
             : undefined,
+
+    // Virtual controllers for remote play, on Linux and Windows; the status explains anything else.
+    remotePlay: {
+        clipboard: {
+            setAccess: (id, role) => ipcRenderer.send("aether:remote-play-clipboard-access", id, role),
+            read: (id) => ipcRenderer.invoke("aether:remote-play-read-clipboard", id),
+            write: (id, text) => ipcRenderer.invoke("aether:remote-play-write-clipboard", id, text),
+            onChange: (listener) => {
+                const handler = (_event: IpcRendererEvent, id: string, value: RemotePlayClipboardValue): void =>
+                    listener(id, value);
+                ipcRenderer.on("aether:remote-play-clipboard-changed", handler);
+                return () => ipcRenderer.removeListener("aether:remote-play-clipboard-changed", handler);
+            },
+        } satisfies RemotePlayClipboardApi,
+        status: () => ipcRenderer.invoke("aether:remote-play-status"),
+        open: (seat: number, id: number, padType?: RemotePlayPadType) =>
+            ipcRenderer.send("aether:remote-play-pad", "open", seat, id, padType),
+        apply: (seat: number, state: Uint8Array) => ipcRenderer.send("aether:remote-play-pad", "apply", seat, state),
+        close: (seat: number) => ipcRenderer.send("aether:remote-play-pad", "close", seat),
+        renew: () => ipcRenderer.send("aether:remote-play-pad", "renew"),
+        onEvent: (listener: (event: RemotePlayPadEvent) => void) => {
+            const handler = (_event: IpcRendererEvent, event: RemotePlayPadEvent): void => listener(event);
+            ipcRenderer.on("aether:remote-play-event", handler);
+            return () => ipcRenderer.removeListener("aether:remote-play-event", handler);
+        },
+        installDriver: () => ipcRenderer.invoke("aether:remote-play-install-driver"),
+        confirmControl: (displayName: string, userId: string) =>
+            ipcRenderer.invoke("aether:remote-play-confirm-control", displayName, userId),
+        openDesk: (id: number) => ipcRenderer.send("aether:remote-play-pad", "desk-open", id),
+        applyDesk: (frame: Uint8Array) => ipcRenderer.send("aether:remote-play-pad", "desk-apply", frame),
+        closeDesk: () => ipcRenderer.send("aether:remote-play-pad", "desk-close"),
+    } satisfies RemotePlayPadApi,
 
     siteView: {
         open: (url: string) => ipcRenderer.invoke("aether:site-open", url),

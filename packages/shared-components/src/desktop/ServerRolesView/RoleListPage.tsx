@@ -1,13 +1,17 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import React, { type JSX, useState } from "react";
-import { Button, Form, IconButton, InlineSpinner, Menu, MenuItem, Search, Text } from "@vector-im/compound-web";
 import {
+    Button,
+    Form,
+    IconButton,
+    InlineSpinner,
+    Menu,
+    MenuItem,
+    Search,
+    Separator,
+    Text,
+} from "@vector-im/compound-web";
+import {
+    ArrowRightIcon,
     ChevronRightIcon,
     CopyIcon,
     DeleteIcon,
@@ -157,6 +161,7 @@ export function RoleListPage({ vm, snapshot }: RoleListPageProps): JSX.Element {
                         }}
                         onDrop={drop}
                         onEdit={() => vm.openRole(role.id)}
+                        onViewAs={role.viewable ? () => vm.viewAsRole(role.id) : undefined}
                         onDuplicate={canManage ? () => vm.duplicateRole(role.id) : undefined}
                         onDelete={role.editable && canManage ? () => setConfirmDelete(role.id) : undefined}
                         confirmingDelete={confirmDelete === role.id}
@@ -184,6 +189,7 @@ interface RoleRowProps {
     onDragEnd: () => void;
     onDrop: () => void;
     onEdit: () => void;
+    onViewAs?: () => void;
     onDuplicate?: () => void;
     onDelete?: () => void;
     confirmingDelete: boolean;
@@ -263,7 +269,7 @@ function RoleRow(props: RoleRowProps): JSX.Element {
                             >
                                 <EditIcon />
                             </IconButton>
-                            {(props.onDuplicate || props.onDelete) && (
+                            {(props.onViewAs || props.onDuplicate || props.onDelete) && (
                                 <Menu
                                     open={menuOpen}
                                     onOpenChange={setMenuOpen}
@@ -277,6 +283,7 @@ function RoleRow(props: RoleRowProps): JSX.Element {
                                         </IconButton>
                                     }
                                 >
+                                    {/* Discord's order: Duplicate, View Server As Role, then Delete apart. */}
                                     {props.onDuplicate && (
                                         <MenuItem
                                             Icon={CopyIcon}
@@ -284,6 +291,14 @@ function RoleRow(props: RoleRowProps): JSX.Element {
                                             onSelect={props.onDuplicate}
                                         />
                                     )}
+                                    {props.onViewAs && (
+                                        <MenuItem
+                                            Icon={ArrowRightIcon}
+                                            label={_t("desktop|roles|view_as_role")}
+                                            onSelect={props.onViewAs}
+                                        />
+                                    )}
+                                    {props.onDelete && (props.onDuplicate || props.onViewAs) && <Separator />}
                                     {props.onDelete && (
                                         <MenuItem
                                             Icon={DeleteIcon}

@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ClientEvent } from "matrix-js-sdk/src/matrix";
 
@@ -50,9 +43,9 @@ describe("AetherPresenceStore", () => {
         vi.useRealTimers();
     });
 
-    const setup = (opts: Parameters<typeof makeFakeClient>[0] = {}) => {
+    const setup = (opts: Parameters<typeof makeFakeClient>[0] = {}, storage = memoryStorage()) => {
         const client = makeFakeClient({ rooms: [{ id: "!r", members: [BOB, "@me:example.org"] }], ...opts });
-        const store = new AetherPresenceStore(client, () => now);
+        const store = new AetherPresenceStore(client, () => now, storage);
         store.start();
         const receive = (
             content: unknown,
@@ -63,7 +56,7 @@ describe("AetherPresenceStore", () => {
                 encryptionInfo: encrypted ? { sender } : null,
             } as never);
         };
-        return { client, store, receive };
+        return { client, store, receive, storage };
     };
     const signal = (presence = "online", ts = NOW, ttl = PRESENCE_TTL_MS) => ({ v: 1, presence, ts, ttl_ms: ttl });
 
@@ -138,4 +131,43 @@ describe("AetherPresenceStore", () => {
         receive(signal("unavailable", NOW + 5));
         expect(store.getSignal(BOB)).toBeUndefined();
     });
+
+    it("brings back what it received after a reload, until it would have expired", () => {
+        const first = setup();
+        first.receive(signal("unavailable"));
+        // A reload stops the store before the delayed save; what it had is saved then.
+        first.store.stop();
+
+        now += 60_000;
+        const second = setup({}, first.storage);
+        expect(second.store.getSignal(BOB)).toEqual({ presence: "unavailable", lastSeen: NOW, expired: false });
+        second.store.stop();
+
+        // Past its lifetime it is not brought back, so it shows as unknown rather than as a stale status.
+        now += PRESENCE_TTL_MS;
+        const third = setup({}, first.storage);
+        expect(third.store.getSignal(BOB)).toBeUndefined();
+    });
+
+    it("keeps saved presence per account, and skips people since ignored and broken entries", () => {
+        const storage = memoryStorage();
+        const first = setup({}, storage);
+        first.receive(signal());
+        vi.advanceTimersByTime(1000);
+        expect(JSON.parse(storage.getItem("aether_presence_cache:@me:example.org")!)).toHaveProperty([BOB]);
+        first.store.stop();
+
+        expect(setup({ userId: "@other:example.org" }, storage).store.getSignal(BOB)).toBeUndefined();
+        expect(setup({ ignored: [BOB] }, storage).store.getSignal(BOB)).toBeUndefined();
+        storage.setItem("aether_presence_cache:@me:example.org", "not json");
+        expect(setup({}, storage).store.getSignal(BOB)).toBeUndefined();
+        storage.setItem("aether_presence_cache:@me:example.org", JSON.stringify({ [BOB]: { presence: "away" } }));
+        expect(setup({}, storage).store.getSignal(BOB)).toBeUndefined();
+    });
 });
+
+/** Local storage in memory. */
+function memoryStorage(): Pick<Storage, "getItem" | "setItem"> {
+    const items = new Map<string, string>();
+    return { getItem: (key) => items.get(key) ?? null, setItem: (key, value) => void items.set(key, value) };
+}

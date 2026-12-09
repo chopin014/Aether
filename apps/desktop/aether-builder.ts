@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import base from "./electron-builder.ts";
 import desktopPackageJson from "./package.json" with { type: "json" };
 
@@ -38,7 +31,7 @@ const config = {
         // Sign-in callbacks must use the reverse of the client URI's domain, aetherspace.im.
         electron_protocol: "im.aetherspace.desktop",
         homepage: "https://chopin014.github.io/Aether/",
-        author: "Gabriel",
+        author: "Aether contributors",
         repository: { type: "git", url: "https://github.com/chopin014/Aether" },
     },
     extraResources: [{ from: "aether", to: "build", filter: ["icon.*"] }, "webapp.asar"],
@@ -46,7 +39,11 @@ const config = {
     protocols: { name: "Aether", schemes: ["im.aetherspace.desktop", "aether", "matrix"] },
     linux: {
         ...base.linux,
-        extraResources: [{ from: "native-dist", to: "native/nvenc" }],
+        extraResources: [
+            { from: "native-dist", to: "native/nvenc" },
+            // Remote play's virtual controllers (see src/remote-play-pads.ts).
+            { from: "native-pad", to: "native/remote-play" },
+        ],
         // Both formats update in the app: the AppImage replaces itself, the .deb installs through the package manager.
         target: ["AppImage", "deb"],
         executableName: "aether",
@@ -59,6 +56,8 @@ const config = {
         target: ["nsis"],
         icon: "aether/icon.ico",
         forceCodeSigning: false,
+        // Remote play's virtual controllers (see src/remote-play-pads.ts).
+        extraResources: [{ from: "native-pad", to: "native/remote-play" }],
     },
     nsis: {
         oneClick: false,

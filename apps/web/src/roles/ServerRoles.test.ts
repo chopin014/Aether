@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import { describe, expect, it } from "vitest";
 
 import { ServerRoles, type RoleEventInput, type RoleGrantInput, type TimeoutInput } from "./ServerRoles";
@@ -151,6 +144,20 @@ describe("ServerRoles", () => {
             expect(roles.canManageRole(MOD, roles.role("mod")!)).toBe(false);
             expect(roles.canManageRole(MOD, roles.role("admin")!)).toBe(false);
             expect(roles.canManageRole(HELPER, roles.role("helper")!)).toBe(false);
+        });
+
+        it("lets owners, and holders of Manage Server and Manage Roles, view the server as their highest role or lower", () => {
+            const helper = roles.role("helper")!;
+            const mod = roles.role("mod")!;
+            expect(roles.canViewServerAs(OWNER, roles.role("admin")!)).toBe(true);
+            // Manage Roles alone isn't enough.
+            expect(roles.canViewServerAs(MOD, helper)).toBe(false);
+            const managers = roles.withRole({ ...mod, permissions: new Set(["manage_roles", "manage_server"]) });
+            expect(managers.canViewServerAs(MOD, helper)).toBe(true);
+            expect(managers.canViewServerAs(MOD, mod)).toBe(true);
+            expect(managers.canViewServerAs(MOD, managers.everyone)).toBe(true);
+            expect(managers.canViewServerAs(MOD, managers.role("admin")!)).toBe(false);
+            expect(managers.canViewServerAs(HELPER, helper)).toBe(false);
         });
 
         it("locks the permissions an editor lacks, and those whose removal would lock themselves out", () => {

@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import {
     BaseViewModel,
     type RoleEditorSnapshot,
@@ -53,10 +46,13 @@ import {
 } from "../../roles/applyRoles";
 import { roomsOfServer } from "../../utils/serverNickname";
 import { roleNotes } from "./roleNotes";
+import { showChannelSeenByViewedRoles, ViewAsRoleStore } from "../../roles/ViewAsRoleStore";
 
 interface Props {
     client: MatrixClient;
     space: Room;
+    /** Closes the server's settings, as viewing the server as a role does. */
+    closeSettings?: () => void;
 }
 
 /** The largest role icon accepted, as Discord: small images keep member lists light. */
@@ -232,6 +228,7 @@ export class ServerRolesViewModel
             icon: this.iconValue(role.icon),
             memberCount: roles.membersOf(role.id).length,
             editable: roles.canManageRole(this.me, role),
+            viewable: this.rolesInUse && roles.canViewServerAs(this.me, role),
         };
     }
 
@@ -339,6 +336,7 @@ export class ServerRolesViewModel
             memberQuery: this.memberQuery,
             candidates,
             canManageMembers,
+            viewable: this.rolesInUse && roles.canViewServerAs(this.me, original),
             dirty: this.dirty,
             saving: this.saving,
             nag: this.nag,
@@ -575,6 +573,20 @@ export class ServerRolesViewModel
             const eventId = await saveRole(this.props.client, this.props.space, placed);
             await this.afterWrite(eventId, () => roles.withRole(placed));
         });
+    };
+
+    public viewAsRole = (roleId: string): void => {
+        const { client, space } = this.props;
+        const role = this.roles.role(roleId);
+        if (!role || !this.rolesInUse || !this.roles.canViewServerAs(this.me, role)) return;
+        // As on Discord, settings don't close on unsaved changes.
+        if (this.dirty) {
+            this.nagUnsaved();
+            return;
+        }
+        ViewAsRoleStore.instance.start(space.roomId, roleId === EVERYONE_ROLE_ID ? [] : [roleId]);
+        this.props.closeSettings?.();
+        showChannelSeenByViewedRoles(client, space, true);
     };
 
     public applyNow = (): void => {

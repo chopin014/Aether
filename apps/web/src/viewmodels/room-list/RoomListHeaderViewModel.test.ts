@@ -25,6 +25,7 @@ import { ReleaseAnnouncementStore } from "../../stores/ReleaseAnnouncementStore"
 import { SpaceLayoutStore, SpaceLayoutStoreEvent } from "../../stores/space-layout/SpaceLayoutStore";
 import * as serverCategories from "./serverCategories";
 import * as serverNotifications from "../../stores/notifications/ServerNotifications";
+import { viewedAsPermissions, ViewAsRoleStore, ViewAsRoleStoreEvent } from "../../roles/ViewAsRoleStore";
 
 vi.mock("../../PosthogTrackers", () => ({
     default: {
@@ -44,6 +45,11 @@ vi.mock("../../utils/space", () => ({
 vi.mock("./utils", () => ({
     createRoom: vi.fn(),
     hasCreateRoomRights: vi.fn(),
+}));
+
+vi.mock("../../roles/ViewAsRoleStore", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../../roles/ViewAsRoleStore")>()),
+    viewedAsPermissions: vi.fn(() => undefined),
 }));
 
 describe("RoomListHeaderViewModel", () => {
@@ -146,6 +152,24 @@ describe("RoomListHeaderViewModel", () => {
 
             vm = new RoomListHeaderViewModel({ matrixClient, spaceStore: sdkContext.spaceStore });
             expect(vm.getSnapshot().canAccessSpaceSettings).toBe(false);
+        });
+
+        it("offers only what the roles the user views the server as may do, as Discord does", () => {
+            vi.spyOn(sdkContext.spaceStore, "activeSpace", "get").mockReturnValue(mockSpace.roomId);
+            vi.spyOn(sdkContext.spaceStore, "activeSpaceRoom", "get").mockReturnValue(mockSpace);
+            vi.spyOn(mockSpace, "getJoinRule").mockReturnValue(JoinRule.Public);
+            vi.mocked(shouldShowSpaceSettings).mockReturnValue(true);
+            vm = new RoomListHeaderViewModel({ matrixClient, spaceStore: sdkContext.spaceStore });
+            expect(vm.getSnapshot()).toMatchObject({ canInviteInSpace: true, canAccessSpaceSettings: true });
+
+            vi.mocked(viewedAsPermissions).mockReturnValue(new Set(["view_channel"]));
+            ViewAsRoleStore.instance.emit(ViewAsRoleStoreEvent.Changed);
+            expect(vm.getSnapshot()).toMatchObject({ canInviteInSpace: false, canAccessSpaceSettings: false });
+
+            vi.mocked(viewedAsPermissions).mockReturnValue(new Set(["create_invite", "manage_roles"]));
+            ViewAsRoleStore.instance.emit(ViewAsRoleStoreEvent.Changed);
+            expect(vm.getSnapshot()).toMatchObject({ canInviteInSpace: true, canAccessSpaceSettings: true });
+            vi.mocked(viewedAsPermissions).mockReturnValue(undefined);
         });
 
         it("should show message preview when RoomList.showMessagePreview is enabled", () => {

@@ -49,6 +49,27 @@ describe("editor/serialize", function () {
             );
             expect(textSerialize(model)).toBe("nice :party_parrot: *wow*");
         });
+        it("a role mention turns message into html, keeping its name as it is", function () {
+            const pc = createPartCreator();
+            const model = new EditorModel(
+                [pc.plain("hey "), pc.rolePill("raid", "@Raid_*Team* <3"), pc.plain(" *go*")],
+                pc,
+            );
+            expect(htmlSerializeIfNeeded(model, {})).toBe(
+                'hey <span data-aether-role="raid">@Raid_*Team* &lt;3</span> <em>go</em>',
+            );
+            expect(textSerialize(model)).toBe("hey @Raid_*Team* <3 *go*");
+        });
+        it("a message of only a role mention is html too", function () {
+            const pc = createPartCreator();
+            const model = new EditorModel([pc.rolePill("raid", "@Raid")], pc);
+            expect(htmlSerializeIfNeeded(model, {})).toBe('<span data-aether-role="raid">@Raid</span>');
+        });
+        it("a typed span with anything more than a role ID stays plain text", function () {
+            const pc = createPartCreator();
+            const model = new EditorModel([pc.plain('<span data-aether-role="raid" title="x">@Raid</span>')], pc);
+            expect(htmlSerializeIfNeeded(model, {})).toBe('&lt;span data-aether-role="raid" title="x"&gt;@Raid');
+        });
         it("a message of only a custom emoji is html too", function () {
             const pc = createPartCreator();
             const model = new EditorModel([pc.customEmoji("gg", "mxc://hs.tld/gg")], pc);
@@ -187,6 +208,13 @@ describe("editor/serialize", function () {
             );
             expect(htmlSerializeIfNeeded(model, { useMarkdown: false })).toBe(
                 '*a* &lt;b&gt;<img data-mx-emoticon src="mxc://hs.tld/gg" alt=":gg:" title=":gg:" height="32" /><br/>x',
+            );
+        });
+        it("a role mention is html while everything else stays escaped text", function () {
+            const pc = createPartCreator();
+            const model = new EditorModel([pc.plain("*a* "), pc.rolePill("raid", "@R&D")], pc);
+            expect(htmlSerializeIfNeeded(model, { useMarkdown: false })).toBe(
+                '*a* <span data-aether-role="raid">@R&amp;D</span>',
             );
         });
         it("plaintext remains plaintext even when forcing html", function () {

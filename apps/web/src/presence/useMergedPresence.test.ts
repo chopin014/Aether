@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 // @vitest-environment happy-dom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -41,7 +34,12 @@ describe("useMergedPresence", () => {
         vi.spyOn(SettingsStore, "getValue").mockImplementation(((name: string) =>
             name === "feature_desktop_shell" ? flag : undefined) as never);
         fake = makeFakeClient({ rooms: [{ id: "!r", members: [BOB, "@me:example.org"] }] });
-        store = new AetherPresenceStore(fake);
+        // Its own storage, so what one test received is not brought back in the next.
+        const items = new Map<string, string>();
+        store = new AetherPresenceStore(fake, Date.now, {
+            getItem: (key) => items.get(key) ?? null,
+            setItem: (key, value) => void items.set(key, value),
+        });
         store.start();
         tracker = new ActivityTracker(fake);
         tracker.start();

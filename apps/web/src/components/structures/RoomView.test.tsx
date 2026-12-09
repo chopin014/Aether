@@ -66,6 +66,7 @@ import { RoomView } from "./RoomView";
 import SettingsStore from "../../settings/SettingsStore";
 import { SettingLevel } from "../../settings/SettingLevel";
 import DMRoomMap from "../../utils/DMRoomMap";
+import { ViewAsRoleStore, ViewAsRoleStoreEvent } from "../../roles/ViewAsRoleStore";
 import { NotificationState } from "../../stores/notifications/NotificationState";
 import { RightPanelPhases } from "../../stores/right-panel/RightPanelStorePhases";
 import { type LocalRoom, LocalRoomState } from "../../models/LocalRoom";
@@ -104,6 +105,13 @@ vi.spyOn(MediaDeviceHandler, "getDevices").mockResolvedValue({
     [MediaDeviceKindEnum.VideoInput]: [],
     [MediaDeviceKindEnum.AudioOutput]: [],
 });
+
+// What the user may do while viewing the room's server as some roles: nothing set means they aren't.
+const { viewedAsPermissions } = vi.hoisted(() => ({ viewedAsPermissions: vi.fn<() => Set<string> | undefined>() }));
+vi.mock("../../roles/ViewAsRoleStore", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../../roles/ViewAsRoleStore")>()),
+    viewedAsPermissions,
+}));
 
 // Passed through, with what the room view gives it recorded.
 const { headerProps } = vi.hoisted(() => ({ headerProps: [] as { extraButtons?: unknown }[] }));
@@ -278,6 +286,27 @@ describe("RoomView", () => {
             expect(screen.queryByRole("button", { name: "Join the discussion" })).not.toBeInTheDocument();
         },
     );
+
+    it("holds back sending and reacting where the roles the server is viewed as may not", async () => {
+        vi.spyOn(room, "getMyMembership").mockReturnValue(KnownMembership.Join);
+        vi.spyOn(room, "maySendMessage").mockReturnValue(true);
+        vi.spyOn(room.currentState, "maySendEvent").mockReturnValue(true);
+        viewedAsPermissions.mockReturnValue(new Set(["view_channel"]));
+        const instance = await getRoomViewInstance();
+        expect(instance.state).toMatchObject({ canSendMessages: false, canReact: false });
+
+        viewedAsPermissions.mockReturnValue(new Set(["view_channel", "send_messages", "add_reactions"]));
+        await act(async () => {
+            ViewAsRoleStore.instance.emit(ViewAsRoleStoreEvent.Changed);
+        });
+        expect(instance.state).toMatchObject({ canSendMessages: true, canReact: true });
+
+        viewedAsPermissions.mockReturnValue(undefined);
+        await act(async () => {
+            ViewAsRoleStore.instance.emit(ViewAsRoleStoreEvent.Changed);
+        });
+        expect(instance.state).toMatchObject({ canSendMessages: true, canReact: true });
+    });
 
     it("defers automatic public roster hydration until first conversation paint", async () => {
         cli.hasLazyLoadMembersEnabled.mockReturnValue(true);

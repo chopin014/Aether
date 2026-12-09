@@ -44,10 +44,17 @@ import { SDKContext } from "../../../contexts/SDKContext.ts";
 import { SDKContextClass } from "../../../contexts/SDKContextClass.ts";
 import DMRoomMap from "../../../utils/DMRoomMap";
 
-const { myTimeoutEnd } = vi.hoisted(() => ({ myTimeoutEnd: vi.fn<() => number | undefined>() }));
+const { myTimeoutEnd, viewedAsPermissions } = vi.hoisted(() => ({
+    myTimeoutEnd: vi.fn<() => number | undefined>(),
+    viewedAsPermissions: vi.fn<() => Set<string> | undefined>(),
+}));
 vi.mock("../../../roles/RoleStore", async (importOriginal) => ({
     ...(await importOriginal<typeof import("../../../roles/RoleStore")>()),
     myTimeoutEnd,
+}));
+vi.mock("../../../roles/ViewAsRoleStore", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../../../roles/ViewAsRoleStore")>()),
+    viewedAsPermissions,
 }));
 
 const openStickerPicker = async (): Promise<void> => {
@@ -154,6 +161,15 @@ describe("MessageComposer", () => {
             wrapAndRender({ room }, false);
             myTimeoutEnd.mockReturnValue(undefined);
             expect(screen.getByText(/^You're in timeout until .+\. You can read this server/)).toBeInTheDocument();
+        });
+
+        it("Says when it is the roles the server is viewed as that can't post", () => {
+            viewedAsPermissions.mockReturnValue(new Set(["view_channel"]));
+            wrapAndRender({ room }, false);
+            viewedAsPermissions.mockReturnValue(undefined);
+            expect(
+                screen.getByText("You do not have permission to send messages in this channel."),
+            ).toBeInTheDocument();
         });
 
         it("Does not render a SendMessageComposer or MessageComposerButtons when room is tombstoned", () => {

@@ -1,11 +1,4 @@
 /*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
-/*
  * Which emoji and sticker packs a room can use.
  *
  * In order: the user's own pack, the packs the user enabled everywhere, the room's own packs, then the packs of every

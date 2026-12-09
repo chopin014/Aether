@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 /** A Space or child `order` if it is valid, as the spec defines it. */
 export const validOrder = (order?: string): string | undefined => {
     if (

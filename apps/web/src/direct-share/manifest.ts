@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import { encodeBase64 } from "matrix-js-sdk/src/matrix";
 
 /** One file of a share, by its path inside the share ("/" between folders) and its size in bytes. */

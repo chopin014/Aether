@@ -21,6 +21,7 @@ import { logger } from "matrix-js-sdk/src/logger";
 
 import type { AetherCallPresentationBridge } from "./AetherCallPresentationTypes";
 import type { SoundboardTransport } from "../../../audio/soundboard/SoundboardTransport";
+import type { RemotePlayTransport } from "../../../activities/remote-play/RemotePlayTransport";
 
 export interface ElementWebHostBridgeOptions {
     /** The id of the (virtual) widget that is this call's identity in the widget stores. */
@@ -50,6 +51,11 @@ export class ElementWebHostBridge implements ElementCallHostBridge {
     /** Bind real-time sound playback without using rate-limited Matrix timeline events. */
     public readonly notifySoundboardTransport = async (transport: unknown): Promise<void> => {
         this.call.handleSoundboardTransport(transport as SoundboardTransport | null);
+    };
+
+    /** Bind remote play's controller packets to the call's media room. */
+    public readonly notifyRemotePlayTransport = async (transport: unknown): Promise<void> => {
+        this.call.handleRemotePlayTransport(transport as RemotePlayTransport | null);
     };
 
     /**
