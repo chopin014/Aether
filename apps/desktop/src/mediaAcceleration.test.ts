@@ -59,6 +59,7 @@ describe("media acceleration", () => {
         expect(env).toEqual({
             LIBVA_DRIVER_NAME: "aether_nvenc",
             LIBVA_DRIVERS_PATH: "/app/resources/native/nvenc",
+            NVD_BACKEND: "egl",
             __NV_PRIME_RENDER_OFFLOAD: "1",
             __GLX_VENDOR_LIBRARY_NAME: "nvidia",
             __VK_LAYER_NV_optimus: "NVIDIA_only",
@@ -83,16 +84,20 @@ describe("media acceleration", () => {
         expect(commandLine.appendSwitch).toHaveBeenCalledWith("render-node-override", "/dev/dri/renderD129");
     });
 
-    it("replaces NVIDIA's decode-only VA-API driver override with the bundled bridge", () => {
+    it("replaces NVIDIA's decode-only VA-API driver override and its direct backend with the bundled bridge", () => {
         vi.mocked(existsSync).mockReturnValue(true);
         vi.mocked(readdirSync).mockReturnValue(["renderD128"] as never);
         vi.mocked(readFileSync).mockReturnValue("DRIVER=nvidia");
         const commandLine = { getSwitchValue: vi.fn(() => ""), appendSwitch: vi.fn(), hasSwitch: vi.fn(() => false) };
-        const env: NodeJS.ProcessEnv = { LIBVA_DRIVER_NAME: "nvidia" };
+        const env: NodeJS.ProcessEnv = { LIBVA_DRIVER_NAME: "nvidia", NVD_BACKEND: "direct" };
         expect(configureMediaAcceleration(commandLine as unknown as CommandLine, "linux", "/resources", env)).toBe(
             true,
         );
-        expect(env).toMatchObject({ LIBVA_DRIVER_NAME: "aether_nvenc", LIBVA_DRIVERS_PATH: "/resources/native/nvenc" });
+        expect(env).toMatchObject({
+            LIBVA_DRIVER_NAME: "aether_nvenc",
+            LIBVA_DRIVERS_PATH: "/resources/native/nvenc",
+            NVD_BACKEND: "egl",
+        });
     });
 
     it("applies the NVENC switches without relaunching once the environment is prepared", () => {
