@@ -167,7 +167,8 @@ export function DesktopProfileHost(): JSX.Element | null {
         });
     }, []);
 
-    // Dismiss on Escape and outside clicks; menus opened from the card live in a portal, so they count as inside.
+    // Dismiss on Escape and outside clicks; menus and pickers opened from the card live in a portal, so they count as
+    // inside.
     useEffect(() => {
         if (!request) return;
         const onKeyDown = (event: KeyboardEvent): void => {
@@ -182,7 +183,10 @@ export function DesktopProfileHost(): JSX.Element | null {
             const target = event.target;
             if (!(target instanceof Node)) return;
             if (panel.current?.contains(target) || request.anchor.contains(target)) return;
-            if (target instanceof Element && target.closest("[role='menu'], [data-radix-popper-content-wrapper]"))
+            if (
+                target instanceof Element &&
+                target.closest("[role='menu'], [data-radix-popper-content-wrapper], [data-profile-layer]")
+            )
                 return;
             close(false);
         };
