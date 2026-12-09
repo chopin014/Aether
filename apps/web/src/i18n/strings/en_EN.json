@@ -2279,6 +2279,7 @@
         "error_icon_type": "Role icons must be images.",
         "error_icon_upload": "Couldn't upload the icon. Try again.",
         "error_name_required": "Give the role a name.",
+        "error_no_room": "There's no room for a new role below your highest role. Ask someone with a higher role to make room.",
         "error_save": "Couldn't save the role. Check your connection and try again.",
         "error_too_many": "This server has reached the limit of 250 roles.",
         "error_write": "The homeserver didn't accept the change. Check your connection and try again.",

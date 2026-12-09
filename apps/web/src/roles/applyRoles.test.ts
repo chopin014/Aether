@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventType, MatrixError, MatrixEvent, Room, RoomStateEvent, type MatrixClient } from "matrix-js-sdk/src/matrix";
 import { stubClient } from "test-utils";
 
-import { type ApplyProgress, applyServerRoles, interruptedApplies, saveRole } from "./applyRoles";
+import { type ApplyProgress, applyServerRoles, interruptedApplies, placeRole, saveRole } from "./applyRoles";
+import { ServerRoles } from "./ServerRoles";
 import { RoleStore } from "./RoleStore";
 import { CHANNEL_PERMISSIONS_EVENT_TYPE, ROLE_EVENT_TYPE, ROLE_MEMBER_EVENT_TYPE } from "./roleEvents";
 
@@ -243,5 +244,53 @@ describe("applyServerRoles", () => {
         });
         expect(eventId).toMatch(/^\$/);
         expect(refused).toBe(true);
+    });
+});
+
+describe("placeRole", () => {
+    const roles = (positions: Record<string, number>, extra: Partial<Record<string, string[]>> = {}): ServerRoles =>
+        ServerRoles.from({
+            roles: Object.entries(positions).map(([id, position]) => ({
+                id,
+                content: { name: id, position, permissions: extra[id] ?? [] },
+                sender: OWNER,
+            })),
+            grants: [{ roleId: "mod", userId: BOB, sender: OWNER }],
+            owners: new Set([OWNER]),
+        });
+
+    it("puts a role halfway between its neighbours when there is room, in a whole position", () => {
+        const placed = placeRole(roles({ mod: 10, helper: 5 }), ["mod", "new", "helper"], "new", OWNER);
+        expect(placed).toEqual(new Map([["new", 7]]));
+        expect(placeRole(roles({ mod: 10 }), ["new", "mod"], "new", OWNER)).toEqual(new Map([["new", 11]]));
+    });
+
+    it("spreads out only as many roles as it must", () => {
+        const placed = placeRole(roles({ mod: 10, a: 2, b: 1 }), ["mod", "a", "b", "new"], "new", OWNER);
+        expect(placed).toEqual(
+            new Map([
+                ["a", 7],
+                ["b", 5],
+                ["new", 2],
+            ]),
+        );
+    });
+
+    it("never makes a moderator move a role above theirs or one granting what they lack", () => {
+        const withManage = { mod: ["manage_roles"] };
+        // Room below Bob's role: fine.
+        expect(placeRole(roles({ mod: 10, a: 2, b: 1 }, withManage), ["mod", "a", "b", "new"], "new", BOB)).toEqual(
+            new Map([
+                ["a", 7],
+                ["b", 5],
+                ["new", 2],
+            ]),
+        );
+        // No room below Bob's own role, which only an owner may move.
+        expect(placeRole(roles({ mod: 2, a: 1 }, withManage), ["mod", "a", "new"], "new", BOB)).toBeUndefined();
+        // Room enough, but moving `a` would save it under Bob's name, switching off Ban Members he can't grant.
+        expect(
+            placeRole(roles({ mod: 10, a: 1 }, { ...withManage, a: ["ban_members"] }), ["mod", "a", "new"], "new", BOB),
+        ).toBeUndefined();
     });
 });
