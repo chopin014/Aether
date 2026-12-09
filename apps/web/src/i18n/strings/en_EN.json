@@ -145,6 +145,27 @@
         "zoom_in": "Zoom in",
         "zoom_out": "Zoom out"
     },
+    "activities": {
+        "ask_to_join_message": "Hi! Can I join your %(name)s game?",
+        "hide_my_activity": "Hide my activity from %(name)s",
+        "paused_until": "until %(time)s",
+        "paused_until_resume": "until you resume it",
+        "platform_native": "Native",
+        "platform_other": "Other",
+        "settings_games_description": "Games Aether recognises on this computer, and which ones you share.",
+        "settings_games_keywords": "games detection steam proton heroic lutris registered playing",
+        "settings_games_title": "Registered games",
+        "settings_privacy_description": "Choose who sees what you're playing, listening to or watching.",
+        "settings_privacy_keywords": "activity games playing listening status share privacy pause",
+        "settings_privacy_title": "Activity privacy",
+        "show_my_activity": "Show my activity to %(name)s",
+        "summary_friends": "Visible to your friends",
+        "summary_friends_spaces": {
+            "one": "Visible to your friends and %(count)s Space",
+            "other": "Visible to your friends and %(count)s Spaces"
+        },
+        "summary_only_you": "Only you can see this"
+    },
     "analytics": {
         "accept_button": "That's fine",
         "bullet_1": "We <Bold>don't</Bold> record or profile any account data",
@@ -1832,6 +1853,8 @@
         "upload_file": "Upload a file"
     },
     "labs": {
+        "activities": "Activities: show what you're playing",
+        "activities_description": "Share what you play, listen to and watch, see what friends are doing, and control who sees it. Uses sample data until game detection is ready.",
         "ask_to_join": "Enable ask to join",
         "bridge_state": "Show info about bridges in room settings",
         "bridge_state_channel": "Channel: <channelLink/>",

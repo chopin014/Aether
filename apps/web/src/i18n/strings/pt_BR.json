@@ -1570,7 +1570,9 @@
         "login_with_qr": "Entrar com código QR",
         "new_timeline": "Melhorias na rolagem e navegação do histórico",
         "url_preview_bundle": "Pré-visualizações de URLs agrupadas (MSC4095)",
-        "url_preview_bundle_description": "Envia pré-visualizações de URLs junto com o conteúdo da mensagem"
+        "url_preview_bundle_description": "Envia pré-visualizações de URLs junto com o conteúdo da mensagem",
+        "activities": "Atividades: mostre o que você está jogando",
+        "activities_description": "Compartilhe o que você joga, ouve e assiste, veja o que seus amigos estão fazendo e controle quem vê. Usa dados de exemplo até a detecção de jogos ficar pronta."
     },
     "labs_mjolnir": {
         "advanced_warning": "⚠ Essas configurações são destinadas a usuários avançados.",
@@ -4544,5 +4546,26 @@
         "error": "Não foi possível editar esta imagem. Tente de novo ou escolha outra.",
         "title": "Editar imagem"
     },
-    "console_source_note": "Se você sabe o que está fazendo, o %(brand)s é de código aberto, não deixe de conferir nosso GitHub (https://github.com/chopin014/Aether) e contribuir!"
+    "console_source_note": "Se você sabe o que está fazendo, o %(brand)s é de código aberto, não deixe de conferir nosso GitHub (https://github.com/chopin014/Aether) e contribuir!",
+    "activities": {
+        "ask_to_join_message": "Oi! Posso entrar no seu jogo de %(name)s?",
+        "hide_my_activity": "Ocultar minha atividade de %(name)s",
+        "show_my_activity": "Mostrar minha atividade para %(name)s",
+        "paused_until": "até %(time)s",
+        "paused_until_resume": "até você retomar",
+        "platform_native": "Nativo",
+        "platform_other": "Outro",
+        "settings_games_description": "Jogos que o Aether reconhece neste computador e quais você compartilha.",
+        "settings_games_keywords": "jogos detecção steam proton heroic lutris registrados jogando",
+        "settings_games_title": "Jogos registrados",
+        "settings_privacy_description": "Escolha quem vê o que você está jogando, ouvindo ou assistindo.",
+        "settings_privacy_keywords": "atividade jogos jogando ouvindo status compartilhar privacidade pausar",
+        "settings_privacy_title": "Privacidade da atividade",
+        "summary_friends": "Visível para seus amigos",
+        "summary_friends_spaces": {
+            "one": "Visível para seus amigos e %(count)s Espaço",
+            "other": "Visível para seus amigos e %(count)s Espaços"
+        },
+        "summary_only_you": "Só você vê isto"
+    }
 }

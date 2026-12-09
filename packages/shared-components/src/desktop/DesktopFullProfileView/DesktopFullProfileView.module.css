@@ -306,3 +306,8 @@
         transition: none;
     }
 }
+.activityPanel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-3x);
+}

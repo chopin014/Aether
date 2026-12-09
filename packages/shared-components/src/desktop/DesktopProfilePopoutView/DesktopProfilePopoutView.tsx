@@ -1,4 +1,4 @@
-import React, { type JSX, type FormEvent, useId, useState } from "react";
+import React, { type JSX, type FormEvent, type ReactNode, useId, useState } from "react";
 import { Button, IconButton, Menu, MenuItem, Text } from "@vector-im/compound-web";
 import EditIcon from "@vector-im/compound-design-tokens/assets/web/icons/edit";
 import ChatIcon from "@vector-im/compound-design-tokens/assets/web/icons/chat";
@@ -85,10 +85,25 @@ export type DesktopProfilePopoutViewModel = ViewModel<
 /** Properties for the profile popout card. */
 interface DesktopProfilePopoutViewProps {
     vm: DesktopProfilePopoutViewModel;
+    /** What the person is doing, such as games and music, shown under the voice card. */
+    activitySlot?: ReactNode;
+    /** More entries for the ⋯ menu, such as hiding the viewer's activity from this person. */
+    extraMenuItems?: DesktopProfileMenuItem[];
+}
+
+/** An entry the host adds to the profile's ⋯ menu. */
+export interface DesktopProfileMenuItem {
+    id: string;
+    label: string;
+    onSelect: () => void;
 }
 
 /** A small Discord-style profile card: banner, identity, bio, roles and a message field. */
-export function DesktopProfilePopoutView({ vm }: DesktopProfilePopoutViewProps): JSX.Element {
+export function DesktopProfilePopoutView({
+    vm,
+    activitySlot,
+    extraMenuItems,
+}: DesktopProfilePopoutViewProps): JSX.Element {
     const { translate: _t } = useI18n();
     const snapshot = useViewModel(vm);
     const [draft, setDraft] = useState("");
@@ -156,6 +171,9 @@ export function DesktopProfilePopoutView({ vm }: DesktopProfilePopoutViewProps):
                             <MenuItem label={_t("desktop|profile|mention")} onSelect={vm.mention} />
                         )}
                         <MenuItem label={_t("desktop|profile|copy_link")} onSelect={vm.copyLink} />
+                        {extraMenuItems?.map((item) => (
+                            <MenuItem key={item.id} label={item.label} onSelect={item.onSelect} />
+                        ))}
                         {!snapshot.isMe && (
                             <MenuItem
                                 kind={snapshot.isIgnored ? undefined : "critical"}
@@ -207,6 +225,7 @@ export function DesktopProfilePopoutView({ vm }: DesktopProfilePopoutViewProps):
                             onJoin={snapshot.isMe ? undefined : () => vm.openRoom(snapshot.activity!.roomId)}
                         />
                     )}
+                    {activitySlot}
                     <DesktopProfileRoles
                         roles={snapshot.roles}
                         assignable={snapshot.assignableRoles}

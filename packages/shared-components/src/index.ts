@@ -183,3 +183,11 @@ export * from "./desktop/DmOngoingCallView";
 export * from "./desktop/SoundboardView";
 export * from "./desktop/WatchTogetherView";
 export * from "./desktop/RemotePlayView";
+
+export * from "./activities/ActivityCard";
+export * from "./activities/ActivityStatusLine";
+export * from "./activities/UserActivityView";
+export * from "./activities/MemberListActivityView";
+export * from "./activities/ActiveNowView";
+export * from "./activities/ActivityPrivacyView";
+export * from "./activities/RegisteredGamesView";

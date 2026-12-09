@@ -199,6 +199,7 @@ export interface Settings {
     // We can't use the following type because of `feature_sliding_sync_proxy_url` & `feature_hidebold` being in the namespace incorrectly
     // [settingName: `feature_${string}`]: IFeature;
     "feature_desktop_shell": IFeature;
+    "feature_activities": IFeature;
     "feature_video_rooms": IFeature;
     [Features.NotificationSettings2]: IFeature;
     "feature_msc3531_hide_messages_pending_moderation": IFeature;
@@ -274,6 +275,10 @@ export interface Settings {
     "custom_themes": IBaseSetting<CustomTheme[]>;
     "desktopColorTheme": IBaseSetting<ColorThemeSetting>;
     "desktopMessageGroupSpacing": IBaseSetting<number>;
+    "Activities.memberListCollapsed": IBaseSetting<boolean>;
+    "Activities.memberListHiddenEverywhere": IBaseSetting<boolean>;
+    "Activities.memberListHiddenSpaces": IBaseSetting<string[]>;
+    "Activities.activeNowHiddenUsers": IBaseSetting<string[]>;
     "use_system_theme": IBaseSetting<boolean>;
     "useBundledEmojiFont": IBaseSetting<boolean>;
     "useSystemFont": IBaseSetting<boolean>;
@@ -416,6 +421,15 @@ export const SETTINGS: Settings & { test_setting: IBaseSetting<string> } = {
         supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS_WITH_CONFIG,
         default: false,
         controller: new ReloadOnChangeController(),
+    },
+
+    "feature_activities": {
+        isFeature: true,
+        labsGroup: LabGroup.Profile,
+        displayName: _td("labs|activities"),
+        description: _td("labs|activities_description"),
+        supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS_WITH_CONFIG,
+        default: false,
     },
 
     "feature_video_rooms": {
@@ -1008,6 +1022,23 @@ export const SETTINGS: Settings & { test_setting: IBaseSetting<string> } = {
     "desktopMessageGroupSpacing": {
         supportedLevels: LEVELS_ACCOUNT_SETTINGS,
         default: 16,
+    },
+    // How the viewer arranged other people's activity. Kept on this device only: it is about what they see here.
+    "Activities.memberListCollapsed": {
+        supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS,
+        default: true,
+    },
+    "Activities.memberListHiddenEverywhere": {
+        supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS,
+        default: false,
+    },
+    "Activities.memberListHiddenSpaces": {
+        supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS,
+        default: [],
+    },
+    "Activities.activeNowHiddenUsers": {
+        supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS,
+        default: [],
     },
     "use_system_theme": {
         supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS,

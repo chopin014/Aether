@@ -1,0 +1,108 @@
+.root {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-2x);
+    min-width: 0;
+}
+.root p {
+    margin: 0;
+}
+.summary {
+    align-self: flex-start;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--cpd-color-text-secondary);
+    font: var(--cpd-font-body-xs-regular);
+    text-align: start;
+    cursor: pointer;
+}
+.summary:hover {
+    color: var(--cpd-color-text-primary);
+    text-decoration: underline;
+}
+.summary:focus-visible {
+    outline: var(--cpd-border-width-2) solid var(--cpd-color-border-focused);
+    outline-offset: var(--cpd-border-width-2);
+    border-radius: var(--cpd-space-1x);
+}
+.recentSection {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-2x);
+    margin-block-start: var(--cpd-space-2x);
+}
+.recentHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--cpd-space-2x);
+}
+.recentHeading {
+    margin: 0;
+    color: var(--cpd-color-text-secondary);
+}
+.recentIntro {
+    color: var(--cpd-color-text-secondary);
+}
+.recentList {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-2x);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.recent {
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-3x);
+    padding: var(--cpd-space-3x);
+    border-radius: var(--cpd-space-2x);
+    background: var(--cpd-color-bg-subtle-secondary);
+    min-width: 0;
+}
+.recentText {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+}
+.ellipsis,
+.recentDetail {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.recentDetail {
+    color: var(--cpd-color-text-secondary);
+}
+.meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--cpd-space-1x) var(--cpd-space-3x);
+    color: var(--cpd-color-text-secondary);
+}
+.metaItem {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--cpd-space-1x);
+}
+.metaItem svg {
+    flex: none;
+    width: 14px;
+    height: 14px;
+}
+.metaItem[data-badge="new-player"] svg {
+    color: var(--cpd-color-icon-success-primary);
+}
+.metaItem[data-badge="streak"] svg,
+.metaItem[data-badge="most-played"] svg {
+    color: var(--cpd-color-icon-accent-primary);
+}
+.recentMore {
+    flex: none;
+    align-self: flex-start;
+}

@@ -42,6 +42,206 @@
         "view_source": "View source",
         "yes": "Yes"
     },
+    "activities": {
+        "active_now": {
+            "and_others": {
+                "one": "%(name)s and %(count)s other",
+                "other": "%(name)s and %(count)s others"
+            },
+            "hide": "Hide %(name)s from Active Now",
+            "in_space": "in %(space)s",
+            "message": "Message",
+            "people_in_voice": {
+                "one": "%(count)s person in voice",
+                "other": "%(count)s people in voice"
+            },
+            "quiet_description": "When a friend starts playing a game or hangs out in voice, it shows up here.",
+            "quiet_title": "It's quiet for now…"
+        },
+        "ago": {
+            "days": "%(count)sd ago",
+            "hours": "%(count)sh ago",
+            "minutes": "%(count)sm ago",
+            "months": "%(count)smo ago",
+            "seconds": "%(count)ss ago",
+            "weeks": "%(count)sw ago"
+        },
+        "ask_to_join": "Ask to join",
+        "badge": {
+            "marathon": "%(count)sh session",
+            "most_played": "Most played · %(count)sh this week",
+            "new_player": "New player",
+            "returning": "Back after %(gap)s",
+            "streak": "%(count)s-day streak",
+            "tracks_this_week": {
+                "one": "%(count)s track this week",
+                "other": "%(count)s tracks this week"
+            }
+        },
+        "clear_history": "Clear history",
+        "elapsed": "%(time)s elapsed",
+        "games": {
+            "add": "Add game",
+            "add_it": "Add it!",
+            "desktop_only": "Games are detected by the Aether desktop app. Games it finds on your computer appear here.",
+            "display_name": "Name to show",
+            "empty": "No games yet. Play something and it shows up here.",
+            "filter": "Show",
+            "filter_all": "All",
+            "filter_hidden": "Not shared",
+            "filter_sharing": "Shared",
+            "hide_from_history": "Leave out of recent activity",
+            "last_played": "Last played %(when)s",
+            "more": "More options for %(name)s",
+            "no_candidates": "No running programs look like games. Start the game and try again.",
+            "no_game": "No game detected",
+            "no_matches": "No games match.",
+            "not_in_history": "Not in recent activity",
+            "not_seeing": "Not seeing your game?",
+            "not_sharing": "Not shared",
+            "now_playing": "Now playing",
+            "playing_now": "Playing now",
+            "program": "Running program",
+            "remove": "Remove",
+            "rename": "Rename",
+            "rename_label": "Name for %(name)s",
+            "search": "Search games",
+            "share_toggle": "Share activity from %(name)s",
+            "sharing": "Shared",
+            "show_in_history": "Show in recent activity",
+            "wayland": "On Wayland, Aether finds games from the programs you run. It can't tell which window is in front, so a game left open in the background still counts as playing. Close it or pause sharing.",
+            "who_sees": "Who sees my games?",
+            "your_games": "Your games"
+        },
+        "gap": {
+            "days": {
+                "one": "%(count)s day",
+                "other": "%(count)s days"
+            },
+            "months": {
+                "one": "%(count)s month",
+                "other": "%(count)s months"
+            },
+            "weeks": {
+                "one": "%(count)s week",
+                "other": "%(count)s weeks"
+            }
+        },
+        "heading": {
+            "competing": "Competing in",
+            "listening": "Listening to",
+            "playing": "Playing",
+            "streaming": "Streaming",
+            "voice": "In voice",
+            "watching": "Watching"
+        },
+        "join": "Join",
+        "join_voice": "Join voice",
+        "member_list": {
+            "about": "About activity",
+            "about_text": "Shows what members are doing right now, if they chose to share it with this Space. People doing the same thing are grouped. Nothing here is recorded or ranked.",
+            "hidden_everywhere": "Activity hidden in all Spaces",
+            "hidden_here": "Activity hidden in this Space",
+            "hide_everywhere": "Hide in all Spaces",
+            "hide_here": "Hide in this Space",
+            "more_groups": {
+                "one": "and %(count)s more activity",
+                "other": "and %(count)s more activities"
+            },
+            "people_doing": {
+                "one": "%(count)s person",
+                "other": "%(count)s people"
+            },
+            "settings": "Activity settings",
+            "show": "Show",
+            "title": "Activity — %(count)s",
+            "title_label": "Activity"
+        },
+        "more": "More options",
+        "party": "%(size)s in group",
+        "party_of": "%(size)s of %(max)s",
+        "paused_summary": "Sharing is paused. Only you can see this.",
+        "privacy": {
+            "apply_default": {
+                "one": "Apply this to the %(count)s Space you're already in?",
+                "other": "Apply this to the %(count)s Spaces you're already in?"
+            },
+            "apply_default_no": "Only new Spaces",
+            "apply_default_yes": "Apply",
+            "ask_to_join": "Let people ask to join",
+            "ask_to_join_description": "People who can see your activity can ask to join in a direct message. Nothing joins without you.",
+            "audience": "Who can see it",
+            "audience_friends": "Friends only",
+            "audience_friends_description": "People you have a direct conversation with.",
+            "audience_friends_spaces": "Friends and Spaces I choose",
+            "audience_friends_spaces_description": "Friends, plus members of the Spaces you share with below.",
+            "audience_nobody": "Only me",
+            "audience_nobody_description": "Your activity stays on this device.",
+            "details": "Show details",
+            "details_description": "Rich presence details like the map, party size, buttons and pictures. When off, people only see the name.",
+            "friends_join": "Let friends join without asking",
+            "friends_join_description": "Friends get a Join button for games that support it, instead of Ask to join.",
+            "hidden_people": "Hidden from",
+            "hidden_people_empty": "Nobody. Use “Hide my activity” on someone's profile to add them.",
+            "history_audience": "Who can see recent activity",
+            "history_friends": "Friends",
+            "history_nobody": "Only me",
+            "history_same": "Same people as my activity",
+            "joining": "Joining",
+            "keep_history": "Keep recent activity",
+            "keep_history_description": "What you played and listened to in the last 30 days, on your profile.",
+            "kind_listening": "Music",
+            "kind_playing": "Games",
+            "kind_streaming": "Streams",
+            "kind_watching": "Shows and videos",
+            "members": {
+                "one": "%(count)s member",
+                "other": "%(count)s members"
+            },
+            "no_spaces": "You're not in any Spaces yet.",
+            "pause": "Pause sharing for",
+            "pause_1h": "1 hour",
+            "pause_8h": "8 hours",
+            "pause_forever": "Until I turn it back on",
+            "pause_tomorrow": "Until tomorrow",
+            "paused": "Activity sharing is paused %(until)s.",
+            "preview": "What others see",
+            "preview_example": "Example, since you're not doing anything right now:",
+            "preview_friend": "A friend",
+            "preview_nothing": "Nothing. They can't see your activity.",
+            "preview_other": "Someone else",
+            "preview_space": "A member of %(space)s",
+            "preview_space_select": "Space for the preview",
+            "resume": "Resume now",
+            "search_spaces": "Search Spaces",
+            "share": "Share my activity",
+            "share_description": "Show what you're playing, listening to or watching. You choose who sees it below.",
+            "space_default_all": "Share in all Spaces",
+            "space_default_none": "Don't share in Spaces",
+            "space_default_small": {
+                "one": "Share in Spaces with %(count)s member or fewer",
+                "other": "Share in Spaces with %(count)s members or fewer"
+            },
+            "spaces": "Spaces",
+            "unhide": "Show again",
+            "what": "What to share"
+        },
+        "privacy_settings": "Activity privacy",
+        "progress": "Progress",
+        "recent_activity": "Recent activity",
+        "recent_empty": "Nothing in the last 30 days.",
+        "recent_intro": "Only people you share recent activity with can see this. Kept for 30 days.",
+        "remove_from_history": "Remove from recent activity",
+        "report_detection": "Report wrong game",
+        "sentence": {
+            "competing": "Competing in %(name)s",
+            "listening": "Listening to %(name)s",
+            "playing": "Playing %(name)s",
+            "streaming": "Streaming %(name)s",
+            "voice": "In voice: %(name)s",
+            "watching": "Watching %(name)s"
+        }
+    },
     "common": {
         "attachment": "Attachment",
         "encryption_enabled": "Encryption enabled",

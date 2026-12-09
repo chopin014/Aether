@@ -16,6 +16,8 @@ import { DesktopProfileViewModel } from "../../../viewmodels/profile/DesktopProf
 import { placeProfilePopout } from "../../../utils/profilePopoutPlacement";
 import { readWindowControls } from "../../../utils/windowControls";
 import { DesktopFullProfileDialog } from "./DesktopFullProfileDialog";
+import { useFeatureEnabled } from "../../../hooks/useSettings";
+import { UserActivitySlot, useHideActivityMenuItem } from "../activities/UserActivitySlot";
 
 /** How long after a click an `Action.ViewUser` is still attributed to it. */
 const CLICK_ATTRIBUTION_MS = 1000;
@@ -88,7 +90,27 @@ function PopoutCard({
                 onOpenFull,
             }),
     );
-    return <DesktopProfilePopoutView vm={vm} />;
+    const activities = useFeatureEnabled("feature_activities");
+    const displayName = vm.getSnapshot().displayName;
+    const hideItem = useHideActivityMenuItem(client, request.member.userId, displayName, activities);
+    return (
+        <DesktopProfilePopoutView
+            vm={vm}
+            extraMenuItems={hideItem ? [hideItem] : undefined}
+            activitySlot={
+                activities ? (
+                    <UserActivitySlot
+                        client={client}
+                        userId={request.member.userId}
+                        displayName={displayName}
+                        variant="popout"
+                        message={(draft) => void vm.message(draft)}
+                        onClose={onClose}
+                    />
+                ) : undefined
+            }
+        />
+    );
 }
 
 /**

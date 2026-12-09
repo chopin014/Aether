@@ -1,0 +1,36 @@
+.line {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--cpd-space-1x);
+    min-width: 0;
+    max-width: 100%;
+    color: var(--cpd-color-text-secondary);
+    font: var(--cpd-font-body-xs-medium);
+}
+.icon {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    color: var(--cpd-color-icon-success-primary);
+}
+.line[data-kind="streaming"] .icon {
+    color: var(--cpd-color-icon-critical-primary);
+}
+.name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+}
+.more {
+    flex: none;
+    font: var(--cpd-font-body-xs-semibold);
+}
+.visuallyHidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}

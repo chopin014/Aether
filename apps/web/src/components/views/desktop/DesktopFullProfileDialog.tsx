@@ -1,4 +1,4 @@
-import React, { type JSX } from "react";
+import React, { type JSX, useState } from "react";
 import { DesktopFullProfileView, useCreateAutoDisposedViewModel } from "@element-hq/web-shared-components";
 import { type MatrixClient, type Room, type RoomMember, type User } from "matrix-js-sdk/src/matrix";
 
@@ -6,6 +6,8 @@ import BaseDialog from "../dialogs/BaseDialog";
 import { _t } from "../../../languageHandler";
 import type RightPanelStore from "../../../stores/right-panel/RightPanelStore";
 import { DesktopProfileViewModel } from "../../../viewmodels/profile/DesktopProfileViewModel";
+import { useFeatureEnabled } from "../../../hooks/useSettings";
+import { UserActivitySlot, useHideActivityMenuItem } from "../activities/UserActivitySlot";
 
 /** Modals render outside the app's React tree, so the host passes in what would normally come from context. */
 interface Props {
@@ -42,6 +44,10 @@ export function DesktopFullProfileDialog({
                 onOpenFull: onFinished,
             }),
     );
+    const activities = useFeatureEnabled("feature_activities");
+    const [hasActivity, setHasActivity] = useState(false);
+    const displayName = vm.getSnapshot().displayName;
+    const hideItem = useHideActivityMenuItem(client, member.userId, displayName, activities);
     return (
         <BaseDialog
             className="mx_DesktopFullProfileDialog"
@@ -50,7 +56,24 @@ export function DesktopFullProfileDialog({
             onFinished={onFinished}
             aria-label={_t("common|profile")}
         >
-            <DesktopFullProfileView vm={vm} />
+            <DesktopFullProfileView
+                vm={vm}
+                extraMenuItems={hideItem ? [hideItem] : undefined}
+                hasActivitySlotContent={activities && hasActivity}
+                activitySlot={
+                    activities ? (
+                        <UserActivitySlot
+                            client={client}
+                            userId={member.userId}
+                            displayName={displayName}
+                            variant="profile"
+                            message={(draft) => void vm.message(draft)}
+                            onClose={onFinished}
+                            onHasContent={setHasActivity}
+                        />
+                    ) : undefined
+                }
+            />
         </BaseDialog>
     );
 }

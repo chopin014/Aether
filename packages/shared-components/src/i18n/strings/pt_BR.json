@@ -1839,5 +1839,205 @@
             "screenshot": "Tirar uma foto",
             "start_audio_stream": "Iniciar transmissão de áudio"
         }
+    },
+    "activities": {
+        "active_now": {
+            "and_others": {
+                "one": "%(name)s e mais %(count)s",
+                "other": "%(name)s e mais %(count)s"
+            },
+            "hide": "Ocultar %(name)s do Ativo agora",
+            "in_space": "em %(space)s",
+            "message": "Mensagem",
+            "people_in_voice": {
+                "one": "%(count)s pessoa em voz",
+                "other": "%(count)s pessoas em voz"
+            },
+            "quiet_description": "Quando um amigo começar a jogar ou entrar em voz, aparece aqui.",
+            "quiet_title": "Por enquanto, está quieto…"
+        },
+        "ago": {
+            "days": "%(count)sd atrás",
+            "hours": "%(count)sh atrás",
+            "minutes": "%(count)smin atrás",
+            "months": "%(count)s meses atrás",
+            "seconds": "%(count)ss atrás",
+            "weeks": "%(count)ssem atrás"
+        },
+        "ask_to_join": "Pedir para entrar",
+        "badge": {
+            "marathon": "Sessão de %(count)sh",
+            "most_played": "Mais jogado · %(count)sh esta semana",
+            "new_player": "Novo jogador",
+            "returning": "De volta após %(gap)s",
+            "streak": "%(count)s dias seguidos",
+            "tracks_this_week": {
+                "one": "%(count)s faixa esta semana",
+                "other": "%(count)s faixas esta semana"
+            }
+        },
+        "clear_history": "Limpar histórico",
+        "elapsed": "%(time)s decorridos",
+        "games": {
+            "add": "Adicionar jogo",
+            "add_it": "Adicionar!",
+            "desktop_only": "Os jogos são detectados pelo app de desktop do Aether. Os jogos encontrados no seu computador aparecem aqui.",
+            "display_name": "Nome a mostrar",
+            "empty": "Nenhum jogo ainda. Jogue algo e ele aparece aqui.",
+            "filter": "Mostrar",
+            "filter_all": "Todos",
+            "filter_hidden": "Não compartilhados",
+            "filter_sharing": "Compartilhados",
+            "hide_from_history": "Deixar fora da atividade recente",
+            "last_played": "Jogado %(when)s",
+            "more": "Mais opções para %(name)s",
+            "no_candidates": "Nenhum programa aberto parece um jogo. Abra o jogo e tente de novo.",
+            "no_game": "Nenhum jogo detectado",
+            "no_matches": "Nenhum jogo encontrado.",
+            "not_in_history": "Fora da atividade recente",
+            "not_seeing": "Não está vendo seu jogo?",
+            "not_sharing": "Não compartilhado",
+            "now_playing": "Jogando agora",
+            "playing_now": "Jogando agora",
+            "program": "Programa aberto",
+            "remove": "Remover",
+            "rename": "Renomear",
+            "rename_label": "Nome para %(name)s",
+            "search": "Buscar jogos",
+            "share_toggle": "Compartilhar atividade de %(name)s",
+            "sharing": "Compartilhado",
+            "show_in_history": "Mostrar na atividade recente",
+            "wayland": "No Wayland, o Aether encontra jogos pelos programas abertos. Ele não sabe qual janela está na frente, então um jogo aberto em segundo plano ainda conta como jogando. Feche-o ou pause o compartilhamento.",
+            "who_sees": "Quem vê meus jogos?",
+            "your_games": "Seus jogos"
+        },
+        "gap": {
+            "days": {
+                "one": "%(count)s dia",
+                "other": "%(count)s dias"
+            },
+            "months": {
+                "one": "%(count)s mês",
+                "other": "%(count)s meses"
+            },
+            "weeks": {
+                "one": "%(count)s semana",
+                "other": "%(count)s semanas"
+            }
+        },
+        "heading": {
+            "competing": "Competindo em",
+            "listening": "Ouvindo",
+            "playing": "Jogando",
+            "streaming": "Transmitindo",
+            "voice": "Em voz",
+            "watching": "Assistindo"
+        },
+        "join": "Entrar",
+        "join_voice": "Entrar na voz",
+        "member_list": {
+            "about": "Sobre a atividade",
+            "about_text": "Mostra o que os membros estão fazendo agora, se escolheram compartilhar com este Espaço. Quem faz a mesma coisa aparece junto. Nada aqui é gravado ou ranqueado.",
+            "hidden_everywhere": "Atividade oculta em todos os Espaços",
+            "hidden_here": "Atividade oculta neste Espaço",
+            "hide_everywhere": "Ocultar em todos os Espaços",
+            "hide_here": "Ocultar neste Espaço",
+            "more_groups": {
+                "one": "e mais %(count)s atividade",
+                "other": "e mais %(count)s atividades"
+            },
+            "people_doing": {
+                "one": "%(count)s pessoa",
+                "other": "%(count)s pessoas"
+            },
+            "settings": "Configurações de atividade",
+            "show": "Mostrar",
+            "title": "Atividade — %(count)s",
+            "title_label": "Atividade"
+        },
+        "more": "Mais opções",
+        "party": "%(size)s no grupo",
+        "party_of": "%(size)s de %(max)s",
+        "paused_summary": "O compartilhamento está pausado. Só você vê isto.",
+        "privacy": {
+            "apply_default": {
+                "one": "Aplicar ao %(count)s Espaço em que você já está?",
+                "other": "Aplicar aos %(count)s Espaços em que você já está?"
+            },
+            "apply_default_no": "Só Espaços novos",
+            "apply_default_yes": "Aplicar",
+            "ask_to_join": "Deixar pedirem para entrar",
+            "ask_to_join_description": "Quem vê sua atividade pode pedir para entrar por mensagem direta. Ninguém entra sem você.",
+            "audience": "Quem pode ver",
+            "audience_friends": "Só amigos",
+            "audience_friends_description": "Pessoas com quem você tem conversa direta.",
+            "audience_friends_spaces": "Amigos e Espaços que eu escolher",
+            "audience_friends_spaces_description": "Amigos, mais os membros dos Espaços que você marcar abaixo.",
+            "audience_nobody": "Só eu",
+            "audience_nobody_description": "Sua atividade fica neste dispositivo.",
+            "details": "Mostrar detalhes",
+            "details_description": "Detalhes de rich presence como mapa, tamanho do grupo, botões e imagens. Desligado, as pessoas só veem o nome.",
+            "friends_join": "Deixar amigos entrarem sem pedir",
+            "friends_join_description": "Amigos ganham um botão Entrar nos jogos que permitem, em vez de Pedir para entrar.",
+            "hidden_people": "Oculto de",
+            "hidden_people_empty": "Ninguém. Use “Ocultar minha atividade” no perfil de alguém para adicionar.",
+            "history_audience": "Quem pode ver a atividade recente",
+            "history_friends": "Amigos",
+            "history_nobody": "Só eu",
+            "history_same": "As mesmas pessoas da minha atividade",
+            "joining": "Entrar junto",
+            "keep_history": "Guardar atividade recente",
+            "keep_history_description": "O que você jogou e ouviu nos últimos 30 dias, no seu perfil.",
+            "kind_listening": "Música",
+            "kind_playing": "Jogos",
+            "kind_streaming": "Transmissões",
+            "kind_watching": "Séries e vídeos",
+            "members": {
+                "one": "%(count)s membro",
+                "other": "%(count)s membros"
+            },
+            "no_spaces": "Você ainda não está em nenhum Espaço.",
+            "pause": "Pausar compartilhamento por",
+            "pause_1h": "1 hora",
+            "pause_8h": "8 horas",
+            "pause_forever": "Até eu reativar",
+            "pause_tomorrow": "Até amanhã",
+            "paused": "O compartilhamento de atividade está pausado %(until)s.",
+            "preview": "O que os outros veem",
+            "preview_example": "Exemplo, já que você não está fazendo nada agora:",
+            "preview_friend": "Um amigo",
+            "preview_nothing": "Nada. Essa pessoa não vê sua atividade.",
+            "preview_other": "Outra pessoa",
+            "preview_space": "Um membro de %(space)s",
+            "preview_space_select": "Espaço da prévia",
+            "resume": "Retomar agora",
+            "search_spaces": "Buscar Espaços",
+            "share": "Compartilhar minha atividade",
+            "share_description": "Mostre o que você está jogando, ouvindo ou assistindo. Você escolhe abaixo quem vê.",
+            "space_default_all": "Compartilhar em todos os Espaços",
+            "space_default_none": "Não compartilhar em Espaços",
+            "space_default_small": {
+                "one": "Compartilhar em Espaços com %(count)s membro ou menos",
+                "other": "Compartilhar em Espaços com %(count)s membros ou menos"
+            },
+            "spaces": "Espaços",
+            "unhide": "Mostrar de novo",
+            "what": "O que compartilhar"
+        },
+        "privacy_settings": "Privacidade da atividade",
+        "progress": "Progresso",
+        "recent_activity": "Atividade recente",
+        "recent_empty": "Nada nos últimos 30 dias.",
+        "recent_intro": "Só quem você escolheu vê sua atividade recente. Guardada por 30 dias.",
+        "remove_from_history": "Remover da atividade recente",
+        "report_detection": "Informar jogo errado",
+        "sentence": {
+            "competing": "Competindo em %(name)s",
+            "listening": "Ouvindo %(name)s",
+            "playing": "Jogando %(name)s",
+            "streaming": "Transmitindo %(name)s",
+            "voice": "Em voz: %(name)s",
+            "watching": "Assistindo %(name)s"
+        }
     }
 }

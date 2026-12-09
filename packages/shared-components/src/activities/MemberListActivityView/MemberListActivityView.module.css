@@ -1,0 +1,196 @@
+.root {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    /* The member list below keeps at least half of the panel. */
+    max-height: 50%;
+    overflow-y: auto;
+    gap: var(--cpd-space-1x);
+    padding: var(--cpd-space-1x) var(--cpd-space-2x) var(--cpd-space-2x);
+    color: var(--cpd-color-text-primary);
+    min-width: 0;
+}
+.root p {
+    margin: 0;
+}
+.header {
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-1x);
+    padding-block-start: var(--cpd-space-3x);
+}
+.toggle {
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-1x);
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--cpd-color-text-secondary);
+    cursor: pointer;
+}
+.toggle:disabled {
+    cursor: default;
+}
+.toggle:not(:disabled):hover {
+    color: var(--cpd-color-text-primary);
+}
+.toggle svg {
+    width: 16px;
+    height: 16px;
+}
+.title {
+    margin: 0;
+    font: var(--cpd-font-body-sm-medium);
+    line-height: 18px;
+}
+.settings {
+    color: var(--cpd-color-icon-secondary);
+}
+.about {
+    color: var(--cpd-color-text-secondary);
+    padding-inline: var(--cpd-space-1x);
+}
+.groups {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-2x);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.group {
+    border-radius: var(--cpd-space-2x);
+    background: var(--cpd-color-bg-subtle-secondary);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cpd-color-text-primary) 6%, transparent);
+    overflow: hidden;
+}
+.groupButton {
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-2x);
+    width: 100%;
+    padding: var(--cpd-space-2x) var(--cpd-space-3x);
+    border: 0;
+    background: none;
+    color: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+.groupButton:hover {
+    background: color-mix(in srgb, var(--cpd-color-text-primary) 6%, transparent);
+}
+.groupButton:focus-visible,
+.person:focus-visible,
+.link:focus-visible {
+    outline: var(--cpd-border-width-2) solid var(--cpd-color-border-focused);
+    outline-offset: calc(-1 * var(--cpd-border-width-2));
+}
+.groupText {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+.groupPerson {
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-1x);
+    min-width: 0;
+    font: var(--cpd-font-body-xs-semibold);
+    color: var(--cpd-color-text-secondary);
+}
+.groupName {
+    font: var(--cpd-font-body-sm-semibold);
+}
+.groupMeta {
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-1x);
+    font: var(--cpd-font-body-xs-regular);
+    color: var(--cpd-color-text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+.groupMeta svg,
+.personDetail svg {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    color: var(--cpd-color-icon-success-primary);
+}
+.faces {
+    display: flex;
+    align-items: center;
+    margin-block-start: 2px;
+}
+.face {
+    box-shadow: 0 0 0 2px var(--cpd-color-bg-canvas-default);
+}
+.face + .face {
+    margin-inline-start: -4px;
+}
+.extra {
+    margin-inline-start: var(--cpd-space-1x);
+    font: var(--cpd-font-body-xs-semibold);
+    color: var(--cpd-color-text-secondary);
+}
+.people {
+    display: flex;
+    flex-direction: column;
+    padding: 0 var(--cpd-space-1x) var(--cpd-space-1x);
+}
+.person {
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-2x);
+    padding: var(--cpd-space-1x) var(--cpd-space-2x);
+    border: 0;
+    border-radius: var(--cpd-space-1x);
+    background: none;
+    color: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+.person:hover {
+    background: color-mix(in srgb, var(--cpd-color-text-primary) 6%, transparent);
+}
+.personText {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+.personName {
+    font: var(--cpd-font-body-sm-medium);
+}
+.personDetail {
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-1x);
+    font: var(--cpd-font-body-xs-regular);
+    color: var(--cpd-color-text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+.ellipsis {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+}
+.hidden {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--cpd-space-2x);
+    padding: var(--cpd-space-3x) var(--cpd-space-1x) 0;
+    color: var(--cpd-color-text-secondary);
+}
+.link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--cpd-color-text-link-external);
+    font: var(--cpd-font-body-xs-semibold);
+    cursor: pointer;
+}
