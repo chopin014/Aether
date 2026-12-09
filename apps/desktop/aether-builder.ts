@@ -1,4 +1,4 @@
-import base from "./electron-builder.ts";
+import base, { gameIndexResources } from "./electron-builder.ts";
 import desktopPackageJson from "./package.json" with { type: "json" };
 
 const version = process.env.VERSION ?? desktopPackageJson.version;
@@ -34,7 +34,7 @@ const config = {
         author: "Aether contributors",
         repository: { type: "git", url: "https://github.com/chopin014/Aether" },
     },
-    extraResources: [{ from: "aether", to: "build", filter: ["icon.*"] }, "webapp.asar"],
+    extraResources: [{ from: "aether", to: "build", filter: ["icon.*"] }, "webapp.asar", ...gameIndexResources()],
     // matrix: links are what matrix.to hands to installed apps; im.aetherspace.desktop: carries sign-in callbacks.
     protocols: { name: "Aether", schemes: ["im.aetherspace.desktop", "aether", "matrix"] },
     linux: {

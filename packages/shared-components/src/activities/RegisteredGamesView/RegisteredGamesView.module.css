@@ -31,6 +31,10 @@
     background: var(--cpd-color-bg-info-subtle);
     color: var(--cpd-color-text-info-primary);
 }
+.saveFailed {
+    background: var(--cpd-color-bg-critical-subtle);
+    color: var(--cpd-color-text-critical-primary);
+}
 .notice svg {
     flex: none;
     width: 20px;

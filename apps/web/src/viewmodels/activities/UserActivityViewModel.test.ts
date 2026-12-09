@@ -115,6 +115,50 @@ describe("UserActivityViewModel", () => {
         vm.dispose();
     });
 
+    it("offers to ask someone in the same call to stream their game, and follows the call", () => {
+        const source = new InMemoryActivitySource({ now: () => NOW, ownUserId: () => "@me:x" });
+        source.setActivities("@ana:x", [
+            activity({ id: "music", kind: ActivityKind.Listening, name: "Spotify", join: undefined }),
+            activity(),
+        ]);
+        let state: "ask" | "asked" | undefined;
+        let notify = (): void => {};
+        const streamRequests = {
+            askState: vi.fn(() => state),
+            ask: vi.fn(async () => true),
+            subscribe: vi.fn((listener: () => void) => {
+                notify = listener;
+                return () => {};
+            }),
+        };
+        const vm = new UserActivityViewModel({
+            userId: "@ana:x",
+            isMe: false,
+            source,
+            displayName: "Ana",
+            message: vi.fn(),
+            streamRequests,
+        });
+        // Not in a call together: no button.
+        expect(vm.getSnapshot().activities.map((a) => a.stream)).toEqual([undefined, undefined]);
+
+        state = "ask";
+        notify();
+        // Only the game, not the music.
+        expect(vm.getSnapshot().activities.map((a) => [a.id, a.stream])).toEqual([
+            ["a", "ask"],
+            ["music", undefined],
+        ]);
+        vm.askToStream("music");
+        expect(streamRequests.ask).not.toHaveBeenCalled();
+        vm.askToStream("a");
+        expect(streamRequests.ask).toHaveBeenCalledWith("@ana:x");
+
+        state = "asked";
+        notify();
+        expect(vm.getSnapshot().activities[0].stream).toBe("asked");
+    });
+
     it("opens only web links from buttons", () => {
         const { vm, openUrl } = setup();
         vm.openLink("javascript:alert(1)");
@@ -164,6 +208,34 @@ describe("UserActivityViewModel", () => {
         vm.openPrivacySettings();
         expect(onClose).toHaveBeenCalled();
         expect(openPrivacySettings).toHaveBeenCalled();
+        vm.dispose();
+    });
+
+    it("shows favourite games from the profile and marks the one being played", () => {
+        const { source } = setup();
+        const playing = source.getActivities("@ana:x").find((a) => a.kind === ActivityKind.Playing)!.name;
+        let games = [{ name: playing, id: "Q1" }, { name: "Hades" }];
+        let notify = (): void => undefined;
+        const vm = new UserActivityViewModel({
+            userId: "@ana:x",
+            isMe: false,
+            source,
+            displayName: "Ana",
+            message: vi.fn(),
+            favourites: () => games,
+            subscribeFavourites: (listener) => {
+                notify = listener;
+                return () => undefined;
+            },
+            now: () => NOW,
+        });
+        expect(vm.getSnapshot().collection?.map((g) => [g.name, g.playing ?? false])).toEqual([
+            [playing, true],
+            ["Hades", false],
+        ]);
+        games = [];
+        notify();
+        expect(vm.getSnapshot().collection).toBeUndefined();
         vm.dispose();
     });
 });

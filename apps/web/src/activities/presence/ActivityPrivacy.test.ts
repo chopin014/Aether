@@ -8,8 +8,9 @@ import {
     DEFAULT_ACTIVITY_PRIVACY,
     isSharedInSpace,
     isSharingPaused,
+    recentForViewer,
 } from "./ActivityPrivacy";
-import { ActivityKind, type UserActivity } from "./UserActivity";
+import { ActivityKind, type RecentActivityEntry, type UserActivity } from "./UserActivity";
 
 const NOW = 1_800_000_000_000;
 
@@ -75,6 +76,40 @@ describe("ActivityPrivacy", () => {
         expect(canSeeRecentActivity(privacy({ historyAudience: "same" }), member, NOW)).toBe(true);
         expect(canSeeRecentActivity(privacy({ historyAudience: "nobody" }), friend, NOW)).toBe(false);
         expect(canSeeRecentActivity(privacy({ keepHistory: false }), friend, NOW)).toBe(false);
+        expect(canSeeRecentActivity(privacy({ pausedUntil: NOW + 1000 }), friend, NOW)).toBe(false);
+    });
+
+    it("sends recent activity only of shared kinds, and without track names when details are off", () => {
+        const friend = { relation: "friend" as const };
+        const recent: RecentActivityEntry[] = [
+            { id: "g", kind: ActivityKind.Playing, name: "Hades", lastSeenAt: NOW, badges: [] },
+            {
+                id: "m",
+                kind: ActivityKind.Listening,
+                name: "Spotify",
+                details: "Song title",
+                state: "Artist",
+                lastSeenAt: NOW,
+                badges: [],
+            },
+        ];
+        expect(recentForViewer(privacy(), friend, recent, NOW)).toEqual(recent);
+        expect(recentForViewer(privacy({ pausedUntil: NOW + 1000 }), friend, recent, NOW)).toEqual([]);
+        expect(
+            recentForViewer(
+                privacy({ kinds: { ...DEFAULT_ACTIVITY_PRIVACY.kinds, listening: false } }),
+                friend,
+                recent,
+                NOW,
+            ),
+        ).toEqual([recent[0]]);
+        expect(recentForViewer(privacy({ showDetails: false }), friend, recent, NOW)[1]).toEqual({
+            id: "m",
+            kind: ActivityKind.Listening,
+            name: "Spotify",
+            lastSeenAt: NOW,
+            badges: [],
+        });
     });
 
     it("drops kinds that are not shared", () => {

@@ -1126,7 +1126,22 @@
                 "orbit": "Órbita Aether",
                 "singularity": "Singularidade",
                 "grove": "Bosque dos vaga-lumes"
-            }
+            },
+            "games": "Jogos no seu perfil",
+            "games_hint": "Aparecem no seu mural com a capa. Escolha da lista de jogos ou digite qualquer nome.",
+            "games_search": "Procurar um jogo",
+            "games_add_typed": "Adicionar “%(name)s”",
+            "games_remove": "Remover %(name)s",
+            "games_comment": "Comentário sobre %(name)s",
+            "games_comment_placeholder": "Conte por que você ama esse jogo",
+            "games_favourite": "Jogo favorito",
+            "games_favourite_hint": "Um jogo, e por que você ama ele.",
+            "games_liked": "Jogos que eu curto",
+            "games_liked_hint": "Até %(max)s.",
+            "games_rotation": "Jogando ultimamente",
+            "games_rotation_hint": "O que você anda jogando. Até %(max)s.",
+            "games_want": "Quero jogar",
+            "games_want_hint": "Até %(max)s."
         },
         "channel_kind": {
             "text": "Texto",
@@ -1865,6 +1880,8 @@
             "weeks": "%(count)ssem atrás"
         },
         "ask_to_join": "Pedir para entrar",
+        "ask_to_stream": "Pedir para transmitir",
+        "asked_to_stream": "Pedido enviado",
         "badge": {
             "marathon": "Sessão de %(count)sh",
             "most_played": "Mais jogado · %(count)sh esta semana",
@@ -2038,6 +2055,60 @@
             "streaming": "Transmitindo %(name)s",
             "voice": "Em voz: %(name)s",
             "watching": "Assistindo %(name)s"
-        }
+        },
+        "panel": {
+            "not_sharing": "Não compartilhando",
+            "playing_for": "Jogando há %(time)s",
+            "streaming_for": "Transmitindo há %(time)s",
+            "just_played": "Jogou agora há pouco",
+            "stop_streaming": "Parar transmissão",
+            "join_voice_to_stream": "Entre em um canal de voz para transmitir %(game)s",
+            "stream_game": "Transmitir %(game)s",
+            "label": "Atividade: %(game)s",
+            "live": "AO VIVO"
+        },
+        "collection": {
+            "heading": "Coleção de jogos",
+            "more": {
+                "one": "Mais %(count)s jogo",
+                "other": "Mais %(count)s jogos"
+            },
+            "playing": "%(name)s, jogando agora"
+        },
+        "widgets": {
+            "favourite": "Jogo favorito",
+            "group_looking_for": "Procurando",
+            "group_rating": "Avaliação",
+            "group_skill": "Nível",
+            "in_common_favourite": "Também é um dos seus jogos",
+            "in_common_liked": "Você também curte",
+            "in_common_rotation": "Você também joga",
+            "in_common_short": "Você também",
+            "in_common_want": "Você também quer jogar",
+            "liked": "Jogos que eu curto",
+            "playing": "Jogando",
+            "rotation": "Jogando ultimamente",
+            "show_less": "Mostrar menos",
+            "show_more": {
+                "one": "Mostrar mais %(count)s",
+                "other": "Mostrar mais %(count)s"
+            },
+            "tag_better_than_you": "Melhor que você",
+            "tag_casual": "Casual",
+            "tag_expert": "Experiente",
+            "tag_intermediate": "Intermediário",
+            "tag_kind_of_hate_it": "Meio que odeio",
+            "tag_kind_of_love_it": "Meio que amo",
+            "tag_looking_for_group": "Procurando grupo",
+            "tag_looking_for_tips": "Procurando dicas",
+            "tag_looking_to_discuss": "Bora conversar sobre",
+            "tag_love_it": "Amo",
+            "tag_obsessed": "Viciado",
+            "tag_open_to_play": "Topo uma partida",
+            "tag_open_to_teach": "Posso ensinar",
+            "tag_rage_quitting": "Larguei de raiva",
+            "want_to_play": "Quero jogar"
+        },
+        "save_failed": "Não foi possível salvar suas configurações de atividade na sua conta. Elas já valem neste dispositivo, e o Aether continua tentando."
     }
 }

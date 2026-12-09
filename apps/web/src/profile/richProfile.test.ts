@@ -12,6 +12,7 @@ import {
     EMPTY_RICH_PROFILE,
     MAX_BIO_LENGTH,
     MAX_BOARD_ITEMS,
+    MAX_FAVOURITE_GAMES,
     MAX_LINKS,
     NAME_COLOUR_FIELD,
     parseProfileUrl,
@@ -338,6 +339,77 @@ describe("buildProfileWrites", () => {
         ).toContainEqual({
             key: PRONOUNS_FIELD_UNSTABLE,
             value: [{ language: "pt-BR", summary: "ela/dela" }],
+        });
+    });
+});
+
+describe("favourite games", () => {
+    it("keeps up to twelve named games with safe ids and MXC icons only", () => {
+        const games = Array.from({ length: 15 }, (_, i) => ({ name: `Game ${i}`, id: `Q${i}` }));
+        const parsed = parseRichProfile({
+            [RICH_PROFILE_FIELD]: {
+                games: [
+                    { name: "Hades", id: "Q1", mxc: "mxc://example.org/abc" },
+                    { name: "Bad icon", mxc: "https://example.org/x.png", id: "<script>" },
+                    { id: "Q2" },
+                    ...games,
+                ],
+            },
+        });
+        expect(parsed.games?.slice(0, 2)).toEqual([
+            { name: "Hades", id: "Q1", mxc: "mxc://example.org/abc" },
+            { name: "Bad icon" },
+        ]);
+        expect(parsed.games).toHaveLength(MAX_FAVOURITE_GAMES);
+        expect(parseRichProfile({}).games).toBeUndefined();
+    });
+
+    it("saves the games and drops the key when there are none", () => {
+        const field = serialiseRichField({ ...EMPTY_RICH_PROFILE, games: [{ name: "Factorio", id: "Q16972008" }] });
+        expect(field).toEqual({ v: 1, games: [{ name: "Factorio", id: "Q16972008" }] });
+        expect(serialiseRichField({ ...EMPTY_RICH_PROFILE, games: [] }, { games: [{ name: "Old" }] })).toBeUndefined();
+    });
+
+    it("reads the favourite game with its comment and known tags, keeping one skill level", () => {
+        const parsed = parseRichProfile({
+            [RICH_PROFILE_FIELD]: {
+                favourite_game: {
+                    name: "Heroes III",
+                    cover: "mxc://example.org/cover",
+                    comment: "x".repeat(300),
+                    tags: ["obsessed", "expert", "made_up", "casual", "obsessed", "open_to_play"],
+                },
+                rotation: [{ name: "Factorio", tags: "expert" }, { comment: "no name" }, { name: "Hades" }],
+                want_to_play: [{ name: "Silksong", cover: "https://example.org/c.jpg" }],
+            },
+        });
+        expect(parsed.favouriteGame).toEqual({
+            name: "Heroes III",
+            cover: "mxc://example.org/cover",
+            comment: "x".repeat(200),
+            tags: ["casual", "obsessed", "open_to_play"],
+        });
+        expect(parsed.rotation).toEqual([{ name: "Factorio" }, { name: "Hades" }]);
+        // Covers must be on Matrix media, never an outside link that would reveal who looks at the profile.
+        expect(parsed.wantToPlay).toEqual([{ name: "Silksong" }]);
+    });
+
+    it("saves every game list under its own key and keeps keys from newer clients", () => {
+        const field = serialiseRichField(
+            {
+                ...EMPTY_RICH_PROFILE,
+                favouriteGame: { name: "Hades", cover: "mxc://example.org/c", tags: ["love_it"], comment: undefined },
+                rotation: [{ name: "Factorio", comment: "Main bus" }],
+                wantToPlay: [{ name: "Silksong", id: "Q1" }],
+            },
+            { future: 1, rotation: [{ name: "Old" }] },
+        );
+        expect(field).toEqual({
+            v: 1,
+            future: 1,
+            favourite_game: { name: "Hades", cover: "mxc://example.org/c", tags: ["love_it"] },
+            rotation: [{ name: "Factorio", comment: "Main bus" }],
+            want_to_play: [{ name: "Silksong", id: "Q1" }],
         });
     });
 });

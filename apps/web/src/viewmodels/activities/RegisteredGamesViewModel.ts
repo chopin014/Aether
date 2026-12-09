@@ -7,7 +7,7 @@ import {
 
 import { type ActivitySource, OWN_SETTINGS_CHANGED } from "../../activities/presence/ActivitySource";
 import { type RegisteredGame } from "../../activities/presence/RegisteredGame";
-import { platformLabel } from "./activityPresentation";
+import { activityImageUrl, platformLabel } from "./activityPresentation";
 import { openActivityPrivacySettings } from "./activityContext";
 
 interface Props {
@@ -22,7 +22,7 @@ function toRow(game: RegisteredGame): RegisteredGameRow {
         name: game.name,
         detectedName: game.detectedName,
         platformLabel: platformLabel(game.platform) ?? game.platform,
-        iconUrl: game.iconUrl,
+        iconUrl: activityImageUrl(game.iconUrl),
         sharing: game.sharing,
         hideFromHistory: game.hideFromHistory,
         addedByUser: game.addedByUser,
@@ -60,6 +60,7 @@ export class RegisteredGamesViewModel
         return {
             detection: environment.detection,
             wayland: environment.wayland,
+            saveFailed: source.settingsSaveFailed(),
             current: games.find((game) => game.playing),
             games,
             candidates: source.getCandidates().map((candidate) => ({

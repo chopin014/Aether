@@ -12,6 +12,7 @@ import {
     type UserActivity,
 } from "../../activities/presence/UserActivity";
 import { _t } from "../../languageHandler";
+import { mediaFromMxc } from "../../customisations/Media";
 
 /** The card kind for an activity kind. */
 export function cardKind(kind: ActivityKind): ActivityCardKind {
@@ -106,14 +107,24 @@ export function toCardData(activity: UserActivity): ActivityCardData {
         partyMax: activity.party?.max,
         startedAt: activity.startedAt,
         endsAt: activity.endsAt,
-        imageUrl: activity.assets?.largeImageUrl ?? activity.game?.iconUrl,
+        imageUrl: activityImageUrl(activity.assets?.largeImageUrl ?? activity.game?.iconUrl),
         imageText: activity.assets?.largeText,
-        badgeImageUrl: activity.assets?.smallImageUrl,
+        badgeImageUrl: activityImageUrl(activity.assets?.smallImageUrl, 32),
         badgeText: activity.assets?.smallText,
         platformLabel: platformLabel(activity.game?.platform),
         buttons: activity.buttons?.filter((button) => isSafeLink(button.url)).slice(0, 2),
         join: activity.join ? (activity.join.kind === "ask" ? "ask" : "join") : undefined,
     };
+}
+
+/**
+ * A URL an image element can load: game icons are uploaded to the sharer's homeserver as `mxc://` and fetched through
+ * the authenticated media API; https links pass through; anything else is dropped.
+ */
+export function activityImageUrl(url: string | undefined, size = 96): string | undefined {
+    if (!url) return undefined;
+    if (url.startsWith("mxc://")) return mediaFromMxc(url).getSquareThumbnailHttp(size) ?? undefined;
+    return /^https:\/\//i.test(url) ? url : undefined;
 }
 
 /** What a recent-activity row shows for this entry. */
@@ -123,7 +134,7 @@ export function toRecentItem(entry: RecentActivityEntry): RecentActivityItem {
         kind: cardKind(entry.kind),
         name: entry.name,
         detail: entry.details ?? entry.state,
-        imageUrl: entry.iconUrl,
+        imageUrl: activityImageUrl(entry.iconUrl),
         platformLabel: platformLabel(entry.platform),
         lastSeenAt: entry.lastSeenAt,
         badges: entry.badges,

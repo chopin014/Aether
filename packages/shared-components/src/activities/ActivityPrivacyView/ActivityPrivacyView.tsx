@@ -1,6 +1,7 @@
 import React, { type JSX, useId, useState } from "react";
 import { Avatar, Button, Form, H3, RadioInput, Search, Text, ToggleInput } from "@vector-im/compound-web";
 import PauseSolidIcon from "@vector-im/compound-design-tokens/assets/web/icons/pause-solid";
+import ErrorSolidIcon from "@vector-im/compound-design-tokens/assets/web/icons/error-solid";
 
 import { type ViewModel, useViewModel } from "../../core/viewmodel";
 import { useI18n } from "../../core/i18n/i18nContext";
@@ -39,6 +40,8 @@ export interface ActivityHiddenPerson {
 /** Everything the activity privacy page shows. */
 export interface ActivityPrivacyViewSnapshot {
     sharing: boolean;
+    /** The choices could not be saved to the account yet; they apply on this device and saving is retried. */
+    saveFailed?: boolean;
     /** While paused, when sharing resumes in words, such as "until 18:30" or "until you resume". */
     pausedUntilLabel?: string;
     audience: ActivityAudienceChoice;
@@ -213,6 +216,14 @@ export function ActivityPrivacyView({
 
     return (
         <div className={styles.root} data-testid="activityPrivacyPanel">
+            {snapshot.saveFailed && (
+                <div className={styles.saveFailed} role="alert">
+                    <ErrorSolidIcon aria-hidden="true" />
+                    <Text as="p" size="sm">
+                        {_t("activities|save_failed")}
+                    </Text>
+                </div>
+            )}
             <section className={styles.section}>
                 <ToggleRow
                     id={`${base}-sharing`}

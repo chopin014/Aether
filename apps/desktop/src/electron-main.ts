@@ -10,7 +10,8 @@ Please see LICENSE files in the repository root for full details.
 
 // Squirrel on windows starts the app with various flags as hooks to tell us when we've been installed/uninstalled etc.
 import "./squirrelhooks.js";
-import { setupDesktopAudio, selectPortalDesktopAudio } from "./desktop-audio.js";
+import { setupDesktopAudio, selectRequestedDesktopAudio, selectPortalDesktopAudio } from "./desktop-audio.js";
+import { setupActivities } from "./activities/setupActivities.js";
 import { setupRemotePlayClipboard } from "./remote-play-clipboard.js";
 import { setupRemotePlayPads } from "./remote-play-pads.js";
 import {
@@ -474,9 +475,12 @@ app.on("ready", async () => {
     setupDesktopAudio(global.mainWindow.webContents);
     setupRemotePlayPads(global.mainWindow.webContents);
     setupRemotePlayClipboard(global.mainWindow.webContents);
+    const activities = setupActivities(() => global.mainWindow?.webContents);
 
     session.defaultSession.setDisplayMediaRequestHandler(
-        (_, callback) => {
+        (request, callback) => {
+            // "Stream <game>": the game's window was chosen before the share started, so no picker is shown.
+            if (activities.answerGoLive(request, callback, selectRequestedDesktopAudio)) return;
             if (process.env.XDG_SESSION_TYPE === "wayland") {
                 // On Wayland, calling getSources() opens the xdg-desktop-portal picker.
                 // The user can only select a single source there, so Electron will return an array with exactly one entry.

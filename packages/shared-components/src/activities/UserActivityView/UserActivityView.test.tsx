@@ -7,7 +7,8 @@ import { fn } from "storybook/test";
 
 import * as stories from "./UserActivityView.stories";
 
-const { Popout, FullProfile, OwnProfile, OwnProfilePaused } = composeStories(stories);
+const { Popout, PopoutInCall, PopoutAskedToStream, FullProfile, OwnProfile, OwnProfilePaused, PopoutWithCollection } =
+    composeStories(stories);
 
 describe("UserActivityView", () => {
     it("shows only current activity in the popout", async () => {
@@ -17,6 +18,22 @@ describe("UserActivityView", () => {
         expect(screen.queryByText("Recent activity")).toBeNull();
         await userEvent.click(screen.getByRole("button", { name: "Ask to join" }));
         expect(askToJoin).toHaveBeenCalledWith("val");
+    });
+
+    it("offers to ask someone in the same call to stream, once", async () => {
+        const askToStream = fn();
+        const { unmount } = render(<PopoutInCall askToStream={askToStream} />);
+        await userEvent.click(screen.getByRole("button", { name: "Ask to stream" }));
+        expect(askToStream).toHaveBeenCalledWith("val");
+        unmount();
+
+        render(<PopoutAskedToStream askToStream={askToStream} />);
+        expect(screen.getByRole("button", { name: "Asked to stream" })).toBeDisabled();
+    });
+
+    it("does not offer to ask for a stream outside a call", () => {
+        render(<Popout />);
+        expect(screen.queryByRole("button", { name: "Ask to stream" })).toBeNull();
     });
 
     it("shows recent activity with Discord's badges on the full profile", () => {
@@ -59,5 +76,17 @@ describe("UserActivityView", () => {
     it("renders nothing when there is nothing to show", () => {
         const { container } = render(<Popout activities={[]} />);
         expect(container.querySelector("[data-variant]")).toBeNull();
+    });
+
+    it("shows four games and +N in the popout, and leaves them to the board on the full profile", () => {
+        const { unmount } = render(<PopoutWithCollection />);
+        expect(screen.getByRole("heading", { name: "Game collection" })).toBeVisible();
+        expect(screen.getByLabelText("2 more games")).toHaveTextContent("+2");
+        expect(screen.getByTitle("VALORANT, playing now")).toBeVisible();
+        expect(screen.getByTitle("Hades")).toBeVisible();
+        expect(screen.queryByTitle("Minecraft")).toBeNull();
+        unmount();
+        render(<PopoutWithCollection variant="profile" activities={[]} />);
+        expect(screen.queryByRole("heading", { name: "Game collection" })).toBeNull();
     });
 });

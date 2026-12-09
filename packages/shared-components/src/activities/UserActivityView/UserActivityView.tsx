@@ -20,6 +20,7 @@ import {
     type ActivityCardData,
     type ActivityCardKind,
 } from "../ActivityCard";
+import { GameCover } from "../ProfileGamesView/ProfileGamesView";
 import styles from "./UserActivityView.module.css";
 
 /** Something notable about a past activity. */
@@ -45,6 +46,21 @@ export interface RecentActivityItem {
     badges: RecentActivityBadgeData[];
 }
 
+/** One game from the person's profile, in the popout's game strip. */
+export interface GameCollectionItem {
+    id: string;
+    name: string;
+    /** Square icon. */
+    imageUrl?: string;
+    /** Portrait cover art. */
+    coverUrl?: string;
+    /** The person is playing it right now. */
+    playing?: boolean;
+}
+
+/** How many collection icons the popout shows before "+N", as Discord does. */
+const POPOUT_COLLECTION = 4;
+
 /** Everything the activity part of a profile shows. */
 export interface UserActivityViewSnapshot {
     /** The profile is the viewer's own. */
@@ -57,12 +73,16 @@ export interface UserActivityViewSnapshot {
     sharingSummary?: string;
     /** On the viewer's own profile, sharing is paused. */
     paused?: boolean;
+    /** Favourite games the person picked for their profile. */
+    collection?: GameCollectionItem[];
 }
 
 /** Actions from the activity part of a profile. */
 export interface UserActivityViewActions {
     join(this: void, activityId: string): void;
     askToJoin(this: void, activityId: string): void;
+    /** Ask the person, in the same call, to stream the game. */
+    askToStream(this: void, activityId: string): void;
     openLink(this: void, url: string): void;
     /** Remove an entry from the viewer's own recent activity. */
     removeRecent(this: void, entryId: string): void;
@@ -175,6 +195,46 @@ function RecentMenu({ onRemove }: { onRemove: () => void }): JSX.Element {
     );
 }
 
+/** The games on the person's profile, as a strip of covers in the popout; the full profile shows them on its board. */
+function GameCollection({ items }: { items: GameCollectionItem[] }): JSX.Element {
+    const { translate: _t } = useI18n();
+    const shown = items.slice(0, POPOUT_COLLECTION);
+    const more = items.length - shown.length;
+    return (
+        <section className={styles.collection} aria-label={_t("activities|collection|heading")}>
+            <Text as="h3" size="xs" weight="semibold" className={styles.collectionHeading}>
+                {_t("activities|collection|heading")}
+            </Text>
+            <ul className={styles.collectionList}>
+                {shown.map((item) => (
+                    <li
+                        key={item.id}
+                        title={item.playing ? _t("activities|collection|playing", { name: item.name }) : item.name}
+                    >
+                        <GameCover
+                            game={{
+                                name: item.name,
+                                coverUrl: item.coverUrl,
+                                iconUrl: item.imageUrl,
+                                playing: item.playing,
+                            }}
+                            size="sm"
+                        />
+                    </li>
+                ))}
+                {more > 0 && (
+                    <li
+                        className={styles.collectionMore}
+                        aria-label={_t("activities|collection|more", { count: more })}
+                    >
+                        +{more}
+                    </li>
+                )}
+            </ul>
+        </section>
+    );
+}
+
 /**
  * What a person is doing now and, on the full profile, what they did recently, like Discord's profile "Activity"
  * tab. Renders nothing when there is nothing to show, so the profile can show its own empty state.
@@ -186,10 +246,12 @@ function RecentMenu({ onRemove }: { onRemove: () => void }): JSX.Element {
  */
 export function UserActivityView({ vm, variant, now: frozen }: UserActivityViewProps): JSX.Element | null {
     const { translate: _t } = useI18n();
-    const { isMe, activities, recent, sharingSummary, paused } = useViewModel(vm);
+    const { isMe, activities, recent, sharingSummary, paused, collection } = useViewModel(vm);
     const showRecent = variant === "profile" && recent !== undefined && (recent.length > 0 || isMe);
     const now = useActivityNow(false, frozen);
-    if (!activities.length && !showRecent) return null;
+    // The full profile shows these games on its board instead.
+    const showCollection = variant === "popout" && !!collection?.length;
+    if (!activities.length && !showRecent && !showCollection) return null;
 
     const ownMenu = (activity: ActivityCardData): { id: string; label: string; onSelect: () => void }[] =>
         isMe
@@ -209,12 +271,14 @@ export function UserActivityView({ vm, variant, now: frozen }: UserActivityViewP
 
     return (
         <div className={styles.root} data-variant={variant}>
+            {showCollection && <GameCollection items={collection} />}
             {activities.map((activity) => (
                 <ActivityCard
                     key={activity.id}
                     activity={activity}
                     onJoin={vm.join}
                     onAskToJoin={vm.askToJoin}
+                    onAskToStream={vm.askToStream}
                     onOpenLink={vm.openLink}
                     menu={ownMenu(activity)}
                     now={frozen}

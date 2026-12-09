@@ -20,6 +20,14 @@ describe("ActivityPrivacyView", () => {
         expect(pause).toHaveBeenCalledWith("1h");
     });
 
+    it("says when choices could not be saved to the account", () => {
+        const { unmount } = render(<Default />);
+        expect(screen.queryByRole("alert")).toBeNull();
+        unmount();
+        render(<Default saveFailed />);
+        expect(screen.getByRole("alert").textContent).toContain("They already apply on this device");
+    });
+
     it("shows a pause and resumes it", async () => {
         const resume = fn();
         render(<Paused resume={resume} />);

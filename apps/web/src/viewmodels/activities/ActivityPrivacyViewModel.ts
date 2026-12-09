@@ -135,6 +135,7 @@ export class ActivityPrivacyViewModel
 
         return {
             sharing: privacy.sharing,
+            saveFailed: source.settingsSaveFailed(),
             pausedUntilLabel,
             audience: privacy.audience,
             spaceDefault: this.pending?.value ?? privacy.spaceDefault,

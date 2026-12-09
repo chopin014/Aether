@@ -19,6 +19,14 @@ describe("RegisteredGamesView", () => {
         expect(screen.getByText("Not in recent activity")).toBeVisible();
     });
 
+    it("says when changes could not be saved to the account", () => {
+        const { unmount } = render(<Default />);
+        expect(screen.queryByRole("alert")).toBeNull();
+        unmount();
+        render(<Default saveFailed />);
+        expect(screen.getByRole("alert").textContent).toContain("be saved to your account");
+    });
+
     it("turns sharing off for one game", async () => {
         const setSharing = fn();
         render(<Default setSharing={setSharing} />);

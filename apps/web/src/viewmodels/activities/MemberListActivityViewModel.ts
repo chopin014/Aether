@@ -15,7 +15,7 @@ import defaultDispatcher from "../../dispatcher/dispatcher";
 import { Action } from "../../dispatcher/actions";
 import { type ViewUserPayload } from "../../dispatcher/payloads/ViewUserPayload";
 import { mediaFromMxc } from "../../customisations/Media";
-import { cardKind, groupKey, nextActivityExpiry, primaryActivity } from "./activityPresentation";
+import { activityImageUrl, cardKind, groupKey, nextActivityExpiry, primaryActivity } from "./activityPresentation";
 import { openActivityPrivacySettings } from "./activityContext";
 
 interface Props {
@@ -91,13 +91,13 @@ export class MemberListActivityViewModel
             if (group) {
                 group.people.push(person);
                 group.latest = Math.max(group.latest, activity.startedAt ?? 0);
-                group.imageUrl ??= activity.assets?.largeImageUrl ?? activity.game?.iconUrl;
+                group.imageUrl ??= activityImageUrl(activity.assets?.largeImageUrl ?? activity.game?.iconUrl);
             } else {
                 groups.set(key, {
                     id: key,
                     kind: cardKind(activity.kind),
                     name: activity.name,
-                    imageUrl: activity.assets?.largeImageUrl ?? activity.game?.iconUrl,
+                    imageUrl: activityImageUrl(activity.assets?.largeImageUrl ?? activity.game?.iconUrl),
                     people: [person],
                     latest: activity.startedAt ?? 0,
                 });

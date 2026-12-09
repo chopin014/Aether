@@ -112,6 +112,24 @@ describe("SettingsStore", () => {
             });
         });
 
+        describe("activities", () => {
+            afterEach(() => {
+                localStorage.removeItem("mx_labs_feature_feature_activities");
+            });
+
+            it("are on unless config.json says otherwise", () => {
+                expect(SettingsStore.getValue("feature_activities")).toBe(true);
+                SdkConfig.put({ features: { feature_activities: false } });
+                expect(SettingsStore.getValue("feature_activities")).toBe(false);
+            });
+
+            it("are off when config.json says so, even for someone who turned them on in Labs", () => {
+                localStorage.setItem("mx_labs_feature_feature_activities", JSON.stringify(true));
+                SdkConfig.put({ features: { feature_activities: false } });
+                expect(SettingsStore.getValue("feature_activities")).toBe(false);
+            });
+        });
+
         describe("the room timeline host", () => {
             /** A choice saved on this device by its Labs toggle. */
             const savedOnDevice = (enabled: boolean): void =>

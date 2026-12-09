@@ -22,6 +22,8 @@ export interface RegisteredGame {
 /** A running program that looks like a game but is not in the game list, offered by "Add it!". */
 export interface GameCandidate {
     pid: number;
+    /** The key the program gets once added; never its path, which stays on this computer. */
+    key: string;
     name: string;
     exePath: string;
     platform: GamePlatform;

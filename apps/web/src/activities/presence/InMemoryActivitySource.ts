@@ -94,7 +94,7 @@ export class InMemoryActivitySource implements ActivitySource {
         this.candidates = this.candidates.filter((c) => c.pid !== pid);
         this.games = [
             {
-                id: candidate.exePath,
+                id: candidate.key,
                 name: name?.trim() || candidate.name,
                 detectedName: candidate.name,
                 platform: candidate.platform,
@@ -131,6 +131,10 @@ export class InMemoryActivitySource implements ActivitySource {
 
     public environment(): ActivityEnvironment {
         return this.env;
+    }
+
+    public settingsSaveFailed(): boolean {
+        return false;
     }
 
     public subscribe(listener: (changed: string[]) => void): () => void {

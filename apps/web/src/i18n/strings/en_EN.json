@@ -159,6 +159,12 @@
         "settings_privacy_keywords": "activity games playing listening status share privacy pause",
         "settings_privacy_title": "Activity privacy",
         "show_my_activity": "Show my activity to %(name)s",
+        "stream_request": {
+            "accept": "Stream",
+            "decline": "Not now",
+            "description": "%(name)s asked you to stream %(game)s.",
+            "title": "Stream request"
+        },
         "summary_friends": "Visible to your friends",
         "summary_friends_spaces": {
             "one": "Visible to your friends and %(count)s Space",

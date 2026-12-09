@@ -38,6 +38,8 @@ export interface ActivityCardData {
     buttons?: ActivityCardButton[];
     /** The viewer may join directly, or only ask to join. */
     join?: "join" | "ask";
+    /** Both are in the same call: the viewer may ask them to stream the game, or just did. */
+    stream?: "ask" | "asked";
 }
 
 /** An entry in the card's ⋯ menu. */
@@ -55,6 +57,8 @@ export interface ActivityCardProps {
     onJoin?: (id: string) => void;
     /** Ask the person to join. Shown when `activity.join` is "ask". */
     onAskToJoin?: (id: string) => void;
+    /** Ask the person to stream the game. Shown when `activity.stream` is set. */
+    onAskToStream?: (id: string) => void;
     /** Open one of the activity's links. The host decides how to warn about leaving the app. */
     onOpenLink?: (url: string) => void;
     menu?: ActivityCardMenuItem[];
@@ -140,6 +144,7 @@ export function ActivityCard({
     activity,
     onJoin,
     onAskToJoin,
+    onAskToStream,
     onOpenLink,
     menu,
     hideHeading,
@@ -259,7 +264,7 @@ export function ActivityCard({
                     </Text>
                 </div>
             )}
-            {(activity.join || !!activity.buttons?.length) && (
+            {(activity.join || !!activity.buttons?.length || (activity.stream && onAskToStream)) && (
                 <div className={styles.actions}>
                     {activity.join === "join" && onJoin && (
                         <Button size="md" kind="primary" onClick={() => onJoin(activity.id)}>
@@ -269,6 +274,18 @@ export function ActivityCard({
                     {activity.join === "ask" && onAskToJoin && (
                         <Button size="md" kind="primary" onClick={() => onAskToJoin(activity.id)}>
                             {_t("activities|ask_to_join")}
+                        </Button>
+                    )}
+                    {activity.stream && onAskToStream && (
+                        <Button
+                            size="md"
+                            kind="secondary"
+                            disabled={activity.stream === "asked"}
+                            onClick={() => onAskToStream(activity.id)}
+                        >
+                            {activity.stream === "asked"
+                                ? _t("activities|asked_to_stream")
+                                : _t("activities|ask_to_stream")}
                         </Button>
                     )}
                     {activity.buttons?.slice(0, 2).map((button) => (

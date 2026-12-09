@@ -1,0 +1,189 @@
+.editor {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-5x);
+}
+
+.block {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-2x);
+}
+
+.blockTitle,
+.hint {
+    margin: 0;
+}
+
+.hint {
+    color: var(--cpd-color-text-secondary);
+}
+
+.entry {
+    display: flex;
+    gap: var(--cpd-space-4x);
+    padding: var(--cpd-space-3x);
+    border-radius: var(--cpd-space-3x);
+    background: var(--cpd-color-bg-subtle-secondary);
+}
+
+.entryFields {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: var(--cpd-space-2x);
+    min-width: 0;
+}
+
+.entryHeading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--cpd-space-2x);
+}
+
+.comment {
+    box-sizing: border-box;
+    width: 100%;
+    padding: var(--cpd-space-2x) var(--cpd-space-3x);
+    border: var(--cpd-border-width-1) solid var(--cpd-color-border-interactive-primary);
+    border-radius: var(--cpd-space-2x);
+    background: var(--cpd-color-bg-canvas-default);
+    color: var(--cpd-color-text-primary);
+    font: var(--cpd-font-body-sm-regular);
+    resize: vertical;
+}
+
+.tagGroup {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--cpd-space-1x);
+    margin: 0;
+    padding: 0;
+    border: none;
+}
+
+.tagGroupLabel {
+    float: left;
+    margin-inline-end: var(--cpd-space-1x);
+    padding: 0;
+    color: var(--cpd-color-text-secondary);
+    font: var(--cpd-font-body-xs-semibold);
+}
+
+.tagToggle {
+    padding: 2px var(--cpd-space-2x);
+    border: var(--cpd-border-width-1) solid var(--cpd-color-border-interactive-secondary);
+    border-radius: var(--cpd-space-4x);
+    background: none;
+    color: var(--cpd-color-text-secondary);
+    font: var(--cpd-font-body-xs-medium);
+    cursor: pointer;
+}
+
+.tagToggle:hover,
+.tagToggle:focus-visible {
+    border-color: var(--cpd-color-border-interactive-hovered);
+    color: var(--cpd-color-text-primary);
+}
+
+.tagToggle[aria-pressed="true"] {
+    border-color: var(--cpd-color-bg-accent-rest);
+    background: var(--cpd-color-bg-accent-rest);
+    color: var(--cpd-color-text-on-solid-primary);
+}
+
+.covers {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, 72px);
+    gap: var(--cpd-space-3x);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.coverItem {
+    position: relative;
+}
+
+.coverItem .remove {
+    position: absolute;
+    inset-block-start: calc(-1 * var(--cpd-space-2x));
+    inset-inline-end: calc(-1 * var(--cpd-space-2x));
+    background: var(--cpd-color-bg-canvas-default);
+    box-shadow: 0 0 0 1px var(--cpd-color-border-interactive-secondary);
+}
+
+.remove {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: var(--cpd-space-6x);
+    height: var(--cpd-space-6x);
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: none;
+    color: var(--cpd-color-icon-secondary);
+    font: var(--cpd-font-body-md-semibold);
+    cursor: pointer;
+}
+
+.remove:hover,
+.remove:focus-visible {
+    background: var(--cpd-color-bg-subtle-primary);
+    color: var(--cpd-color-icon-primary);
+}
+
+.picker {
+    position: relative;
+}
+
+.search {
+    box-sizing: border-box;
+    width: 100%;
+    padding: var(--cpd-space-2x) var(--cpd-space-3x);
+    border: var(--cpd-border-width-1) solid var(--cpd-color-border-interactive-primary);
+    border-radius: var(--cpd-space-2x);
+    background: var(--cpd-color-bg-canvas-default);
+    color: var(--cpd-color-text-primary);
+    font: var(--cpd-font-body-md-regular);
+}
+
+.results {
+    display: flex;
+    flex-direction: column;
+    margin: var(--cpd-space-1x) 0 0;
+    padding: var(--cpd-space-1x);
+    border: var(--cpd-border-width-1) solid var(--cpd-color-border-interactive-secondary);
+    border-radius: var(--cpd-space-2x);
+    background: var(--cpd-color-bg-canvas-default);
+    list-style: none;
+}
+
+.results button {
+    width: 100%;
+    padding: var(--cpd-space-2x) var(--cpd-space-3x);
+    border: none;
+    border-radius: var(--cpd-space-1x);
+    background: none;
+    color: var(--cpd-color-text-primary);
+    font: var(--cpd-font-body-md-regular);
+    text-align: start;
+    cursor: pointer;
+}
+
+.results button:hover,
+.results button:focus-visible {
+    background: var(--cpd-color-bg-subtle-secondary);
+}
+
+.visuallyHidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}

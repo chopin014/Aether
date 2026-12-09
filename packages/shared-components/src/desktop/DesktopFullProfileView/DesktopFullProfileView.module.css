@@ -198,6 +198,12 @@
     padding-block: var(--cpd-space-4x);
     animation: desktop-full-profile-panel 180ms ease-out;
 }
+.boardPanel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-4x);
+}
+
 .board {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));

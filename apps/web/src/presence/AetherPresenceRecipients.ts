@@ -3,15 +3,19 @@ import { KnownMembership } from "matrix-js-sdk/src/types";
 
 import { MAX_RECIPIENTS, MAX_ROOM_MEMBERS } from "./aetherPresence";
 
-/** Whether the room is a DM according to the `m.direct` account data, and with whom. */
-function directPartners(client: MatrixClient): Set<string> {
+/** People with a DM both sides are joined to, according to the `m.direct` account data (Aether's friends). */
+export function directPartners(client: MatrixClient): Set<string> {
     const partners = new Set<string>();
     const direct = client.getAccountData(EventType.Direct)?.getContent<Record<string, string[]>>() ?? {};
     for (const [userId, roomIds] of Object.entries(direct)) {
         if (!Array.isArray(roomIds)) continue;
         for (const roomId of roomIds) {
             const room = client.getRoom(roomId);
-            if (room?.getMyMembership() === KnownMembership.Join && room.getMember(userId)) {
+            // Someone who left, was banned or never accepted the invite is not a friend any more.
+            if (
+                room?.getMyMembership() === KnownMembership.Join &&
+                room.getMember(userId)?.membership === KnownMembership.Join
+            ) {
                 partners.add(userId);
                 break;
             }
