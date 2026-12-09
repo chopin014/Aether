@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -157,9 +150,13 @@ describe("Element Call's fast lane", () => {
         expect(room.listenerCount(RoomEvent.DataReceived)).toBe(0);
     });
 
-    it("lets sealed messages skip LiveKit's own data encryption, and nothing else", () => {
+    it("lets sealed messages and remote play's controller packets skip LiveKit's own data encryption, and nothing else", () => {
         const send = slice("\tsendDataPacket(e, t) {", "\t\t\tt === My.RELIABLE && (e.sequence");
-        expect(send).toContain('!(e.value?.case === "user" && e.value.value?.topic === aetherSealedTopic)');
+        // Both are sealed end to end already: Olm for sealed messages, each grant's own key for controller packets.
+        expect(send).toContain(
+            '!(e.value?.case === "user" && (e.value.value?.topic === aetherSealedTopic || ' +
+                "e.value.value?.topic === aetherRemotePlayInputTopic))",
+        );
     });
 });
 

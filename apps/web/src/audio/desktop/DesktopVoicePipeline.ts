@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import { logger } from "matrix-js-sdk/src/logger";
 import { type ElementCallMediaSettings, type ElementCallHandle } from "@element-hq/element-call-component/api";
 
@@ -109,6 +102,7 @@ export class DesktopVoicePipeline {
     private watchers: string[] = [];
     private stopListening?: () => void;
     private stopShortcuts?: () => void;
+    private screenShareQualityChanges = 0;
     private screenShareQuality: ScreenShareQualityPreference = {
         resolutionHeight: 1080,
         frameRate: 30,
@@ -141,6 +135,11 @@ export class DesktopVoicePipeline {
         return this.processor;
     }
 
+    /** Counts changes to the screen share quality preference, so a writer can tell whether another wrote since. */
+    public get screenShareQualityRevision(): number {
+        return this.screenShareQualityChanges;
+    }
+
     /** Current screen share quality preference shared between the source picker and call stage. */
     public getScreenShareQuality(): ScreenShareQualityPreference {
         return resolveScreenShareQuality(this.screenShareQuality);
@@ -152,6 +151,7 @@ export class DesktopVoicePipeline {
             ...this.screenShareQuality,
             ...patch,
         });
+        this.screenShareQualityChanges++;
         for (const handle of this.handles) {
             handle
                 .configureMedia({ screenShareQuality: this.screenShareQuality })

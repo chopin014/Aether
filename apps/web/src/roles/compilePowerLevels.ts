@@ -1,11 +1,4 @@
 /*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
-/*
  * Turning a server's roles into each room's power levels, so the homeserver enforces them.
  *
  * Matrix gives each person one number per room and each action one threshold: someone may act when their number

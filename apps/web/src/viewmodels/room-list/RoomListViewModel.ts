@@ -32,6 +32,8 @@ import {
 } from "./DesktopChannelSections";
 import { reportLayoutError, showCreateCategory } from "./serverCategories";
 import { SpaceLayoutStore, SpaceLayoutStoreEvent } from "../../stores/space-layout/SpaceLayoutStore";
+import { viewedAsPermissions, ViewAsRoleStore, ViewAsRoleStoreEvent } from "../../roles/ViewAsRoleStore";
+import { RoleStore, RoleStoreEvent } from "../../roles/RoleStore";
 import { TimedMutes } from "../../stores/notifications/TimedMutes";
 import { ServerNotificationDefaults } from "../../stores/notifications/ServerNotifications";
 import { getCategories } from "../../stores/space-layout/SpaceLayout";
@@ -330,6 +332,18 @@ export class RoomListViewModel
             this.onSpaceLayoutChanged as (...args: unknown[]) => void,
         );
 
+        // Viewing the server as some roles hides the channels they can't see, and so do changes to those roles
+        this.disposables.trackListener(
+            ViewAsRoleStore.instance,
+            ViewAsRoleStoreEvent.Changed,
+            this.onViewAsRoleChanged,
+        );
+        this.disposables.trackListener(
+            RoleStore.instance,
+            RoleStoreEvent.Changed,
+            this.onServerRolesChanged as (...args: unknown[]) => void,
+        );
+
         // Folder states waiting to be saved belong to the server that was open
         this.disposables.trackListener(props.spaceStore, UPDATE_SELECTED_SPACE, this.onSelectedSpaceChanged);
 
@@ -399,6 +413,14 @@ export class RoomListViewModel
         // A folder's server changing changes what the folder holds.
         if (spaceId === this.roomsResult.spaceId || this.folderLayout?.byId.has(spaceId))
             void this.updateRoomListData();
+    };
+
+    private readonly onViewAsRoleChanged = (): void => {
+        void this.updateRoomListData();
+    };
+
+    private readonly onServerRolesChanged = (spaceId: string): void => {
+        if (ViewAsRoleStore.instance.rolesFor(spaceId)) void this.updateRoomListData();
     };
 
     private readonly onSelectedSpaceChanged = (): void => {
@@ -1327,7 +1349,10 @@ export class RoomListViewModel
 
         // Update section header view models with current rooms for unread state tracking
         const space = this.channelListSpace;
-        const canEdit = !!space && SpaceLayoutStore.instance.canEditLayout(space);
+        // Viewing the server as some roles, only what those roles may do is offered, as on Discord.
+        const viewedAs = space && viewedAsPermissions(this.props.client, space);
+        const canEdit =
+            !!space && SpaceLayoutStore.instance.canEditLayout(space) && (viewedAs?.has("manage_channels") ?? true);
         const categories = getDesktopCategories(this.roomsResult);
         const members = getDesktopCategoryMembers(this.roomsResult);
         for (const section of this.channelSections(this.roomsResult)) {
@@ -1400,7 +1425,7 @@ export class RoomListViewModel
                           hideMutedChannels: SpaceLayoutStore.instance.isHidingMutedChannels(space),
                           canCreateChannel: hasCreateRoomRights(this.props.client, space),
                           canCreateCategory: canEdit,
-                          canInvite: shouldShowSpaceInvite(space),
+                          canInvite: shouldShowSpaceInvite(space) && (viewedAs?.has("create_invite") ?? true),
                       }
                     : undefined,
             ),

@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import { type MatrixClient } from "matrix-js-sdk/src/matrix";
 import { FALLBACK_ICE_SERVER } from "matrix-js-sdk/src/webrtc/call";
 import { logger as rootLogger } from "matrix-js-sdk/src/logger";

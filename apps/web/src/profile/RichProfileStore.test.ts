@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ClientEvent, MatrixError, TypedEventEmitter, type MatrixClient } from "matrix-js-sdk/src/matrix";
 import { KnownMembership } from "matrix-js-sdk/src/types";
@@ -334,6 +327,32 @@ describe("RichProfileStore", () => {
                 { v: 1 },
             );
             expect(client.queueToDevice).toHaveBeenCalled();
+        });
+
+        it("still announces to everyone else when one device cannot be encrypted for", async () => {
+            const encryptToDeviceMessages = vi.fn(async (_type: string, devices: { deviceId: string }[]) => {
+                if (devices.some((d) => d.deviceId === "OLD")) throw new Error("no valid Olm session");
+                return { eventType: "m.room.encrypted", batch: devices.map((d) => ({ ...d, payload: {} })) };
+            });
+            const client = makeClient({
+                getCrypto: () => ({
+                    getUserDeviceInfo: vi.fn().mockResolvedValue(
+                        new Map([
+                            [
+                                ROBIN,
+                                new Map([
+                                    ["A", {}],
+                                    ["OLD", {}],
+                                ]),
+                            ],
+                        ]),
+                    ),
+                    encryptToDeviceMessages,
+                }),
+            });
+            await new RichProfileStore(client, clock).announceUpdate();
+            const [batch] = vi.mocked(client.queueToDevice).mock.calls[0];
+            expect(batch.batch.map((b) => b.deviceId)).toEqual(["A"]);
         });
     });
 });

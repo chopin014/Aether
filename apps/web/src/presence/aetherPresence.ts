@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 /** Custom to-device event type exchanged between Aether clients. This is not part of the Matrix specification. */
 export const AETHER_PRESENCE_EVENT_TYPE = "io.aether.presence";
 

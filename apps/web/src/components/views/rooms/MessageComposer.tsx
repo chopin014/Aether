@@ -68,6 +68,7 @@ import {
 import { UIFeature } from "../../../settings/UIFeature";
 import { formatDate, formatTimeLeft } from "../../../DateUtils";
 import { myTimeoutEnd } from "../../../roles/RoleStore";
+import { viewedAsPermissions } from "../../../roles/ViewAsRoleStore";
 import RoomReplacedSvg from "../../../../res/img/room_replaced.svg";
 import { MessageComposerUrlPreviewWrapper } from "./MessageComposerUrlPreview";
 import { MessageComposerUrlPreviewViewModel } from "../../../viewmodels/composer/MessageComposerUrlPreviewViewModel";
@@ -698,12 +699,17 @@ export class MessageComposer extends React.Component<IProps, IState> {
                 </div>,
             );
         } else {
-            const timeoutEnd = myTimeoutEnd(MatrixClientPeg.safeGet(), this.props.room);
+            const client = MatrixClientPeg.safeGet();
+            const timeoutEnd = myTimeoutEnd(client, this.props.room);
+            let notice = _t("composer|no_perms_notice");
+            if (timeoutEnd !== undefined) {
+                notice = _t("composer|timed_out_notice", { time: formatDate(new Date(timeoutEnd)) });
+            } else if (viewedAsPermissions(client, this.props.room)?.has("send_messages") === false) {
+                notice = _t("composer|viewing_as_role_notice");
+            }
             controls.push(
                 <div key="controls_error" className="mx_MessageComposer_noperm_error">
-                    {timeoutEnd === undefined
-                        ? _t("composer|no_perms_notice")
-                        : _t("composer|timed_out_notice", { time: formatDate(new Date(timeoutEnd)) })}
+                    {notice}
                 </div>,
             );
         }

@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 /**
  * How long a released microphone's capture is kept open. Long enough for the leave cue to finish playing, and for a
  * replacement microphone to start, before Chromium stops the capture.

@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type MatrixClient, type Room, type RoomMember } from "matrix-js-sdk/src/matrix";
 

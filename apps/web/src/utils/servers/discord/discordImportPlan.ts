@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import { MAX_CATEGORY_NAME_LENGTH, normaliseCategoryName } from "../../../stores/space-layout/SpaceLayout";
 import {
     type DiscordChannel,

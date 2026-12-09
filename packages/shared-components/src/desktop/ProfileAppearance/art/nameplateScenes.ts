@@ -1,11 +1,4 @@
 /*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
-/*
  * Aether's nameplates: small illustrated scenes drawn behind a name in the member list. Each is composed towards the
  * right edge, where the name never reaches, and painted procedurally: skies, nebulae and mist come from fractal noise
  * baked once, and only light and motion are drawn per frame.

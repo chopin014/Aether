@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@test-utils";
@@ -175,6 +168,15 @@ describe("DesktopVoiceControlsView", () => {
         unmount();
         render(<DesktopVoiceConnectionView vm={makeVm({ roomName: "Lounge", screenShareAvailable: false })} />);
         expect(screen.queryByRole("button", { name: "Share your screen" })).not.toBeInTheDocument();
+    });
+    it("shows a shared computer as such rather than as a plain screen share", async () => {
+        const vm = makeVm({ roomName: "Lounge", screenSharing: true, computerSharing: true });
+        render(<DesktopVoiceConnectionView vm={vm} />);
+        expect(screen.queryByRole("button", { name: "Stop sharing your screen" })).not.toBeInTheDocument();
+        const share = screen.getByRole("button", { name: "Stop sharing computer" });
+        expect(share).toHaveAttribute("aria-pressed", "true");
+        await userEvent.click(share);
+        expect(vm.toggleScreenShare).toHaveBeenCalledOnce();
     });
     it("names the channel's server after the channel", () => {
         render(<DesktopVoiceConnectionView vm={makeVm({ roomName: "Lounge", spaceName: "Terra" })} />);

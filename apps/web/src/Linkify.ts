@@ -34,6 +34,7 @@ import { type ViewUserPayload } from "./dispatcher/payloads/ViewUserPayload";
 import { type ViewRoomPayload } from "./dispatcher/payloads/ViewRoomPayload";
 import { MatrixClientPeg } from "./MatrixClientPeg";
 import { emoteImageUrl } from "./stores/image-packs/emoteMedia";
+import { ROLE_MENTION_ATTRIBUTE } from "./roles/roleMentions";
 
 const COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
 const MEDIA_API_MXC_REGEX = /\/_matrix\/media\/r0\/(?:download|thumbnail)\/(.+?)\/(.+?)(?:[?/]|$)/;
@@ -158,8 +159,9 @@ export const transformTags = {
 // sanitizer: MXC thumbnail URLs and local permalink handling.
 export const sanitizeHtmlParams: HtmlSanitizeOptions = {
     transformTags,
-    // Marks a custom emoji, so it is drawn as one (see the img transform).
-    additionalAllowedAttributes: { img: ["data-mx-emoticon"] },
+    // Marks a custom emoji, so it is drawn as one (see the img transform), and a role mention, so it is drawn in the
+    // role's colour (see roles/roleMentions.ts).
+    additionalAllowedAttributes: { img: ["data-mx-emoticon"], span: [ROLE_MENTION_ATTRIBUTE] },
 };
 
 /**

@@ -1,13 +1,12 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 /** The arrival's sky, and the soft light of its text, as the window's colours while it is on screen. */
 const ARRIVAL_SKY = "#05060c";
 const ARRIVAL_SYMBOLS = "#9a9cc0";
+
+/**
+ * Set on the body while the "View Server As Role" notice runs across the top of the app (see ViewAsRoleBar): the
+ * window's buttons take its colours.
+ */
+export const VIEWING_AS_ROLE_CLASS = "mx_DesktopShell_viewingAsRole";
 
 /** Keeps native window colours in sync with the theme and the modal backdrops covering the app. */
 export function watchWindowControlsTheme(update: (color: string, symbolColor: string) => void): () => void {
@@ -18,8 +17,10 @@ export function watchWindowControlsTheme(update: (color: string, symbolColor: st
     const rootIds = ["mx_Dialog_Container", "mx_Dialog_StaticContainer"];
     const sync = (): void => {
         const probe = document.createElement("div");
-        probe.style.cssText =
-            "position:fixed;visibility:hidden;pointer-events:none;background:var(--cpd-color-bg-canvas-default);color:var(--cpd-color-icon-secondary)";
+        // While a server is viewed as a role, its notice runs under the buttons: they take its colours.
+        probe.style.cssText = document.body.classList.contains(VIEWING_AS_ROLE_CLASS)
+            ? "position:fixed;visibility:hidden;pointer-events:none;background:var(--cpd-color-bg-accent-rest);color:var(--cpd-color-text-on-solid-primary)"
+            : "position:fixed;visibility:hidden;pointer-events:none;background:var(--cpd-color-bg-canvas-default);color:var(--cpd-color-icon-secondary)";
         document.body.appendChild(probe);
         const styles = getComputedStyle(probe);
         let color = styles.backgroundColor;

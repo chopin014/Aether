@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import {
     BaseViewModel,
     type DesktopVoiceDevice,
@@ -103,6 +96,7 @@ export class DesktopVoiceControlsViewModel
             videoEnabled: false,
             screenShareAvailable: false,
             screenSharing: false,
+            computerSharing: false,
             busy: false,
             panel: null,
             noiseSuppression: false,
@@ -160,6 +154,7 @@ export class DesktopVoiceControlsViewModel
         }
         this.disposables.track(() => this.call?.off(CallEvent.DeviceMute, this.onDeviceMute));
         this.disposables.track(() => this.call?.off(CallEvent.ScreenShare, this.onScreenShare));
+        this.disposables.track(() => this.call?.off(CallEvent.ComputerShare, this.refresh));
         this.disposables.track(() => this.call?.off(CallEvent.Participants, this.onParticipants));
         this.disposables.track(() => this.clearPendingLeaves());
         this.disposables.track(() => this.call?.off(CallEvent.SpeakingUsers, this.refresh));
@@ -262,6 +257,7 @@ export class DesktopVoiceControlsViewModel
             videoEnabled: call?.deviceMuteState?.video_enabled ?? false,
             screenShareAvailable: call?.screenShare.available ?? false,
             screenSharing: call?.screenShare.sharing ?? false,
+            computerSharing: call?.sharingComputer ?? false,
             roomName: call ? (this.props.client.getRoom(call.roomId)?.name ?? call.roomId) : undefined,
             spaceName: call ? this.getSpaceName(call.roomId) : undefined,
             noiseSuppression: processing.noiseSuppression !== null,
@@ -567,6 +563,7 @@ export class DesktopVoiceControlsViewModel
                 this.snapshot.merge({ panel: null });
             this.call?.off(CallEvent.DeviceMute, this.onDeviceMute);
             this.call?.off(CallEvent.ScreenShare, this.onScreenShare);
+            this.call?.off(CallEvent.ComputerShare, this.refresh);
             this.call?.off(CallEvent.Participants, this.onParticipants);
             this.clearPendingLeaves();
             this.participantIds = new Set();
@@ -583,6 +580,7 @@ export class DesktopVoiceControlsViewModel
             this.wasSharingScreen = call?.screenShare.sharing ?? false;
             call?.on(CallEvent.DeviceMute, this.onDeviceMute);
             call?.on(CallEvent.ScreenShare, this.onScreenShare);
+            call?.on(CallEvent.ComputerShare, this.refresh);
             call?.on(CallEvent.Participants, this.onParticipants);
             call?.on(CallEvent.SpeakingUsers, this.refresh);
             call?.on(CallEvent.SoundboardUsers, this.refresh);

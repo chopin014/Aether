@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import React, { type JSX, useCallback, useRef } from "react";
 import { IconButton, Text } from "@vector-im/compound-web";
 import { ChevronDownIcon } from "@vector-im/compound-design-tokens/assets/web/icons";
@@ -15,7 +8,14 @@ import { VoicePopover } from "./VoicePopover";
 import { VoiceNoisePanel } from "./VoiceNoisePanel";
 import { VoiceConnectionPanel } from "./VoiceConnectionPanel";
 import { VoiceDevicePanel } from "./VoiceDevicePanel";
-import { AnimatedDeviceIcon, HangUpIcon, NoiseSuppressionIcon, ScreenShareIcon, SignalIcon } from "../LiveIcons";
+import {
+    AnimatedDeviceIcon,
+    HangUpIcon,
+    NoiseSuppressionIcon,
+    ScreenShareIcon,
+    ShareComputerIcon,
+    SignalIcon,
+} from "../LiveIcons";
 import { type VoiceVideoDevice } from "../DesktopVoiceVideoSettingsView/DeviceSelect";
 import { SoundboardIcon, SoundboardView, type SoundboardViewModel } from "../SoundboardView";
 import styles from "./DesktopVoiceControlsView.module.css";
@@ -43,6 +43,8 @@ export interface DesktopVoiceControlsViewSnapshot {
     screenShareAvailable: boolean;
     /** Whether we are sharing our screen in the connected call. */
     screenSharing: boolean;
+    /** Whether that share is of our computer, for people in the call to play and use, rather than only our screen. */
+    computerSharing?: boolean;
     busy: boolean;
     /**
      * The panel currently open: the call's noise suppression or connection details, or the microphone ("input")
@@ -209,6 +211,7 @@ export function DesktopVoiceConnectionView({ vm }: { vm: DesktopVoiceControlsVie
         videoEnabled,
         screenShareAvailable,
         screenSharing,
+        computerSharing,
         panel,
         connection,
         noiseSuppression,
@@ -307,15 +310,18 @@ export function DesktopVoiceConnectionView({ vm }: { vm: DesktopVoiceControlsVie
                         {screenShareAvailable && (
                             <IconButton
                                 tooltip={
-                                    screenSharing
-                                        ? _t("desktop|voice|stop_screen_share")
-                                        : _t("desktop|voice|start_screen_share")
+                                    computerSharing
+                                        ? _t("desktop|remote_play|stop_sharing_computer")
+                                        : screenSharing
+                                          ? _t("desktop|voice|stop_screen_share")
+                                          : _t("desktop|voice|start_screen_share")
                                 }
                                 aria-pressed={screenSharing}
                                 disabled={busy}
                                 onClick={() => void vm.toggleScreenShare()}
                             >
-                                <ScreenShareIcon />
+                                {/* The same mode as the call controls show: the computer, or only the screen. */}
+                                {computerSharing ? <ShareComputerIcon /> : <ScreenShareIcon />}
                             </IconButton>
                         )}
                         {soundboard && (

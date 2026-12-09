@@ -60,6 +60,7 @@ import { type RoomViewStore } from "../../stores/RoomViewStore";
 import { VOICE_STATE_EVENT_TYPE } from "../../utils/call/publishedVoiceState";
 import { VOICE_MOVE_EVENT_TYPE } from "../../utils/call/voiceMove";
 import { getServerVoiceMute, onServerVoiceMutesChanged } from "../../utils/call/serverVoiceMute";
+import { viewedAsPermissions, ViewAsRoleStore, ViewAsRoleStoreEvent } from "../../roles/ViewAsRoleStore";
 
 vi.mock("../../utils/call/serverVoiceMute", async (importOriginal) => ({
     ...(await importOriginal<typeof import("../../utils/call/serverVoiceMute")>()),
@@ -67,9 +68,15 @@ vi.mock("../../utils/call/serverVoiceMute", async (importOriginal) => ({
     onServerVoiceMutesChanged: vi.fn(() => () => {}),
 }));
 
-// Nobody is muted by a moderator unless a test says so.
+vi.mock("../../roles/ViewAsRoleStore", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../../roles/ViewAsRoleStore")>()),
+    viewedAsPermissions: vi.fn(() => undefined),
+}));
+
+// Nobody is muted by a moderator unless a test says so, and nobody views a server as some roles.
 beforeEach(() => {
     vi.mocked(getServerVoiceMute).mockReturnValue({ muted: false, deafened: false });
+    vi.mocked(viewedAsPermissions).mockReturnValue(undefined);
 });
 
 vi.mock("../../components/views/voip/prepareElementCall", () => ({
@@ -245,6 +252,21 @@ describe("RoomListItemViewModel", () => {
             );
             expect(viewModel.getSnapshot().canEditChannel).toBe(true);
             expect(maySend).toHaveBeenCalledWith(EventType.RoomName, matrixClient.getSafeUserId());
+        });
+
+        it("offers only what the roles the user views the server as may do, as Discord does", () => {
+            vi.spyOn(room.currentState, "maySendStateEvent").mockReturnValue(true);
+            vi.spyOn(room, "canInvite").mockReturnValue(true);
+            viewModel = new RoomListItemViewModel({ room, client: matrixClient, isServerChannel: true });
+            expect(viewModel.getSnapshot()).toMatchObject({ canEditChannel: true, canInvite: true });
+
+            vi.mocked(viewedAsPermissions).mockReturnValue(new Set(["view_channel"]));
+            ViewAsRoleStore.instance.emit(ViewAsRoleStoreEvent.Changed);
+            expect(viewModel.getSnapshot()).toMatchObject({ canEditChannel: false, canInvite: false });
+
+            vi.mocked(viewedAsPermissions).mockReturnValue(new Set(["manage_channels", "create_invite"]));
+            ViewAsRoleStore.instance.emit(ViewAsRoleStoreEvent.Changed);
+            expect(viewModel.getSnapshot()).toMatchObject({ canEditChannel: true, canInvite: true });
         });
 
         it.each([

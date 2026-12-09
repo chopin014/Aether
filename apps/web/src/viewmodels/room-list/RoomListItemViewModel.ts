@@ -74,6 +74,7 @@ import { mayMoveVoiceMembers } from "../../utils/call/voiceMove";
 import { getServerVoiceMute, onServerVoiceMutesChanged } from "../../utils/call/serverVoiceMute";
 import { VoiceUserMenuViewModel } from "../desktop/VoiceUserMenuViewModel";
 import { VoiceUserPreferences, VoiceUserPreferencesEvent } from "../../audio/desktop/VoiceUserPreferences";
+import { viewedAsPermissions, ViewAsRoleStore, ViewAsRoleStoreEvent } from "../../roles/ViewAsRoleStore";
 
 /**
  * View section type without `isSelected` field
@@ -191,6 +192,8 @@ export class RoomListItemViewModel
         this.disposables.trackListener(props.room, RoomEvent.Tags, this.onRoomChanged);
         this.disposables.trackListener(props.room, RoomStateEvent.Members, this.onParticipantProfileChanged);
         this.disposables.trackListener(props.room, RoomStateEvent.Events, this.onRoomStateEvent);
+        // What the row offers follows the roles the user views its server as.
+        this.disposables.trackListener(ViewAsRoleStore.instance, ViewAsRoleStoreEvent.Changed, this.onRoomChanged);
         // Moderators mute people in the server's state, not the channel's.
         if (initialItem.channelKind === "voice") {
             this.disposables.track(onServerVoiceMutesChanged(props.client, this.onVoiceActivityChanged));
@@ -640,7 +643,13 @@ export class RoomListItemViewModel
         const canMarkAsRead = notifState.level > NotificationLevel.None;
         const canMarkAsUnread = !canMarkAsRead && !isArchived;
 
-        const canInvite = room.canInvite(client.getUserId()!) && !isDm && shouldShowComponent(UIComponent.InviteUsers);
+        // Viewing the room's server as some roles, only what those roles may do is offered, as on Discord.
+        const viewedAs = viewedAsPermissions(client, room);
+        const canInvite =
+            room.canInvite(client.getUserId()!) &&
+            !isDm &&
+            shouldShowComponent(UIComponent.InviteUsers) &&
+            (viewedAs?.has("create_invite") ?? true);
         const canCopyRoomLink = !isDm;
 
         // Get the current room notification state from EchoChamber
@@ -699,7 +708,9 @@ export class RoomListItemViewModel
             ? (mediaFromMxc(channelAvatarMxc).getThumbnailOfSourceHttp(40, 40, "crop") ?? undefined)
             : undefined;
         const canEditChannel =
-            !!channelKind && room.currentState.maySendStateEvent(EventType.RoomName, client.getSafeUserId());
+            !!channelKind &&
+            room.currentState.maySendStateEvent(EventType.RoomName, client.getSafeUserId()) &&
+            (viewedAs?.has("manage_channels") ?? true);
         // Without the power to move people, nobody in the channel's call can be dragged to another channel.
         const canMoveCallParticipants = channelKind === "voice" && mayMoveVoiceMembers(room, client.getSafeUserId());
         // A server's channels are open to its members; one that takes an invitation or a request to join is private.

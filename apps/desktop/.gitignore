@@ -1,6 +1,7 @@
 /dist
 /.native-build
 /native-dist
+/native-pad
 /lib
 /webapp
 /webapp.asar

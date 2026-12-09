@@ -1,11 +1,4 @@
 /*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
-/*
  * The events that carry a server's roles, and how they are read.
  *
  * A server (Space) keeps one state event per role and one per member who holds roles. Channels keep the role and

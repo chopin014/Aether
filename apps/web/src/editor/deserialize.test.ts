@@ -133,6 +133,15 @@ describe("editor/deserialize", function () {
                 { type: "custom-emoji", text: ":wave:", resourceId: "mxc://hs.tld/wave" },
             ]);
         });
+        it("role mentions stay role mentions, with the text they were sent with when the role is unknown", function () {
+            const html = 'hi <span data-aether-role="raid">@Raid Team</span> <span data-aether-role="a b">@x</span>';
+            const parts = normalize(parseEvent(htmlMessage(html), createPartCreator()));
+            expect(parts).toStrictEqual([
+                { type: "plain", text: "hi " },
+                { type: "role-pill", text: "@Raid Team", resourceId: "raid" },
+                { type: "plain", text: " @x" },
+            ]);
+        });
         it("an emoticon image with an unusable address stays a Markdown image", function () {
             const html = '<img data-mx-emoticon src="https://example.com/x.png" alt=":x:">';
             const parts = normalize(parseEvent(htmlMessage(html), createPartCreator()));

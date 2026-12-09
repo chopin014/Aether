@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import {
     compareRoles,
     DEFAULT_ROLE_COLOUR,
@@ -405,6 +398,20 @@ export class ServerRoles {
         if (!this.serverPermissions(actorId).has("manage_roles")) return false;
         const mine = this.highestRole(actorId);
         return !!mine && compareRoles(mine, role) < 0;
+    }
+
+    /**
+     * Whether `actorId` may view the server as someone holding a role, as Discord decides for "View Server As Role":
+     * owners as any role; others need Manage Server and Manage Roles, and only as a role below their highest, or as
+     * their highest.
+     */
+    public canViewServerAs(actorId: string, role: Role): boolean {
+        if (this.isOwner(actorId)) return true;
+        const permissions = this.serverPermissions(actorId);
+        if (!permissions.has("manage_server") || !permissions.has("manage_roles")) return false;
+        if (role.id === EVERYONE_ROLE_ID) return true;
+        const mine = this.highestRole(actorId);
+        return !!mine && (mine.id === role.id || compareRoles(mine, role) < 0);
     }
 
     /** Whether `actorId` may change what a role allows: as {@link canManageRole}, and anyone with Manage Roles for everyone. */

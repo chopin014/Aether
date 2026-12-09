@@ -16,6 +16,7 @@ import type {
     DesktopAudioApi,
     DirectShareApi,
     HomeserverFetchApi,
+    RemotePlayPadApi,
     SiteViewApi,
 } from "shared-types";
 import type ContentMessages from "../ContentMessages";
@@ -136,6 +137,8 @@ declare global {
         globalShortcuts?: GlobalShortcutApi;
         /** The embedded browser for watching websites together. */
         siteView?: SiteViewApi;
+        /** Virtual controllers for others in a call to play the shared game; desktop app only. */
+        remotePlay?: RemotePlayPadApi;
         /** Files shared directly with other people, without the homeserver. */
         directShare?: DirectShareApi;
         // Legacy

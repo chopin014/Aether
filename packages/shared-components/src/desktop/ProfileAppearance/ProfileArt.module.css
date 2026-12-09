@@ -1,11 +1,4 @@
 /*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
-/*
  * Everything here animates only while an ancestor sets --profile-motion to running: a card that was just opened, or
  * a hovered or focused member row. Colours are the artwork's own, so they stay the same in every Aether theme.
  */

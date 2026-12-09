@@ -129,22 +129,9 @@ Reference implementation: `packages/shared-components/src/room-list/RoomListSear
 
 Read [code_style.md](./code_style.md). The points most often missed:
 
-- **Every new file needs a copyright header**, enforced by oxlint (`element-call/copyright-header`). Lint fails
-  without it. Substitute the actual current year — check it rather than copying a year from another file — and leave
-  headers on existing files alone:
-
-    ```
-    /*
-    Copyright <current year> <copyright holder>
-
-    SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-    Please see LICENSE in the repository root for full details.
-    */
-    ```
-
-    Use your own name or organization as the copyright holder for Aether contributions. Existing upstream
-    copyright headers stay unchanged. `oxlint --fix` may insert `Element Creations Ltd.` automatically;
-    check and correct the holder on new files rather than assigning your work to another organization.
+- **New files get no copyright header.** Aether's own files rely on the licence files in the repository root, and
+  git history records who wrote what. Leave the headers on files that came from upstream unchanged, including on code
+  moved or split out of an upstream file, which keeps that file's Element, New Vector or Matrix.org lines.
 
 - TypeScript only, named exports only — avoid `export default`.
 - 4-space indent, 120-column limit, double quotes, semicolons.

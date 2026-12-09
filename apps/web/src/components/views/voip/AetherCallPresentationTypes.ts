@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import type { ReactNode } from "react";
 
 /** Call lifecycle phase emitted by the retained engine. */
@@ -81,6 +74,8 @@ export interface AetherParticipantMediaItem {
 export interface AetherScreenShareMediaItem {
     readonly id: string;
     readonly userId: string;
+    /** The sharing device's media identity; null or absent for this device's own share. */
+    readonly identity?: string | null;
     readonly displayName: string;
     readonly avatarMxcUrl?: string;
     readonly local: boolean;

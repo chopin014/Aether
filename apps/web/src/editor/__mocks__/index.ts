@@ -61,6 +61,10 @@ class MockRoom {
     getMember(): RoomMember | null {
         return null;
     }
+
+    isSpaceRoom(): boolean {
+        return false;
+    }
 }
 
 export function createPartCreator(completions: PillPart[] = []) {

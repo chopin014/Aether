@@ -37,6 +37,7 @@ import { RecoveryKitPrompter } from "./models/RecoveryKitPrompter";
 import { RoleStore } from "./roles/RoleStore";
 import { RoleRepair } from "./roles/RoleRepair";
 import { TimeoutKeeper } from "./roles/TimeoutKeeper";
+import { ViewAsRoleStore } from "./roles/ViewAsRoleStore";
 import { ChannelAccessKeeper } from "./roles/ChannelAccessKeeper";
 import { setImagePackSpaceStore } from "./stores/image-packs/ImagePackStore";
 import dis from "./dispatcher/dispatcher";
@@ -1370,6 +1371,7 @@ export function stopMatrixClient(unsetClient = true): void {
     RecoveryKitPrompter.instance.stop();
     RoleRepair.instance.stop();
     TimeoutKeeper.instance.stop();
+    ViewAsRoleStore.instance.stop();
     ChannelAccessKeeper.instance.stop();
     RoleStore.instance.stop();
     setImagePackSpaceStore(undefined);

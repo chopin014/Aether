@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 // @vitest-environment happy-dom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,13 +6,19 @@ import { stubClient } from "test-utils";
 
 import { ServerRolesViewModel } from "./ServerRolesViewModel";
 import { RoleStore } from "../../roles/RoleStore";
-import { ROLE_EVENT_TYPE, ROLE_MEMBER_EVENT_TYPE } from "../../roles/roleEvents";
+import { CHANNEL_PERMISSIONS_EVENT_TYPE, ROLE_EVENT_TYPE, ROLE_MEMBER_EVENT_TYPE } from "../../roles/roleEvents";
+import { ViewAsRoleStore } from "../../roles/ViewAsRoleStore";
+import { SDKContextClass } from "../../contexts/SDKContextClass";
+import defaultDispatcher from "../../dispatcher/dispatcher";
+import { Action } from "../../dispatcher/actions";
+import DMRoomMap from "../../utils/DMRoomMap";
 
 const OWNER = "@owner:test";
 const MOD = "@mod:test";
 const BOB = "@bob:test";
 const SPACE = "!space:test";
 const TEXT = "!text:test";
+const STAFF = "!staff:test";
 
 describe("ServerRolesViewModel", () => {
     let client: MatrixClient;
@@ -96,6 +95,7 @@ describe("ServerRolesViewModel", () => {
 
     afterEach(() => {
         vm?.dispose();
+        ViewAsRoleStore.instance.stop();
         RoleStore.instance.stop();
         vi.useRealTimers();
         vi.restoreAllMocks();
@@ -141,6 +141,71 @@ describe("ServerRolesViewModel", () => {
                 { id: "mod", name: "Mod", memberCount: 1, editable: true },
                 { id: "helper", name: "Helper", memberCount: 0, colours: { primary: "#2ecc71" } },
             ]);
+        });
+
+        it("views the server as a role, leaving the settings for a channel the role can see", () => {
+            // Viewing as a role follows the open server, so the server rail's store runs.
+            DMRoomMap.makeShared(client);
+            const closeSettings = vi.fn();
+            vm = new ServerRolesViewModel({ client, space: rooms.get(SPACE)!, closeSettings });
+            expect(vm.getSnapshot().roles.map((role) => role.viewable)).toEqual([true, true]);
+            makeRoom(STAFF, false, "staff");
+            set(SPACE, EventType.SpaceChild, { via: ["test"] }, STAFF, OWNER);
+            set(
+                STAFF,
+                CHANNEL_PERMISSIONS_EVENT_TYPE,
+                {
+                    v: 1,
+                    overwrites: [
+                        { type: "role", id: "everyone", deny: ["view_channel"] },
+                        { type: "role", id: "mod", allow: ["view_channel"] },
+                    ],
+                },
+                "",
+                OWNER,
+            );
+            vi.spyOn(SDKContextClass.instance.roomViewStore, "getRoomId").mockReturnValue(STAFF);
+            // #staff comes first in the server's order, so a role that can't see it lands in #general.
+            vi.spyOn(SDKContextClass.instance.spaceStore, "getChildRooms").mockReturnValue([
+                rooms.get(STAFF)!,
+                rooms.get(TEXT)!,
+            ]);
+            const dispatch = vi.spyOn(defaultDispatcher, "dispatch").mockImplementation(() => {});
+
+            // Helpers can't see #staff, which is open, so #general opens.
+            vm.viewAsRole("helper");
+            expect(ViewAsRoleStore.instance.rolesFor(SPACE)).toEqual(["helper"]);
+            expect(closeSettings).toHaveBeenCalled();
+            expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ action: Action.ViewRoom, room_id: TEXT }));
+
+            // Mods can, so the channel stays open.
+            dispatch.mockClear();
+            vm.viewAsRole("mod");
+            expect(ViewAsRoleStore.instance.rolesFor(SPACE)).toEqual(["mod"]);
+            expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ action: Action.ViewRoom }));
+
+            vm.viewAsRole("everyone");
+            expect(ViewAsRoleStore.instance.rolesFor(SPACE)).toEqual([]);
+        });
+
+        it("asks to save first, as Discord does, before viewing the server as a role", () => {
+            const closeSettings = vi.fn();
+            vm = new ServerRolesViewModel({ client, space: rooms.get(SPACE)!, closeSettings });
+            vm.openRole("helper");
+            expect(vm.getSnapshot().editor?.viewable).toBe(true);
+            vm.setName("Helpers");
+            vm.viewAsRole("helper");
+            expect(ViewAsRoleStore.instance.current).toBeUndefined();
+            expect(closeSettings).not.toHaveBeenCalled();
+            expect(vm.getSnapshot().editor?.nag).toBe(1);
+        });
+
+        it("lets people with Manage Roles but not Manage Server leave the server as it is", () => {
+            me = MOD;
+            load();
+            expect(vm.getSnapshot().roles.map((role) => role.viewable)).toEqual([false, false]);
+            vm.viewAsRole("helper");
+            expect(ViewAsRoleStore.instance.current).toBeUndefined();
         });
 
         it("edits and saves a role, then carries it into the channels", async () => {

@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 /**
  * The few sounds of the arrival, made on the fly with Web Audio: soft bells and a breath of air, all in D minor
  * pentatonic like the landing page's theme, through one shared reverb. Nothing is downloaded. Every sound is quiet

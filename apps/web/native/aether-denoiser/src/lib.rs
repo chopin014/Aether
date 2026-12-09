@@ -1,8 +1,3 @@
-// Copyright 2026 Gabriel
-//
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-// Please see LICENSE in the repository root for full details.
-
 //! DeepFilterNet3 noise suppression with a plain C interface, so an audio worklet can call it without
 //! JavaScript glue or allocating while it runs: the caller allocates two frame buffers once and reuses them.
 

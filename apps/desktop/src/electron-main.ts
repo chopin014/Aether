@@ -12,6 +12,8 @@ Please see LICENSE files in the repository root for full details.
 import "./squirrelhooks.js";
 import { setupDesktopAudio, selectRequestedDesktopAudio, selectPortalDesktopAudio } from "./desktop-audio.js";
 import { setupActivities } from "./activities/setupActivities.js";
+import { setupRemotePlayClipboard } from "./remote-play-clipboard.js";
+import { setupRemotePlayPads } from "./remote-play-pads.js";
 import {
     configureMediaAcceleration,
     mediaRelaunchCommand,
@@ -20,6 +22,7 @@ import {
     type StableMediaDrivers,
 } from "./mediaAcceleration.js";
 import { installMediaDrivers, mediaDriverDirectory } from "./mediaDrivers.js";
+import { configureVideoPlayout } from "./videoPlayout.js";
 
 import { app, BrowserWindow, Menu, dialog, type Input, type Event, session, protocol, desktopCapturer } from "electron";
 import path from "node:path";
@@ -167,6 +170,9 @@ function getStableMediaDrivers(): StableMediaDrivers | undefined {
         install: installMediaDrivers,
     };
 }
+
+// Games played on a shared screen need each frame shown as soon as it arrives.
+configureVideoPlayout(app.commandLine);
 
 // Disable hardware acceleration if the setting has been set.
 if (store.get("disableHardwareAcceleration")) {
@@ -467,6 +473,8 @@ app.on("ready", async () => {
     rendererRecovery = setupRendererRecovery(global.mainWindow);
 
     setupDesktopAudio(global.mainWindow.webContents);
+    setupRemotePlayPads(global.mainWindow.webContents);
+    setupRemotePlayClipboard(global.mainWindow.webContents);
     const activities = setupActivities(() => global.mainWindow?.webContents);
 
     session.defaultSession.setDisplayMediaRequestHandler(

@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Gabriel
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import { type MatrixClient } from "matrix-js-sdk/src/matrix";
 
 import { SOUNDBOARD_MAX_BYTES, SOUNDBOARD_MAX_DURATION } from "./Soundboard";
