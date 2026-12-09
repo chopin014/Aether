@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Aether contributors
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import GenericExpiringToast from "../../components/views/toasts/GenericExpiringToast";
 import { _t } from "../../languageHandler";
 import ToastStore from "../../stores/ToastStore";

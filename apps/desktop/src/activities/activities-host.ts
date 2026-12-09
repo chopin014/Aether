@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Aether contributors
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 // The game detection process, started by setupActivities.ts with utilityProcess.fork. It owns process scanning, the
 // game list, the Rich Presence pipe and the music watcher, so none of that work or memory sits in the main process.
 

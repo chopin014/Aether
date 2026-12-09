@@ -1,11 +1,4 @@
 #!/usr/bin/env node
-/*
-Copyright 2026 Aether contributors
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 // Downloads the game list used for activity detection into game-index/, where electron-builder packages it.
 // Set AETHER_GAME_INDEX_URL and AETHER_GAME_INDEX_SHA256 in the build environment; without a URL the build ships no
 // list (any earlier one is removed) and detection relies on launcher environments and store files only. The checksum is required with a URL, so a
