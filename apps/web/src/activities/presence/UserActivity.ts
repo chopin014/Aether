@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Aether contributors
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 /**
  * What someone is doing, in the shape Discord's Rich Presence uses, so detected games, Rich Presence apps and media
  * players can all be described the same way. The numeric values match Discord's activity `type`.

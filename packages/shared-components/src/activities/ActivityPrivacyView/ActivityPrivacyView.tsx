@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Aether contributors
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import React, { type JSX, useId, useState } from "react";
 import { Avatar, Button, Form, H3, RadioInput, Search, Text, ToggleInput } from "@vector-im/compound-web";
 import PauseSolidIcon from "@vector-im/compound-design-tokens/assets/web/icons/pause-solid";

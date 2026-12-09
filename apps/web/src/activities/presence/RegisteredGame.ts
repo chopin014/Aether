@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Aether contributors
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import { type GamePlatform } from "./UserActivity";
 
 /** A game the detector has seen on this computer, or one the person added by hand. */

@@ -1,10 +1,3 @@
-/*
-Copyright 2026 Aether contributors
-
-SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
-Please see LICENSE in the repository root for full details.
-*/
-
 import React, { type FormEvent, type JSX, useId, useState } from "react";
 import { Button, Form, H3, IconButton, Menu, MenuItem, Search, Text, ToggleInput } from "@vector-im/compound-web";
 import OverflowHorizontalIcon from "@vector-im/compound-design-tokens/assets/web/icons/overflow-horizontal";
