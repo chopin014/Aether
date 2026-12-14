@@ -55,7 +55,12 @@ import { type RendererRecovery, setupRendererRecovery } from "./renderer-recover
 import { getBuildConfig } from "./build-config.js";
 import { getAsarPath } from "./asar.js";
 import { getIconPath } from "./icon.js";
-import { getXdgDataHome, registerAppImageDesktopEntry, removeAppImageDesktopEntry } from "./appimage-desktop-entry.js";
+import {
+    getXdgDataHome,
+    registerAppImageDesktopEntry,
+    registerLinuxSignInHandler,
+    removeAppImageDesktopEntry,
+} from "./appimage-desktop-entry.js";
 import { getArgs } from "./args.js";
 import { devToolsAllowed } from "./devtools-policy.js";
 import { type ConfigOptions, loadConfig } from "./config.js";
@@ -368,6 +373,10 @@ app.on("ready", async () => {
             } else {
                 await removeAppImageDesktopEntry(dataHome, buildConfig.desktopName);
             }
+            // Start before the sign-in page loads without blocking startup on desktop settings tools.
+            void registerLinuxSignInHandler(buildConfig.protocol, buildConfig.desktopName).catch((error) => {
+                console.warn("Could not register the sign-in handler", error);
+            });
         } catch (e) {
             console.error("Could not update the desktop launcher", e);
         }

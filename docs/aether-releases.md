@@ -4,7 +4,7 @@ Aether releases target Linux x64 (AppImage and `.deb`) and Windows x64 (NSIS ins
 All three formats support automatic and manual updates inside Aether. Release builds exclude `.tar.gz` packages
 because that format requires users to replace the application manually.
 `element-desktop` and `element-web` are internal workspace names used by the build system.
-The app ID is `io.github.chopin014.aether`, executable `aether`, and callback protocol `aether://`.
+The app ID is `io.github.chopin014.aether`, executable `aether`, and sign-in protocol `im.aetherspace.desktop:`.
 Aether uses its own application profile and independently versioned packages.
 
 ## Development build
@@ -78,8 +78,9 @@ not on quit. electron-builder can leave the `.deb`'s `package-type` file in an A
 uses the AppImage updater.
 
 An AppImage registers itself with the desktop on every launch. It writes `~/.local/share/applications/aether.desktop`
-and its icon, so the app appears in the menu, the taskbar shows its icon and the browser can return sign-in links to
-`aether://`. Rewriting it on each launch keeps it pointing at the AppImage after an update renames the file. A working
+and its icon, so the app appears in the menu and the taskbar shows its icon. Linux builds register the sign-in
+handler directly with GIO or, if that fails, `xdg-mime`. This lets browsers return sign-in links before the desktop
+indexes the launcher. Rewriting the launcher keeps it pointing at the AppImage after an update renames the file. A working
 launcher made by `install-aether-appimage.ts` is left unchanged. When the `.deb` build runs, it removes a launcher an
 AppImage wrote, because that copy would hide the system launcher.
 

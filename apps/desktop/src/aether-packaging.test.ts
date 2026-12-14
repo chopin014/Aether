@@ -58,7 +58,8 @@ describe("Aether distribution identity", () => {
                 expect(launch().stdout).toBe("old version\naether://example/room with spaces\n");
                 const desktopEntry = readFileSync(path.join(home, ".local/share/applications/aether.desktop"), "utf8");
                 expect(desktopEntry).toContain(`Exec="${launcher}" %U`);
-                expect(desktopEntry).toContain("MimeType=x-scheme-handler/aether;x-scheme-handler/matrix;\n");
+                const handlers = config.protocols.schemes.map((scheme) => `x-scheme-handler/${scheme};`);
+                expect(desktopEntry).toContain(`MimeType=${handlers.join("")}\n`);
                 expect(desktopEntry).not.toContain("0.1.6");
 
                 const update = path.join(home, "Aether-0.1.7-linux-x86_64.AppImage");
