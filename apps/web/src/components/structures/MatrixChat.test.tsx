@@ -146,6 +146,7 @@ describe("<MatrixChat />", () => {
     const getMockClientMethods = () => ({
         ...mockClientMethodsUser(userId),
         getSessionId: vi.fn().mockReturnValue("matrixchat-test-session"),
+        getIgnoredUsers: vi.fn().mockReturnValue([]),
         ...mockClientMethodsServer(),
         getVersions: vi.fn().mockResolvedValue({ versions: SERVER_SUPPORTED_MATRIX_VERSIONS }),
         startClient: async function () {
@@ -218,6 +219,8 @@ describe("<MatrixChat />", () => {
             setDeviceIsolationMode: vi.fn(),
             userHasCrossSigningKeys: vi.fn(),
             getActiveSessionBackupVersion: vi.fn().mockResolvedValue(null),
+            checkKeyBackupAndEnable: vi.fn().mockResolvedValue(null),
+            resetKeyBackup: vi.fn().mockResolvedValue(undefined),
             globalBlacklistUnverifiedDevices: false,
             // This needs to not finish immediately because we need to test the screen appears
             bootstrapCrossSigning: vi.fn().mockImplementation(() => bootstrapDeferred.promise),

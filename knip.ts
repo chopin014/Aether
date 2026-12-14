@@ -105,6 +105,8 @@ export default {
             ],
             project: ["**/*.{js,ts,pcss}"],
             ignoreBinaries: [
+                // GIO is a Linux system tool used by the sign-in callback integration test.
+                "gio",
                 // Used by the fetch-package script (optional)
                 "gpg",
                 // System tools the Linux NVENC driver build uses to patch and compile native code.
