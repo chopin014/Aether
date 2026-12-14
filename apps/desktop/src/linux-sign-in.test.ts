@@ -25,7 +25,10 @@ describe.skipIf(process.platform !== "linux")("Linux sign-in handler", () => {
         await rm(home, { recursive: true, force: true });
     });
 
-    it("registers an unindexed launcher and delivers the complete callback through GIO", async (context) => {
+    it.for([
+        ["OIDC", "/vector/webapp/?no_universal_links=true#code=test&state=abc%3Aelement-desktop-ssoid%3A123"],
+        ["SSO", "//vector/webapp/?loginToken=fake%2Btoken&element-desktop-ssoid=123"],
+    ])("delivers the complete %s callback to an unindexed launcher through GIO", async ([, target], context) => {
         try {
             execFileSync("gio", ["version"]);
         } catch {
@@ -41,7 +44,7 @@ describe.skipIf(process.platform !== "linux")("Linux sign-in handler", () => {
             protocols: [scheme, "aether"],
         });
         await registerLinuxSignInHandler(scheme, "aether.desktop");
-        const callback = `${scheme}:/vector/webapp/?code=test&state=abc%3Aelement-desktop-ssoid%3A123`;
+        const callback = `${scheme}:${target}`;
         execFileSync("gio", ["open", callback]);
         await expect.poll(() => readFile(path.join(home, "received"), "utf8")).toBe(`${callback}\n`);
     });
