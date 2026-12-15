@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { addedKey, GameDetector } from "./GameDetector.js";
 import { GameIndex } from "./GameIndex.js";
-import type { InstallDirIdentifier } from "./InstallDirIdentifier.js";
+import { InstallDirIdentifier } from "./InstallDirIdentifier.js";
 import type { DetectionOverrides, ProcessInfo } from "./types.js";
 
 const index = new GameIndex({
@@ -185,5 +185,58 @@ describe("GameDetector", () => {
         expect((await d.detect()).changed).toBe(false);
         scanner.scan.mockResolvedValueOnce([]);
         expect((await d.detect()).changed).toBe(true);
+    });
+
+    it("never shows Windows' own apps or unknown Store apps, even when the list calls them games", async () => {
+        // A list as it was before 2026-12-15: Store catalogues had filed Movies & TV and the Xbox app as games.
+        const windowsIndex = new GameIndex({
+            v: 1,
+            built: "2026-12-09",
+            games: [
+                ["Q15941410", "Microsoft Movies & TV", 1],
+                ["Q736181", "Xbox App", 1],
+                ["Q142315868", "Photos", 1],
+                ["Q6016926", "Minecraft: Bedrock Edition", 1],
+            ],
+            exe: { win32: { "photos.exe": [[2, "", ""]] } },
+            sku: {
+                xbox_pfn: {
+                    "microsoft.zunevideo_8wekyb3d8bbwe": 0,
+                    "microsoft.gamingapp_8wekyb3d8bbwe": 1,
+                    "microsoft.minecraftuwp_8wekyb3d8bbwe": 3,
+                },
+            },
+            nonGames: [],
+            exclusions: { executables: [], patterns: [] },
+        });
+        const apps = "C:/Program Files/WindowsApps";
+        const processes = [
+            proc({ pid: 80, exePath: `${apps}/Microsoft.ZuneVideo_10.22091.10061.0_x64__8wekyb3d8bbwe/Video.UI.exe` }),
+            proc({ pid: 81, exePath: `${apps}/Microsoft.GamingApp_2511.1001.30.0_x64__8wekyb3d8bbwe/XboxPcApp.exe` }),
+            proc({
+                pid: 82,
+                exePath: `${apps}/Microsoft.WindowsCalculator_11.2502.2.0_x64__8wekyb3d8bbwe/CalculatorApp.exe`,
+            }),
+            // The list knows another program called photos.exe; inside the Photos app's package it is still the app.
+            proc({
+                pid: 83,
+                exePath: `${apps}/Microsoft.Windows.Photos_2025.11050.21001.0_x64__8wekyb3d8bbwe/Photos.exe`,
+            }),
+            proc({ pid: 84, exePath: `${apps}/SpotifyAB.SpotifyMusic_1.278.418.0_x64__zpdnekdrzrea0/Spotify.exe` }),
+            proc({
+                pid: 85,
+                exePath: `${apps}/Microsoft.MinecraftUWP_1.21.4401.0_x64__8wekyb3d8bbwe/Minecraft.Windows.exe`,
+            }),
+            // Outside a Store package the file name still identifies the game.
+            proc({ pid: 86, exePath: "D:/Games/Photos/Photos.exe" }),
+        ];
+        const scanner = { scan: vi.fn(async () => processes) };
+        const d = new GameDetector(scanner, windowsIndex, new InstallDirIdentifier(), NO_OVERRIDES, "win32");
+        const { snapshot } = await d.detect();
+        expect(snapshot.games.map((g) => [g.pid, g.name, g.source, g.platform])).toEqual([
+            [85, "Minecraft: Bedrock Edition", "install-dir", "xbox"],
+            [86, "Photos", "index", "native"],
+        ]);
+        expect(snapshot.candidates).toEqual([]);
     });
 });
