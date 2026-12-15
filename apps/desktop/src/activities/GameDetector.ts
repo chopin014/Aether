@@ -12,6 +12,7 @@ import type {
     RunningGame,
     StoreRef,
 } from "./types.js";
+import { isWindowsAppPackage } from "./windowsAppPackages.js";
 
 /** Anything that lists processes for the detector. */
 export interface ProcessScanner {
@@ -192,6 +193,8 @@ export class GameDetector {
     }
 
     private fromStore(store: StoreRef, source: MatchSource, storeName?: string): Recognition {
+        // Game lists built from store catalogues also carry Windows' own apps (Movies & TV, Calculator, the Xbox app).
+        if (store.distributor === "xbox_pfn" && isWindowsAppPackage(store.id)) return SOFTWARE;
         const known = this.index?.byStore(store);
         if (known?.software) return SOFTWARE;
         if (known) return { source, gameId: known.id, name: known.name, store };
@@ -204,10 +207,21 @@ export class GameDetector {
         // Only paths this machine can read: drive paths on Windows, absolute paths elsewhere. Wine's `C:/…` paths on
         // Linux live inside a prefix we cannot resolve here, so they go to the index instead.
         const path = proc.exePath;
-        const readable = process.platform === "win32" ? /^[a-z]:[\\/]/i.test(path) : path.startsWith("/");
+        const readable = this.os === "win32" ? /^[a-z]:[\\/]/i.test(path) : path.startsWith("/");
         if (!readable) return null;
         const match = await this.installDirs.identify(path).catch(() => null);
-        return match ? this.fromStore(match.store, "install-dir", match.name) : null;
+        if (!match) return null;
+        const recognised = this.fromStore(match.store, "install-dir", match.name);
+        // A Microsoft Store package names itself by its package. One the list does not know as a game is an app, often
+        // left running in the background, so its file name is not looked up in the list either.
+        if (
+            recognised === null &&
+            match.store.distributor === "xbox_pfn" &&
+            /\/windowsapps\//i.test(match.installDir)
+        ) {
+            return SOFTWARE;
+        }
+        return recognised;
     }
 
     private fromIndex(proc: ProcessInfo): Recognition {
