@@ -97,13 +97,13 @@ export class LinuxProcessScanner {
         const argv = splitNul(await readFile(`${dir}/cmdline`, "utf8").catch(() => ""));
         const envPairs = splitNul(await readFile(`${dir}/environ`, "utf8").catch(() => ""));
         const env: Partial<Record<GameEnvKey, string>> = {};
-        let flatpak = false;
+        let flatpakId: string | undefined;
         for (const pair of envPairs) {
             const eq = pair.indexOf("=");
             if (eq <= 0) continue;
             const key = pair.slice(0, eq);
             if ((GAME_ENV_KEYS as readonly string[]).includes(key)) env[key as GameEnvKey] = pair.slice(eq + 1);
-            else if (key === "FLATPAK_ID") flatpak = true;
+            else if (key === "FLATPAK_ID") flatpakId = pair.slice(eq + 1);
         }
 
         const hostBase = hostPath.slice(hostPath.lastIndexOf("/") + 1);
@@ -116,7 +116,7 @@ export class LinuxProcessScanner {
             ppid: Number.isFinite(ppid) ? ppid : undefined,
             startedAt,
             ...(Object.keys(env).length > 0 ? { env } : {}),
-            ...(flatpak ? { flatpak } : {}),
+            ...(flatpakId !== undefined ? { flatpak: true, ...(flatpakId ? { flatpakId } : {}) } : {}),
         };
 
         const wineHost = WINE_HOSTS.has(hostBase) || /\/(proton|files|dist)\/bin\/wine/.test(hostPath);

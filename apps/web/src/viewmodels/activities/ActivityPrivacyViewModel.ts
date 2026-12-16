@@ -87,7 +87,7 @@ export class ActivityPrivacyViewModel
             smallSpaceLimit: 0,
             spaces: [],
             hiddenPeople: [],
-            kinds: { playing: true, listening: true, watching: true, streaming: true },
+            kinds: { playing: true, listening: false, watching: true, streaming: true },
             showDetails: true,
             allowAskToJoin: true,
             friendsJoinWithoutAsking: false,

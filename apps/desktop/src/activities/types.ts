@@ -33,6 +33,8 @@ export interface ProcessInfo {
     wine?: boolean;
     /** The process (or its Steam/launcher ancestry) runs inside a Flatpak sandbox. */
     flatpak?: boolean;
+    /** The id of the Flatpak app the process belongs to, such as `app.zen_browser.zen`. */
+    flatpakId?: string;
 }
 
 /** Environment variables read from game processes. All are set by launchers, never by Aether. */

@@ -1,7 +1,12 @@
 import { logger } from "matrix-js-sdk/src/logger";
 
 import { type ActivitySource, OWN_SETTINGS_CHANGED, type RegisteredGameChange } from "./ActivitySource";
-import { type ActivityPrivacy, DEFAULT_ACTIVITY_PRIVACY } from "./ActivityPrivacy";
+import {
+    type ActivityPrivacy,
+    DEFAULT_ACTIVITY_PRIVACY,
+    privacyFromSaved,
+    type SavedActivityPrivacy,
+} from "./ActivityPrivacy";
 import { type ActivityEnvironment, type GameCandidate, type RegisteredGame } from "./RegisteredGame";
 import { isActivityFresh, type RecentActivityEntry, type UserActivity } from "./UserActivity";
 
@@ -63,7 +68,8 @@ export class InMemoryActivitySource implements ActivitySource {
     public setPrivacy(change: Partial<ActivityPrivacy>): void {
         this.privacy = { ...this.privacy, ...change };
         try {
-            this.storage?.setItem(ACTIVITY_PRIVACY_STORAGE_KEY, JSON.stringify(this.privacy));
+            const saved: SavedActivityPrivacy = { ...this.privacy, listeningOptIn: this.privacy.kinds.listening };
+            this.storage?.setItem(ACTIVITY_PRIVACY_STORAGE_KEY, JSON.stringify(saved));
         } catch (error) {
             logger.warn("Unable to save activity privacy", error);
         }
@@ -187,13 +193,8 @@ export class InMemoryActivitySource implements ActivitySource {
         try {
             const saved = this.storage?.getItem(ACTIVITY_PRIVACY_STORAGE_KEY);
             if (saved) {
-                const parsed = JSON.parse(saved) as Partial<ActivityPrivacy>;
                 // Merge so settings added later get their defaults.
-                return {
-                    ...DEFAULT_ACTIVITY_PRIVACY,
-                    ...parsed,
-                    kinds: { ...DEFAULT_ACTIVITY_PRIVACY.kinds, ...parsed.kinds },
-                };
+                return privacyFromSaved(JSON.parse(saved) as SavedActivityPrivacy);
             }
         } catch (error) {
             logger.warn("Unable to read activity privacy", error);

@@ -8,9 +8,11 @@ import { type ActivitySource, OWN_SETTINGS_CHANGED, type RegisteredGameChange } 
 import {
     activitiesForViewer,
     type ActivityPrivacy,
-    DEFAULT_ACTIVITY_PRIVACY,
     isKindShared,
     isSharingPaused,
+    privacyFromSaved,
+    type SavedActivityPrivacy,
+    savedPrivacyChange,
 } from "./presence/ActivityPrivacy";
 import { type ActivityEnvironment, type GameCandidate, type RegisteredGame } from "./presence/RegisteredGame";
 import { ActivityKind, type GamePlatform, type RecentActivityEntry, type UserActivity } from "./presence/UserActivity";
@@ -31,7 +33,7 @@ export interface StoredGame extends GameSetting {
 
 /** Content of {@link ACTIVITY_SETTINGS_TYPE}. */
 export interface ActivitySettingsContent {
-    privacy?: Partial<ActivityPrivacy>;
+    privacy?: SavedActivityPrivacy;
     games?: Record<string, StoredGame>;
     /** Programs added by hand: candidate key (a hash of the path) → name. */
     added?: Record<string, string>;
@@ -189,12 +191,11 @@ export class MatrixActivitySource implements ActivitySource {
     }
 
     public getPrivacy(): ActivityPrivacy {
-        const saved = this.settings.privacy ?? {};
-        return { ...DEFAULT_ACTIVITY_PRIVACY, ...saved, kinds: { ...DEFAULT_ACTIVITY_PRIVACY.kinds, ...saved.kinds } };
+        return privacyFromSaved(this.settings.privacy ?? {});
     }
 
     public setPrivacy(change: Partial<ActivityPrivacy>): void {
-        this.saveSettings({ ...this.settings, privacy: { ...this.settings.privacy, ...change } });
+        this.saveSettings({ ...this.settings, privacy: { ...this.settings.privacy, ...savedPrivacyChange(change) } });
     }
 
     public getRegisteredGames(): RegisteredGame[] {

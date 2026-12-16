@@ -105,7 +105,7 @@ describe("MatrixActivitySource", () => {
         const { source, desktop, crypto, client, push } = setup();
         source.start();
         expect(desktop.configure).toHaveBeenLastCalledWith(
-            expect.objectContaining({ enabled: true, richPresence: true, media: true }),
+            expect.objectContaining({ enabled: true, richPresence: true, media: false }),
         );
         push(running);
         expect(source.getActivities(ME)).toEqual([
@@ -178,6 +178,45 @@ describe("MatrixActivitySource", () => {
 
         source.setPrivacy({ sharing: false });
         expect(desktop.configure).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: false }));
+        await source.stop();
+    });
+
+    it("shares music only once the person turns it on, not because an older version saved it as shared", async () => {
+        const { source, desktop, client, accountData } = setup();
+        // Versions that shared music by default saved every kind whenever one was changed.
+        accountData.set(ACTIVITY_SETTINGS_TYPE, {
+            privacy: { kinds: { playing: true, listening: true, watching: false, streaming: true } },
+        });
+        source.start();
+        client.emit(ClientEvent.AccountData, { getType: () => ACTIVITY_SETTINGS_TYPE });
+        expect(source.getPrivacy().kinds).toEqual({
+            playing: true,
+            listening: false,
+            watching: false,
+            streaming: true,
+        });
+        expect(desktop.configure).toHaveBeenLastCalledWith(expect.objectContaining({ media: false }));
+
+        source.setPrivacy({ kinds: { ...source.getPrivacy().kinds, listening: true } });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(client.setAccountData).toHaveBeenLastCalledWith(ACTIVITY_SETTINGS_TYPE, {
+            privacy: {
+                kinds: { playing: true, listening: true, watching: false, streaming: true },
+                listeningOptIn: true,
+            },
+        });
+        expect(source.getPrivacy().kinds.listening).toBe(true);
+        expect(desktop.configure).toHaveBeenLastCalledWith(expect.objectContaining({ media: true }));
+
+        // An older version turning music off again is respected.
+        accountData.set(ACTIVITY_SETTINGS_TYPE, {
+            privacy: {
+                kinds: { playing: true, listening: false, watching: false, streaming: true },
+                listeningOptIn: true,
+            },
+        });
+        client.emit(ClientEvent.AccountData, { getType: () => ACTIVITY_SETTINGS_TYPE });
+        expect(source.getPrivacy().kinds.listening).toBe(false);
         await source.stop();
     });
 

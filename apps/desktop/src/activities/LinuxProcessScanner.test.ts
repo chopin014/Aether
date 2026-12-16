@@ -89,7 +89,7 @@ describe("LinuxProcessScanner", () => {
         );
         const procs = await new LinuxProcessScanner(root, -1, 301).scan();
         expect(procs.map((p) => p.pid)).toEqual([300]);
-        expect(procs[0].flatpak).toBe(true);
+        expect(procs[0]).toMatchObject({ flatpak: true, flatpakId: "org.x.Game" });
     });
 
     it("forgets processes that exited", async () => {

@@ -93,17 +93,12 @@ describe("ActivityPrivacy", () => {
                 badges: [],
             },
         ];
-        expect(recentForViewer(privacy(), friend, recent, NOW)).toEqual(recent);
-        expect(recentForViewer(privacy({ pausedUntil: NOW + 1000 }), friend, recent, NOW)).toEqual([]);
-        expect(
-            recentForViewer(
-                privacy({ kinds: { ...DEFAULT_ACTIVITY_PRIVACY.kinds, listening: false } }),
-                friend,
-                recent,
-                NOW,
-            ),
-        ).toEqual([recent[0]]);
-        expect(recentForViewer(privacy({ showDetails: false }), friend, recent, NOW)[1]).toEqual({
+        const music = { kinds: { ...DEFAULT_ACTIVITY_PRIVACY.kinds, listening: true } };
+        expect(recentForViewer(privacy(music), friend, recent, NOW)).toEqual(recent);
+        expect(recentForViewer(privacy({ ...music, pausedUntil: NOW + 1000 }), friend, recent, NOW)).toEqual([]);
+        // Music is shared only once the person turns it on.
+        expect(recentForViewer(privacy(), friend, recent, NOW)).toEqual([recent[0]]);
+        expect(recentForViewer(privacy({ ...music, showDetails: false }), friend, recent, NOW)[1]).toEqual({
             id: "m",
             kind: ActivityKind.Listening,
             name: "Spotify",

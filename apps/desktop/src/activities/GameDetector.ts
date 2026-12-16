@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 
+import type { FlatpakApps } from "./FlatpakApps.js";
 import type { GameIndex, IndexOs } from "./GameIndex.js";
 import { normalisePath } from "./GameIndex.js";
 import type { InstallDirIdentifier } from "./InstallDirIdentifier.js";
@@ -97,6 +98,7 @@ export class GameDetector {
         private readonly installDirs: InstallDirIdentifier,
         private overrides: DetectionOverrides,
         private readonly os: IndexOs = indexOs(process.platform),
+        private readonly flatpaks?: FlatpakApps,
     ) {}
 
     public setOverrides(overrides: DetectionOverrides): void {
@@ -172,7 +174,7 @@ export class GameDetector {
 
         const cacheKey = `${normalisePath(proc.exePath)}\0${proc.args.join(" ")}`;
         if (this.identities.has(cacheKey)) return this.identities.get(cacheKey)!;
-        const identity = (await this.fromInstallDir(proc)) ?? this.fromIndex(proc);
+        const identity = (await this.fromFlatpak(proc)) ?? (await this.fromInstallDir(proc)) ?? this.fromIndex(proc);
         this.identities.set(cacheKey, identity);
         return identity;
     }
@@ -201,6 +203,16 @@ export class GameDetector {
         if (store.distributor === "steam")
             return { source, gameId: `steam:${store.id}`, name: storeName ?? `Steam app ${store.id}`, store };
         return storeName ? { source, name: storeName, store } : null;
+    }
+
+    /**
+     * A Flatpak app names itself by its id. One whose desktop entry does not call it a game is an app (a browser, a
+     * chat client) whose program name only happens to match a game's, such as Zen Browser's `zen`. Wine programs run
+     * by a Flatpak (Bottles) and games launched by Steam are told apart by other means.
+     */
+    private async fromFlatpak(proc: ProcessInfo): Promise<Recognition> {
+        if (!proc.flatpakId || proc.wine || !this.flatpaks) return null;
+        return (await this.flatpaks.isGame(proc.flatpakId).catch(() => undefined)) === false ? SOFTWARE : null;
     }
 
     private async fromInstallDir(proc: ProcessInfo): Promise<Recognition> {

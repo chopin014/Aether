@@ -6,7 +6,8 @@ import type {
     DesktopRichPresence,
 } from "shared-types";
 
-import { GameDetector, SCAN_INTERVAL_MS, type ProcessScanner } from "./GameDetector.js";
+import { FlatpakApps } from "./FlatpakApps.js";
+import { GameDetector, indexOs, SCAN_INTERVAL_MS, type ProcessScanner } from "./GameDetector.js";
 import type { GameIndex } from "./GameIndex.js";
 import { InstallDirIdentifier } from "./InstallDirIdentifier.js";
 import type { RichPresenceActivity } from "./RichPresenceServer.js";
@@ -135,6 +136,8 @@ export class ActivitiesService {
                 await this.getIndex(),
                 new InstallDirIdentifier(),
                 this.config.overrides,
+                indexOs(this.platform.platform),
+                new FlatpakApps(),
             ))();
         return this.detector;
     }

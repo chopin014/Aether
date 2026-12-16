@@ -13,6 +13,16 @@ import {
 } from "../../activities/presence/UserActivity";
 import { _t } from "../../languageHandler";
 import { mediaFromMxc } from "../../customisations/Media";
+import SpotifyLogo from "../../../res/img/activities/spotify.svg";
+import TidalLogo from "../../../res/img/activities/tidal.svg";
+import YouTubeMusicLogo from "../../../res/img/activities/youtube-music.svg";
+
+/** Logos shipped with the app for music services, by the player id in a music activity's id (`media:spotify:…`). */
+const PLAYER_LOGOS: [RegExp, string][] = [
+    [/^spotify([.-]|$)/, SpotifyLogo],
+    [/^(youtubemusic|youtube-music)([.-]|$)/, YouTubeMusicLogo],
+    [/^tidal[-_]hifi([.-]|$)/, TidalLogo],
+];
 
 /** The card kind for an activity kind. */
 export function cardKind(kind: ActivityKind): ActivityCardKind {
@@ -107,7 +117,7 @@ export function toCardData(activity: UserActivity): ActivityCardData {
         partyMax: activity.party?.max,
         startedAt: activity.startedAt,
         endsAt: activity.endsAt,
-        imageUrl: activityImageUrl(activity.assets?.largeImageUrl ?? activity.game?.iconUrl),
+        imageUrl: activityPicture(activity),
         imageText: activity.assets?.largeText,
         badgeImageUrl: activityImageUrl(activity.assets?.smallImageUrl, 32),
         badgeText: activity.assets?.smallText,
@@ -115,6 +125,17 @@ export function toCardData(activity: UserActivity): ActivityCardData {
         buttons: activity.buttons?.filter((button) => isSafeLink(button.url)).slice(0, 2),
         join: activity.join ? (activity.join.kind === "ask" ? "ask" : "join") : undefined,
     };
+}
+
+/**
+ * The picture for an activity: its own image or its game's icon, else the logo of the music service playing. Shared
+ * images are always `mxc://` media, so a music service's logo comes with the app rather than with the activity.
+ */
+export function activityPicture(activity: UserActivity, size = 96): string | undefined {
+    const own = activityImageUrl(activity.assets?.largeImageUrl ?? activity.game?.iconUrl, size);
+    if (own || activity.kind !== ActivityKind.Listening || activity.origin !== "media") return own;
+    const player = activity.id.split(":")[1]?.toLowerCase() ?? "";
+    return PLAYER_LOGOS.find(([pattern]) => pattern.test(player))?.[1];
 }
 
 /**

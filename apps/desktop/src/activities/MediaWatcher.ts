@@ -14,8 +14,8 @@ export interface MediaActivity {
 }
 
 /**
- * Music players shared by default. Browsers and video players also speak MPRIS, but their titles and URLs reveal
- * which sites and files someone is looking at, so they are never shared unless the user opts in.
+ * Music players read once the person turns music sharing on. Browsers and video players also speak MPRIS, but their
+ * titles and URLs reveal which sites and files someone is looking at, so they are never read.
  */
 const MUSIC_PLAYERS = [
     "spotify",

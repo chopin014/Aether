@@ -17,7 +17,10 @@ export interface SharedActivityKinds {
     streaming: boolean;
 }
 
-/** A person's choices about sharing what they do. Sharing is on by default and every part can be turned off. */
+/**
+ * A person's choices about sharing what they do. Sharing is on by default and every part can be turned off, except
+ * music, which is shared only once the person turns it on, as Discord shares Spotify only after it is connected.
+ */
 export interface ActivityPrivacy {
     /** The main switch. */
     sharing: boolean;
@@ -49,7 +52,7 @@ export const PAUSE_INDEFINITELY = Number.MAX_SAFE_INTEGER;
 /** Spaces with at most this many members are small, like Discord's 200-member line for sharing. */
 export const DEFAULT_SMALL_SPACE_LIMIT = 200;
 
-/** The choices a new person starts with: share with friends and small Spaces, everything else off is one tap. */
+/** The choices a new person starts with: share with friends and small Spaces, music off; every change is one tap. */
 export const DEFAULT_ACTIVITY_PRIVACY: ActivityPrivacy = {
     sharing: true,
     audience: "friends-and-spaces",
@@ -57,13 +60,38 @@ export const DEFAULT_ACTIVITY_PRIVACY: ActivityPrivacy = {
     smallSpaceLimit: DEFAULT_SMALL_SPACE_LIMIT,
     spaceOverrides: {},
     hiddenFrom: [],
-    kinds: { playing: true, listening: true, watching: true, streaming: true },
+    kinds: { playing: true, listening: false, watching: true, streaming: true },
     showDetails: true,
     allowAskToJoin: true,
     friendsJoinWithoutAsking: false,
     keepHistory: true,
     historyAudience: "friends",
 };
+
+/** The choices as saved: what the person changed, plus whether music sharing is their own choice. */
+export interface SavedActivityPrivacy extends Partial<ActivityPrivacy> {
+    /**
+     * Set with every change to the shared kinds, to the music switch's value. Saved choices without it come from
+     * versions that shared music by default, so their music value was not chosen and does not count.
+     */
+    listeningOptIn?: boolean;
+}
+
+/** The saved choices with defaults for everything not saved. Music is shared only when the person turned it on. */
+export function privacyFromSaved(saved: SavedActivityPrivacy): ActivityPrivacy {
+    const { listeningOptIn, ...choices } = saved;
+    const kinds = { ...DEFAULT_ACTIVITY_PRIVACY.kinds, ...choices.kinds };
+    return {
+        ...DEFAULT_ACTIVITY_PRIVACY,
+        ...choices,
+        kinds: { ...kinds, listening: listeningOptIn === true && kinds.listening },
+    };
+}
+
+/** A change to save, marking the music switch's value as the person's own choice when the shared kinds change. */
+export function savedPrivacyChange(change: Partial<ActivityPrivacy>): SavedActivityPrivacy {
+    return change.kinds ? { ...change, listeningOptIn: change.kinds.listening } : change;
+}
 
 /** Someone who might see the activity, described by how they know the person sharing it. */
 export type ActivityViewer =
