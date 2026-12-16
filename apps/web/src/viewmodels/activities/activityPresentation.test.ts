@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 
+import SpotifyLogo from "../../../res/img/activities/spotify.svg";
+import TidalLogo from "../../../res/img/activities/tidal.svg";
+import YouTubeMusicLogo from "../../../res/img/activities/youtube-music.svg";
 import { ActivityKind, type UserActivity } from "../../activities/presence/UserActivity";
 import {
+    activityPicture,
     groupKey,
     isSafeLink,
     nextActivityExpiry,
@@ -87,6 +91,24 @@ describe("activityPresentation", () => {
             lastSeenAt: 5,
             badges: [{ kind: "new-player" }],
         });
+    });
+
+    it("shows the music service's logo for music that has no picture of its own", () => {
+        const listening = (id: string, change: Partial<UserActivity> = {}): UserActivity =>
+            activity({ id, kind: ActivityKind.Listening, name: "Player", origin: "media", ...change });
+        expect(new Set([SpotifyLogo, YouTubeMusicLogo, TidalLogo]).size).toBe(3);
+        expect(activityPicture(listening("media:spotify:1000"))).toBe(SpotifyLogo);
+        expect(toCardData(listening("media:spotify:1000")).imageUrl).toBe(SpotifyLogo);
+        expect(activityPicture(listening("media:youtube-music:1"))).toBe(YouTubeMusicLogo);
+        expect(activityPicture(listening("media:tidal-hifi:1"))).toBe(TidalLogo);
+        // An unknown player, a name that only starts like a known one, and Rich Presence keep the kind's icon.
+        expect(activityPicture(listening("media:rhythmbox:1"))).toBeUndefined();
+        expect(activityPicture(listening("media:spotifyish:1"))).toBeUndefined();
+        expect(activityPicture(listening("rpc:spotify", { origin: "rich-presence" }))).toBeUndefined();
+        // A picture the activity brings itself wins.
+        expect(activityPicture(listening("media:spotify:1", { assets: { largeImageUrl: "https://img/cover" } }))).toBe(
+            "https://img/cover",
+        );
     });
 
     it("groups by Steam app when known, else by name", () => {
