@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { FlatpakApps } from "./FlatpakApps.js";
 import { addedKey, GameDetector } from "./GameDetector.js";
 import { GameIndex } from "./GameIndex.js";
 import { InstallDirIdentifier } from "./InstallDirIdentifier.js";
@@ -236,6 +237,56 @@ describe("GameDetector", () => {
         expect(snapshot.games.map((g) => [g.pid, g.name, g.source, g.platform])).toEqual([
             [85, "Minecraft: Bedrock Edition", "install-dir", "xbox"],
             [86, "Photos", "index", "native"],
+        ]);
+        expect(snapshot.candidates).toEqual([]);
+    });
+
+    it("never shows a Flatpak app as a game unless its desktop entry calls it one", async () => {
+        // The list knows a small game whose program is called `zen`, the same name as Zen Browser's.
+        const flatpakIndex = new GameIndex({
+            v: 1,
+            built: "2026-12-15",
+            games: [
+                ["igdb:50466", "Zen Puzzle Garden", 0],
+                ["Q1", "Hades", 1],
+            ],
+            exe: { linux: { zen: [[0, "", ""]], hades: [[1, "", ""]] }, win32: { "hades.exe": [[1, "", ""]] } },
+            sku: {},
+            nonGames: [],
+            exclusions: { executables: [], patterns: [] },
+        });
+        const entries: Record<string, string> = {
+            "/fp/app.zen_browser.zen.desktop": "[Desktop Entry]\nName=Zen Browser\nCategories=Network;WebBrowser;\n",
+            "/fp/com.usebottles.bottles.desktop": "[Desktop Entry]\nName=Bottles\nCategories=Utility;\n",
+            "/fp/org.example.Hades.desktop":
+                "[Desktop Entry]\nName=Hades\nCategories=Game;ActionGame;\n[Desktop Action new]\nCategories=Utility;\n",
+        };
+        const flatpaks = new FlatpakApps(["/fp"], async (path) => {
+            if (path in entries) return entries[path];
+            throw new Error("ENOENT");
+        });
+        const processes = [
+            proc({ pid: 90, exePath: "/app/zen/zen", flatpak: true, flatpakId: "app.zen_browser.zen" }),
+            // A Wine game run from a Flatpak that is not a game launcher, such as Bottles, is still a game.
+            proc({
+                pid: 91,
+                exePath: "/home/a/Games/Hades/Hades.exe",
+                wine: true,
+                flatpak: true,
+                flatpakId: "com.usebottles.bottles",
+            }),
+            proc({ pid: 92, exePath: "/app/bin/hades", flatpak: true, flatpakId: "org.example.Hades" }),
+            // Outside Flatpak, or when the app's desktop entry cannot be read, the list decides as before.
+            proc({ pid: 93, exePath: "/home/a/Games/zen/zen" }),
+            proc({ pid: 94, exePath: "/app/bin/hades", flatpak: true, flatpakId: "org.unknown.App" }),
+        ];
+        const scanner = { scan: vi.fn(async () => processes) };
+        const dirs = { identify: vi.fn(async () => null), forget: vi.fn() } as unknown as InstallDirIdentifier;
+        const d = new GameDetector(scanner, flatpakIndex, dirs, NO_OVERRIDES, "linux", flatpaks);
+        const { snapshot } = await d.detect();
+        expect(snapshot.games.map((g) => [g.name, g.pid])).toEqual([
+            ["Hades", 91],
+            ["Zen Puzzle Garden", 93],
         ]);
         expect(snapshot.candidates).toEqual([]);
     });
