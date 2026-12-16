@@ -125,7 +125,7 @@ describe("ActivityPrivacyViewModel", () => {
     it("changes one Space, kinds, joining and history", () => {
         const { vm, source } = setup();
         vm.setSpaceShared("!big", true);
-        vm.setKind("listening", false);
+        vm.setKind("listening", true);
         vm.setAllowAskToJoin(false);
         vm.setFriendsJoinWithoutAsking(true);
         vm.setKeepHistory(false);
@@ -133,7 +133,7 @@ describe("ActivityPrivacyViewModel", () => {
         vm.setAudience("friends");
         expect(source.getPrivacy()).toMatchObject({
             spaceOverrides: { "!big": true },
-            kinds: { listening: false, playing: true },
+            kinds: { listening: true, playing: true },
             allowAskToJoin: false,
             friendsJoinWithoutAsking: true,
             keepHistory: false,

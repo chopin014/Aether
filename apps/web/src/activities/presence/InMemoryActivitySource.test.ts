@@ -67,6 +67,19 @@ describe("InMemoryActivitySource", () => {
         expect(JSON.parse(storage.getItem(ACTIVITY_PRIVACY_STORAGE_KEY)!).showDetails).toBe(false);
     });
 
+    it("shares music only once the person turns it on", () => {
+        // Saved by a version that shared music by default.
+        const storage = memoryStorage({
+            [ACTIVITY_PRIVACY_STORAGE_KEY]: JSON.stringify({
+                kinds: { ...DEFAULT_ACTIVITY_PRIVACY.kinds, listening: true },
+            }),
+        });
+        const source = new InMemoryActivitySource({ storage });
+        expect(source.getPrivacy().kinds.listening).toBe(false);
+        source.setPrivacy({ kinds: { ...source.getPrivacy().kinds, listening: true } });
+        expect(new InMemoryActivitySource({ storage }).getPrivacy().kinds.listening).toBe(true);
+    });
+
     it("falls back to the defaults when storage is broken", () => {
         const storage = {
             getItem: () => "{not json",
