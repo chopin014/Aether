@@ -66,6 +66,10 @@ export function configureMediaAcceleration(
                     if (stableDrivers) stableDrivers.install(bundledDirectory, driverDirectory);
                     env.LIBVA_DRIVER_NAME = BRIDGE_DRIVER;
                     env.LIBVA_DRIVERS_PATH = driverDirectory;
+                    // The bridge decodes with NVIDIA's VA-API driver. Its default "direct" backend sometimes hands
+                    // Chromium a decoded frame before it has been written, so an older picture flashes on screen
+                    // (seen in screen shares on driver 620 with libva-nvidia-driver 0.0.18). The EGL backend does not.
+                    env.NVD_BACKEND = "egl";
                     env.__NV_PRIME_RENDER_OFFLOAD ??= "1";
                     env.__GLX_VENDOR_LIBRARY_NAME ??= "nvidia";
                     env.__VK_LAYER_NV_optimus ??= "NVIDIA_only";
