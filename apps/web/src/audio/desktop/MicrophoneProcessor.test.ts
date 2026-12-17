@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { logger } from "matrix-js-sdk/src/logger";
 
 import { CAPTURE_LINGER_MS } from "./lingerCapture";
 import {
@@ -172,6 +173,10 @@ describe("MicrophoneProcessor", () => {
         await init(root.createProcessor());
         (nodes[0].port.onmessage as (event: unknown) => void)({ data: { denoiser: "overloaded" } });
         expect(root.onDenoiserStatus).toHaveBeenCalledWith("overloaded");
+
+        const warn = vi.spyOn(logger, "warn");
+        (nodes[0].port.onmessage as (event: unknown) => void)({ data: { denoiserRestarted: true } });
+        expect(warn).toHaveBeenCalledWith("Noise suppression produced invalid audio and was restarted");
     });
 
     it("sends complete state updates to every independent connection", async () => {
