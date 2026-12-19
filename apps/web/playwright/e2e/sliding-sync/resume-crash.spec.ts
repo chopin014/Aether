@@ -962,13 +962,15 @@ class Harness {
         await expect
             .poll(
                 () =>
-                    this.page.evaluate((expected) => {
+                    this.page.evaluate(async (expected) => {
                         const cli = window.mxMatrixClientPeg.get();
                         if (!cli) return "no client";
                         for (const message of expected) {
                             // Every saved message must come back from the saved data alone, and decrypt.
                             const event = cli.getRoom(message.roomId)?.findEventById(message.eventId);
                             if (!event) return `not restored: ${message.eventId}`;
+                            // The app decrypts only the events it needs, such as a room's newest: ask for the rest.
+                            await cli.decryptEventIfNeeded(event);
                             if (event.isBeingDecrypted()) return "decrypting";
                             if (event.isDecryptionFailure() || event.getContent().body !== message.body) {
                                 return `not decrypted: ${message.eventId}`;
