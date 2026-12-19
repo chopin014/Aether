@@ -502,6 +502,96 @@ describe("<RoomListItemView />", () => {
         expect(Default.args.onOpenRoom).toHaveBeenCalled();
     });
 
+    describe("opening on press", () => {
+        it("opens once, as the primary mouse button goes down", async () => {
+            const onOpenRoom = vi.fn();
+            const user = userEvent.setup();
+            render(<Default opensOnPress={true} onOpenRoom={onOpenRoom} />);
+            const row = screen.getByRole("option");
+
+            await user.pointer({ keys: "[MouseLeft>]", target: row });
+            expect(onOpenRoom).toHaveBeenCalledTimes(1);
+            // The click that ends the same press does not open it again.
+            await user.pointer({ keys: "[/MouseLeft]", target: row });
+            expect(onOpenRoom).toHaveBeenCalledTimes(1);
+        });
+
+        it("waits for the click when opening on press is off", async () => {
+            const onOpenRoom = vi.fn();
+            const user = userEvent.setup();
+            render(<Default opensOnPress={false} onOpenRoom={onOpenRoom} />);
+            const row = screen.getByRole("option");
+
+            await user.pointer({ keys: "[MouseLeft>]", target: row });
+            expect(onOpenRoom).not.toHaveBeenCalled();
+            await user.pointer({ keys: "[/MouseLeft]", target: row });
+            expect(onOpenRoom).toHaveBeenCalledTimes(1);
+        });
+
+        it("leaves touch to the click", async () => {
+            const onOpenRoom = vi.fn();
+            const user = userEvent.setup();
+            render(<Default opensOnPress={true} onOpenRoom={onOpenRoom} />);
+            const row = screen.getByRole("option");
+
+            await user.pointer({ keys: "[TouchA>]", target: row });
+            expect(onOpenRoom).not.toHaveBeenCalled();
+            await user.pointer({ keys: "[/TouchA]", target: row });
+            expect(onOpenRoom).toHaveBeenCalledTimes(1);
+        });
+
+        it("does not open on the right button", async () => {
+            const onOpenRoom = vi.fn();
+            const user = userEvent.setup();
+            render(<Default opensOnPress={true} onOpenRoom={onOpenRoom} />);
+
+            await user.pointer({ keys: "[MouseRight>]", target: screen.getByRole("option") });
+            expect(onOpenRoom).not.toHaveBeenCalled();
+        });
+
+        it("leaves a modified click to the click", async () => {
+            const onOpenRoom = vi.fn();
+            const user = userEvent.setup();
+            render(<Default opensOnPress={true} onOpenRoom={onOpenRoom} />);
+            const row = screen.getByRole("option");
+
+            await user.keyboard("{Control>}");
+            await user.pointer({ keys: "[MouseLeft>]", target: row });
+            expect(onOpenRoom).not.toHaveBeenCalled();
+            await user.pointer({ keys: "[/MouseLeft]", target: row });
+            await user.keyboard("{/Control}");
+            expect(onOpenRoom).toHaveBeenCalledTimes(1);
+        });
+
+        it("still opens from the keyboard after a press that was dragged off the row", async () => {
+            const onOpenRoom = vi.fn();
+            const user = userEvent.setup();
+            render(<Default opensOnPress={true} onOpenRoom={onOpenRoom} />);
+            const row = screen.getByRole("option");
+
+            // The press opens the room; released elsewhere, it leaves no click behind.
+            await user.pointer({ keys: "[MouseLeft>]", target: row });
+            await user.pointer({ keys: "[/MouseLeft]", target: document.body });
+            expect(onOpenRoom).toHaveBeenCalledTimes(1);
+
+            row.focus();
+            await user.keyboard("{Enter}");
+            expect(onOpenRoom).toHaveBeenCalledTimes(2);
+        });
+
+        it("leaves folders to the click", async () => {
+            const onOpenRoom = vi.fn();
+            const user = userEvent.setup();
+            render(<DesktopServerFolder opensOnPress={true} onOpenRoom={onOpenRoom} />);
+            const row = screen.getByRole("option", { name: "Advocacy" });
+
+            await user.pointer({ keys: "[MouseLeft>]", target: row });
+            expect(onOpenRoom).not.toHaveBeenCalled();
+            await user.pointer({ keys: "[/MouseLeft]", target: row });
+            expect(onOpenRoom).toHaveBeenCalledTimes(1);
+        });
+    });
+
     it("tells the view model when someone points at or focuses the room", async () => {
         const user = userEvent.setup();
         render(<Default />);

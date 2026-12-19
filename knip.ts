@@ -137,6 +137,8 @@ export default {
         },
         ".": {
             entry: ["scripts/**", "docs/**"],
+            // Standalone experiments: their scripts run by hand and are not part of the app.
+            ignore: ["experiments/**"],
         },
     },
     ignoreDependencies: [

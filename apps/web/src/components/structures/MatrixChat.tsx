@@ -52,6 +52,7 @@ import Modal from "../../Modal";
 import { showRoomInviteDialog, showStartChatInviteDialog } from "../../RoomInvite";
 import * as Rooms from "../../Rooms";
 import * as Lifecycle from "../../Lifecycle";
+import { ResumeSession } from "../../sliding-sync/ResumeSession";
 // LifecycleStore is not used but does listen to and dispatch actions
 import "../../stores/LifecycleStore";
 import PageType from "../../PageTypes";
@@ -350,6 +351,12 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
         if (platform && !(await platform.getSessionLock(() => this.onSessionLockStolen()))) {
             // we failed to get the lock. onSessionLockStolen should already have been called, so nothing left to do.
             return;
+        }
+        // A login with resumable sliding sync state is owned by one window at a time. Until this one owns it, it
+        // opens no crypto, touches no saved rooms and syncs nothing: the window before it may still be finishing.
+        if (ResumeSession.instance.hasPriorState()) {
+            await ResumeSession.instance.acquire(() => !Lifecycle.isSessionLockStolen());
+            if (Lifecycle.isSessionLockStolen()) return;
         }
 
         // If the user was soft-logged-out, we want to make the SoftLogout component responsible for doing any

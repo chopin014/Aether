@@ -4,7 +4,7 @@ import "fake-indexeddb/auto";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EventType, MatrixEvent } from "matrix-js-sdk/src/matrix";
-import { type MSC3575RoomData } from "matrix-js-sdk/src/sliding-sync";
+import { type MSC3575RoomData, type SlidingSyncSnapshot } from "matrix-js-sdk/src/sliding-sync";
 
 import { SlidingSyncCache } from "./SlidingSyncCache";
 import { type SavedEvent, type SavedLedger } from "./notification-counts/RoomCountLedger";
@@ -425,5 +425,557 @@ describe("SlidingSyncCache", () => {
         const next = new SlidingSyncCache(userId, deviceId);
         await expect(next.load()).resolves.toBeNull();
         await next.dispose();
+    });
+});
+
+describe("checkpointed sliding sync", () => {
+    const context = {
+        baseUrl: "https://example.org",
+        sessionNonce: "session",
+        deviceKeyFingerprint: "key",
+        shape: "retention-off",
+        conn_id: "aether-resume-v1",
+    };
+    const lists = Object.fromEntries(
+        ["recent", "spaces", "invites", "favourites", "dms", "untagged"].map((name) => [
+            name,
+            { ranges: [[0, name === "recent" ? 19 : 399]], count: name === "untagged" ? 301 : 0 },
+        ]),
+    );
+    const response = (pos: string) => ({ pos, lists, reconciled: true });
+    const create = () => new SlidingSyncCache(userId, deviceId, context);
+    const other = "!other:example.org";
+    const peer = "@bob:example.org";
+    const receipt = (id: string, ts: number) =>
+        new MatrixEvent({
+            type: EventType.Receipt,
+            content: {
+                [id]: {
+                    "m.read": { [peer]: { ts, thread_id: "main" } },
+                    "m.read.private": { [userId]: { ts, thread_id: "$thread" } },
+                },
+            },
+        });
+    const account = (value: string) => new MatrixEvent({ type: "org.example.setting", content: { value } });
+
+    afterEach(async () => {
+        vi.restoreAllMocks();
+        await SlidingSyncCache.deleteAll();
+    });
+
+    async function seed() {
+        const cache = create();
+        const seq = cache.beginResponse();
+        cache.observeRoomData(roomId, data({ initial: true, timeline: [message("$a")], prev_batch: "history" }));
+        cache.observeRoomData(other, data({ initial: true }));
+        cache.observeAccountData(account("old"));
+        await cache.commitResponse(seq, { ...response("one"), profiles: new Map([[peer, { name: "Bob" }]]) });
+        return cache;
+    }
+
+    async function read() {
+        const cache = create();
+        const snapshot = await cache.load();
+        return { cache, snapshot };
+    }
+
+    it("waits for all counts and never publishes a slice, a removal or account data early", async () => {
+        const cache = await seed();
+        const seq = cache.beginResponse();
+        cache.observeRoomData(roomId, data({ timeline: [message("$b")] }));
+        cache.forgetRooms([other]);
+        cache.observeAccountData(account("new"));
+        cache.flushNow();
+        await cache.flush();
+        const before = await read();
+        expect(before.cache.checkpoint?.pos).toBe("one");
+        expect(before.snapshot?.rooms[other]).toBeDefined();
+        expect(before.snapshot?.accountData?.[0].content.value).toBe("old");
+
+        const drain = Promise.withResolvers<void>();
+        const started = Promise.withResolvers<void>();
+        const ledger: SavedLedger = { version: 1, segments: [[["$b", 8]]], receipts: {}, receiptsComplete: true };
+        let pending = true;
+        cache.setCountsSource(
+            () => (pending ? "pending" : ledger),
+            async () => {
+                started.resolve();
+                await drain.promise;
+                pending = false;
+                cache.observeCounts(roomId);
+            },
+        );
+        const committing = cache.commitResponse(seq, response("two"));
+        await started.promise;
+        expect(() => cache.beginResponse()).toThrow();
+        cache.flushNow();
+        const during = await read();
+        expect(during.cache.checkpoint?.pos).toBe("one");
+        expect(during.snapshot?.rooms[roomId].timeline).toHaveLength(1);
+        expect(during.cache.restoredCounts.size).toBe(0);
+        drain.resolve();
+        await committing;
+        const after = await read();
+        expect(after.cache.checkpoint).toMatchObject({
+            ...context,
+            pos: "two",
+            lists,
+            roomIds: [roomId],
+            userId,
+            deviceId,
+        });
+        expect(after.cache.checkpoint).not.toHaveProperty("since");
+        expect(after.cache.restoredProfiles.get(peer)).toEqual({ name: "Bob" });
+        expect(after.cache.restoredCounts.get(roomId)).toEqual(ledger);
+        expect(after.snapshot?.accountData?.[0].content.value).toBe("new");
+        expect(after.snapshot?.rooms[other]).toBeUndefined();
+        expect(after.snapshot?.rooms[roomId].timeline).toHaveLength(2);
+        expect(after.snapshot?.rooms[roomId].prev_batch).toBe("history");
+        await expect(cache.commitResponse(seq, response("stale"))).rejects.toThrow();
+    });
+
+    it("commits promotion, demotion, history boundaries and complete unread evidence together", async () => {
+        const cache = create();
+        const first = cache.beginResponse();
+        const id = (i: number) => `!r${i}:example.org`;
+        const events = Array.from({ length: 50 }, (_, i): SavedEvent => [`$e${i}`, 0]);
+        cache.setCountsSource(() => ({ version: 1, segments: [events], receipts: {}, receiptsComplete: true }));
+        for (let i = 0; i < 301; i++) {
+            cache.observeRoomData(
+                id(i),
+                data({
+                    initial: true,
+                    bump_stamp: i,
+                    prev_batch: "history",
+                    timeline: Array.from({ length: i === 300 ? 31 : 2 }, (_, j) => message(`$${i}-${j}`)),
+                }),
+            );
+        }
+        await cache.commitResponse(first, response("one"));
+        const before = await read();
+        expect(before.cache.historyAnchor(id(0))).toBe("$0-1");
+        expect(before.cache.historyAnchor(id(300))).toBe("$300-1");
+        expect(before.snapshot?.rooms[id(300)].timeline).toHaveLength(30);
+        expect(before.snapshot?.rooms[id(1)].prev_batch).toBe("history");
+        expect(before.cache.restoredCounts.get(id(0))?.segments[0]).toHaveLength(50);
+        const next = cache.beginResponse();
+        cache.observeRoomData(id(0), data({ bump_stamp: 501, timeline: [message("$new")] }));
+        await cache.commitResponse(next, response("two"));
+        const after = await read();
+        expect(after.cache.checkpoint?.pos).toBe("two");
+        expect(after.snapshot?.rooms[id(0)].timeline).toHaveLength(2);
+        expect(after.cache.historyAnchor(id(0))).toBe("$0-1");
+        expect(after.snapshot?.rooms[id(1)].timeline).toHaveLength(1);
+        expect(after.snapshot?.rooms[id(1)].prev_batch).toBeUndefined();
+        expect(after.cache.historyAnchor(id(1))).toBe("$1-1");
+    });
+
+    /** The content of the room's saved receipt event, which this cache writes as one event. */
+    const receiptContent = (snapshot: SlidingSyncSnapshot | null | undefined): unknown => {
+        const receipts = snapshot?.receipts?.[roomId];
+        return Array.isArray(receipts) ? undefined : receipts?.content;
+    };
+
+    it("commits receipt-only deltas, evicts markers outside the timeline and keeps own receipts", async () => {
+        const cache = await seed();
+        const seq = cache.beginResponse();
+        cache.observeReceipt(roomId, receipt("$a", 3));
+        await cache.commitResponse(seq, response("two"));
+        const after = await read();
+        expect(after.cache.checkpoint?.pos).toBe("two");
+        expect(receiptContent(after.snapshot)).toEqual(receipt("$a", 3).getContent());
+        const next = cache.beginResponse();
+        cache.observeRoomData(roomId, data({ limited: true, timeline: [message("$b")] }));
+        await cache.commitResponse(next, response("three"));
+        expect(receiptContent((await read()).snapshot)).toEqual({
+            $a: { "m.read.private": { [userId]: { ts: 3, thread_id: "$thread" } } },
+        });
+        const last = cache.beginResponse();
+        cache.observeReceipt(roomId, receipt("$b", 5));
+        cache.observeReceipt(roomId, receipt("$outside", 6));
+        await cache.commitResponse(last, response("four"));
+        expect(receiptContent((await read()).snapshot)).toEqual({
+            $outside: { "m.read.private": { [userId]: { ts: 6, thread_id: "$thread" } } },
+        });
+    });
+
+    it("keeps receipts of one reader on one event in different threads apart", async () => {
+        const cache = await seed();
+        const seq = cache.beginResponse();
+        // The unthreaded and the main timeline receipts of one reader, on the same event.
+        cache.observeReceipt(
+            roomId,
+            new MatrixEvent({
+                type: EventType.Receipt,
+                content: { $a: { "m.read": { [peer]: { ts: 3 } } } },
+            }),
+        );
+        cache.observeReceipt(
+            roomId,
+            new MatrixEvent({
+                type: EventType.Receipt,
+                content: { $a: { "m.read": { [peer]: { ts: 4, thread_id: "main" } } } },
+            }),
+        );
+        await cache.commitResponse(seq, response("two"));
+        const saved = (await read()).snapshot?.receipts?.[roomId];
+        const events = Array.isArray(saved) ? saved : [saved];
+        const scopes = events.map((event) => event?.content.$a?.["m.read"]?.[peer]);
+        expect(scopes).toEqual(expect.arrayContaining([{ ts: 3 }, { ts: 4, thread_id: "main" }]));
+    });
+
+    it("aborts all puts on quota failure, then clears the previous position", async () => {
+        const cache = await seed();
+        const seq = cache.beginResponse();
+        cache.observeRoomData(roomId, data({ timeline: [message("$b")] }));
+        cache.observeAccountData(account("new"));
+        cache.forgetRooms([other]);
+        const put = IDBObjectStore.prototype.put;
+        vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (this: IDBObjectStore, value, key) {
+            if (key === "resume") throw new DOMException("quota", "QuotaExceededError");
+            return put.call(this, value, key);
+        });
+        await expect(cache.commitResponse(seq, response("two"))).rejects.toThrow("quota");
+        expect(cache.checkpoint).toBeUndefined();
+        const after = await read();
+        expect(after.cache.checkpoint).toBeUndefined();
+        expect(after.snapshot?.rooms[roomId].timeline).toHaveLength(1);
+        expect(after.snapshot?.rooms[other]).toBeDefined();
+        expect(after.snapshot?.accountData?.[0].content.value).toBe("old");
+    });
+
+    it("rolls back the whole transaction even after the position put succeeds", async () => {
+        const cache = await seed();
+        const seq = cache.beginResponse();
+        cache.observeRoomData(roomId, data({ timeline: [message("$uncommitted")] }));
+        cache.forgetRooms([other]);
+        const put = IDBObjectStore.prototype.put;
+        vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (this: IDBObjectStore, value, key) {
+            const request = put.call(this, value, key);
+            if (key === "resume") request.onsuccess = () => this.transaction.abort();
+            return request;
+        });
+        await expect(cache.commitResponse(seq, response("two"))).rejects.toMatchObject({ name: "AbortError" });
+        const after = await read();
+        expect(after.cache.checkpoint).toBeUndefined();
+        expect(after.snapshot?.rooms[roomId].timeline).toHaveLength(1);
+        expect(after.snapshot?.rooms[other]).toBeDefined();
+    });
+
+    it("never reinstalls a position cleared during commit", async () => {
+        const cache = await seed();
+        const seq = cache.beginResponse();
+        const put = IDBObjectStore.prototype.put;
+        let clearing: Promise<void> | undefined;
+        vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (this: IDBObjectStore, value, key) {
+            const request = put.call(this, value, key);
+            if (key === "resume")
+                request.onsuccess = () => {
+                    clearing = cache.clearResume();
+                };
+            return request;
+        });
+        await expect(cache.commitResponse(seq, response("two"))).rejects.toThrow("cancelled");
+        await clearing;
+        expect(cache.checkpoint).toBeUndefined();
+        expect((await read()).cache.checkpoint).toBeUndefined();
+    });
+
+    it("keeps a count revision that arrives during a position-only transaction", async () => {
+        const cache = await seed();
+        const ledger: SavedLedger = { version: 1, segments: [[["$a", 8]]], receipts: {}, receiptsComplete: true };
+        cache.setCountsSource(() => ledger);
+        const put = IDBObjectStore.prototype.put;
+        vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (this: IDBObjectStore, value, key) {
+            const request = put.call(this, value, key);
+            if (key === "resume") request.onsuccess = () => cache.observeCounts(roomId);
+            return request;
+        });
+        await cache.commitResponse(cache.beginResponse(), response("two"));
+        await cache.flush();
+        const after = await read();
+        expect(after.cache.checkpoint?.pos).toBe("two");
+        expect(after.cache.restoredCounts.get(roomId)).toEqual(ledger);
+    });
+
+    it("waits out timeline sticky events and never restores a new lifetime", async () => {
+        const cache = await seed();
+        const seq = cache.beginResponse();
+        const now = vi.spyOn(Date, "now").mockReturnValue(100);
+        const sticky = {
+            ...message("$sticky"),
+            msc4354_sticky: { duration_ms: 300 },
+            unsigned: { msc4354_sticky_duration_ttl_ms: 20 },
+        };
+        cache.observeRoomData(roomId, data({ timeline: [sticky] }));
+        await cache.commitResponse(seq, response("two"));
+        expect((await read()).cache.checkpoint).toBeUndefined();
+        now.mockReturnValue(121);
+        await cache.commitResponse(cache.beginResponse(), response("three"));
+        const after = await read();
+        expect(after.cache.checkpoint?.pos).toBe("three");
+        expect(after.snapshot?.rooms[roomId].timeline.at(-1)).not.toHaveProperty("msc4354_sticky");
+        expect(sticky.msc4354_sticky.duration_ms).toBe(300);
+    });
+
+    it("fences an unfinished ledger and leaves the last complete room on disk", async () => {
+        const cache = await seed();
+        const seq = cache.beginResponse();
+        cache.setCountsSource(() => "unfinished");
+        cache.observeRoomData(roomId, data({ timeline: [message("$b")] }));
+        await expect(cache.commitResponse(seq, response("two"))).rejects.toThrow("Unfinished");
+        const after = await read();
+        expect(after.cache.checkpoint).toBeUndefined();
+        expect(after.snapshot?.rooms[roomId].timeline).toHaveLength(1);
+    });
+
+    it.each(["baseUrl", "shape", "sessionNonce", "deviceKeyFingerprint", "conn_id"])(
+        "rejects a changed %s",
+        async (key) => {
+            await (await seed()).dispose();
+            const otherSession = new SlidingSyncCache(userId, deviceId, { ...context, [key]: "different" });
+            expect(await otherSession.load()).toBeNull();
+            expect((await read()).cache.checkpoint).toBeUndefined();
+        },
+    );
+
+    it("rejects a checkpoint whose room manifest is incomplete", async () => {
+        await (await seed()).dispose();
+        await new Promise<void>((resolve, reject) => {
+            const request = indexedDB.open(SlidingSyncCache.databaseName(userId, deviceId));
+            request.onerror = () => reject(request.error);
+            request.onsuccess = () => {
+                const db = request.result;
+                const transaction = db.transaction("rooms", "readwrite");
+                transaction.objectStore("rooms").delete(other);
+                transaction.oncomplete = () => {
+                    db.close();
+                    resolve();
+                };
+            };
+        });
+        expect((await read()).cache.checkpoint).toBeUndefined();
+        expect((await read()).snapshot).toBeNull();
+    });
+
+    it("saves the answered ranges when a resumed list outgrows its window", async () => {
+        await (await seed()).dispose();
+        const { cache } = await read();
+        const grown = { ...lists, dms: { count: 401, ranges: [[0, 399]] } };
+        await cache.commitResponse(cache.beginResponse(), { ...response("two"), lists: grown });
+        expect((await read()).cache.checkpoint).toMatchObject({ pos: "two", lists: grown });
+    });
+
+    it("clears immediately on fallback and on logout", async () => {
+        const cache = await seed();
+        const clearing = cache.clearResume();
+        expect(cache.checkpoint).toBeUndefined();
+        await clearing;
+        expect((await read()).cache.checkpoint).toBeUndefined();
+        const second = await seed();
+        await SlidingSyncCache.deleteAll();
+        expect(second.checkpoint).toBeUndefined();
+        expect((await read()).snapshot).toBeNull();
+    });
+
+    it("declines an incomplete base and never certifies old presentation rows", async () => {
+        const old = new SlidingSyncCache(userId, deviceId);
+        old.observeRoomData(roomId, data({ required_state: [roomName("Stale") as never] }));
+        await old.dispose();
+        const cache = create();
+        await cache.load();
+        await cache.commitResponse(cache.beginResponse(), response("one"));
+        expect(cache.checkpoint).toBeUndefined();
+        const seq = cache.beginResponse();
+        cache.observeRoomData(roomId, data({ initial: true }));
+        await cache.commitResponse(seq, {
+            ...response("two"),
+            lists: { ...lists, dms: { count: 40, ranges: [[0, 1]] } },
+        });
+        expect(cache.checkpoint).toBeUndefined();
+        await cache.commitResponse(cache.beginResponse(), response("three"));
+        const after = await read();
+        expect(after.cache.checkpoint?.pos).toBe("three");
+        expect(after.snapshot?.rooms[roomId].required_state).toEqual([]);
+    });
+
+    it("fences invites and active or unknown sticky lifetimes", async () => {
+        const cache = await seed();
+        const seq = cache.beginResponse();
+        cache.observeRoomData(other, data({ invite_state: [member("invite") as never] }));
+        await cache.commitResponse(seq, response("two"));
+        expect((await read()).cache.checkpoint).toBeUndefined();
+        const next = cache.beginResponse();
+        cache.forgetRooms([other]);
+        await cache.commitResponse(next, response("three"));
+        expect(cache.checkpoint?.pos).toBe("three");
+        await cache.commitResponse(cache.beginResponse(), { ...response("four"), stickyEvents: [{}] });
+        await cache.commitResponse(cache.beginResponse(), response("five"));
+        expect((await read()).cache.checkpoint).toBeUndefined();
+    });
+
+    it("retains authoritative state and redacts targets without modifying the wire response", async () => {
+        const cache = create();
+        const seq = cache.beginResponse();
+        const event = message("$a");
+        cache.observeRoomData(
+            roomId,
+            data({
+                initial: true,
+                required_state: [roomName("New") as never],
+                timeline: [roomName("Old"), event, event],
+            }),
+        );
+        await cache.commitResponse(seq, response("one"));
+        const next = cache.beginResponse();
+        cache.observeRoomData(
+            roomId,
+            data({
+                timeline: [
+                    roomName("Old"),
+                    { ...message("$redaction"), type: EventType.RoomRedaction, content: { redacts: "$a" } },
+                ],
+            }),
+        );
+        await cache.commitResponse(next, response("two"));
+        const room = (await read()).snapshot!.rooms[roomId];
+        expect(room.required_state).toEqual([roomName("New")]);
+        expect(room.timeline).toHaveLength(3);
+        expect(room.timeline[1].content).toEqual({});
+        expect(event.content.body).toBe("$a");
+    });
+
+    it("keeps a redacted thread root's bundled thread summary", async () => {
+        const cache = create();
+        const seq = cache.beginResponse();
+        const thread = { count: 2, current_user_participated: true, latest_event: message("$reply") };
+        const root = { ...message("$root"), unsigned: { "m.relations": { "m.thread": thread } } };
+        cache.observeRoomData(roomId, data({ initial: true, timeline: [root] }));
+        await cache.commitResponse(seq, response("one"));
+        const next = cache.beginResponse();
+        cache.observeRoomData(
+            roomId,
+            data({
+                timeline: [{ ...message("$redaction"), type: EventType.RoomRedaction, content: { redacts: "$root" } }],
+            }),
+        );
+        await cache.commitResponse(next, response("two"));
+        const saved = (await read()).snapshot!.rooms[roomId].timeline.find((e) => e.event_id === "$root")!;
+        expect(saved.content).toEqual({});
+        expect(saved.unsigned?.["m.relations"]).toEqual({ "m.thread": thread });
+        expect(saved.unsigned?.redacted_because?.event_id).toBe("$redaction");
+    });
+
+    describe("reading early, then adopting once the session is known", () => {
+        it("reads the rows once, and adopts them with the position and profiles for a resume", async () => {
+            await (await seed()).dispose();
+            const cache = new SlidingSyncCache(userId, deviceId);
+            const reading = cache.read();
+            expect(cache.read()).toBe(reading);
+            await expect(cache.hasUsableRows()).resolves.toBe(true);
+            const snapshot = await cache.adopt(context);
+            expect(Object.keys(snapshot?.rooms ?? {}).sort()).toEqual([other, roomId].sort());
+            expect(cache.checkpoint?.pos).toBe("one");
+            expect(cache.restoredProfiles.get(peer)).toEqual({ name: "Bob" });
+            await cache.dispose();
+        });
+
+        it("shows the rows without a context, but never resumes from them", async () => {
+            await (await seed()).dispose();
+            const cache = new SlidingSyncCache(userId, deviceId);
+            await cache.read();
+            const snapshot = await cache.adopt(undefined);
+            expect(snapshot?.rooms[roomId]).toBeDefined();
+            expect(cache.checkpoint).toBeUndefined();
+            expect(cache.restoredProfiles.size).toBe(0);
+            await cache.dispose();
+        });
+
+        it("deletes rows that do not match the resuming session, showing none of them", async () => {
+            await (await seed()).dispose();
+            const cache = new SlidingSyncCache(userId, deviceId);
+            await expect(cache.hasUsableRows()).resolves.toBe(true);
+            await expect(cache.adopt({ ...context, deviceKeyFingerprint: "new key" })).resolves.toBeNull();
+            expect(cache.checkpoint).toBeUndefined();
+            await cache.dispose();
+            const next = new SlidingSyncCache(userId, deviceId);
+            await expect(next.hasUsableRows()).resolves.toBe(false);
+            await next.dispose();
+        });
+
+        it("is adopted once", async () => {
+            const cache = new SlidingSyncCache(userId, deviceId);
+            await cache.adopt(undefined);
+            await expect(cache.adopt(context)).rejects.toThrow("already adopted");
+            await cache.dispose();
+        });
+
+        it("adopts nothing once its position was fenced during the read", async () => {
+            await (await seed()).dispose();
+            const cache = new SlidingSyncCache(userId, deviceId);
+            const adopting = cache.adopt(context);
+            void cache.clearResume();
+            await expect(adopting).resolves.toBeNull();
+            expect(cache.checkpoint).toBeUndefined();
+            await cache.dispose();
+        });
+
+        it("counts rooms an ordinary session saved, even without a history token, as rows to show", async () => {
+            const ordinary = new SlidingSyncCache(userId, deviceId);
+            ordinary.observeRoomData(roomId, data({ timeline: [message("$a")] }));
+            await ordinary.dispose();
+            const cache = new SlidingSyncCache(userId, deviceId);
+            await expect(cache.hasUsableRows()).resolves.toBe(true);
+            await cache.dispose();
+        });
+
+        it("has no usable rows when nothing is saved", async () => {
+            const cache = new SlidingSyncCache(userId, deviceId);
+            await expect(cache.hasUsableRows()).resolves.toBe(false);
+            await cache.dispose();
+        });
+    });
+
+    describe("deleting one session's saved data", () => {
+        it("deletes that session's database only, stopping its caches open in this window", async () => {
+            const live = await seed();
+            const bob = new SlidingSyncCache("@bob:example.org", deviceId);
+            bob.observeRoomData(roomId, data({ initial: true, timeline: [message("$a")] }));
+            await bob.flush();
+            await SlidingSyncCache.deleteSession(userId, deviceId);
+            expect(live.isClosed).toBe(true);
+            expect(live.checkpoint).toBeUndefined();
+            expect(bob.isClosed).toBe(false);
+            expect(live.belongsTo(userId, deviceId)).toBe(true);
+            expect(bob.belongsTo(userId, deviceId)).toBe(false);
+            await bob.dispose();
+            expect((await read()).snapshot).toBeNull();
+            const bobAgain = new SlidingSyncCache("@bob:example.org", deviceId);
+            await expect(bobAgain.hasUsableRows()).resolves.toBe(true);
+            await bobAgain.dispose();
+        });
+
+        it("fails when another window keeps the database open", async () => {
+            await (await seed()).dispose();
+            // Another window's connection, which does not close when asked to.
+            const held = await new Promise<IDBDatabase>((resolve, reject) => {
+                const request = indexedDB.open(SlidingSyncCache.databaseName(userId, deviceId));
+                request.onerror = () => reject(request.error);
+                request.onsuccess = () => resolve(request.result);
+            });
+            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+            try {
+                const deleting = SlidingSyncCache.deleteSession(userId, deviceId).then(
+                    () => undefined,
+                    (error: Error) => error,
+                );
+                await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0));
+                await vi.advanceTimersByTimeAsync(5000);
+                expect((await deleting)?.message).toMatch("is blocked");
+            } finally {
+                vi.useRealTimers();
+                held.close();
+            }
+        });
     });
 });

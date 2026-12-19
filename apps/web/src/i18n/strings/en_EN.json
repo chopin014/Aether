@@ -1514,6 +1514,8 @@
         "error_loading_user_profile": "Could not load user profile",
         "forget_room_failed": "Failed to forget room %(errCode)s"
     },
+    "error_sliding_sync_fence_description": "%(brand)s could not reset where this device last synced, so it stopped syncing to keep your messages accurate. Reload to try again. If this keeps happening, your browser's storage for this site may be full or blocked.",
+    "error_sliding_sync_fence_title": "Syncing stopped",
     "error_user_not_logged_in": "User is not logged in",
     "event_preview": {
         "m.call.answer": {
@@ -1908,6 +1910,8 @@
         "notification_settings_beta_caption": "Introducing a simpler way to change your notification settings. Customize your %(brand)s, just the way you like.",
         "notification_settings_beta_title": "Notification Settings",
         "notifications": "Enable the notifications panel in the room header",
+        "open_on_press": "Open channels on press",
+        "open_on_press_description": "Open a channel or conversation as the mouse button goes down, instead of when it is released.",
         "render_reaction_images": "Render custom images in reactions",
         "render_reaction_images_description": "Sometimes referred to as \"custom emojis\".",
         "retained_room_timeline": "Room timeline host experiment",

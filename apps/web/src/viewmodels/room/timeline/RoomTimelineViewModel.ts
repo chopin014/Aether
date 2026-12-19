@@ -79,6 +79,11 @@ const debug = (message: string): void => {
 const READ_RECEIPT_DEBOUNCE_MS = 500;
 
 const PAGINATE_SIZE = 100;
+/**
+ * Older messages are fetched once this few rows remain above the screen, rather than only once the first row is
+ * rendered, so the fetch finishes while the reader is still scrolling through what is already loaded.
+ */
+const HISTORY_LOOKAHEAD_ROWS = 40;
 /** How long a fully read marker write may take before it is given up on; see {@link RoomTimelineViewModelOpts}. */
 const READ_MARKER_WRITE_TIMEOUT_MS = 20_000;
 
@@ -330,6 +335,9 @@ export class RoomTimelineViewModel
      * gap between when the chain finishes and when the next `onStartReached` fires.
      */
     private backwardPaginateChain: Promise<void> | null = null;
+
+    /** The row at the top of the screen when {@link fetchOlderBeforeTheTop} last started a fetch, and in which visit. */
+    private lookaheadAskedAt: { key: string; visit: number } | null = null;
 
     /** Mirror of {@link backwardPaginateChain} for the forward direction. */
     private forwardPaginateChain: Promise<void> | null = null;
@@ -1874,6 +1882,8 @@ export class RoomTimelineViewModel
         const readOnPlacement = this.receiptOnPlacement && this.lastBottomEventId !== null;
         if (readOnPlacement) this.receiptOnPlacement = false;
 
+        this.fetchOlderBeforeTheTop();
+
         // Recompute canJumpToReadMarker when the visible range moves.
         if (this.visibleStartArrayIndex !== prevStartArrayIndex || this.visibleEndArrayIndex !== prevEndArrayIndex) {
             const canJumpToReadMarker = this.computeCanJumpToReadMarker(items);
@@ -2423,6 +2433,26 @@ export class RoomTimelineViewModel
                 this.triggerBackwardPaginate();
             }
         });
+    }
+
+    /**
+     * Starts fetching older messages while {@link HISTORY_LOOKAHEAD_ROWS} or fewer rows remain above the screen, so
+     * that a reader scrolling up finds them loaded instead of waiting at the top. A fetch already running is left to
+     * finish: the next change of what is on screen checks again, so this never queues a second one the way
+     * {@link onStartReached} does.
+     */
+    private fetchOlderBeforeTheTop(): void {
+        if (this.visibleStartArrayIndex > HISTORY_LOOKAHEAD_ROWS) return;
+        if (this.backwardPaginateChain || this.initialTimelinePending) return;
+        // Asks once per row at the top of the screen. The spinner going in and out above the reader moves that same
+        // row to another index without the reader scrolling, and must not start a failed or empty fetch over again.
+        const topKey = this.snapshot.current.items[this.visibleStartArrayIndex]?.key;
+        const last = this.lookaheadAskedAt;
+        if (topKey !== undefined && last?.key === topKey && last.visit === this.visitGeneration) return;
+        this.triggerBackwardPaginate();
+        if (this.backwardPaginateChain && topKey !== undefined) {
+            this.lookaheadAskedAt = { key: topKey, visit: this.visitGeneration };
+        }
     }
 
     /**

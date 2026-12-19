@@ -17,7 +17,9 @@ import {
     RoomEvent,
     RoomStateEvent,
     SyncState,
+    TimelineWindow,
     type MatrixClient,
+    type TimelineHistoryRepair,
 } from "matrix-js-sdk/src/matrix";
 import { type QueryDict } from "matrix-js-sdk/src/utils";
 import { logger } from "matrix-js-sdk/src/logger";
@@ -34,7 +36,7 @@ import {
 } from "matrix-js-sdk/src/sliding-sync";
 // These tests cover Aether's patch to the SDK's sliding sync, so they use the real implementation.
 // oxlint-disable-next-line no-restricted-imports
-import { SlidingSyncSdk } from "matrix-js-sdk/src/sliding-sync-sdk";
+import { SlidingSyncSdk, type SlidingSyncLoopOutcome } from "matrix-js-sdk/src/sliding-sync-sdk";
 import { MatrixRTCSession } from "matrix-js-sdk/src/matrixrtc";
 
 import { createClientWithCreds } from "../utils/createMatrixClient";
@@ -2480,5 +2482,377 @@ describe("sliding sync fetching push rules", () => {
         api.stop();
         await new Promise((resolve) => setTimeout(resolve, 1200));
         expect(getPushRules).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("a checkpointed loop started by the client", () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+    });
+
+    interface SyncRequest {
+        qps: QueryDict;
+        body: Record<string, unknown>;
+        reply: (response: Partial<MSC3575SlidingSyncResponse>) => void;
+        fail: (error: Error) => void;
+    }
+
+    function setup(options: {
+        resume?: Partial<SlidingSyncResume> | false;
+        snapshot?: () => Promise<SlidingSyncSnapshot | null>;
+        prepare?: (client: MatrixClient) => void;
+    }) {
+        const client = makeClient();
+        vi.spyOn(client, "getVersions").mockResolvedValue({ versions: ["v1.11"] } as never);
+        vi.spyOn(client, "doesServerSupportThread").mockResolvedValue({
+            threads: 0,
+            list: 0,
+            fwdPagination: 0,
+        } as never);
+        vi.spyOn(client, "getPushRules").mockResolvedValue({ global: {} } as never);
+        const crypto = {
+            processSyncChanges: vi.fn(async () => []),
+            markAllTrackedUsersAsDirty: vi.fn(async () => {}),
+            onSyncCompleted: vi.fn(),
+            stop: vi.fn(),
+        };
+        (client as unknown as { cryptoBackend: unknown }).cryptoBackend = crypto;
+        options.prepare?.(client);
+        const requests: SyncRequest[] = [];
+        vi.spyOn(client.http, "authedRequest").mockImplementation(((
+            _method: unknown,
+            path: string,
+            qps: QueryDict,
+            body: Record<string, unknown>,
+            opts: { abortSignal?: AbortSignal },
+        ) => {
+            // Only sync is answered: the client's other startup requests wait forever.
+            if (path !== "/sync") return new Promise(() => {});
+            const { promise, resolve, reject } = Promise.withResolvers<MSC3575SlidingSyncResponse>();
+            opts.abortSignal?.addEventListener("abort", () => {
+                const error = new Error("aborted");
+                error.name = "AbortError";
+                reject(error);
+            });
+            requests.push({
+                qps: { ...qps },
+                body: structuredClone(body),
+                reply: (response) => resolve({ pos: "next", lists: {}, rooms: {}, extensions: {}, ...response }),
+                fail: reject,
+            });
+            return promise;
+        }) as never);
+        const sync = new SlidingSync(
+            "https://example.org",
+            new Map([["all", { ranges: [[0, 9]], timeline_limit: 1 }]]),
+            {},
+            client,
+            20_000,
+        );
+        const checkpoint = vi.fn(async () => {});
+        const resume: SlidingSyncResume | undefined =
+            options.resume === false
+                ? undefined
+                : { pos: "saved", connId: "aether-resume-v1", shape: "v1", checkpoint, ...options.resume };
+        const ended = Promise.withResolvers<SlidingSyncLoopOutcome>();
+        const starting = client.startClient({
+            slidingSync: sync,
+            slidingSyncResume: resume,
+            slidingSyncSnapshot: options.snapshot,
+            onSlidingSyncLoopEnded: ended.resolve,
+        });
+        const nextRequest = async (count: number): Promise<SyncRequest> => {
+            await vi.waitFor(() => expect(requests.length).toBeGreaterThanOrEqual(count), { timeout: 3000 });
+            return requests[count - 1];
+        };
+        return { client, sync, requests, nextRequest, checkpoint, ended: ended.promise, starting, crypto };
+    }
+
+    /** How the loop ended, or "still running" if it has not ended within the time a failure takes to end it. */
+    const endedSoon = (ended: Promise<SlidingSyncLoopOutcome>): Promise<SlidingSyncLoopOutcome | "still running"> =>
+        Promise.race([
+            ended,
+            new Promise<"still running">((resolve) => setTimeout(() => resolve("still running"), 1000)),
+        ]);
+
+    const joined = (id: string): MSC3575RoomData => ({
+        name: id,
+        initial: true,
+        required_state: requiredState.map((event) => ({ ...event, room_id: id })),
+        timeline: [{ ...message(`$m-${id}`, 1), room_id: id }],
+    });
+
+    it("resumes from the saved position and acknowledges only after the checkpoint", async () => {
+        const run = setup({});
+        const first = await run.nextRequest(1);
+        expect(first.qps).toEqual({ pos: "saved" });
+        expect(first.body.conn_id).toBe("aether-resume-v1");
+        first.reply({ pos: "answer", rooms: { [roomId]: joined(roomId) } });
+        await vi.waitFor(() => expect(run.checkpoint).toHaveBeenCalledWith(expect.objectContaining({ pos: "answer" })));
+        expect((await run.nextRequest(2)).qps).toEqual({ pos: "answer", timeout: 20_000 });
+        run.client.stopClient();
+        await expect(run.ended).resolves.toEqual({ stopped: true });
+    });
+
+    it("starts a checkpointed connection without a position when none was saved", async () => {
+        const run = setup({ resume: { pos: undefined } });
+        const first = await run.nextRequest(1);
+        expect(first.qps.pos).toBeUndefined();
+        expect(first.body.conn_id).toBe("aether-resume-v1");
+        // A new connection has no device list deltas: every tracked user is marked out of date.
+        await vi.waitFor(() => expect(run.crypto.markAllTrackedUsersAsDirty).toHaveBeenCalled());
+        run.client.stopClient();
+        await run.ended;
+    });
+
+    it.each(["M_UNKNOWN_POS", "M_INVALID_PARAM"])(
+        "tells the owner the saved position was rejected (%s), without stopping the client",
+        async (errcode) => {
+            const run = setup({});
+            const error = new MatrixError({ errcode, error: "Rejected" }, 400);
+            (await run.nextRequest(1)).fail(error);
+            await expect(run.ended).resolves.toEqual({ stopped: false, rejected: error });
+            expect(run.requests).toHaveLength(1);
+            expect(run.checkpoint).not.toHaveBeenCalled();
+            run.client.stopClient();
+        },
+    );
+
+    it("tells the owner a later position was rejected", async () => {
+        const run = setup({});
+        (await run.nextRequest(1)).reply({ pos: "answer" });
+        const error = new MatrixError({ errcode: "M_UNKNOWN_POS", error: "Unknown" }, 400);
+        (await run.nextRequest(2)).fail(error);
+        await expect(run.ended).resolves.toEqual({ stopped: false, rejected: error });
+        expect(run.requests).toHaveLength(2);
+        run.client.stopClient();
+    });
+
+    it("tells the owner a failed checkpoint ended the loop, acknowledging nothing", async () => {
+        const failure = new Error("disk full");
+        const run = setup({ resume: { checkpoint: async () => Promise.reject(failure) } });
+        (await run.nextRequest(1)).reply({ pos: "answer" });
+        await expect(run.ended).resolves.toEqual({ stopped: false, error: failure });
+        expect(run.requests).toHaveLength(1);
+        run.client.stopClient();
+    });
+
+    it("runs an ordinary sliding sync loop as before, and says when it was stopped", async () => {
+        const run = setup({ resume: false });
+        const first = await run.nextRequest(1);
+        expect(first.body.conn_id).toBeUndefined();
+        first.reply({ pos: "answer" });
+        expect((await run.nextRequest(2)).qps.pos).toBe("answer");
+        run.client.stopClient();
+        await expect(run.ended).resolves.toEqual({ stopped: true });
+        expect(run.checkpoint).not.toHaveBeenCalled();
+    });
+
+    describe("restoring saved rooms", () => {
+        const id = (i: number): string => `!r${i}:example.org`;
+        const many = (count: number): SlidingSyncSnapshot => ({
+            rooms: Object.fromEntries(
+                Array.from({ length: count }, (_, i) => [
+                    id(i),
+                    { ...joined(id(i)), initial: undefined, bump_stamp: i },
+                ]),
+            ),
+        });
+
+        it("ends the loop when the snapshot cannot be loaded, processing nothing", async () => {
+            const failure = new Error("storage broken");
+            const run = setup({ snapshot: () => Promise.reject(failure) });
+            // An answer to a request sent meanwhile is never applied.
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            for (const request of run.requests) request.reply({ pos: "answer", rooms: { [roomId]: joined(roomId) } });
+            expect(await endedSoon(run.ended)).toEqual({ stopped: false, error: failure });
+            expect(run.client.getRoom(roomId)).toBeNull();
+            expect(run.checkpoint).not.toHaveBeenCalled();
+            run.client.stopClient();
+        });
+
+        it("ends the loop when a saved room shown first cannot be applied", async () => {
+            const failure = new Error("observer failed");
+            const run = setup({
+                snapshot: async () => many(2),
+                prepare: (client) =>
+                    client.setRoomHistoryObserver({
+                        onSyncTimeline: () => {
+                            throw failure;
+                        },
+                        onHistoryPage: () => {},
+                        onSavedRoomApplied: () => {},
+                    }),
+            });
+            (await run.nextRequest(1)).reply({ pos: "answer" });
+            expect(await endedSoon(run.ended)).toEqual({ stopped: false, error: failure });
+            expect(run.checkpoint).not.toHaveBeenCalled();
+            run.client.stopClient();
+        });
+
+        it("ends the loop as soon as a saved room applied in the background fails", async () => {
+            const failure = new Error("receipt replay failed");
+            // Rooms past the first twenty are applied in the background. The oldest fails.
+            const run = setup({
+                snapshot: async () => many(25),
+                prepare: (client) =>
+                    client.setRoomHistoryObserver({
+                        onSyncTimeline: () => {},
+                        onHistoryPage: () => {},
+                        onSavedRoomApplied: (room) => {
+                            if (room.roomId === id(0)) throw failure;
+                        },
+                    }),
+            });
+            expect(await endedSoon(run.ended)).toEqual({ stopped: false, error: failure });
+            // The request under way is let go: no answer to it can be acknowledged.
+            expect(run.requests).toHaveLength(1);
+            expect(run.checkpoint).not.toHaveBeenCalled();
+            run.client.stopClient();
+        });
+
+        it("ends the loop when the server changes a joined room it has no base for", async () => {
+            const run = setup({});
+            (await run.nextRequest(1)).reply({
+                pos: "answer",
+                rooms: { [roomId]: { ...joined(roomId), initial: undefined } },
+            });
+            const outcome = await endedSoon(run.ended);
+            expect(outcome).toEqual({ stopped: false, error: expect.any(Error) });
+            expect(String((outcome as SlidingSyncLoopOutcome).error)).toContain(`no base for joined room ${roomId}`);
+            expect(run.checkpoint).not.toHaveBeenCalled();
+            run.client.stopClient();
+        });
+
+        it("takes a change to a room it has no base for when the user left it", async () => {
+            const run = setup({});
+            const leave = {
+                ...requiredState[1],
+                room_id: roomId,
+                event_id: "$leave",
+                content: { membership: "leave" },
+            };
+            (await run.nextRequest(1)).reply({
+                pos: "answer",
+                rooms: { [roomId]: { name: "Room", required_state: [], timeline: [leave] } },
+            });
+            await vi.waitFor(() => expect(run.checkpoint).toHaveBeenCalled());
+            run.client.stopClient();
+            await expect(run.ended).resolves.toEqual({ stopped: true });
+        });
+
+        it("replays every saved receipt event of a room", async () => {
+            // Two events, as the cache writes receipts that one event could not hold together.
+            const receipts = ["@bob:example.org", "@carol:example.org"].map((reader) => ({
+                type: EventType.Receipt,
+                content: { [`$m-${roomId}`]: { "m.read": { [reader]: { ts: 1 } } } },
+            }));
+            const run = setup({
+                snapshot: async () => ({
+                    rooms: { [roomId]: { ...joined(roomId), initial: undefined } },
+                    receipts: { [roomId]: receipts },
+                }),
+            });
+            await vi.waitFor(() => expect(run.client.getRoom(roomId)).not.toBeNull());
+            const room = run.client.getRoom(roomId)!;
+            expect(room.getEventReadUpTo("@bob:example.org")).toBe(`$m-${roomId}`);
+            expect(room.getEventReadUpTo("@carol:example.org")).toBe(`$m-${roomId}`);
+            run.client.stopClient();
+        });
+
+        it("applies a saved room before the per-room extension data of a response that names it", async () => {
+            // Background rooms wait for an idle page that never comes.
+            vi.stubGlobal("requestIdleCallback", () => 0);
+            const run = setup({ snapshot: async () => many(25) });
+            await vi.waitFor(() => expect(run.client.getRoom(id(24))).not.toBeNull());
+            expect(run.client.getRoom(id(0))).toBeNull();
+            (await run.nextRequest(1)).reply({
+                pos: "answer",
+                extensions: {
+                    receipts: {
+                        rooms: {
+                            [id(0)]: {
+                                type: EventType.Receipt,
+                                content: { [`$m-${id(0)}`]: { "m.read": { "@bob:example.org": { ts: 5 } } } },
+                            },
+                        },
+                    },
+                    account_data: { global: [], rooms: { [id(1)]: [{ type: "org.example.tag", content: { a: 1 } }] } },
+                },
+            });
+            await vi.waitFor(() => expect(run.checkpoint).toHaveBeenCalled());
+            expect(run.client.getRoom(id(0))?.getEventReadUpTo("@bob:example.org")).toBe(`$m-${id(0)}`);
+            expect(run.client.getRoom(id(1))?.getAccountData("org.example.tag")?.getContent()).toEqual({ a: 1 });
+            // Rooms the response did not name still wait their turn.
+            expect(run.client.getRoom(id(2))).toBeNull();
+            run.client.stopClient();
+        });
+    });
+});
+
+describe("reading a restored timeline's history once its token was lost", () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    async function setup(repair?: TimelineHistoryRepair) {
+        const client = makeClient();
+        (client as unknown as { clientOpts: object }).clientOpts = { timelineHistoryRepair: repair };
+        const room = new Room(roomId, client, userId);
+        const timeline = room.getLiveTimeline();
+        await room.addLiveEvents([new MatrixEvent(message("$first", 1)), new MatrixEvent(message("$second", 2))], {
+            addToState: false,
+        });
+        timeline.setPaginationToken(null, EventTimeline.BACKWARDS);
+        const window = new TimelineWindow(client, room.getUnfilteredTimelineSet());
+        return { client, room, timeline, window };
+    }
+
+    it("says there is no more history without a repair", async () => {
+        const { window } = await setup();
+        await window.load(undefined, 10);
+        expect(window.canPaginate(EventTimeline.BACKWARDS)).toBe(false);
+        await expect(window.paginate(EventTimeline.BACKWARDS, 10)).resolves.toBe(false);
+    });
+
+    it("finds the lost token, then reads history from it", async () => {
+        const repair: TimelineHistoryRepair = {
+            canRepair: (timeline) => !timeline.getPaginationToken(EventTimeline.BACKWARDS),
+            repair: vi.fn(async (timeline) => timeline.setPaginationToken("found", EventTimeline.BACKWARDS)),
+        };
+        const { client, window } = await setup(repair);
+        const paginate = vi.spyOn(client, "paginateEventTimeline").mockResolvedValue(false);
+        await window.load(undefined, 10);
+        expect(window.canPaginate(EventTimeline.BACKWARDS)).toBe(true);
+        // Two readers at once share one repair.
+        await Promise.all([window.paginate(EventTimeline.BACKWARDS, 10), window.paginate(EventTimeline.BACKWARDS, 10)]);
+        expect(repair.repair).toHaveBeenCalledTimes(1);
+        expect(paginate).toHaveBeenCalled();
+        expect(paginate.mock.calls[0][1]).toEqual({ backwards: true, limit: 10 });
+    });
+
+    it("reads nothing when the repair finds no token, and never repairs forwards", async () => {
+        const repair: TimelineHistoryRepair = { canRepair: () => true, repair: vi.fn(async () => {}) };
+        const { client, window } = await setup(repair);
+        const paginate = vi.spyOn(client, "paginateEventTimeline");
+        await window.load(undefined, 10);
+        await expect(window.paginate(EventTimeline.BACKWARDS, 10)).resolves.toBe(false);
+        expect(paginate).not.toHaveBeenCalled();
+        expect(window.canPaginate(EventTimeline.FORWARDS)).toBe(false);
+        await window.paginate(EventTimeline.FORWARDS, 10);
+        expect(repair.repair).toHaveBeenCalledTimes(1);
+    });
+
+    it("asks the server for the token just before the earliest event", async () => {
+        const client = makeClient();
+        const request = vi
+            .spyOn(client.http, "authedRequest")
+            .mockResolvedValueOnce({ event: { event_id: "$first" }, start: "t1" } as never)
+            .mockResolvedValueOnce({ event: { event_id: "$other" }, start: "t2" } as never)
+            .mockResolvedValueOnce({ event: { event_id: "$first" } } as never);
+        await expect(client.getBackwardsTokenBefore(roomId, "$first")).resolves.toBe("t1");
+        expect(request.mock.calls[0][1]).toBe(`/rooms/${encodeURIComponent(roomId)}/context/%24first`);
+        expect(request.mock.calls[0][2]).toMatchObject({ limit: "0" });
+        await expect(client.getBackwardsTokenBefore(roomId, "$first")).rejects.toThrow("another event");
+        await expect(client.getBackwardsTokenBefore(roomId, "$first")).rejects.toThrow("no token");
     });
 });

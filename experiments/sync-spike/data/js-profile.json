@@ -1,0 +1,27 @@
+{
+    "milestones_under_profiler": {
+        "client_available": 1290.2,
+        "rooms_20": 1906.9,
+        "targets_current": 1907,
+        "first_live_response": 1969.3,
+        "sentinel_decrypted": 2283.2,
+        "all_rooms": 11263.6,
+        "done": 11263.6
+    },
+    "busy_ms": 10664,
+    "sync_and_crypto_ms": 1048,
+    "sync_and_crypto_share": 9.8,
+    "by_category": {
+        "Aether UI and app": { "ms": 2069, "share": 19.4 },
+        "program (native, layout, style)": { "ms": 1887, "share": 17.7 },
+        "other libraries": { "ms": 1830, "share": 17.2 },
+        "js-sdk models and other": { "ms": 1726, "share": 16.2 },
+        "UI library (React)": { "ms": 1523, "share": 14.3 },
+        "crypto (wasm bindings)": { "ms": 591, "share": 5.5 },
+        "sync (Aether glue, cache, counts)": { "ms": 329, "share": 3.1 },
+        "native builtins": { "ms": 308, "share": 2.9 },
+        "gc": { "ms": 273, "share": 2.6 },
+        "sync (js-sdk)": { "ms": 90, "share": 0.8 },
+        "crypto (js-sdk glue)": { "ms": 38, "share": 0.4 }
+    }
+}

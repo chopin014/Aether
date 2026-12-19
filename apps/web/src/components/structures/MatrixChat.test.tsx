@@ -63,6 +63,7 @@ import PlatformPeg from "../../PlatformPeg";
 import EventIndexPeg from "../../indexing/EventIndexPeg";
 import MediaDeviceHandler from "../../MediaDeviceHandler";
 import * as Lifecycle from "../../Lifecycle";
+import { ResumeSession } from "../../sliding-sync/ResumeSession";
 import * as aliasPreviews from "../../performance/AliasRoomSummary";
 import Views from "../../Views";
 import { LegacyCryptoStoreError } from "../../utils/LegacyCryptoStoreError.ts";
@@ -2228,6 +2229,52 @@ describe("<MatrixChat />", () => {
 
         afterEach(() => {
             Lifecycle.setSessionLockNotStolen();
+        });
+
+        describe("with resumable sliding sync state saved", () => {
+            afterEach(() => ResumeSession.resetForTests());
+
+            it("goes no further until this window owns it", async () => {
+                const session = ResumeSession.resetForTests();
+                vi.spyOn(session, "hasPriorState").mockReturnValue(true);
+                const granted = Promise.withResolvers<boolean>();
+                const acquire = vi.spyOn(session, "acquire").mockReturnValue(granted.promise);
+                vi.spyOn(Lifecycle, "attemptDelegatedAuthLogin");
+                getComponent({});
+                await flushPromises();
+                expect(acquire).toHaveBeenCalled();
+                // While another window still owns it, nothing of the session is opened.
+                expect(Lifecycle.attemptDelegatedAuthLogin).not.toHaveBeenCalled();
+                // It is wanted only while this window still holds the session lock.
+                const stillClaimant = acquire.mock.calls[0][0];
+                expect(stillClaimant()).toBe(true);
+                granted.resolve(true);
+                await flushPromises();
+                expect(Lifecycle.attemptDelegatedAuthLogin).toHaveBeenCalled();
+            });
+
+            it("stops when the session was taken over while waiting", async () => {
+                const session = ResumeSession.resetForTests();
+                vi.spyOn(session, "hasPriorState").mockReturnValue(true);
+                vi.spyOn(session, "acquire").mockImplementation(async () => {
+                    await Lifecycle.onSessionLockStolen();
+                    return false;
+                });
+                vi.spyOn(Lifecycle, "attemptDelegatedAuthLogin");
+                getComponent({});
+                await flushPromises();
+                expect(Lifecycle.attemptDelegatedAuthLogin).not.toHaveBeenCalled();
+            });
+
+            it("does not wait for ownership where no login saved any", async () => {
+                const session = ResumeSession.resetForTests();
+                const acquire = vi.spyOn(session, "acquire");
+                vi.spyOn(Lifecycle, "attemptDelegatedAuthLogin");
+                getComponent({});
+                await flushPromises();
+                expect(acquire).not.toHaveBeenCalled();
+                expect(Lifecycle.attemptDelegatedAuthLogin).toHaveBeenCalled();
+            });
         });
 
         // Flaky test, see https://github.com/element-hq/element-web/issues/30337

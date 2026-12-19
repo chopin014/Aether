@@ -107,6 +107,11 @@ export interface RoomListItemViewSnapshot {
     /** Desktop channel symbol; direct messages retain their profile avatars. */
     channelKind?: "text" | "voice";
     /**
+     * Whether the room opens as the primary mouse button goes down rather than on the click that follows, which saves
+     * the time the button is held. Touch, pens, the keyboard and folder rows still open on the click.
+     */
+    opensOnPress?: boolean;
+    /**
      * Present when the row is a server nested in the open one, drawn as a folder of its channels with its avatar on
      * the front. Opening the row shows or hides the channels beneath it.
      */
@@ -446,6 +451,27 @@ export const RoomListItemView = memo(function RoomListItemView({
         }
     }, [isFocused]);
 
+    // Set when a press already opened the room, so the click that ends the same press does not open it again.
+    const openedOnPress = useRef(false);
+    const onItemPointerDown = (e: React.PointerEvent<HTMLButtonElement>): void => {
+        openedOnPress.current = false;
+        if (!item.opensOnPress || item.folder) return;
+        if (e.pointerType !== "mouse" || e.button !== 0) return;
+        // A modified click opens the room the usual way, or does something else entirely.
+        if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+        // Only a press on the row itself, not on one of its buttons such as the menus.
+        if ((e.target as Element).closest("button") !== e.currentTarget) return;
+        openedOnPress.current = true;
+        vm.onOpenRoom();
+    };
+    const onItemClick = (e: React.MouseEvent<HTMLButtonElement>): void => {
+        // A click from the keyboard (detail 0) always opens: a press dragged off the row leaves no click to clear the
+        // mark, and must not swallow the next Enter.
+        const pressed = openedOnPress.current && e.detail > 0;
+        openedOnPress.current = false;
+        if (!pressed) vm.onOpenRoom();
+    };
+
     const onItemFocus = (e: React.FocusEvent<HTMLButtonElement>): void => {
         onFocus(item.id, e);
         vm.onIntentToOpen?.();
@@ -504,7 +530,8 @@ export const RoomListItemView = memo(function RoomListItemView({
                           : undefined
                 }
                 aria-expanded={item.folder?.canExpand ? item.folder.expanded : undefined}
-                onClick={vm.onOpenRoom}
+                onClick={onItemClick}
+                onPointerDown={onItemPointerDown}
                 onPointerEnter={vm.onIntentToOpen}
                 onFocus={onItemFocus}
                 onBlur={onItemBlur}

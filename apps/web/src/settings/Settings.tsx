@@ -220,6 +220,7 @@ export interface Settings {
     "feature_pdf_viewer": IFeature;
     "feature_retention": IFeature;
     "feature_new_timeline": IFeature;
+    "feature_open_on_press": IFeature;
     "feature_retained_room_timeline": IFeature;
     "feature_ask_to_join": IFeature;
     "feature_notifications": IFeature;
@@ -674,6 +675,20 @@ export const SETTINGS: Settings & { test_setting: IBaseSetting<string> } = {
         isFeature: true,
         // On by default, as in the desktop app.
         default: true,
+        controller: new ReloadOnChangeController(),
+    },
+    "feature_open_on_press": {
+        // A deployment's config.json wins over the choice saved on the device, so it can turn it off.
+        supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS_WITH_CONFIG_PRIORITISED,
+        supportedLevelsAreOrdered: true,
+        labsGroup: LabGroup.Ui,
+        displayName: _td("labs|open_on_press"),
+        description: _td("labs|open_on_press_description"),
+        isFeature: true,
+        // On by default: opening a channel as the mouse button goes down, as Discord does, saves the time the button
+        // is held, which is longer than the rest of a switch to a visited channel.
+        default: true,
+        // Rows read it as they are built, so a change takes effect on reload rather than leaving some rows behind.
         controller: new ReloadOnChangeController(),
     },
     "feature_retained_room_timeline": {
