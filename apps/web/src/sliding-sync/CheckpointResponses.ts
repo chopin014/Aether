@@ -6,6 +6,7 @@ import {
     MatrixEvent,
     type SyncUserProfile,
 } from "matrix-js-sdk/src/matrix";
+import { KnownMembership } from "matrix-js-sdk/src/types";
 import {
     type MSC3575List,
     type MSC3575RoomData,
@@ -19,6 +20,7 @@ import {
 import { type AnsweredLists, type CheckpointResponse, type ResumeContext, validLists } from "./ResumeCheckpoint";
 import { type SlidingSyncCache } from "./SlidingSyncCache";
 import { ResumeSession } from "./ResumeSession";
+import { MissingSavedRoomsError } from "./MissingSavedRoomsError";
 
 /** The ordinary lists a checkpoint saves. Search and any other list never count. */
 const CHECKPOINT_LISTS = ["recent", "spaces", "invites", "favourites", "dms", "untagged"];
@@ -32,6 +34,17 @@ const RESTORE_STEP = 8;
 
 type ProfileUpdates = Record<string, { updated?: SyncUserProfile; removed?: string[] } | null>;
 type StickyEvent = NonNullable<CheckpointResponse["stickyEvents"]>[number];
+
+/** What the connection's owner does about the user's rooms, as each response is committed. */
+export interface MembershipHandlers {
+    /** Saved rooms the user is no longer in: they are shown as left and their rows dropped, within this response. */
+    onGone(roomIds: string[]): void;
+    /**
+     * The server confirmed the rooms the user is in, and the rows kept agree with it. Told only once the response is
+     * committed, while this window still owns resume and the connection still runs.
+     */
+    onReconciled(joined: ReadonlySet<string>): void;
+}
 
 /** What a response was asked and answered, gathered while it is applied and committed once it has been. */
 interface PendingResponse {
@@ -139,6 +152,10 @@ export class CheckpointResponses {
     private joinedAnswer?: { joined: ReadonlySet<string>; counts: string };
     // Set until the first response of a resumed connection has joined every saved room's restore.
     private joinSavedRooms = false;
+    // Whether the connection continues from a saved position, so the rows kept are a base the server builds on.
+    private resumed = false;
+    // Joined rooms with no row when the lists last covered the account on a resumed connection.
+    private missingBase?: ReadonlySet<string>;
     private detached = false;
     // Resolved once the connection is let go, so nothing waits on its saved rooms any more.
     private readonly stopped = Promise.withResolvers<void>();
@@ -150,6 +167,7 @@ export class CheckpointResponses {
      * @param cache - The adopted cache, checkpointing with `context`.
      * @param context - The owner's frozen context.
      * @param generation - The owner generation the connection belongs to.
+     * @param membership - What to do about the rooms the user left or is in.
      */
     public constructor(
         private readonly client: MatrixClient,
@@ -157,6 +175,7 @@ export class CheckpointResponses {
         private readonly cache: SlidingSyncCache,
         private readonly context: ResumeContext,
         private readonly generation: number,
+        private readonly membership: MembershipHandlers,
     ) {
         this.profiles = cache.restoredProfiles;
         slidingSync.on(SlidingSyncEvent.Lifecycle, this.onLifecycle);
@@ -186,6 +205,8 @@ export class CheckpointResponses {
     public resume(pos: string | undefined): SlidingSyncResume {
         // A resumed position builds on the saved rows: the first response may leave out rooms still restoring.
         this.joinSavedRooms = pos !== undefined;
+        this.resumed = pos !== undefined;
+        this.missingBase = undefined;
         return { pos, connId: this.context.conn_id, shape: this.context.shape, checkpoint: this.checkpoint };
     }
 
@@ -247,8 +268,8 @@ export class CheckpointResponses {
         } catch (error) {
             pending.failure ??= error instanceof Error ? error : new Error(String(error));
         }
-        // Membership is checked only where the answered lists cover the account. The answer is started now, while
-        // the response's extensions are processed.
+        // Membership is checked where the answered lists cover the account, or are growing towards it from a
+        // committed base. The answer is started now, while the response's extensions are processed.
         if (pending.complete && validLists(pending.lists, !this.cache.checkpoint)) {
             pending.joined = this.joinedRooms(pending);
         }
@@ -332,7 +353,8 @@ export class CheckpointResponses {
         const session = ResumeSession.instance;
         const owned = (): boolean => session.isOwner && session.isCurrent(this.generation);
         if (!owned()) throw new Error("Sliding sync resume ownership lost");
-        const commit = (async (): Promise<void> => {
+        // Resolves to the rooms the response confirmed, if it did, to publish once the commit holds.
+        const commit = (async (): Promise<ReadonlySet<string> | undefined> => {
             if (this.joinSavedRooms) {
                 // The resumed position is acknowledged only once every saved room it builds on is in place: one the
                 // response leaves out may still be restoring in the background, and its failure must keep the
@@ -343,9 +365,7 @@ export class CheckpointResponses {
                 if (!owned()) throw new Error("Sliding sync resume ownership lost");
             }
             const joined = await pending.joined;
-            // True only when the rows kept are exactly the rooms the server says the user is in.
-            const kept = this.cache.roomIds;
-            const reconciled = !!joined && joined.size === kept.size && [...joined].every((roomId) => kept.has(roomId));
+            const reconciled = !!joined && this.reconcile(pending, joined);
             await this.cache.commitResponse(pending.number, {
                 pos: response.pos,
                 lists: pending.lists,
@@ -353,15 +373,48 @@ export class CheckpointResponses {
                 profiles: pending.profiles,
                 stickyEvents: pending.stickyEvents,
             });
+            return reconciled ? joined : undefined;
         })();
         // A window taking over waits for the commit before it can read or write the cache.
         session.trackOwnedWork(commit);
+        let confirmed: ReadonlySet<string> | undefined;
         try {
-            await commit;
+            confirmed = await commit;
         } finally {
             if (this.pending === pending) this.pending = undefined;
         }
         if (pending.profiles) this.profiles = pending.profiles;
         if (!owned()) throw new Error("Sliding sync resume ownership lost");
+        // Saved rooms are shown as live only once the response confirming them is saved, by the connection that
+        // still runs here.
+        if (confirmed && this.isCurrent) this.membership.onReconciled(confirmed);
     };
+
+    /**
+     * Bring the rows kept in line with the rooms the server says the user is in, within this response: a saved room
+     * the user is no longer in is dropped. An invite is the server's to report.
+     * @returns Whether membership is verified for the answered lists: every row is a joined room and, once the lists
+     *     cover the account, every joined room has its row. While the lists grow, a joined room may wait beyond
+     *     them: membership is only checked then on top of a base already committed.
+     * @throws {@link MissingSavedRoomsError} when a resumed connection's lists cover the account but a joined room has
+     *     had no row at two checks in a row. The server sends only what changed, so it may never send that room.
+     */
+    private reconcile(pending: PendingResponse, joined: ReadonlySet<string>): boolean {
+        const gone = [...this.cache.roomIds].filter(
+            (roomId) =>
+                !joined.has(roomId) && this.client.getRoom(roomId)?.getMyMembership() !== KnownMembership.Invite,
+        );
+        if (gone.length > 0) this.membership.onGone(gone);
+        const kept = this.cache.roomIds;
+        if ([...kept].some((roomId) => !joined.has(roomId))) return false;
+        const missing = validLists(pending.lists, true) ? [...joined].filter((roomId) => !kept.has(roomId)) : [];
+        const missingBefore = this.missingBase;
+        this.missingBase = this.resumed && missing.length > 0 ? new Set(missing) : undefined;
+        // A room joined just before the server was asked may be missing once, until the next response sends it.
+        // Missing again, the server considers it unchanged since the saved position, and never sends it.
+        if (missingBefore && missing.some((roomId) => missingBefore.has(roomId))) {
+            throw new MissingSavedRoomsError(missing.filter((roomId) => missingBefore.has(roomId)));
+        }
+        return missing.length === 0;
+    }
 }

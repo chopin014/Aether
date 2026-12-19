@@ -289,6 +289,19 @@ describe("ResumeSession", () => {
         expect(session.consumeFreshStartBypass(userId, deviceId)).toBe(false);
     });
 
+    it("allows one automatic recovery per browser session and login", () => {
+        expect(session.takeRecoveryRetry(userId, deviceId)).toBe(true);
+        expect(session.takeRecoveryRetry(userId, deviceId)).toBe(false);
+        expect(session.takeRecoveryRetry("@bob:example.org", deviceId)).toBe(true);
+    });
+
+    it("allows no automatic recovery when spending it cannot be recorded, so it never loops", () => {
+        const spy = vi.spyOn(sessionStorage, "setItem").mockImplementation(() => {});
+        onTestFinished(() => spy.mockRestore());
+        expect(session.takeRecoveryRetry(userId, deviceId)).toBe(false);
+        expect(session.takeRecoveryRetry(userId, deviceId)).toBe(false);
+    });
+
     describe("fingerprint", () => {
         it("hashes the ed25519 key, then the curve25519 key", async () => {
             const keys = { ed25519: "ED", curve25519: "CURVE" };

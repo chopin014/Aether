@@ -13,6 +13,8 @@ export const OWNER_LOCK_NAME = "aether-sliding-sync-owner";
 const NONCE_PREFIX = "aether_sliding_sync_resume_nonce:";
 /** Set before a recovery reload so the next start syncs afresh once, without resuming. */
 const BYPASS_PREFIX = "aether_sliding_sync_fresh_start:";
+/** Set once a browser session has spent its one automatic recovery from a failed resumed connection. */
+const RETRY_PREFIX = "aether_sliding_sync_recovered:";
 /** Set when a fenced session's saved data could not be deleted, so even the ordinary loader skips it. */
 const ORPHAN_PREFIX = "aether_sliding_sync_orphaned:";
 
@@ -291,6 +293,21 @@ export class ResumeSession {
             const set = sessionStorage.getItem(key) !== null;
             sessionStorage.removeItem(key);
             return set;
+        } catch {
+            return false;
+        }
+    }
+
+    /**
+     * Spend this browser session's one automatic recovery from a failed resumed connection.
+     * @returns Whether it was still there to spend; false too when it cannot be recorded, so recovery never loops.
+     */
+    public takeRecoveryRetry(userId: string, deviceId: string): boolean {
+        try {
+            const key = RETRY_PREFIX + loginKey(userId, deviceId);
+            if (sessionStorage.getItem(key) !== null) return false;
+            sessionStorage.setItem(key, "1");
+            return sessionStorage.getItem(key) !== null;
         } catch {
             return false;
         }
