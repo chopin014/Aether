@@ -63,6 +63,15 @@ export default withMermaid({
                 ],
             },
             {
+                text: "Self-hosting",
+                items: [
+                    { text: "Overview", link: "/self-hosting/" },
+                    { text: "Synapse", link: "/self-hosting/synapse" },
+                    { text: "Reverse proxy", link: "/self-hosting/reverse-proxy" },
+                    { text: "Calls", link: "/self-hosting/calls" },
+                ],
+            },
+            {
                 text: "Development",
                 items: [
                     { text: "MVVM", link: "/MVVM" },
