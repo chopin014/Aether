@@ -13,6 +13,8 @@ import { describe, it, expect, vi } from "vitest";
 
 import * as stories from "./RoomListItemView.stories";
 import { MockViewModel } from "../../../../core/viewmodel";
+import { registerTranslations, setLocale } from "../../../../core/i18n/i18n";
+import pt from "../../../../i18n/strings/pt_BR.json";
 import type { VoiceUserMenuViewSnapshot } from "../../../../desktop/VoiceUserMenuView";
 
 const {
@@ -405,6 +407,17 @@ describe("<RoomListItemView />", () => {
         expect(screen.getByRole("option")).not.toHaveAttribute("aria-description");
         expect(screen.getByRole("group", { name: /People in/ })).not.toHaveAttribute("aria-busy");
         expect(screen.getByTestId("channel-kind-voice").parentElement?.className).not.toMatch(/presencePending/);
+    });
+
+    it("says in Brazilian Portuguese that a voice channel's people are being checked", () => {
+        registerTranslations("pt-BR", pt);
+        setLocale("pt-BR");
+        try {
+            render(<Default channelKind="voice" callParticipants={[]} callPresencePending={true} />);
+            expect(screen.getByRole("option")).toHaveAccessibleDescription("Verificando quem está aqui");
+        } finally {
+            setLocale("en");
+        }
     });
 
     it("says both that a voice channel is private and that its people are being checked", () => {
