@@ -140,6 +140,7 @@ rc_room_creation: { per_second: 1000, burst_count: 1000 }
 EOF
 )
 
-echo "AETHER_EXTERNAL_SYNAPSE=http://localhost:$port|$secret"
+# The secret allows registering admin users, so it is only written to its file, never to the output.
+echo "Synapse on http://localhost:$port; its registration shared secret is in $dir/registration_shared_secret"
 cd "$dir"
 exec "$python" -m synapse.app.homeserver --config-path "$dir/homeserver.yaml"

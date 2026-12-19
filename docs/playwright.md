@@ -149,13 +149,15 @@ registered with the shared secret, as they are on the container.
 `apps/web/scripts/bench/local-synapse.sh <state dir> <port>` runs such a Synapse as a plain process on a loopback
 port, with the container's configuration (an in-memory SQLite database and high rate limits). It needs a Python with
 Synapse installed, given as `SYNAPSE_PYTHON` (for example a virtualenv's `bin/python` after
-`pip install matrix-synapse`), prints the `AETHER_EXTERNAL_SYNAPSE` value to use and runs in the foreground:
+`pip install matrix-synapse`), and runs in the foreground. It writes the registration shared secret to
+`registration_shared_secret` in the state directory, readable by you only, and never prints it:
 
 ```sh
 python3 -m venv ~/synapse-venv && ~/synapse-venv/bin/pip install matrix-synapse
 SYNAPSE_PYTHON=~/synapse-venv/bin/python apps/web/scripts/bench/local-synapse.sh ~/bench-synapse 8448
-# in another terminal, with the value it printed:
-AETHER_EXTERNAL_SYNAPSE="http://localhost:8448|<secret>" pnpm exec playwright test <spec> --project=Chrome
+# in another terminal:
+AETHER_EXTERNAL_SYNAPSE="http://localhost:8448|$(cat ~/bench-synapse/registration_shared_secret)" \
+    pnpm exec playwright test <spec> --project=Chrome
 ```
 
 The database lives in memory, so every start is empty. Restart it before each run: users are registered under fixed
