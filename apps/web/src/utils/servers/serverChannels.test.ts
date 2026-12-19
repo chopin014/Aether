@@ -145,6 +145,14 @@ describe("listJoinableChannels", () => {
     it("returns nothing when the hierarchy leaves out the server", async () => {
         const client = makeClient([{ rooms: [] }]);
         await expect(listJoinableChannels(client, SPACE)).resolves.toEqual([]);
+        await expect(listServerChildren(makeClient([{ rooms: [] }]), SPACE)).resolves.not.toHaveProperty("isServer");
+    });
+
+    it("says whether the room looked up is a server", async () => {
+        const server = makeClient([{ rooms: [entry(SPACE, { room_type: RoomType.Space })] }]);
+        await expect(listServerChildren(server, SPACE)).resolves.toMatchObject({ isServer: true });
+        const plainRoom = makeClient([{ rooms: [entry(SPACE)] }]);
+        await expect(listServerChildren(plainRoom, SPACE)).resolves.toMatchObject({ isServer: false });
     });
 });
 
@@ -194,6 +202,22 @@ describe("joinChannels", () => {
         expect(calls).toEqual(["!a", "!b", "!b", "!c"]);
         expect(onRateLimited).toHaveBeenCalledTimes(1);
         expect(Date.now() - started).toBeGreaterThanOrEqual(25);
+    });
+
+    it("reports each channel as it is joined, before the rest are", async () => {
+        const client = makeClient([]);
+        const { promise: lastJoin, resolve: finishLastJoin } = Promise.withResolvers<Room>();
+        vi.mocked(client.joinRoom).mockImplementation((roomId) =>
+            roomId === "!b" ? lastJoin : Promise.resolve({} as Room),
+        );
+        const onJoined = vi.fn();
+
+        const joining = joinChannels(client, ["!a", "!b"].map(channel), { concurrency: 2, onJoined });
+        await vi.waitFor(() => expect(onJoined).toHaveBeenCalledWith("!a"));
+        expect(onJoined).not.toHaveBeenCalledWith("!b");
+        finishLastJoin({} as Room);
+        await joining;
+        expect(onJoined).toHaveBeenCalledWith("!b");
     });
 
     it("shares a join of the same channel that is already under way", async () => {
@@ -248,6 +272,13 @@ describe("joinChannelsUntilHeldBack", () => {
             joined: ["!a"],
             failed: [],
         });
+    });
+
+    it("passes on who wants to know of each join", async () => {
+        const join = vi.fn().mockResolvedValue({ joined: ["!a"], failed: [] });
+        const onJoined = vi.fn();
+        await joinChannelsUntilHeldBack(makeClient([]), channels, join, { onJoined });
+        expect(join).toHaveBeenCalledWith(expect.anything(), channels, expect.objectContaining({ onJoined }));
     });
 
     it("reports nothing once the homeserver holds the joins back", async () => {

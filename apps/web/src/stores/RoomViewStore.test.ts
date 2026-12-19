@@ -28,7 +28,7 @@ import {
 import { RoomViewStore } from "./RoomViewStore";
 import { Action } from "../dispatcher/actions";
 import SettingsStore from "../settings/SettingsStore";
-import { onServerJoined } from "../utils/servers/joinServer";
+import { lookUpWhileJoining, onServerJoined } from "../utils/servers/joinServer";
 import { NewChannelJoiner } from "./spaces/NewChannelJoiner";
 import { afterNextPaint } from "../utils/afterNextPaint";
 import { SlidingSyncManager } from "../SlidingSyncManager";
@@ -71,7 +71,10 @@ vi.mock("../components/views/voip/confirmVoiceChannelSwitch");
 
 vi.mock("../Modal");
 
-vi.mock("../utils/servers/joinServer", () => ({ onServerJoined: vi.fn().mockResolvedValue(undefined) }));
+vi.mock("../utils/servers/joinServer", () => ({
+    lookUpWhileJoining: vi.fn(),
+    onServerJoined: vi.fn().mockResolvedValue(undefined),
+}));
 
 // mock out the injected classes
 vi.mock("../PosthogAnalytics");
@@ -281,6 +284,8 @@ describe("RoomViewStore", function () {
             dis.dispatch({ action: Action.ViewRoom, room_id: roomId, auto_join: true });
             await untilDispatch(Action.JoinRoomReady, dis);
             await vi.waitFor(() => expect(onServerJoined).toHaveBeenCalledWith(mockClient, roomId));
+            // The server's channels were looked up alongside the join.
+            expect(lookUpWhileJoining).toHaveBeenCalledWith(mockClient, roomId);
         } finally {
             settings.mockRestore();
         }
@@ -306,6 +311,7 @@ describe("RoomViewStore", function () {
         await untilDispatch(Action.JoinRoomReady, dis);
         await new Promise((resolve) => setTimeout(resolve, 0));
         expect(onServerJoined).not.toHaveBeenCalled();
+        expect(lookUpWhileJoining).not.toHaveBeenCalled();
     });
 
     it("can auto-join a room", async () => {

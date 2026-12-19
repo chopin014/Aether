@@ -3,8 +3,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KnownMembership, type MatrixClient, type Room } from "matrix-js-sdk/src/matrix";
 
-import { defaultChannelSelection, JOIN_ALL_LIMIT, onServerJoined, openFirstChannel } from "./joinServer";
-import { joinChannelsUntilHeldBack, listJoinableChannels, type ServerChannel } from "./serverChannels";
+import {
+    defaultChannelSelection,
+    JOIN_ALL_LIMIT,
+    lookUpWhileJoining,
+    onServerJoined,
+    openFirstChannel,
+} from "./joinServer";
+import { joinChannelsUntilHeldBack, listServerChildren, type ServerChannel } from "./serverChannels";
+import { UnjoinedChannelsStore } from "../../stores/spaces/UnjoinedChannelsStore";
 import { waitForRoom } from "../room/waitForRoom";
 import Modal from "../../Modal";
 import SettingsStore from "../../settings/SettingsStore";
@@ -13,13 +20,13 @@ import { Action } from "../../dispatcher/actions";
 import { SDKContextClass } from "../../contexts/SDKContextClass";
 import { ChooseServerChannelsDialog } from "../../components/views/dialogs/ChooseServerChannelsDialog";
 
-vi.mock("./serverChannels", () => ({ listJoinableChannels: vi.fn(), joinChannelsUntilHeldBack: vi.fn() }));
+vi.mock("./serverChannels", () => ({ listServerChildren: vi.fn(), joinChannelsUntilHeldBack: vi.fn() }));
 vi.mock("../room/waitForRoom", () => ({ waitForRoom: vi.fn() }));
 vi.mock("../../Modal", () => ({ default: { createDialog: vi.fn() } }));
 vi.mock("../../components/views/dialogs/ChooseServerChannelsDialog", () => ({ ChooseServerChannelsDialog: vi.fn() }));
 
 const SPACE = "!space:x";
-const client = {} as MatrixClient;
+const client = { getRoom: () => null, getRooms: () => [] } as unknown as MatrixClient;
 
 const channel = (roomId: string, kind: "text" | "voice" = "text", suggested = false): ServerChannel => ({
     roomId,
@@ -56,87 +63,148 @@ describe("server joining", () => {
         currentState: { getStateEvents: () => ({}) },
     } as unknown as Room;
     let viewing: string | null;
+    const server = (channels: ServerChannel[]) => ({ channels, subservers: [], isServer: true });
 
     beforeEach(() => {
         viewing = SPACE;
         vi.spyOn(SDKContextClass.instance.roomViewStore, "getRoomId").mockImplementation(() => viewing);
         vi.spyOn(defaultDispatcher, "dispatch").mockImplementation(() => {});
+        vi.spyOn(UnjoinedChannelsStore.instance, "remember").mockImplementation(() => {});
         vi.mocked(waitForRoom).mockImplementation(async (_client, roomId, ready) =>
             roomId === SPACE && ready(space) ? space : ({ roomId } as Room),
         );
-        vi.mocked(joinChannelsUntilHeldBack).mockImplementation(async (_client, channels) => ({
-            joined: channels.map((c) => c.roomId),
-            failed: [],
-        }));
+        vi.mocked(joinChannelsUntilHeldBack).mockImplementation(async (_client, channels, _join, options) => {
+            for (const c of channels) options?.onJoined?.(c.roomId);
+            return { joined: channels.map((c) => c.roomId), failed: [] };
+        });
         vi.spyOn(SettingsStore, "getValue").mockReturnValue(true);
     });
-    afterEach(() => vi.restoreAllMocks());
+    afterEach(() => {
+        vi.restoreAllMocks();
+        vi.mocked(listServerChildren).mockReset();
+        vi.mocked(waitForRoom).mockReset();
+    });
 
-    it("joins every channel of a small server and opens the first text channel", async () => {
+    it("joins every channel of a small server and opens the first text channel, without waiting for sync", async () => {
         const channels = [channel("!voice", "voice"), channel("!general")];
-        vi.mocked(listJoinableChannels).mockResolvedValue(channels);
+        vi.mocked(listServerChildren).mockResolvedValue(server(channels));
 
         await onServerJoined(client, SPACE);
 
-        expect(joinChannelsUntilHeldBack).toHaveBeenCalledWith(client, channels);
+        expect(joinChannelsUntilHeldBack).toHaveBeenCalledWith(client, channels, undefined, expect.anything());
+        expect(waitForRoom).not.toHaveBeenCalled();
         expect(Modal.createDialog).not.toHaveBeenCalled();
+        expect(UnjoinedChannelsStore.instance.remember).toHaveBeenCalledWith(client, SPACE, server(channels));
+        expect(defaultDispatcher.dispatch).toHaveBeenCalledTimes(1);
+        expect(defaultDispatcher.dispatch).toHaveBeenCalledWith(
+            expect.objectContaining({ action: Action.ViewRoom, room_id: "!general", joining: true }),
+        );
+    });
+
+    it("opens the first text channel as soon as it is joined, even when the homeserver holds the rest back", async () => {
+        const channels = [channel("!voice", "voice"), channel("!general"), channel("!memes")];
+        vi.mocked(listServerChildren).mockResolvedValue(server(channels));
+        vi.mocked(joinChannelsUntilHeldBack).mockImplementation(async (_client, _channels, _join, options) => {
+            options?.onJoined?.("!voice");
+            options?.onJoined?.("!general");
+            return undefined;
+        });
+
+        await onServerJoined(client, SPACE);
+
+        expect(defaultDispatcher.dispatch).toHaveBeenCalledTimes(1);
         expect(defaultDispatcher.dispatch).toHaveBeenCalledWith(
             expect.objectContaining({ action: Action.ViewRoom, room_id: "!general" }),
         );
     });
 
-    it("still opens the first text channel when the homeserver holds the joins back", async () => {
-        const channels = [channel("!voice", "voice"), channel("!general"), channel("!memes")];
-        vi.mocked(listJoinableChannels).mockResolvedValue(channels);
-        vi.mocked(joinChannelsUntilHeldBack).mockResolvedValue(undefined);
-
+    it("does not pull the user away from somewhere they went while the channels were joined", async () => {
+        vi.mocked(listServerChildren).mockResolvedValue(server([channel("!general")]));
+        viewing = "!elsewhere:x";
         await onServerJoined(client, SPACE);
+        expect(defaultDispatcher.dispatch).not.toHaveBeenCalled();
+    });
 
-        expect(defaultDispatcher.dispatch).toHaveBeenCalledWith(
-            expect.objectContaining({ action: Action.ViewRoom, room_id: "!general" }),
-        );
+    it("uses the lookup started alongside the join", async () => {
+        vi.mocked(listServerChildren).mockResolvedValue(server([channel("!general")]));
+        lookUpWhileJoining(client, SPACE);
+        await onServerJoined(client, SPACE);
+        expect(listServerChildren).toHaveBeenCalledTimes(1);
+        expect(joinChannelsUntilHeldBack).toHaveBeenCalled();
+    });
+
+    it("looks the server up again when it could not be seen from outside", async () => {
+        vi.mocked(listServerChildren)
+            .mockRejectedValueOnce(new Error("forbidden"))
+            .mockResolvedValueOnce(server([channel("!general")]));
+        lookUpWhileJoining(client, SPACE);
+        await onServerJoined(client, SPACE);
+        expect(listServerChildren).toHaveBeenCalledTimes(2);
+        expect(joinChannelsUntilHeldBack).toHaveBeenCalled();
+
+        vi.mocked(listServerChildren)
+            .mockResolvedValueOnce({ channels: [], subservers: [] })
+            .mockResolvedValueOnce(server([channel("!general")]));
+        lookUpWhileJoining(client, SPACE);
+        await onServerJoined(client, SPACE);
+        expect(listServerChildren).toHaveBeenCalledTimes(4);
+    });
+
+    it("looks nothing up while joining a room the client has or a channel of a joined server", () => {
+        const known = { ...client, getRoom: () => ({}) } as unknown as MatrixClient;
+        lookUpWhileJoining(known, SPACE);
+        const parent = {
+            isSpaceRoom: () => true,
+            getMyMembership: () => KnownMembership.Join,
+            currentState: { getStateEvents: (_type: string, key: string) => (key === "!channel:x" ? {} : null) },
+        };
+        const member = { ...client, getRooms: () => [parent] } as unknown as MatrixClient;
+        lookUpWhileJoining(member, "!channel:x");
+        lookUpWhileJoining(client, "#alias:x");
+        expect(listServerChildren).not.toHaveBeenCalled();
     });
 
     it("joins nine channels at most, which with the server fits the homeserver's default allowance", () => {
         expect(JOIN_ALL_LIMIT).toBe(9);
     });
 
-    it("asks which channels to join in a large server", async () => {
+    it("asks which channels to join in a large server, once the server has arrived", async () => {
         const channels = many(JOIN_ALL_LIMIT + 1);
-        vi.mocked(listJoinableChannels).mockResolvedValue(channels);
+        vi.mocked(listServerChildren).mockResolvedValue(server(channels));
         await onServerJoined(client, SPACE);
         expect(joinChannelsUntilHeldBack).not.toHaveBeenCalled();
+        expect(waitForRoom).toHaveBeenCalled();
         expect(Modal.createDialog).toHaveBeenCalledWith(ChooseServerChannelsDialog, { client, space, channels });
     });
 
     it("asks for a small server too when joining every channel is turned off", async () => {
         vi.mocked(SettingsStore.getValue).mockReturnValue(false);
-        vi.mocked(listJoinableChannels).mockResolvedValue(many(2));
+        vi.mocked(listServerChildren).mockResolvedValue(server(many(2)));
         await onServerJoined(client, SPACE);
         expect(joinChannelsUntilHeldBack).not.toHaveBeenCalled();
         expect(Modal.createDialog).toHaveBeenCalled();
     });
 
     it("does nothing for a room that is not a server, a server without new channels, or a failed listing", async () => {
-        vi.mocked(waitForRoom).mockResolvedValueOnce({ isSpaceRoom: () => false } as Room);
+        vi.mocked(listServerChildren).mockResolvedValueOnce({ channels: [], subservers: [], isServer: false });
         await onServerJoined(client, SPACE);
-        expect(listJoinableChannels).not.toHaveBeenCalled();
+        expect(UnjoinedChannelsStore.instance.remember).not.toHaveBeenCalled();
 
-        vi.mocked(listJoinableChannels).mockResolvedValueOnce([]);
+        vi.mocked(listServerChildren).mockResolvedValueOnce(server([]));
         await onServerJoined(client, SPACE);
-        vi.mocked(listJoinableChannels).mockRejectedValueOnce(new Error("offline"));
+        vi.mocked(listServerChildren).mockRejectedValueOnce(new Error("offline"));
         await onServerJoined(client, SPACE);
         expect(joinChannelsUntilHeldBack).not.toHaveBeenCalled();
         expect(Modal.createDialog).not.toHaveBeenCalled();
     });
 
-    it("does not pull the user away from somewhere else", async () => {
+    it("opens the first chosen channel only while the user is still on the server", async () => {
         viewing = "!elsewhere:x";
         await openFirstChannel(client, SPACE, [channel("!general")], ["!general"]);
         expect(defaultDispatcher.dispatch).not.toHaveBeenCalled();
     });
 
-    it("opens nothing when no text channel was joined or it never arrives", async () => {
+    it("opens nothing when no text channel was chosen or it never arrives", async () => {
         await openFirstChannel(client, SPACE, [channel("!voice", "voice")], ["!voice"]);
         vi.mocked(waitForRoom).mockResolvedValueOnce(null);
         await openFirstChannel(client, SPACE, [channel("!general")], ["!general"]);

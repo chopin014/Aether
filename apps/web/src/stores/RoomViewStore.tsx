@@ -803,8 +803,16 @@ export class RoomViewStore extends EventEmitter {
         };
         // Joining a server joins its current channels through the join flow below, so they are not new channels.
         if (roomId) NewChannelJoiner.instance.expectJoin(roomId);
+        const desktopShell = SettingsStore.getValue("feature_desktop_shell");
+        // Joining a server joins its channels too. Loaded lazily: the flow opens dialogs whose view models depend on
+        // this store.
+        const serverJoining = desktopShell ? import("../utils/servers/joinServer") : undefined;
         try {
             const cli = MatrixClientPeg.safeGet();
+            if (roomId && serverJoining) {
+                // Looked up alongside the join, so a server's channels are known once it is joined.
+                void serverJoining.then(({ lookUpWhileJoining }) => lookUpWhileJoining(cli, roomId)).catch(() => {});
+            }
             const joinedRoom = await retry<Room, MatrixError>(
                 // Shares a join of the same room already under way, such as a server's channel joined in the
                 // background, rather than sending a second one.
@@ -825,10 +833,9 @@ export class RoomViewStore extends EventEmitter {
                 metricsTrigger: payload.metricsTrigger,
             });
 
-            if (SettingsStore.getValue("feature_desktop_shell")) {
-                // Joining a server also joins its channels, as on Discord. Loaded lazily: the flow opens dialogs
-                // whose view models depend on this store.
-                void import("../utils/servers/joinServer")
+            if (serverJoining) {
+                // Joining a server also joins its channels, as on Discord.
+                void serverJoining
                     .then(({ onServerJoined }) => onServerJoined(cli, joinedRoom.roomId))
                     .catch((error) => logger.warn("Could not join the channels of a joined server", error));
             }
