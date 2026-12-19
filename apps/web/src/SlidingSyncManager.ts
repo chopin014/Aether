@@ -93,6 +93,7 @@ import { SlidingSyncCache } from "./sliding-sync/SlidingSyncCache";
 import { type AnsweredLists, type ResumeCheckpoint, type ResumeContext } from "./sliding-sync/ResumeCheckpoint";
 import { ResumeSession } from "./sliding-sync/ResumeSession";
 import { CheckpointResponses } from "./sliding-sync/CheckpointResponses";
+import { HistoryAnchorRepair } from "./sliding-sync/HistoryAnchorRepair";
 import { NotificationCountEngine } from "./sliding-sync/notification-counts/NotificationCountEngine";
 
 // how long to long poll for
@@ -425,7 +426,12 @@ export class SlidingSyncManager {
     private adoption?: ResumeAdoption;
     private detachCache?: () => void;
     // The resumable connection's starting point, once its cache is attached.
-    private resumeStart?: { client: MatrixClient; slidingSync: SlidingSync; resume: SlidingSyncResume };
+    private resumeStart?: {
+        client: MatrixClient;
+        slidingSync: SlidingSync;
+        resume: SlidingSyncResume;
+        historyRepair: HistoryAnchorRepair;
+    };
     // The cache being let go, whose last write a shutdown waits for.
     private cacheDisposal?: Promise<void>;
     private countEngine?: NotificationCountEngine;
@@ -2016,8 +2022,24 @@ export class SlidingSyncManager {
                   onReconciled: (joined) => this.publishConfirmedRooms(slidingSync, joined),
               })
             : undefined;
-        if (responses) {
-            this.resumeStart = { client, slidingSync, resume: responses.resume(adoption?.checkpoint?.pos) };
+        if (responses && adoption) {
+            // Each adopted room's anchor is read now, before a commit can trim its saved timeline and move it.
+            const anchors = new Map<string, string>();
+            for (const roomId of Object.keys(adoption.snapshot?.rooms ?? {})) {
+                const anchor = cache.historyAnchor(roomId);
+                if (anchor) anchors.set(roomId, anchor);
+            }
+            const session = ResumeSession.instance;
+            this.resumeStart = {
+                client,
+                slidingSync,
+                resume: responses.resume(adoption.checkpoint?.pos),
+                historyRepair: new HistoryAnchorRepair(
+                    client,
+                    anchors,
+                    () => session.isOwner && session.isCurrent(adoption.generation) && this.slidingSync === slidingSync,
+                ),
+            };
         }
 
         const onRoomData = (roomId: string, data: MSC3575RoomData): void => {
@@ -2119,6 +2141,16 @@ export class SlidingSyncManager {
     public resumeFor(client: MatrixClient): SlidingSyncResume | undefined {
         const start = this.resumeStart;
         return start?.client === client && start.slidingSync === this.slidingSync ? start.resume : undefined;
+    }
+
+    /**
+     * What finds the history tokens a checkpointing connection's restored timelines lost when their saved timelines
+     * were trimmed. Undefined unless the client was set up with an adoption of its saved rows.
+     * @param client - The client set up.
+     */
+    public historyRepairFor(client: MatrixClient): HistoryAnchorRepair | undefined {
+        const start = this.resumeStart;
+        return start?.client === client && start.slidingSync === this.slidingSync ? start.historyRepair : undefined;
     }
 
     /** The open cache of the session being started or synced, if any: fencing it beats deleting its database. */

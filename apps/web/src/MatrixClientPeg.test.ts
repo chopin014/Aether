@@ -595,6 +595,19 @@ describe("MatrixClientPeg", () => {
                     });
                 });
 
+                it("gives the client the manager's repair for restored timelines' lost history", async () => {
+                    vi.spyOn(SlidingSyncManager.instance, "serverOffersSlidingSync").mockResolvedValue(true);
+                    vi.spyOn(SlidingSyncManager.instance, "setup").mockResolvedValue(undefined);
+                    const repair = { canRepair: () => false, repair: async () => {} };
+                    const historyRepairFor = vi
+                        .spyOn(SlidingSyncManager.instance, "historyRepairFor")
+                        .mockReturnValue(repair as never);
+                    const startClient = vi.spyOn(testPeg.safeGet(), "startClient").mockResolvedValue(undefined);
+                    await testPeg.start();
+                    expect(historyRepairFor).toHaveBeenCalledWith(testPeg.safeGet());
+                    expect(startClient.mock.calls[0][0]?.timelineHistoryRepair).toBe(repair);
+                });
+
                 it("does not watch an ordinary connection's loop for recovery", async () => {
                     vi.spyOn(SlidingSyncManager.instance, "serverOffersSlidingSync").mockResolvedValue(true);
                     vi.spyOn(SlidingSyncManager.instance, "setup").mockResolvedValue(undefined);

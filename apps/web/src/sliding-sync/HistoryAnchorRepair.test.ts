@@ -1,0 +1,166 @@
+// @vitest-environment happy-dom
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+    EventTimeline,
+    EventTimelineSet,
+    EventType,
+    type MatrixClient,
+    MatrixEvent,
+    Room,
+    TimelineWindow,
+} from "matrix-js-sdk/src/matrix";
+import { KnownMembership } from "matrix-js-sdk/src/types";
+
+import { createClientWithCreds } from "../utils/createMatrixClient";
+import { HistoryAnchorRepair } from "./HistoryAnchorRepair";
+
+const userId = "@alice:example.org";
+const roomId = "!room:example.org";
+
+const event = (id: string, type: string = EventType.RoomMessage): MatrixEvent =>
+    new MatrixEvent({
+        type,
+        sender: userId,
+        room_id: roomId,
+        event_id: id,
+        origin_server_ts: 1,
+        content: type === EventType.RoomMessage ? { msgtype: "m.text", body: id } : {},
+        ...(type === EventType.RoomCreate && { state_key: "" }),
+    });
+
+describe("HistoryAnchorRepair", () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    /** A joined room whose restored main timeline starts at `$anchor` with no token before it. */
+    async function setup(first = event("$anchor")) {
+        const client = createClientWithCreds({ homeserverUrl: "https://example.org", userId, accessToken: "token" });
+        client.pushRules = { global: {} };
+        const room = new Room(roomId, client, userId);
+        room.updateMyMembership(KnownMembership.Join);
+        vi.spyOn(client, "getRoom").mockImplementation((id) => (id === roomId ? room : null));
+        await room.addLiveEvents([first, event("$later")], { addToState: false });
+        const timeline = room.getLiveTimeline();
+        timeline.setPaginationToken(null, EventTimeline.BACKWARDS);
+        let current = true;
+        const repair = new HistoryAnchorRepair(client, new Map([[roomId, "$anchor"]]), () => current);
+        const token = vi.spyOn(client, "getBackwardsTokenBefore").mockResolvedValue("found");
+        return { client, room, timeline, repair, token, stop: () => (current = false) };
+    }
+
+    it("repairs the restored main timeline that starts at its anchor", async () => {
+        const { repair, timeline, token } = await setup();
+        expect(repair.canRepair(timeline)).toBe(true);
+        await repair.repair(timeline);
+        expect(token).toHaveBeenCalledWith(roomId, "$anchor");
+        expect(timeline.getPaginationToken(EventTimeline.BACKWARDS)).toBe("found");
+        // Used once: the timeline reads history from its token from now on.
+        timeline.setPaginationToken(null, EventTimeline.BACKWARDS);
+        expect(repair.canRepair(timeline)).toBe(false);
+    });
+
+    it.each<[string, (fixture: Awaited<ReturnType<typeof setup>>) => EventTimeline]>([
+        [
+            "a timeline of another timeline set, such as a thread's",
+            ({ room }) => {
+                const other = new EventTimeline(new EventTimelineSet(room, {}));
+                other.addEvent(event("$anchor"), { toStartOfTimeline: false, addToState: false });
+                return other;
+            },
+        ],
+        [
+            "a room the user is no longer in",
+            ({ room, timeline }) => {
+                room.updateMyMembership(KnownMembership.Leave);
+                return timeline;
+            },
+        ],
+        [
+            "a timeline that has a token",
+            ({ timeline }) => {
+                timeline.setPaginationToken("own", EventTimeline.BACKWARDS);
+                return timeline;
+            },
+        ],
+        [
+            "a timeline with an older one before it",
+            ({ room, timeline }) => {
+                timeline.setNeighbouringTimeline(
+                    new EventTimeline(room.getUnfilteredTimelineSet()),
+                    EventTimeline.BACKWARDS,
+                );
+                return timeline;
+            },
+        ],
+        [
+            "a connection that is no longer the one resumed",
+            ({ stop, timeline }) => {
+                stop();
+                return timeline;
+            },
+        ],
+    ])("does not repair %s", async (_, make) => {
+        const fixture = await setup();
+        expect(fixture.repair.canRepair(make(fixture))).toBe(false);
+    });
+
+    it.each([
+        ["starts elsewhere", event("$other")],
+        ["starts at the room's creation", event("$anchor", EventType.RoomCreate)],
+    ])("does not repair a timeline that %s", async (_, first) => {
+        const { repair, timeline } = await setup(first);
+        expect(repair.canRepair(timeline)).toBe(false);
+    });
+
+    it("does not repair an empty timeline", async () => {
+        const { repair, room } = await setup();
+        expect(repair.canRepair(new EventTimeline(room.getUnfilteredTimelineSet()))).toBe(false);
+    });
+
+    it("stays bound to the first timeline it repairs for a room", async () => {
+        const { repair, room, timeline } = await setup();
+        expect(repair.canRepair(timeline)).toBe(true);
+        // Such as after the timeline was reset: a new timeline starting at the same event is not the restored one.
+        const other = new EventTimeline(room.getUnfilteredTimelineSet());
+        other.addEvent(event("$anchor"), { toStartOfTimeline: false, addToState: false });
+        expect(repair.canRepair(other)).toBe(false);
+    });
+
+    it("asks once for readers at the same time", async () => {
+        const { repair, timeline, token } = await setup();
+        await Promise.all([repair.repair(timeline), repair.repair(timeline)]);
+        expect(token).toHaveBeenCalledOnce();
+    });
+
+    it("drops a token found for a timeline that changed meanwhile", async () => {
+        const { repair, timeline, token } = await setup();
+        const found = Promise.withResolvers<string>();
+        token.mockReturnValue(found.promise);
+        const repairing = repair.repair(timeline);
+        timeline.setPaginationToken("own", EventTimeline.BACKWARDS);
+        found.resolve("found");
+        await repairing;
+        expect(timeline.getPaginationToken(EventTimeline.BACKWARDS)).toBe("own");
+    });
+
+    it("keeps the anchor when the token cannot be found, so a later back-page tries again", async () => {
+        const { repair, timeline, token } = await setup();
+        token.mockRejectedValueOnce(new Error("offline"));
+        await expect(repair.repair(timeline)).rejects.toThrow("offline");
+        expect(repair.canRepair(timeline)).toBe(true);
+        await repair.repair(timeline);
+        expect(timeline.getPaginationToken(EventTimeline.BACKWARDS)).toBe("found");
+    });
+
+    it("lets a timeline window read history past the lost token", async () => {
+        const { client, room, repair } = await setup();
+        (client as unknown as { clientOpts: object }).clientOpts = { timelineHistoryRepair: repair };
+        const paginate = vi.spyOn(client, "paginateEventTimeline").mockResolvedValue(false);
+        const window = new TimelineWindow(client as MatrixClient, room.getUnfilteredTimelineSet());
+        await window.load(undefined, 10);
+        expect(window.canPaginate(EventTimeline.BACKWARDS)).toBe(true);
+        await window.paginate(EventTimeline.BACKWARDS, 10);
+        expect(paginate).toHaveBeenCalledOnce();
+        expect(paginate.mock.calls[0][0].getPaginationToken(EventTimeline.BACKWARDS)).toBe("found");
+    });
+});
