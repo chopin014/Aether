@@ -2368,6 +2368,35 @@ describe("RoomTimelineViewModel", () => {
             expect(paginate).toHaveBeenCalledTimes(11);
         });
 
+        it("does not ask again ahead of the top when only the spinner moved the rows", async () => {
+            seedTimeline(Array.from({ length: 60 }, (_, i) => makeMessage(`$m${i}`)));
+            const vm = await createStartedViewModel();
+            vm.onAnchorReached();
+            let fail!: () => void;
+            const { paginate } = stubWindow(vm, {
+                canPaginate: [Direction.Backward],
+                paginate: () =>
+                    new Promise<boolean>((_, reject) => {
+                        fail = () => reject(new Error("network went away"));
+                    }),
+            });
+
+            vm.onVisibleRangeChanged(30, 40);
+            await vi.waitFor(() => expect(kinds(vm.getSnapshot().items)[0]).toBe("loading"));
+            // The spinner above the reader moves the same rows one index lower, and back once it goes, with the
+            // reader not scrolling at all.
+            vm.onVisibleRangeChanged(31, 41);
+            fail();
+            await vi.waitFor(() => expect(kinds(vm.getSnapshot().items)).not.toContain("loading"));
+            vm.onVisibleRangeChanged(30, 40);
+            await new Promise((r) => setTimeout(r, 50));
+            expect(paginate).toHaveBeenCalledTimes(1);
+
+            // Scrolling up to another row asks again.
+            vm.onVisibleRangeChanged(29, 39);
+            await vi.waitFor(() => expect(paginate).toHaveBeenCalledTimes(2));
+        });
+
         it("clears the spinner when fetching fails", async () => {
             seedTimeline([makeMessage("$a")]);
             const vm = await createStartedViewModel();

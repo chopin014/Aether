@@ -336,6 +336,9 @@ export class RoomTimelineViewModel
      */
     private backwardPaginateChain: Promise<void> | null = null;
 
+    /** The row at the top of the screen when {@link fetchOlderBeforeTheTop} last started a fetch, and in which visit. */
+    private lookaheadAskedAt: { key: string; visit: number } | null = null;
+
     /** Mirror of {@link backwardPaginateChain} for the forward direction. */
     private forwardPaginateChain: Promise<void> | null = null;
 
@@ -2441,7 +2444,15 @@ export class RoomTimelineViewModel
     private fetchOlderBeforeTheTop(): void {
         if (this.visibleStartArrayIndex > HISTORY_LOOKAHEAD_ROWS) return;
         if (this.backwardPaginateChain || this.initialTimelinePending) return;
+        // Asks once per row at the top of the screen. The spinner going in and out above the reader moves that same
+        // row to another index without the reader scrolling, and must not start a failed or empty fetch over again.
+        const topKey = this.snapshot.current.items[this.visibleStartArrayIndex]?.key;
+        const last = this.lookaheadAskedAt;
+        if (topKey !== undefined && last?.key === topKey && last.visit === this.visitGeneration) return;
         this.triggerBackwardPaginate();
+        if (this.backwardPaginateChain && topKey !== undefined) {
+            this.lookaheadAskedAt = { key: topKey, visit: this.visitGeneration };
+        }
     }
 
     /**
