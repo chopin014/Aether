@@ -1783,6 +1783,7 @@
             "connecting": "Connecting…",
             "connection_bad": "Very poor connection",
             "connection_details": "Connection",
+            "connection_live": "%(status)s %(location)s, sharing your screen",
             "connection_metrics_hint": "Ping measures the round trip to the call server, not the full voice delay.",
             "connection_poor": "Poor connection",
             "connection_waiting": "Waiting for connection statistics…",
