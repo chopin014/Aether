@@ -25,7 +25,6 @@ import {
     NEUTRAL_PAD,
     onlyLetsGo,
     padStateFromGamepad,
-    pressedControls,
     samePadState,
     type GamepadLike,
     type PadState,
@@ -122,8 +121,6 @@ const STALL_MS = 1500;
  * whole time the host keeps the seat.
  */
 export const ACK_TIMEOUT_MS = LOST_SEAT_MS - 5000;
-/** How often to look for a button press that asks to play. */
-const JOIN_WATCH_MS = 50;
 /** Pointer movement goes out at most this often; key and button changes go at once. */
 export const MOTION_INTERVAL_MS = 4;
 
@@ -266,9 +263,6 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
     /** A direct connection offer that arrived while its grant's keys were being made. */
     private earlyStream: { readonly host: Device; readonly message: StreamMessage } | null = null;
     private pollTimer?: ReturnType<typeof setInterval>;
-    private joinTimer?: ReturnType<typeof setInterval>;
-    /** What was pressed on each controller at the join watch's last look. */
-    private joinPressed = new Map<number, number>();
     /** Whether the app has focus, or focus is moving between the app's windows and not settled yet. */
     private focus: "focused" | "moving" | "unfocused" = "focused";
     private disposed = false;
@@ -598,8 +592,6 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
             this.release(this.playing);
             if (this.playing.desk) this.releaseDesk(this.playing.desk);
         }
-        // Buttons held on coming back were pressed elsewhere: they do not ask to play.
-        if (focused) this.joinPressed = this.pressedByPad();
     }
 
     /**
@@ -1455,40 +1447,6 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         this.setPhase({ kind: "ended", host, reason });
     }
 
-    /**
-     * While enabled, calls `onPress` with a controller's index when a button is pressed on it: the gesture that asks
-     * to play. Only a new press counts, not a button already held when watching starts, though another button pressed
-     * while that one is held does. Nothing counts while the app has no focus, say while the person plays something
-     * else with the controller, nor a button still held when focus comes back.
-     */
-    public watchForJoin(enabled: boolean, onPress?: (padIndex: number) => void): void {
-        clearInterval(this.joinTimer);
-        this.joinTimer = undefined;
-        if (!enabled || !onPress) return;
-        this.joinPressed = this.pressedByPad();
-        this.joinTimer = setInterval(() => {
-            const previous = this.joinPressed;
-            this.joinPressed = this.pressedByPad();
-            if (this.focus !== "focused") return;
-            for (const [index, pressed] of this.joinPressed) {
-                // A controller that appeared since watching started has nothing held from before.
-                if (pressed & ~(previous.get(index) ?? 0)) {
-                    onPress(index);
-                    return;
-                }
-            }
-        }, JOIN_WATCH_MS);
-    }
-
-    private pressedByPad(): Map<number, number> {
-        const pressed = new Map<number, number>();
-        this.deps.gamepads().forEach((pad, index) => {
-            const state = pad && padStateFromGamepad(pad);
-            if (state) pressed.set(index, pressedControls(state));
-        });
-        return pressed;
-    }
-
     /** Whether any controller this app can use is connected. */
     public get hasController(): boolean {
         return this.deps.gamepads().some((pad) => pad !== null && padStateFromGamepad(pad) !== null);
@@ -1501,7 +1459,6 @@ export class RemotePlayGuest extends TypedEventEmitter<GuestEvent, Events> {
         this.disposed = true;
         clearTimeout(this.requestTimer);
         clearTimeout(this.expiryTimer);
-        this.watchForJoin(false);
         this.stopPlaying();
         this.setTransport(null);
         this.deps.control.off(ControlEvent.Message, this.onControl);

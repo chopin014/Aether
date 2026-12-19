@@ -1040,7 +1040,16 @@ function PlayApplet({
                         </div>
                     </section>
 
-                    <button type="button" className={styles.dangerButton} onClick={() => vm.leaveGame()}>
+                    <button
+                        type="button"
+                        className={styles.dangerButton}
+                        onClick={() => {
+                            vm.leaveGame();
+                            // The session ends with the game: back to the call as it was.
+                            stage.toggleFullscreen();
+                        }}
+                        data-testid="remote-play-leave"
+                    >
                         {_t("desktop|remote_play|leave")}
                     </button>
                 </div>

@@ -72,7 +72,6 @@ function makeVm(overrides: Partial<RemotePlayViewSnapshot> = {}) {
         toggleStatsOverlay: vi.fn(),
         setStreamSettings: vi.fn(),
         attachPicture: vi.fn(),
-        showShares: vi.fn(() => () => {}),
         watchStageWindow: vi.fn(() => () => {}),
         cancelRequest: vi.fn(),
         leaveGame: vi.fn(),
@@ -145,7 +144,6 @@ describe("RemotePlayTileName", () => {
             open: true,
             full: false,
             hasController: true,
-            pressToJoin: false,
             busy: false,
             control: false,
         } as const;
@@ -467,37 +465,21 @@ describe("RemotePlayTileOverlay on someone else's share", () => {
         return vm;
     };
 
-    it("invites a guest with a controller to press a button, or ask", async () => {
+    it("invites a guest with a controller to join in from its button", async () => {
         const vm = renderGuest({
             [bob.userId]: {
                 kind: "offer",
                 open: true,
                 full: false,
                 hasController: true,
-                pressToJoin: true,
                 busy: false,
                 control: false,
             },
         });
-        expect(screen.getByText("Press any button on your controller to join in")).toBeInTheDocument();
+        expect(screen.getByText("Bob is sharing their computer")).toBeInTheDocument();
+        expect(screen.queryByText(/Press any button/)).not.toBeInTheDocument();
         await userEvent.click(screen.getByRole("button", { name: "Join in" }));
         expect(vm.requestToPlay).toHaveBeenCalledWith(bob.userId);
-    });
-
-    it("does not promise that a button press joins when another game is on offer too", () => {
-        renderGuest({
-            [bob.userId]: {
-                kind: "offer",
-                open: true,
-                full: false,
-                hasController: true,
-                pressToJoin: false,
-                busy: false,
-                control: false,
-            },
-        });
-        expect(screen.queryByText("Press any button on your controller to join in")).not.toBeInTheDocument();
-        expect(screen.getByText("Bob is sharing their computer")).toBeInTheDocument();
     });
 
     it("offers no button while this device asks to play, or plays, another game", () => {
@@ -507,7 +489,6 @@ describe("RemotePlayTileOverlay on someone else's share", () => {
                 open: true,
                 full: false,
                 hasController: true,
-                pressToJoin: false,
                 busy: true,
                 control: false,
             },
@@ -523,12 +504,12 @@ describe("RemotePlayTileOverlay on someone else's share", () => {
                 open: true,
                 full: false,
                 hasController: false,
-                pressToJoin: false,
                 busy: false,
                 control: false,
             },
         });
         expect(screen.getByText("Bob is sharing their computer. Connect a controller to join in.")).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Join in" })).not.toBeInTheDocument();
     });
 
     it("shows nothing for a closed game", () => {
@@ -538,7 +519,6 @@ describe("RemotePlayTileOverlay on someone else's share", () => {
                 open: false,
                 full: false,
                 hasController: true,
-                pressToJoin: true,
                 busy: false,
                 control: false,
             },
@@ -657,7 +637,6 @@ describe("RemotePlayDetachedStatus", () => {
                     open: true,
                     full: false,
                     hasController: true,
-                    pressToJoin: true,
                     busy: false,
                     control: false,
                 },
@@ -758,7 +737,6 @@ describe("keyboard and mouse control, for a guest", () => {
         open: true,
         full: false,
         hasController: true,
-        pressToJoin: false,
         busy: false,
         control: true,
         ...extra,
@@ -800,16 +778,25 @@ describe("keyboard and mouse control, for a guest", () => {
         return { vm, ...view };
     };
 
-    it("offers a controller type and remembers the selected option through the view model", async () => {
+    it("asks how to play, with the controller type to pick, and joins with a controller", async () => {
         const { vm } = renderGuest(offer());
-        const picker = screen.getByRole("combobox", { name: "Controller type" });
-        expect(picker).toHaveDisplayValue("Xbox 360");
+        const joinIn = screen.getByRole("button", { name: "Join in" });
+        expect(joinIn).toHaveAttribute("aria-expanded", "false");
+        await userEvent.click(joinIn);
+        const sheet = screen.getByRole("dialog", { name: "Join in on Bob's computer" });
+        const controller = within(sheet).getByRole("button", { name: "Play with a controller" });
+        expect(controller).toHaveAccessibleDescription("Plays as Xbox 360");
+        // The first choice takes the focus, so a controller or the keyboard can pick it at once.
+        expect(controller).toHaveFocus();
+        const picker = within(sheet).getByRole("combobox", { name: "Controller type" });
         await userEvent.selectOptions(picker, "dualshock4");
         expect(vm.setPadType).toHaveBeenCalledWith("dualshock4");
         vm.setSnapshot({ ...vm.getSnapshot(), padType: "dualshock4" });
         expect(picker).toHaveDisplayValue("DualShock 4");
-        await userEvent.click(screen.getByRole("button", { name: "Join in" }));
+        expect(controller).toHaveAccessibleDescription("Plays as DualShock 4");
+        await userEvent.click(controller);
         expect(vm.requestToPlay).toHaveBeenCalledWith(bob.userId);
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     });
 
     it("lets a watching guest opt into clipboard sharing on their device", async () => {
@@ -828,33 +815,87 @@ describe("keyboard and mouse control, for a guest", () => {
         expect(vm.setClipboardEnabled).toHaveBeenCalledExactlyOnceWith(true);
     });
 
-    it("offers to ask for control next to asking to play, saying who decides", async () => {
+    it("offers to ask for control next to playing with a controller, saying who decides", async () => {
         const { vm } = renderGuest(offer());
+        await userEvent.click(screen.getByRole("button", { name: "Join in" }));
         const button = screen.getByRole("button", { name: "Use keyboard and mouse" });
         expect(button).toHaveAccessibleDescription(
             "Ask to use Bob's keyboard and mouse. They decide, and can take control back at any time.",
         );
-        expect(screen.getByRole("button", { name: "Join in" })).toBeInTheDocument();
         await userEvent.click(button);
         expect(vm.requestControl).toHaveBeenCalledWith(bob.userId);
+        expect(vm.requestToPlay).not.toHaveBeenCalled();
+    });
+
+    it("closes the choice without asking anything", async () => {
+        const { vm } = renderGuest(offer());
+        const joinIn = screen.getByRole("button", { name: "Join in" });
+        await userEvent.click(joinIn);
+        await userEvent.keyboard("{Escape}");
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+        expect(joinIn).toHaveFocus();
+        await userEvent.click(joinIn);
+        await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+        expect(vm.requestToPlay).not.toHaveBeenCalled();
+        expect(vm.requestControl).not.toHaveBeenCalled();
+    });
+
+    it("goes fullscreen on joining, as the game is played", async () => {
+        const windowed = stage();
+        const { vm, unmount } = renderGuest(offer({ control: false }), windowed);
+        await userEvent.click(screen.getByRole("button", { name: "Join in" }));
+        expect(windowed.toggleFullscreen).toHaveBeenCalledOnce();
+        expect(vm.requestToPlay).toHaveBeenCalledWith(bob.userId);
+        unmount();
+
+        // Already fullscreen: it stays so.
+        const fullscreen = stage({ fullscreen: true });
+        renderGuest(offer(), fullscreen);
+        await userEvent.click(screen.getByRole("button", { name: "Join in" }));
+        await userEvent.click(screen.getByRole("button", { name: "Use keyboard and mouse" }));
+        expect(fullscreen.toggleFullscreen).not.toHaveBeenCalled();
+    });
+
+    it("waits for the sharer in the middle of the fullscreen session, and goes back to the call on cancel", async () => {
+        const fullscreen = stage({ fullscreen: true });
+        const { vm } = renderGuest({ kind: "requesting", hostName: "Bob", control: false }, fullscreen);
+        expect(screen.getByRole("status")).toContainElement(screen.getByText("Waiting for Bob to let you in…"));
+        await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        expect(vm.cancelRequest).toHaveBeenCalledOnce();
+        expect(fullscreen.toggleFullscreen).toHaveBeenCalledOnce();
+    });
+
+    it("says how a fullscreen session ended, with the way back to the call", async () => {
+        const fullscreen = stage({ fullscreen: true });
+        const { vm } = renderGuest({ kind: "ended", hostName: "Bob", reason: "declined" }, fullscreen);
+        expect(screen.getByText("Bob didn't let you in this time")).toBeInTheDocument();
+        await userEvent.click(screen.getByRole("button", { name: "Back to the call" }));
+        expect(vm.dismiss).toHaveBeenCalledWith(bob.userId);
+        expect(fullscreen.toggleFullscreen).toHaveBeenCalledOnce();
     });
 
     it("joins in with the keyboard and mouse when no controller is connected", async () => {
         const { vm } = renderGuest(offer({ hasController: false }));
         expect(screen.getByText("Bob is sharing their computer")).toBeInTheDocument();
-        expect(screen.queryByRole("button", { name: "Use keyboard and mouse" })).not.toBeInTheDocument();
-        const join = screen.getByRole("button", { name: "Join in" });
-        expect(join).toHaveAccessibleDescription(
-            "Ask to use Bob's keyboard and mouse. They decide, and can take control back at any time.",
-        );
-        await userEvent.click(join);
+        await userEvent.click(screen.getByRole("button", { name: "Join in" }));
+        const controller = screen.getByRole("button", { name: "Play with a controller" });
+        expect(controller).toBeDisabled();
+        expect(controller).toHaveAccessibleDescription("Connect a controller first");
+        expect(screen.queryByRole("combobox", { name: "Controller type" })).not.toBeInTheDocument();
+        // The one choice there is takes the focus.
+        const control = screen.getByRole("button", { name: "Use keyboard and mouse" });
+        expect(control).toHaveFocus();
+        await userEvent.click(control);
         expect(vm.requestControl).toHaveBeenCalledWith(bob.userId);
         expect(vm.requestToPlay).not.toHaveBeenCalled();
     });
 
-    it("does not offer control the sharer cannot give", () => {
-        renderGuest(offer({ control: false }));
+    it("does not offer control the sharer cannot give", async () => {
+        const { vm } = renderGuest(offer({ control: false }));
+        await userEvent.click(screen.getByRole("button", { name: "Join in" }));
         expect(screen.queryByRole("button", { name: "Use keyboard and mouse" })).not.toBeInTheDocument();
+        expect(vm.requestToPlay).toHaveBeenCalledWith(bob.userId);
     });
 
     it("waits for control", () => {
@@ -1220,8 +1261,11 @@ describe("keyboard and mouse control, for a guest", () => {
         expect(applet).toHaveFocus();
 
         await userEvent.click(applet);
+        vi.mocked(withStage.toggleFullscreen).mockClear();
         await userEvent.click(screen.getByRole("button", { name: "Stop playing" }));
         expect(vm.leaveGame).toHaveBeenCalled();
+        // The session ends with the game.
+        expect(withStage.toggleFullscreen).toHaveBeenCalledOnce();
     });
 
     it("hides the voice overlay when turned off", () => {

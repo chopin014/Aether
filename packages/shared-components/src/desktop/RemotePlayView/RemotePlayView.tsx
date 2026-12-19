@@ -1,12 +1,7 @@
 import React, { type JSX, useEffect, useId, useRef, useState } from "react";
 import { Text } from "@vector-im/compound-web";
 import type { RemotePlayCursor, RemotePlayPadType, RemotePlayPermission, RemotePlayPermissions } from "shared-types";
-import {
-    ChevronDownIcon,
-    CloseIcon,
-    ErrorSolidIcon,
-    KeyboardIcon,
-} from "@vector-im/compound-design-tokens/assets/web/icons";
+import { ChevronDownIcon, CloseIcon, InfoIcon, KeyboardIcon } from "@vector-im/compound-design-tokens/assets/web/icons";
 
 import { type ViewModel, useViewModel } from "../../core/viewmodel";
 import { useI18n } from "../../core/i18n/i18nContext";
@@ -133,8 +128,6 @@ export type RemotePlayGuestState =
           readonly full: boolean;
           /** Whether a controller this app can read is connected. */
           readonly hasController: boolean;
-          /** Whether pressing a button on a controller asks to play this game: it is the only one on offer. */
-          readonly pressToJoin: boolean;
           /** Whether this device is already asking to play, or playing, another game, so it cannot ask this one. */
           readonly busy: boolean;
           /** Whether the sharer can give someone their keyboard and mouse now. */
@@ -305,11 +298,6 @@ export interface RemotePlayViewActions {
     /** Shows the game coming straight from the sharer in this video element, or stops with null. */
     attachPicture(video: HTMLVideoElement | null): void;
     /**
-     * Says which remote screen shares a stage shows with their remote play overlay, by media identity, until the
-     * returned function is called. A button press only asks to join a game some stage shows.
-     */
-    showShares(shares: readonly string[]): () => void;
-    /**
      * Says the stage is shown in another window too, such as a popped-out stage, until the returned function is
      * called. Controllers keep playing while that window has focus.
      */
@@ -341,6 +329,14 @@ function controlBlockText(_t: Translate, block: RemotePlayControlBlock, name: st
 }
 
 type Translate = ReturnType<typeof useI18n>["translate"];
+
+/**
+ * The screen share this device is joining, playing on, or has just stopped playing on, by media identity: the share its
+ * game session belongs to. Null while it only watches.
+ */
+export function remotePlaySessionShare(snapshot: RemotePlayViewSnapshot): string | null {
+    return Object.entries(snapshot.guests).find(([, state]) => state.kind !== "offer")?.[0] ?? null;
+}
 
 /** One request's card: who asks, what for, and the host's answers. */
 function RequestCard({
@@ -384,9 +380,9 @@ function RequestCard({
                 </div>
             </div>
             {request.trust === "unverified" && (
-                <div className={styles.trustWarning} role="note">
-                    <ErrorSolidIcon width={16} height={16} aria-hidden="true" />
-                    <Text size="sm">{_t("desktop|remote_play|unverified_warning", { name })}</Text>
+                <div className={styles.trustNote} role="note">
+                    <InfoIcon width={16} height={16} aria-hidden="true" />
+                    <Text size="xs">{_t("desktop|remote_play|unverified_warning", { name })}</Text>
                 </div>
             )}
             {canControl && (
@@ -1050,17 +1046,31 @@ function GuestStatus({ vm, share, displayName, stage }: RemotePlayTileOverlayPro
                     </div>
                 );
             }
-            return <Offer vm={vm} share={share} displayName={displayName} state={state} padType={padType} />;
+            return (
+                <Offer vm={vm} share={share} displayName={displayName} state={state} padType={padType} stage={stage} />
+            );
         case "requesting":
             return (
-                <div className={styles.guestBar} role="status" data-testid="remote-play-requesting">
+                <div
+                    className={stage?.fullscreen ? styles.sessionCard : styles.guestBar}
+                    role="status"
+                    data-testid="remote-play-requesting"
+                >
                     <span className={styles.spinner} aria-hidden="true" />
-                    <Text size="sm">
+                    <Text size={stage?.fullscreen ? "md" : "sm"} weight={stage?.fullscreen ? "semibold" : undefined}>
                         {state.control
                             ? _t("desktop|remote_play|requesting_control", { name: displayName })
                             : _t("desktop|remote_play|requesting", { name: displayName })}
                     </Text>
-                    <button type="button" className={styles.secondaryButton} onClick={() => vm.cancelRequest()}>
+                    <button
+                        type="button"
+                        className={styles.secondaryButton}
+                        onClick={() => {
+                            vm.cancelRequest();
+                            // Joining went fullscreen; not joining goes back to the call.
+                            if (stage?.fullscreen) stage.toggleFullscreen();
+                        }}
+                    >
                         {_t("desktop|remote_play|cancel")}
                     </button>
                 </div>
@@ -1068,6 +1078,25 @@ function GuestStatus({ vm, share, displayName, stage }: RemotePlayTileOverlayPro
         case "playing":
             return <RemotePlayGame vm={vm} state={state} hostName={displayName} stage={stage} />;
         case "ended":
+            if (stage?.fullscreen) {
+                return (
+                    <div className={styles.sessionCard} role="status" data-testid="remote-play-ended">
+                        <Text size="md" weight="semibold">
+                            {endText(_t, state.reason, displayName)}
+                        </Text>
+                        <button
+                            type="button"
+                            className={styles.primaryButton}
+                            onClick={() => {
+                                vm.dismiss(share);
+                                stage.toggleFullscreen();
+                            }}
+                        >
+                            {_t("desktop|remote_play|back_to_call")}
+                        </button>
+                    </div>
+                );
+            }
             return (
                 <div className={styles.guestBar} role="status" data-testid="remote-play-ended">
                     <Text size="sm">{endText(_t, state.reason, displayName)}</Text>
@@ -1085,8 +1114,9 @@ function GuestStatus({ vm, share, displayName, stage }: RemotePlayTileOverlayPro
 }
 
 /**
- * A sharer's invitation to join in on their computer: with a controller, and, where the sharer can give it, with this
- * device's keyboard and mouse. With no controller, the keyboard and mouse are how to join in.
+ * A sharer's invitation to join in on their computer. Nothing joins by accident: "Join in" opens a short choice, to play
+ * with a controller or, where the sharer can give it, with this device's keyboard and mouse. Choosing goes fullscreen,
+ * as playing does, while the sharer answers.
  */
 function Offer({
     vm,
@@ -1094,65 +1124,175 @@ function Offer({
     displayName,
     state,
     padType,
+    stage,
 }: {
     vm: RemotePlayViewModel;
     share: string;
     displayName: string;
     state: Extract<RemotePlayGuestState, { kind: "offer" }>;
     padType: RemotePlayPadType;
+    stage?: RemotePlayStage;
 }): JSX.Element {
     const { translate: _t } = useI18n();
-    const controlId = useId();
-    const controlLeads = state.control && !state.hasController;
-    let text: string;
-    if (state.pressToJoin) text = _t("desktop|remote_play|offer_press_any_button");
-    else if (state.hasController || state.control) text = _t("desktop|remote_play|offer_ask", { name: displayName });
-    else text = _t("desktop|remote_play|offer_connect_controller", { name: displayName });
+    const [open, setOpen] = useState(false);
+    const sheetId = useId();
+    const titleId = useId();
+    const joinButton = useRef<HTMLButtonElement>(null);
+    const sheet = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        if (open) sheet.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+    }, [open]);
+
+    const close = (): void => {
+        setOpen(false);
+        joinButton.current?.focus();
+    };
+    const join = (control: boolean): void => {
+        setOpen(false);
+        if (stage && !stage.fullscreen) stage.toggleFullscreen();
+        if (control) vm.requestControl(share);
+        else vm.requestToPlay(share);
+    };
+    const padName =
+        padType === "dualshock4"
+            ? _t("desktop|remote_play|controller_dualshock4")
+            : _t("desktop|remote_play|controller_xbox360");
+
+    // With only a controller to join with, "Join in" joins at once; with the keyboard and mouse too, it asks which.
+    const choose = state.control;
     return (
-        <div className={styles.guestBar} data-invite="true" data-testid="remote-play-offer">
-            <ShareComputerIcon width={18} height={18} aria-hidden="true" className={styles.pulse} />
-            <Text size="sm" weight="medium">
-                {text}
-            </Text>
-            {state.hasController && (
-                <select
-                    aria-label={_t("desktop|remote_play|controller_type")}
-                    className={styles.controllerSelect}
-                    value={padType}
-                    onChange={(event) => vm.setPadType(event.target.value === "dualshock4" ? "dualshock4" : "xbox360")}
+        <>
+            <div className={styles.guestBar} data-invite="true" data-testid="remote-play-offer">
+                <ShareComputerIcon width={18} height={18} aria-hidden="true" className={styles.pulse} />
+                <Text size="sm" weight="medium">
+                    {state.hasController || state.control
+                        ? _t("desktop|remote_play|offer_ask", { name: displayName })
+                        : _t("desktop|remote_play|offer_connect_controller", { name: displayName })}
+                </Text>
+                {(state.hasController || state.control) && (
+                    <button
+                        ref={joinButton}
+                        type="button"
+                        className={styles.primaryButton}
+                        aria-expanded={choose ? open : undefined}
+                        aria-haspopup={choose ? "dialog" : undefined}
+                        aria-controls={choose && open ? sheetId : undefined}
+                        onClick={() => (choose ? setOpen(!open) : join(false))}
+                        data-testid={choose ? "remote-play-join-in" : "remote-play-join"}
+                    >
+                        {_t("desktop|remote_play|ask_to_play")}
+                    </button>
+                )}
+            </div>
+            {open && (
+                <div
+                    className={styles.joinBackdrop}
+                    onClick={(event) => event.target === event.currentTarget && close()}
+                    onKeyDown={(event) => {
+                        if (event.key !== "Escape") return;
+                        event.stopPropagation();
+                        close();
+                    }}
                 >
-                    <option value="xbox360">{_t("desktop|remote_play|controller_xbox360")}</option>
-                    <option value="dualshock4">{_t("desktop|remote_play|controller_dualshock4")}</option>
-                </select>
+                    <div
+                        ref={sheet}
+                        id={sheetId}
+                        className={styles.joinSheet}
+                        role="dialog"
+                        aria-labelledby={titleId}
+                        data-testid="remote-play-join-sheet"
+                    >
+                        <Text size="md" weight="semibold" id={titleId}>
+                            {_t("desktop|remote_play|join_title", { name: displayName })}
+                        </Text>
+                        <JoinOption
+                            icon={<GamepadIcon width={22} height={22} aria-hidden="true" />}
+                            label={_t("desktop|remote_play|join_controller")}
+                            description={
+                                state.hasController
+                                    ? _t("desktop|remote_play|join_controller_ready", { type: padName })
+                                    : _t("desktop|remote_play|join_controller_missing")
+                            }
+                            disabled={!state.hasController}
+                            onClick={() => join(false)}
+                            testId="remote-play-join"
+                        />
+                        <JoinOption
+                            icon={<KeyboardIcon width={22} height={22} aria-hidden="true" />}
+                            label={_t("desktop|remote_play|ask_for_control")}
+                            description={_t("desktop|remote_play|ask_for_control_description", {
+                                name: displayName,
+                            })}
+                            onClick={() => join(true)}
+                            testId="remote-play-ask-control"
+                        />
+                        {state.hasController && (
+                            <label className={styles.joinPadType}>
+                                <Text as="span" size="xs" className={styles.muted}>
+                                    {_t("desktop|remote_play|controller_type")}
+                                </Text>
+                                <select
+                                    className={styles.controllerSelect}
+                                    value={padType}
+                                    onChange={(event) =>
+                                        vm.setPadType(event.target.value === "dualshock4" ? "dualshock4" : "xbox360")
+                                    }
+                                >
+                                    <option value="xbox360">{_t("desktop|remote_play|controller_xbox360")}</option>
+                                    <option value="dualshock4">
+                                        {_t("desktop|remote_play|controller_dualshock4")}
+                                    </option>
+                                </select>
+                            </label>
+                        )}
+                        <button type="button" className={styles.secondaryButton} onClick={close}>
+                            {_t("desktop|remote_play|cancel")}
+                        </button>
+                    </div>
+                </div>
             )}
-            {state.control && !controlLeads && (
-                <button
-                    type="button"
-                    className={styles.secondaryButton}
-                    aria-describedby={controlId}
-                    onClick={() => vm.requestControl(share)}
-                    data-testid="remote-play-ask-control"
-                >
-                    <KeyboardIcon width={16} height={16} aria-hidden="true" />
-                    {_t("desktop|remote_play|ask_for_control")}
-                </button>
-            )}
-            {(state.hasController || controlLeads) && (
-                <button
-                    type="button"
-                    className={styles.primaryButton}
-                    aria-describedby={controlLeads ? controlId : undefined}
-                    onClick={() => (controlLeads ? vm.requestControl(share) : vm.requestToPlay(share))}
-                    data-testid={controlLeads ? "remote-play-ask-control" : "remote-play-join"}
-                >
-                    {_t("desktop|remote_play|ask_to_play")}
-                </button>
-            )}
-            {state.control && (
-                <span id={controlId} className={styles.visuallyHidden}>
-                    {_t("desktop|remote_play|ask_for_control_description", { name: displayName })}
-                </span>
-            )}
-        </div>
+        </>
+    );
+}
+
+/** One way to join in, as a large button with what it means under its name. */
+function JoinOption({
+    icon,
+    label,
+    description,
+    disabled,
+    onClick,
+    testId,
+}: {
+    icon: JSX.Element;
+    label: string;
+    description: string;
+    disabled?: boolean;
+    onClick: () => void;
+    testId: string;
+}): JSX.Element {
+    const labelId = useId();
+    const descriptionId = useId();
+    return (
+        <button
+            type="button"
+            className={styles.joinOption}
+            disabled={disabled}
+            aria-labelledby={labelId}
+            aria-describedby={descriptionId}
+            onClick={onClick}
+            data-testid={testId}
+        >
+            {icon}
+            <span className={styles.joinOptionText}>
+                <Text as="span" size="sm" weight="semibold" id={labelId}>
+                    {label}
+                </Text>
+                <Text as="span" size="xs" className={styles.muted} id={descriptionId}>
+                    {description}
+                </Text>
+            </span>
+        </button>
     );
 }

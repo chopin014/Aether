@@ -85,14 +85,19 @@ const VOICE_OVERLAY_KEY = "aether_remote_play_voice_overlay";
 const PAD_TYPE_KEY = "aether_remote_play_pad_type";
 const VOICE_OVERLAYS: readonly RemotePlayVoiceOverlay[] = ["off", "always", "speaking"];
 
-function storedPadType(): RemotePlayPadType {
+/** The controller type the person chose on this device, or null to go by the controller in hand. */
+function storedPadType(): RemotePlayPadType | null {
     try {
-        if (localStorage.getItem(PAD_TYPE_KEY) === "dualshock4") return "dualshock4";
+        const stored = localStorage.getItem(PAD_TYPE_KEY);
+        if (stored === "dualshock4" || stored === "xbox360") return stored;
     } catch {
         // Storage can be unavailable in some contexts.
     }
-    return "xbox360";
+    return null;
 }
+
+/** PlayStation controllers, by Sony's USB vendor id or their name, play as one; every other as an Xbox controller. */
+const PLAYSTATION_PAD = /054c|sony|playstation|dualshock|dualsense/i;
 
 function storedVoiceOverlay(): RemotePlayVoiceOverlay {
     try {
@@ -203,14 +208,13 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
     private wasSharing = false;
     /** A choice just made, until the setting reports it. */
     private letOthersPlayChoice: boolean | null = null;
+    /** The controller type the person chose, if they did. */
+    private chosenPadType = storedPadType();
     /** Installing the missing controller driver, while it is missing. */
     private driver: RemotePlayDriverState = "ready";
     /** Whether the driver installer finished, so a driver still missing needs a restart rather than another install. */
     private driverInstalled = false;
     private stopPadEvents?: () => void;
-    private joinTarget: string | null = null;
-    /** What each stage showing this call shows of remote screen shares; a button press only joins one of these. */
-    private readonly shownByStage = new Set<readonly string[]>();
     /** Windows other than this one showing the call, such as a popped-out stage. */
     private readonly stageWindows = new Set<Window>();
     private focusTimer?: ReturnType<typeof setTimeout>;
@@ -240,7 +244,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
             guests: {},
             voiceOverlay: storedVoiceOverlay(),
             statsOverlay: storedStatsOverlay(),
-            padType: storedPadType(),
+            padType: storedPadType() ?? "xbox360",
         });
         const call = props.call;
         // The call's session object can be replaced on reconnection; always ask the call for the current one.
@@ -575,15 +579,12 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         const hasController = this.guest.hasController;
         const phase = this.guest.phase;
         const busy = phase.kind === "requesting" || phase.kind === "playing";
-        const joinable = phase.kind === "idle" ? this.joinableOffers() : [];
-        const pressTarget = hasController && joinable.length === 1 ? joinable[0].identity : null;
         for (const offer of this.visibleOffers()) {
             states[offer.identity] = {
                 kind: "offer",
                 open: offer.open,
                 full: offer.players.length + 1 >= offer.seats,
                 hasController,
-                pressToJoin: offer.identity === pressTarget,
                 busy,
                 control: offer.control,
             };
@@ -651,50 +652,9 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
             })),
             guests: this.guestStates(),
             clipboardNotice: this.clipboardNotice,
+            padType: this.padType(),
         });
-        this.updateJoinGesture();
     };
-
-    /** Offers that a button press would ask to join: open, with a free seat, and shown on the stage. */
-    private joinableOffers(): HostOffer[] {
-        return this.visibleOffers().filter(
-            (offer) =>
-                offer.open &&
-                offer.players.length + 1 < offer.seats &&
-                [...this.shownByStage].some((shares) => shares.includes(offer.identity)),
-        );
-    }
-
-    public showShares = (shares: readonly string[]): (() => void) => {
-        // Each stage's list is its own, even when two stages show the same shares.
-        const entry = [...shares];
-        this.shownByStage.add(entry);
-        this.refresh();
-        return () => {
-            if (this.shownByStage.delete(entry) && !this.isDisposed) this.refresh();
-        };
-    };
-
-    /**
-     * While exactly one sharer on the stage takes players and this device is not playing, any button pressed on a
-     * controller asks that sharer to play. With several, the person picks one with its button; with none shown, a
-     * press asks nobody.
-     */
-    private updateJoinGesture(): void {
-        const joinable = this.guest.phase.kind === "idle" ? this.joinableOffers() : [];
-        const target = joinable.length === 1 ? joinable[0].host : null;
-        const key = target ? `${target.userId}|${target.deviceId}` : null;
-        if (key === this.joinTarget) return;
-        this.joinTarget = key;
-        if (!target) {
-            this.guest.watchForJoin(false);
-            return;
-        }
-        this.guest.watchForJoin(
-            true,
-            (padIndex) => void this.guest.request(target, padIndex, false, this.getSnapshot().padType),
-        );
-    }
 
     private readonly trustOf = async (device: Device): Promise<DeviceTrust> => {
         const status = await this.props.client.getCrypto()?.getDeviceVerificationStatus(device.userId, device.deviceId);
@@ -1021,7 +981,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         // The first controller the app can read plays; a button press picks one instead.
         const pads = this.gamepads();
         const padIndex = pads.findIndex((pad) => pad !== null && padStateFromGamepad(pad) !== null);
-        void this.guest.request(offer.host, Math.max(0, padIndex), false, this.getSnapshot().padType);
+        void this.guest.request(offer.host, Math.max(0, padIndex), false, this.padType());
     };
 
     public requestControl = (share: string): void => {
@@ -1029,10 +989,21 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         if (!offer?.control) return;
         const pads = this.gamepads();
         const padIndex = pads.findIndex((pad) => pad !== null && padStateFromGamepad(pad) !== null);
-        void this.guest.request(offer.host, Math.max(0, padIndex), true, this.getSnapshot().padType);
+        void this.guest.request(offer.host, Math.max(0, padIndex), true, this.padType());
     };
 
+    /**
+     * The controller type a player asks for: the person's choice, else the kind of the first controller the app can
+     * read, so a PlayStation controller shows its own button names in the game.
+     */
+    private padType(): RemotePlayPadType {
+        if (this.chosenPadType) return this.chosenPadType;
+        const pad = this.gamepads().find((candidate) => candidate !== null && padStateFromGamepad(candidate) !== null);
+        return pad?.id && PLAYSTATION_PAD.test(pad.id) ? "dualshock4" : "xbox360";
+    }
+
     public setPadType = (padType: RemotePlayPadType): void => {
+        this.chosenPadType = padType;
         try {
             localStorage.setItem(PAD_TYPE_KEY, padType);
         } catch {
