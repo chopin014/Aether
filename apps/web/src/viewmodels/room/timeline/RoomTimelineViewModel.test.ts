@@ -2315,6 +2315,59 @@ describe("RoomTimelineViewModel", () => {
             await vi.waitFor(() => expect(paginate).toHaveBeenCalledTimes(22));
         });
 
+        it("asks for older messages once few rows remain above the screen, before the first row shows", async () => {
+            seedTimeline([makeMessage("$a")]);
+            const vm = await createStartedViewModel();
+            vm.onAnchorReached();
+            const { paginate } = stubWindow(vm, { canPaginate: [Direction.Backward] });
+
+            vm.onVisibleRangeChanged(60, 70);
+            expect(paginate).not.toHaveBeenCalled();
+
+            vm.onVisibleRangeChanged(40, 50);
+            await vi.waitFor(() =>
+                expect(paginate).toHaveBeenCalledWith(Direction.Backward, expect.any(Number), true, 1),
+            );
+        });
+
+        it("does not ask for older messages ahead of the top while the first messages are being placed", async () => {
+            seedTimeline([makeMessage("$a")]);
+            const vm = await createStartedViewModel();
+            const { paginate } = stubWindow(vm, { canPaginate: [Direction.Backward] });
+
+            // No onAnchorReached yet: the view is still scrolling to where the room opens.
+            vm.onVisibleRangeChanged(0, 10);
+
+            expect(paginate).not.toHaveBeenCalled();
+        });
+
+        it("does not queue another fetch ahead of the top while one is running", async () => {
+            seedTimeline([makeMessage("$a")]);
+            const vm = await createStartedViewModel();
+            vm.onAnchorReached();
+            let release!: () => void;
+            const gate = new Promise<boolean>((resolve) => {
+                release = () => resolve(true);
+            });
+            let calls = 0;
+            const { paginate } = stubWindow(vm, {
+                canPaginate: [Direction.Backward],
+                paginate: () => (++calls === 1 ? gate : Promise.resolve(false)),
+            });
+
+            vm.onVisibleRangeChanged(30, 40);
+            await vi.waitFor(() => expect(paginate).toHaveBeenCalledTimes(1));
+            // The reader keeps scrolling while the fetch runs.
+            vm.onVisibleRangeChanged(20, 30);
+            vm.onVisibleRangeChanged(10, 20);
+            release();
+
+            // One chain only: its first batch, then its bounded retries for batches with nothing to show.
+            await vi.waitFor(() => expect(kinds(vm.getSnapshot().items)).not.toContain("loading"));
+            await new Promise((r) => setTimeout(r, 50));
+            expect(paginate).toHaveBeenCalledTimes(11);
+        });
+
         it("clears the spinner when fetching fails", async () => {
             seedTimeline([makeMessage("$a")]);
             const vm = await createStartedViewModel();
