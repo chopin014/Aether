@@ -215,18 +215,19 @@ export class WatchTogetherViewModel
         if (await this.add(link, mode)) this.snapshot.merge({ draft: "", draftPlaylist: undefined });
     };
 
-    public addLink = (text: string): boolean => {
+    public addLink = (text: string): "added" | "review" | false => {
         if (!this.session.connected) return false;
-        const mode = this.session.active ? "queue" : "play";
+        // A whole playlist changes everyone's queue, so it goes to the panel's field to be confirmed there. A video
+        // inside a playlist is that one video, as a paste always was; the panel offers its playlist.
         const playlist = parsePlaylistLink(text);
-        if (playlist && !(playlist.mix && playlist.video)) {
-            void this.addPlaylist(playlist, mode);
-            return true;
+        if (playlist && !playlist.video) {
+            this.setDraft(text.trim());
+            return "review";
         }
         const link = parsePlayableLink(text, { sites: this.canOpenSites });
         if (!link) return false;
-        void this.add(link, mode);
-        return true;
+        void this.add(link, this.session.active ? "queue" : "play");
+        return "added";
     };
 
     public cancelAdd = (): void => {

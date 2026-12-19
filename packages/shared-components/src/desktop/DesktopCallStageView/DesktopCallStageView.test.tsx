@@ -1113,7 +1113,13 @@ describe("Watch together", () => {
                 submitDraft: vi.fn(),
                 setWholePlaylist: vi.fn(),
                 cancelAdd: vi.fn(),
-                addLink: vi.fn((text: string) => text.startsWith("https://youtu.be/")),
+                addLink: vi.fn((text: string) =>
+                    text.startsWith("https://youtu.be/")
+                        ? ("added" as const)
+                        : text.includes("/playlist?")
+                          ? ("review" as const)
+                          : false,
+                ),
                 togglePlaying: vi.fn(),
                 seek: vi.fn(),
                 setRate: vi.fn(),
@@ -1210,5 +1216,16 @@ describe("Watch together", () => {
         stage.appendChild(input);
         paste(input, "https://youtu.be/aqz-KE-bpKQ");
         expect(watchTogether.addLink).toHaveBeenCalledTimes(2);
+    });
+
+    it("opens the panel to confirm a pasted playlist", () => {
+        const watchTogether = makeWatchTogether({ active: false });
+        const vm = new TestCallStageViewModel({ watchTogether });
+        render(<DesktopCallStageView vm={vm} />);
+        const stage = screen.getByTestId("aether-call-stage");
+        expect(paste(stage, "https://youtu.be/aqz-KE-bpKQ").defaultPrevented).toBe(true);
+        expect(vm.setActiveMenu).not.toHaveBeenCalled();
+        expect(paste(stage, "https://www.youtube.com/playlist?list=PL123").defaultPrevented).toBe(true);
+        expect(vm.setActiveMenu).toHaveBeenCalledWith("watch_together");
     });
 });

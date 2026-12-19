@@ -120,8 +120,11 @@ export interface WatchTogetherViewActions {
     cancelAdd(): void;
     /** For a video inside a playlist: whether adding it takes the playlist from that video on, or just the video. */
     setWholePlaylist(whole: boolean): void;
-    /** Takes a pasted link: true when it was playable and was played or queued. */
-    addLink(text: string): boolean;
+    /**
+     * Takes a pasted link: "added" when it was played or queued, "review" when it was put in the panel's field for
+     * the person to confirm, as a whole playlist is, and false when it is not a link the player takes.
+     */
+    addLink(text: string): "added" | "review" | false;
     togglePlaying(): void;
     seek(seconds: number): void;
     setRate(rate: number): void;

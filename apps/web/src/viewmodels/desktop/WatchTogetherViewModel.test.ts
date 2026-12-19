@@ -134,7 +134,7 @@ describe("WatchTogetherViewModel", () => {
 
     it("plays a pasted YouTube link for everyone, with its title", async () => {
         expect(vm.getSnapshot()).toMatchObject({ connected: true, active: false });
-        expect(vm.addLink("https://youtu.be/aqz-KE-bpKQ")).toBe(true);
+        expect(vm.addLink("https://youtu.be/aqz-KE-bpKQ")).toBe("added");
         await vi.waitFor(() => expect(vm.getSnapshot().active).toBe(true));
         expect(lastState().items[0]).toMatchObject({
             source: "youtube",
@@ -291,7 +291,7 @@ describe("WatchTogetherViewModel", () => {
         });
         try {
             expect(siteVm.getSnapshot().canOpenSites).toBe(true);
-            expect(siteVm.addLink("https://archive.org/details/movie")).toBe(true);
+            expect(siteVm.addLink("https://archive.org/details/movie")).toBe("added");
             await vi.waitFor(() => expect(siteVm.getSnapshot().active).toBe(true));
             expect(lastState()).toMatchObject({ playing: false, items: [{ source: "site", title: "archive.org" }] });
             expect(api.open).toHaveBeenCalledWith("https://archive.org/details/movie");
@@ -585,11 +585,28 @@ describe("WatchTogetherViewModel", () => {
             });
         });
 
-        it("takes a pasted playlist link", async () => {
+        it("puts a pasted playlist link in the field to be confirmed, instead of adding it straight away", async () => {
             youTube();
             resolvePlaylist.mockResolvedValue(ids(3));
-            expect(vm.addLink(`https://music.youtube.com/playlist?list=${LIST}`)).toBe(true);
-            await vi.waitFor(() => expect(vm.getSnapshot().queue).toHaveLength(3));
+            expect(vm.addLink(` https://music.youtube.com/playlist?list=${LIST} `)).toBe("review");
+            expect(resolvePlaylist).not.toHaveBeenCalled();
+            expect(sent.filter((p) => parseMessage(p)?.type === WATCH_STATE)).toHaveLength(0);
+            expect(vm.getSnapshot()).toMatchObject({
+                draft: `https://music.youtube.com/playlist?list=${LIST}`,
+                draftPlaylist: { fromVideo: false, whole: true },
+            });
+            await vm.submitDraft("play");
+            expect(vm.getSnapshot().queue).toHaveLength(3);
+        });
+
+        it("plays just the video of a pasted link to a video inside a playlist, as before", async () => {
+            youTube();
+            resolvePlaylist.mockResolvedValue(ids(5));
+            expect(vm.addLink(`https://www.youtube.com/watch?v=vid00000001&list=${LIST}&index=2`)).toBe("added");
+            await vi.waitFor(() => expect(vm.getSnapshot().active).toBe(true));
+            expect(resolvePlaylist).not.toHaveBeenCalled();
+            expect(lastState().items.map((item) => item.ref)).toEqual(["vid00000001"]);
+            expect(vm.getSnapshot().draft).toBe("");
         });
 
         it("tells others how many videos someone added", async () => {
