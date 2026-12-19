@@ -56,6 +56,23 @@ export class Api {
         );
     }
 
+    public async joinRoom(roomId: string): Promise<void> {
+        await this.call("POST", `/_matrix/client/v3/join/${encodeURIComponent(roomId)}`, {});
+    }
+
+    public async setAccountData(type: string, content: object): Promise<void> {
+        await this.call(
+            "PUT",
+            `/_matrix/client/v3/user/${encodeURIComponent(this.credentials.userId)}/account_data/${type}`,
+            content,
+        );
+    }
+
+    /** Any GET request, by its path from the homeserver's base URL. */
+    public get(path: string): Promise<Record<string, unknown>> {
+        return this.call("GET", path);
+    }
+
     private async call(method: "GET" | "POST" | "PUT", path: string, data?: object): Promise<Record<string, unknown>> {
         for (let attempt = 0; ; attempt++) {
             const response = await this.request.fetch(`${this.credentials.homeserverBaseUrl}${path}`, {
