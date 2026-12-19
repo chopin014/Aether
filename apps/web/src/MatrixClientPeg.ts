@@ -510,7 +510,7 @@ class MatrixClientPegClass implements IMatrixClientPeg {
         await this.fenceResume(client);
         if (outcome.rejected) {
             logger.warn("MatrixClientPeg: the saved sliding sync position was rejected; starting afresh");
-            // The fence above already keeps the next start from resuming; this also holds if it could not be kept.
+            // The fence above already keeps the next start from resuming; this makes sure of it for that one start.
             ResumeSession.instance.setFreshStartBypass(userId, deviceId);
         } else if (ResumeSession.instance.takeRecoveryRetry(userId, deviceId)) {
             logger.warn("MatrixClientPeg: the resumed sliding sync failed; starting afresh", outcome.error);
