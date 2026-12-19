@@ -95,6 +95,7 @@ import { ResumeSession } from "./sliding-sync/ResumeSession";
 import { CheckpointResponses } from "./sliding-sync/CheckpointResponses";
 import { HistoryAnchorRepair } from "./sliding-sync/HistoryAnchorRepair";
 import { NotificationCountEngine } from "./sliding-sync/notification-counts/NotificationCountEngine";
+import { markStartup } from "./performance/StartupTimings";
 
 // how long to long poll for
 const SLIDING_SYNC_TIMEOUT_MS = 20 * 1000;
@@ -1779,6 +1780,7 @@ export class SlidingSyncManager {
                 slidingSync.off(SlidingSyncEvent.Lifecycle, lifecycle);
                 // The open Space's channels the lists now cover need no subscription of their own.
                 this.listsCoverAccount = true;
+                markStartup("account_current");
                 // Every room is known: history may now be fetched to make their counts exact.
                 this.countEngine?.allowRecovery();
                 this.notifyArrivals();

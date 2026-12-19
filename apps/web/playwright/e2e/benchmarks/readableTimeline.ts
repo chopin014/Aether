@@ -2,8 +2,11 @@
 export interface ReadableTarget {
     /** The room whose main timeline shows it. */
     roomId: string;
-    /** The event's id, as its row carries it. */
-    eventId: string;
+    /**
+     * The event's id, as its row carries it. Null for any row of the timeline, for a message whose id is not known
+     * yet, such as one being sent; its text should then be found in no other row.
+     */
+    eventId: string | null;
     /** Text of the message that has to be in view. */
     text: string;
 }
@@ -322,7 +325,7 @@ export function installReadableCheck(): void {
             for (const surface of document.querySelectorAll<HTMLElement>("main[data-room-id]")) {
                 if (surface.dataset.roomId !== target.roomId) continue;
                 for (const row of surface.querySelectorAll<HTMLElement>("[data-event-id]")) {
-                    if (row.dataset.eventId !== target.eventId) continue;
+                    if (target.eventId !== null && row.dataset.eventId !== target.eventId) continue;
                     for (const pieces of occurrences(row, target.text)) {
                         if (readable(pieces)) return true;
                     }
@@ -343,7 +346,7 @@ export function installReadableCheck(): void {
         for (const surface of document.querySelectorAll<HTMLElement>("main[data-room-id]")) {
             if (surface.dataset.roomId !== target.roomId) continue;
             for (const row of surface.querySelectorAll<HTMLElement>("[data-event-id]")) {
-                if (row.dataset.eventId !== target.eventId) continue;
+                if (target.eventId !== null && row.dataset.eventId !== target.eventId) continue;
                 for (let at: Element | null = row; at; at = at.parentElement) offsets.push(at.scrollLeft, at.scrollTop);
             }
         }
