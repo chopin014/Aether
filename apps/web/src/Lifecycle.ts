@@ -169,6 +169,21 @@ export function isSessionLockStolen(): boolean {
 }
 
 /**
+ * Fence the current session's resume state before it stops being the one in use, such as on logout. In the calling
+ * task the generation is retired, so nothing from before is saved or resumed meanwhile.
+ */
+async function fenceResume(client: MatrixClient | null): Promise<void> {
+    const userId = client?.getUserId();
+    const deviceId = client?.getDeviceId();
+    if (!userId || !deviceId) return;
+    try {
+        await ResumeSession.instance.invalidate(userId, deviceId, SlidingSyncManager.instance.liveCache);
+    } catch (error) {
+        logger.error("Could not fence the saved sliding sync position", error);
+    }
+}
+
+/**
  * Check if we still hold the session lock.
  *
  * If not, raises a {@link SessionLockStolenError}.
@@ -885,6 +900,12 @@ export async function hydrateSession(credentials: IMatrixClientCreds): Promise<M
     const overwrite = credentials.userId !== oldUserId || credentials.deviceId !== oldDeviceId;
     if (overwrite) {
         logger.warn("Clearing all data: Old session belongs to a different user/session");
+        // Nothing the old login saved may be resumed by the new one.
+        if (oldUserId && oldDeviceId) {
+            await ResumeSession.instance
+                .invalidate(oldUserId, oldDeviceId)
+                .catch((error) => logger.error("Could not fence the old session's sliding sync position", error));
+        }
     }
 
     if (!credentials.pickleKey && credentials.deviceId !== undefined) {
@@ -1090,6 +1111,7 @@ export async function logout(): Promise<void> {
 
     _isLoggingOut = true;
     void PlatformPeg.get()?.destroyPickleKey(client.getSafeUserId(), client.getDeviceId() ?? "");
+    await fenceResume(client);
 
     try {
         await client.logout(true);
@@ -1111,6 +1133,8 @@ export function softLogout(): void {
     // random clients stopping in the middle of the logs.
     logger.log("Soft logout initiated");
     _isLoggingOut = true; // to avoid repeated flags
+    // The saved rooms are kept, but no position saved before the logout is resumed after it.
+    void fenceResume(MatrixClientPeg.get());
     // Ensure that we dispatch a view change **before** stopping the client so
     // so that React components unmount first. This avoids React soft crashes
     // that can occur when components try to use a null client.
@@ -1318,6 +1342,9 @@ export async function clearStorage(opts?: { deleteEverything?: boolean }): Promi
 
     // Clear this before awaiting anything, so that we cannot wipe data stored for a login started in the meantime
     window.sessionStorage?.clear();
+    // Clearing local storage removes every login's resume nonce, which fences what they saved to resume. Nothing
+    // started before it may save or resume meanwhile.
+    ResumeSession.instance.retire();
 
     if (window.localStorage) {
         // get the currently defined device language, if set, so we can restore it later

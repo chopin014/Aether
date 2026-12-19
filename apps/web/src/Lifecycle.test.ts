@@ -783,6 +783,18 @@ describe("Lifecycle", () => {
                 expect(mockClient.getDeviceId).toHaveReturnedWith(deviceId);
                 expect(mockClient.clearStores).toHaveBeenCalledTimes(2);
             });
+
+            it("fences the old session's saved sliding sync position when another login replaces it", async () => {
+                const invalidate = vi.spyOn(ResumeSession.instance, "invalidate").mockResolvedValue(undefined);
+                await Lifecycle.hydrateSession({ ...credentials, userId: "@bob:domain" });
+                expect(invalidate).toHaveBeenCalledWith(userId, deviceId);
+            });
+
+            it("keeps the saved position when the same login is restored", async () => {
+                const invalidate = vi.spyOn(ResumeSession.instance, "invalidate").mockResolvedValue(undefined);
+                await Lifecycle.hydrateSession(credentials);
+                expect(invalidate).not.toHaveBeenCalled();
+            });
         });
 
         describe("without a pickle key", () => {
@@ -970,6 +982,36 @@ describe("Lifecycle", () => {
             expect(endProfiles).toHaveBeenCalledWith(mockClient);
 
             expect(mockClient.logout).toHaveBeenCalledWith(true);
+        });
+
+        it("fences the saved sliding sync position before the server logs the device out", async () => {
+            const order: string[] = [];
+            vi.spyOn(MatrixClientPeg, "get").mockReturnValue(mockClient);
+            vi.spyOn(ResumeSession.instance, "invalidate").mockImplementation(async () => void order.push("fence"));
+            mockClient.logout.mockImplementation(async () => {
+                order.push("logout");
+                return {};
+            });
+            await logout();
+            expect(ResumeSession.instance.invalidate).toHaveBeenCalledWith(userId, deviceId, undefined);
+            expect(order).toEqual(["fence", "logout"]);
+        });
+    });
+
+    describe("softLogout()", () => {
+        it("fences the saved sliding sync position", async () => {
+            vi.spyOn(MatrixClientPeg, "get").mockReturnValue(mockClient);
+            vi.spyOn(ResumeSession.instance, "invalidate").mockResolvedValue(undefined);
+            Lifecycle.softLogout();
+            expect(ResumeSession.instance.invalidate).toHaveBeenCalledWith(userId, deviceId, undefined);
+        });
+    });
+
+    describe("clearStorage()", () => {
+        it("retires the resume generation before anything is awaited", () => {
+            const before = ResumeSession.instance.generation;
+            void Lifecycle.clearStorage();
+            expect(ResumeSession.instance.isCurrent(before)).toBe(false);
         });
     });
 

@@ -14,10 +14,23 @@ import PlatformPeg from "../../PlatformPeg";
 import { _t } from "../../languageHandler";
 import { SlidingSyncManager } from "../../SlidingSyncManager";
 import { SlidingSyncCache } from "../../sliding-sync/SlidingSyncCache";
+import { ResumeSession } from "../../sliding-sync/ResumeSession";
+import { MatrixClientPeg } from "../../MatrixClientPeg";
 import { type SettingLevel } from "../SettingLevel";
 
 export default class SlidingSyncController extends SettingController {
     public async onChange(_level: SettingLevel, _roomId: string | null, newValue: unknown): Promise<void> {
+        // Either way the next start syncs differently: no position saved before is resumed.
+        const client = MatrixClientPeg.get();
+        const userId = client?.getUserId();
+        const deviceId = client?.getDeviceId();
+        if (userId && deviceId) {
+            try {
+                await ResumeSession.instance.invalidate(userId, deviceId, SlidingSyncManager.instance.liveCache);
+            } catch (error) {
+                logger.warn("SlidingSyncController: could not fence the saved sliding sync position", error);
+            }
+        }
         if (!newValue) {
             // Regular sync catches up from where it last stopped, as after a long time offline: what it saved, such
             // as outgoing to-device messages, is kept. The rooms sliding sync saved would be stale if it were turned

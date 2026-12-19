@@ -22,6 +22,7 @@ import MatrixClientBackedSettingsHandler from "./settings/handlers/MatrixClientB
 import * as StorageManager from "./utils/StorageManager";
 import { AccessTokenRenewal } from "./utils/tokens/AccessTokenRenewal";
 import { SlidingSyncManager } from "./SlidingSyncManager";
+import { ResumeSession } from "./sliding-sync/ResumeSession";
 import { _t, UserFriendlyError } from "./languageHandler";
 import MatrixClientBackedController from "./settings/controllers/MatrixClientBackedController";
 import ErrorDialog from "./components/views/dialogs/ErrorDialog";
@@ -384,7 +385,7 @@ class MatrixClientPegClass implements IMatrixClientPeg {
                 return;
             }
             logger.warn("MatrixClientPeg: the server no longer offers sliding sync; reloading to use regular sync");
-            PlatformPeg.get()?.reload();
+            void this.fenceResume(client).then(() => PlatformPeg.get()?.reload());
         });
         return known;
     }
@@ -438,7 +439,20 @@ class MatrixClientPegClass implements IMatrixClientPeg {
         }
         if (!SlidingSyncManager.instance.isActiveFor(client)) return;
         logger.warn("MatrixClientPeg: sliding sync fails on this server; reloading to use regular sync");
+        await this.fenceResume(client);
         PlatformPeg.get()?.reload();
+    }
+
+    /** Fence the client's resume state before a reload that moves it to regular sync. */
+    private async fenceResume(client: MatrixClient): Promise<void> {
+        const userId = client.getUserId();
+        const deviceId = client.getDeviceId();
+        if (!userId || !deviceId) return;
+        try {
+            await ResumeSession.instance.invalidate(userId, deviceId, SlidingSyncManager.instance.liveCache);
+        } catch (error) {
+            logger.error("MatrixClientPeg: could not fence the saved sliding sync position", error);
+        }
     }
 
     /** Prioritize the destination before the UI can select a room from the first sync response. */

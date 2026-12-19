@@ -12,6 +12,7 @@ import type BasePlatform from "../../BasePlatform";
 import { MatrixClientPeg } from "../../MatrixClientPeg";
 import { SlidingSyncManager } from "../../SlidingSyncManager";
 import { SlidingSyncCache } from "../../sliding-sync/SlidingSyncCache";
+import { ResumeSession } from "../../sliding-sync/ResumeSession";
 
 describe("SlidingSyncController", () => {
     let order: string[];
@@ -20,9 +21,12 @@ describe("SlidingSyncController", () => {
     beforeEach(() => {
         order = [];
         client = {
+            getUserId: () => "@alice:example.org",
+            getDeviceId: () => "DEVICE",
             store: { deleteAllData: vi.fn(async () => void order.push("delete sync store")) },
         } as unknown as MatrixClient;
         vi.spyOn(MatrixClientPeg, "get").mockReturnValue(client);
+        vi.spyOn(ResumeSession.instance, "invalidate").mockImplementation(async () => void order.push("fence"));
         vi.spyOn(SlidingSyncCache, "deleteAll").mockImplementation(async () => void order.push("delete saved rooms"));
         vi.spyOn(PlatformPeg, "get").mockReturnValue({
             reload: () => order.push("reload"),
@@ -39,17 +43,24 @@ describe("SlidingSyncController", () => {
             await new SlidingSyncController().onChange(SettingLevel.DEVICE, null, false);
             // The sync store also holds outgoing to-device messages, which must not be lost.
             expect(client.store.deleteAllData).not.toHaveBeenCalled();
-            expect(order).toEqual(["delete saved rooms", "reload"]);
+            expect(order).toEqual(["fence", "delete saved rooms", "reload"]);
         });
 
         it("still reloads when deleting the saved rooms fails", async () => {
             vi.mocked(SlidingSyncCache.deleteAll).mockRejectedValue(new Error("blocked"));
             await new SlidingSyncController().onChange(SettingLevel.DEVICE, null, false);
-            expect(order).toEqual(["reload"]);
+            expect(order).toEqual(["fence", "reload"]);
         });
     });
 
-    it("only reloads when turned on", async () => {
+    it("only fences the saved position and reloads when turned on", async () => {
+        await new SlidingSyncController().onChange(SettingLevel.DEVICE, null, true);
+        expect(ResumeSession.instance.invalidate).toHaveBeenCalledWith("@alice:example.org", "DEVICE", undefined);
+        expect(order).toEqual(["fence", "reload"]);
+    });
+
+    it("still reloads when the saved position cannot be fenced", async () => {
+        vi.mocked(ResumeSession.instance.invalidate).mockRejectedValue(new Error("blocked"));
         await new SlidingSyncController().onChange(SettingLevel.DEVICE, null, true);
         expect(order).toEqual(["reload"]);
     });

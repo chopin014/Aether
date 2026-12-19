@@ -23,6 +23,7 @@ import { createClientWithCreds } from "./utils/createMatrixClient";
 import { ACCESS_TOKEN_EXPIRY_STORAGE_KEY, AccessTokenRenewal } from "./utils/tokens/AccessTokenRenewal";
 import * as StorageManager from "./utils/StorageManager";
 import { SlidingSyncManager } from "./SlidingSyncManager";
+import { ResumeSession } from "./sliding-sync/ResumeSession";
 import { LegacyCryptoStoreError } from "./utils/LegacyCryptoStoreError.ts";
 import SettingsStore from "./settings/SettingsStore";
 // These internal startup gates verify the SDK patch; neither class is exported by matrix.ts.
@@ -202,7 +203,18 @@ describe("MatrixClientPeg", () => {
                 // Starting does not wait for the server's answer.
                 await testPeg.start();
                 expect(setup).toHaveBeenCalledOnce();
+                const fenced = Promise.withResolvers<void>();
+                const invalidate = vi.spyOn(ResumeSession.instance, "invalidate").mockReturnValue(fenced.promise);
                 answer.resolve(false);
+                // No saved position outlives the move to regular sync: the reload waits for the fence.
+                await vi.waitFor(() => expect(invalidate).toHaveBeenCalled());
+                expect(invalidate.mock.calls[0].slice(0, 2)).toEqual([
+                    testPeg.safeGet().getUserId(),
+                    testPeg.safeGet().getDeviceId(),
+                ]);
+                for (let i = 0; i < 10; i++) await Promise.resolve();
+                expect(reload).not.toHaveBeenCalled();
+                fenced.resolve();
                 await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
             });
 
@@ -257,6 +269,9 @@ describe("MatrixClientPeg", () => {
                 vi.spyOn(PlatformPeg, "get").mockReturnValue({ reload } as unknown as BasePlatform);
                 await testPeg.start();
                 expect(reload).not.toHaveBeenCalled();
+                const order: string[] = [];
+                vi.spyOn(ResumeSession.instance, "invalidate").mockImplementation(async () => void order.push("fence"));
+                reload.mockImplementation(() => order.push("reload"));
 
                 isUnusable.mockReturnValue(kept);
                 fails();
@@ -264,6 +279,8 @@ describe("MatrixClientPeg", () => {
                 if (kept) await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
                 for (let i = 0; i < 10; i++) await Promise.resolve();
                 expect(reload).toHaveBeenCalledTimes(kept ? 1 : 0);
+                // The saved position is fenced before the reload to regular sync.
+                expect(order).toEqual(kept ? ["fence", "reload"] : []);
             });
 
             it("moves to regular sync only once a call has ended, as reloading would hang up on it", async () => {
