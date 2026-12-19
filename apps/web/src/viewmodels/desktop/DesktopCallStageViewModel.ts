@@ -66,9 +66,20 @@ const SHARE_COMPUTER_WAIT_MS = 5_000;
 const clampVolumePercent = (percent: number): number =>
     Number.isFinite(percent) ? Math.max(0, Math.min(MAX_USER_VOLUME * 100, Math.round(percent))) : 100;
 
+/**
+ * The screen a participant shares, if any: this device's own share for the user's tile, otherwise one from the same
+ * person on another device.
+ */
+const sharedScreenOf = (
+    item: AetherParticipantMediaItem,
+    screenShares: readonly AetherScreenShareMediaItem[],
+): AetherScreenShareMediaItem | undefined =>
+    screenShares.find((share) => share.local === item.local && share.userId === item.userId);
+
 const mapParticipantTile = (
     client: MatrixClient,
     item: AetherParticipantMediaItem,
+    screenShares: readonly AetherScreenShareMediaItem[],
     soundboardUsers?: ReadonlySet<string>,
 ): DesktopCallStageParticipantTile => {
     const avatarUrl = item.avatarMxcUrl
@@ -102,6 +113,7 @@ const mapParticipantTile = (
         reactionEmoji: item.reactionEmoji,
         video: videoHidden ? null : item.video,
         locallyMuted: preference?.muted ?? false,
+        screenShareTileId: sharedScreenOf(item, screenShares)?.id,
     };
 };
 
@@ -351,7 +363,7 @@ export class DesktopCallStageViewModel
             audioOutputDevices: [],
             videoInputDevices: [],
             participants: presented.participants.map((p) =>
-                mapParticipantTile(props.client, p, props.call.soundboardUserIds),
+                mapParticipantTile(props.client, p, state.screenShares, props.call.soundboardUserIds),
             ),
             screenShares: state.screenShares.map((s) => mapScreenShareTile(props.client, s)),
             lobbyPreviewVideo: state.lobbyPreviewVideo,
@@ -618,7 +630,7 @@ export class DesktopCallStageViewModel
             layoutMode,
             spotlightTileId,
             participants: presented.participants.map((p) =>
-                mapParticipantTile(this.props.client, p, this.props.call.soundboardUserIds),
+                mapParticipantTile(this.props.client, p, state.screenShares, this.props.call.soundboardUserIds),
             ),
             screenShares: state.screenShares.map((s) => mapScreenShareTile(this.props.client, s)),
             lobbyPreviewVideo: state.lobbyPreviewVideo,
@@ -690,8 +702,9 @@ export class DesktopCallStageViewModel
 
     /** The participant tiles for the current engine state, see {@link presentedState}. */
     private participantTiles(): DesktopCallStageParticipantTile[] {
+        const { screenShares } = this.bridge.state;
         return this.present().participants.map((p) =>
-            mapParticipantTile(this.props.client, p, this.props.call.soundboardUserIds),
+            mapParticipantTile(this.props.client, p, screenShares, this.props.call.soundboardUserIds),
         );
     }
 

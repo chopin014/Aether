@@ -606,6 +606,25 @@
     text-transform: uppercase;
 }
 
+/* A participant's LIVE badge, which opens the screen they share. */
+.liveButton {
+    display: inline-flex;
+    padding: 0;
+    border: 0;
+    border-radius: var(--cpd-space-4x);
+    background: transparent;
+    cursor: pointer;
+}
+
+.liveButton:hover {
+    filter: brightness(1.1);
+}
+
+.liveButton:focus-visible {
+    outline: var(--cpd-border-width-2) solid var(--cpd-color-border-focused);
+    outline-offset: var(--cpd-border-width-2);
+}
+
 .qualityBadge {
     display: inline-flex;
     align-items: center;

@@ -1251,6 +1251,60 @@ describe("DesktopCallStageViewModel", () => {
         expect(mockCall.listenerCount(CallEvent.SoundboardUsers)).toBe(listeners - 1);
     });
 
+    it("links each sharer's tile to their screen, and unlinks it when the share stops", () => {
+        const person = (userId: string, local: boolean): AetherParticipantMediaItem => ({
+            id: `p-${userId}`,
+            userId,
+            displayName: userId,
+            local,
+            speaking: false,
+            audioEnabled: true,
+            videoEnabled: false,
+            deafened: false,
+            mirror: false,
+            waitingForMedia: false,
+            unencryptedWarning: false,
+            encryptionStatus: "okay",
+            handRaisedAt: null,
+            reactionEmoji: null,
+            video: null,
+            microphoneVolume: local ? null : createVolumeController(1, false),
+        });
+        const screen = (id: string, userId: string, local: boolean): AetherScreenShareMediaItem => ({
+            id,
+            userId,
+            displayName: userId,
+            local,
+            videoEnabled: true,
+            audioEnabled: false,
+            unencryptedWarning: false,
+            encryptionStatus: "okay",
+            video: null,
+            streamAudioVolume: null,
+        });
+        const me = person("@me:example.org", true);
+        const bob = person("@bob:example.org", false);
+        const vm = new DesktopCallStageViewModel({
+            client: mockClient,
+            call: mockCall,
+            bridge: createBridge({
+                participants: [me, bob],
+                // Our own share from another device is not this device's share.
+                screenShares: [screen("s-bob", bob.userId, false), screen("s-phone", me.userId, false)],
+            }),
+        });
+        const linked = (): Record<string, string | undefined> =>
+            Object.fromEntries(vm.getSnapshot().participants.map((p) => [p.userId, p.screenShareTileId]));
+        expect(linked()).toEqual({ [me.userId]: undefined, [bob.userId]: "s-bob" });
+
+        vm.setBridge(createBridge({ participants: [me, bob], screenShares: [screen("s-own", me.userId, true)] }));
+        expect(linked()).toEqual({ [me.userId]: "s-own", [bob.userId]: undefined });
+
+        vm.setBridge(createBridge({ participants: [me, bob], screenShares: [] }));
+        expect(linked()).toEqual({ [me.userId]: undefined, [bob.userId]: undefined });
+        vm.dispose();
+    });
+
     it("controls remote screen share audio volume independently of participant microphone volume", () => {
         const micVol = createVolumeController(1, false);
         const streamVol = createVolumeController(1, false);
