@@ -729,6 +729,27 @@ describe("RoomListItemViewModel", () => {
         });
 
         it.each([
+            [false, true, true],
+            [true, true, false],
+            [false, false, false],
+        ] as const)(
+            "opens on press only for rooms other than voice channels, while the setting is on (call: %s, setting: %s)",
+            (isCall, setting, opensOnPress) => {
+                const getValue = vi.mocked(SettingsStore.getValue).getMockImplementation()!;
+                vi.mocked(SettingsStore.getValue).mockImplementation((name, ...args) =>
+                    name === "feature_desktop_shell"
+                        ? true
+                        : name === "feature_open_on_press"
+                          ? setting
+                          : getValue(name, ...args),
+                );
+                vi.spyOn(room, "isCallRoom").mockReturnValue(isCall);
+                viewModel = new RoomListItemViewModel({ room, client: matrixClient, isServerChannel: true });
+                expect(viewModel.getSnapshot().opensOnPress).toBe(opensOnPress);
+            },
+        );
+
+        it.each([
             [true, 1],
             [false, 0],
         ])("gets a call ready when someone points at a voice channel (voice: %s)", (isCall, preparations) => {
