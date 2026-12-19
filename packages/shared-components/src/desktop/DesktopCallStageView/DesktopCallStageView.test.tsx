@@ -1071,6 +1071,34 @@ describe("Focused view", () => {
         expect(screen.getByTestId("videoTile")).toBeInTheDocument();
     });
 
+    it("marks a sharer's tile LIVE and brings their screen into focus from it", () => {
+        const vm = new TestCallStageViewModel({
+            screenShares: [share()],
+            participants: [
+                makeParticipant({ screenShareTileId: share().id }),
+                makeParticipant({ id: "user-2", userId: "@bob:example.org", displayName: "Bob" }),
+            ],
+            layoutMode: "spotlight",
+            spotlightTileId: "user-2",
+        });
+        render(<DesktopCallStageView vm={vm} />);
+        const live = screen.getByRole("button", { name: "Watch Alice's stream" });
+        expect(live).toHaveTextContent("LIVE");
+        expect(screen.queryByTestId("participant-live-@bob:example.org")).toBeNull();
+        fireEvent.click(live);
+        expect(vm.setSpotlightTileId).toHaveBeenLastCalledWith(share().id);
+    });
+
+    it("offers the user their own stream from their tile", () => {
+        const vm = new TestCallStageViewModel({
+            screenShares: [makeScreenShare({ id: "own", local: true })],
+            participants: [makeParticipant({ local: true, screenShareTileId: "own" })],
+        });
+        render(<DesktopCallStageView vm={vm} />);
+        fireEvent.click(screen.getByRole("button", { name: "Show your stream" }));
+        expect(vm.setSpotlightTileId).toHaveBeenLastCalledWith("own");
+    });
+
     it("goes fullscreen on the tile that is double-clicked", () => {
         const vm = new TestCallStageViewModel({ screenShares: [share()], participants: [makeParticipant()] });
         vm.toggleFullscreen = vi.fn();

@@ -807,4 +807,32 @@ describe("screen share codec recovery", () => {
         expect(controller.requested).toBe(false);
         expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: "Publication failed" }));
     });
+
+    it("tells the host when a codec move ends, including one that gives up, so a share that ended is not shown", async () => {
+        const runtime = recoveryRuntime();
+        const share = fixture(runtime);
+        let second = 0;
+        Object.assign(share.sender, {
+            getStats: vi.fn(async () => senderStats(second, { requests: second++ })),
+        });
+        const onRecoveringChange = vi.fn();
+        // The same video-only share, with a host listening for codec moves.
+        const controller = runtime.aetherCreateScreenShareController({
+            participant: share.participant,
+            policy: { max_resolution: 900, max_framerate: 24, max_bitrate: 2_000_000 },
+            quality: { resolutionHeight: 1080, frameRate: 30, maxBitrate: null, includeSystemAudio: false },
+            sources: { video: "screen", audio: "audio" },
+            commit: vi.fn(),
+            onError: vi.fn(),
+            onRecoveringChange,
+        });
+        await controller.setEnabled(true);
+        // No replacement codec can be published, so nothing is published again after the video comes off.
+        share.participant.publishTrack.mockRejectedValue(new Error("Publication failed"));
+        await vi.advanceTimersByTimeAsync(8_000);
+
+        expect(share.participant.getTrackPublication("screen")).toBeUndefined();
+        expect(onRecoveringChange.mock.calls).toEqual([[true], [false]]);
+        expect((controller as Controller & { recovering: boolean }).recovering).toBe(false);
+    });
 });

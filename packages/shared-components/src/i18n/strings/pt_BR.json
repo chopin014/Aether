@@ -905,7 +905,6 @@
             "key_rotation_paused": "Rotação de chaves pausada durante transmissão",
             "key_rotation_paused_tooltip": "A rotação de chaves de criptografia é pausada enquanto há compartilhamento de tela ativo",
             "leave_call": "Desconectar",
-            "live_badge": "AO VIVO",
             "lobby_empty": "Mais ninguém está no canal de voz no momento.",
             "lobby_participants": {
                 "one": "%(count)s participante na chamada.",
@@ -1182,6 +1181,7 @@
             "recording": "Pressione uma tecla · Esc para cancelar",
             "title": "Atalhos de teclado"
         },
+        "live_badge": "AO VIVO",
         "updates": {
             "background_description": "O Aether verifica novas versões automaticamente e as baixa em segundo plano.",
             "check": "Verificar atualizações",

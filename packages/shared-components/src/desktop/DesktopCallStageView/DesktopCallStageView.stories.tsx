@@ -309,10 +309,12 @@ export const Error: Story = {
         },
     },
 };
+/** Bob's screen in focus; his tile in the strip below is marked LIVE and brings his screen back into focus. */
 export const Sharing: Story = {
     args: {
         layoutMode: "spotlight",
         spotlightTileId: "share",
+        participants: [meta.args.participants[0], { ...meta.args.participants[1], screenShareTileId: "share" }],
         screenShares: [
             {
                 id: "share",
