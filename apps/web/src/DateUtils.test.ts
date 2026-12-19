@@ -148,6 +148,21 @@ describe("formatTime", () => {
     });
 });
 
+describe("date formatters", () => {
+    it("are made once per locale and options, and reused", () => {
+        const make = vi.spyOn(Intl, "DateTimeFormat");
+        const date = new Date(REPEATABLE_DATE);
+        const first = formatTime(date, false, "fr-CA");
+        expect(formatTime(date, false, "fr-CA")).toBe(first);
+        expect(make).toHaveBeenCalledTimes(1);
+
+        formatTime(date, true, "fr-CA");
+        formatTime(date, false, "de-AT");
+        expect(make).toHaveBeenCalledTimes(3);
+        make.mockRestore();
+    });
+});
+
 describe("formatSeconds", () => {
     it("correctly formats time with hours", () => {
         expect(formatSeconds(60 * 60 * 3 + 60 * 31 + 55)).toBe("03:31:55");
