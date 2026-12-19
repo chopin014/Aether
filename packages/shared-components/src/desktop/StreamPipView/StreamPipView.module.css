@@ -1,0 +1,220 @@
+/* The stream alone, shaped like it, with its controls laid over it while the pointer is on it. */
+.pip {
+    position: relative;
+    overflow: hidden;
+    border-radius: var(--cpd-space-3x);
+    background: black;
+    color: var(--cpd-color-text-primary);
+    box-shadow:
+        0 0 0 1px color-mix(in srgb, var(--cpd-color-text-primary) 10%, transparent),
+        0 var(--cpd-space-3x) var(--cpd-space-10x) color-mix(in srgb, black 45%, transparent);
+    cursor: grab;
+    user-select: none;
+}
+
+.pip[data-fullscreen="true"] {
+    width: 100%;
+    height: 100%;
+    border-radius: 0;
+    cursor: default;
+}
+
+.video {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    background: black;
+}
+
+.waiting {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--cpd-space-2x);
+    background: var(--cpd-color-bg-subtle-secondary);
+    color: var(--cpd-color-text-secondary);
+}
+
+.waiting .avatar {
+    width: var(--cpd-space-12x);
+    height: var(--cpd-space-12x);
+    font: var(--cpd-font-heading-sm-semibold);
+}
+
+.top,
+.bottom {
+    position: absolute;
+    left: 0;
+    right: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-2x);
+    padding: var(--cpd-space-2x);
+    opacity: 0;
+    transition: opacity 150ms ease-out;
+}
+
+.top {
+    top: 0;
+    justify-content: space-between;
+    background: linear-gradient(to bottom, color-mix(in srgb, black 70%, transparent), transparent);
+}
+
+.bottom {
+    bottom: 0;
+    background: linear-gradient(to top, color-mix(in srgb, black 70%, transparent), transparent);
+}
+
+.pip:hover .top,
+.pip:hover .bottom,
+.pip:focus-within .top,
+.pip:focus-within .bottom {
+    opacity: 1;
+}
+
+/* Waiting for the picture, there is nothing to cover: whose stream it is stays in view. */
+.pip:has(.waiting) .top {
+    opacity: 1;
+}
+
+.identity {
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-2x);
+    min-width: 0;
+}
+
+.avatar {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--cpd-space-6x);
+    height: var(--cpd-space-6x);
+    border-radius: 50%;
+    overflow: hidden;
+    background: var(--cpd-color-bg-subtle-primary);
+    color: var(--cpd-color-text-primary);
+    font: var(--cpd-font-body-xs-semibold);
+}
+
+.avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.names {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.name,
+.channel {
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: white;
+}
+
+.channel {
+    color: color-mix(in srgb, white 72%, transparent);
+}
+
+.live {
+    flex: none;
+    padding: 1px var(--cpd-space-1-5x);
+    border-radius: var(--cpd-space-1x);
+    background: var(--cpd-color-bg-critical-primary);
+    color: white;
+    font: var(--cpd-font-body-xs-semibold);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+
+.button {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--cpd-space-8x);
+    height: var(--cpd-space-8x);
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: color-mix(in srgb, black 45%, transparent);
+    color: white;
+    cursor: pointer;
+    transition: background-color 120ms ease-out;
+}
+
+.button:hover {
+    background: color-mix(in srgb, black 70%, transparent);
+}
+
+.button:focus-visible,
+.slider:focus-visible {
+    outline: var(--cpd-border-width-2) solid var(--cpd-color-border-focused);
+    outline-offset: 1px;
+}
+
+.button svg {
+    width: 18px;
+    height: 18px;
+}
+
+.volume {
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-1x);
+    min-width: 0;
+}
+
+.slider {
+    width: 88px;
+    height: var(--cpd-space-4x);
+    margin: 0;
+    appearance: none;
+    background: transparent;
+    cursor: pointer;
+}
+
+.slider::-webkit-slider-runnable-track {
+    height: var(--cpd-space-1x);
+    border-radius: 999px;
+    background: linear-gradient(
+        to right,
+        white var(--stream-volume, 50%),
+        color-mix(in srgb, white 30%, transparent) var(--stream-volume, 50%)
+    );
+}
+
+.slider::-webkit-slider-thumb {
+    appearance: none;
+    width: var(--cpd-space-3x);
+    height: var(--cpd-space-3x);
+    margin-top: -4px;
+    border-radius: 50%;
+    background: white;
+}
+
+.actions {
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-1x);
+    margin-left: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .top,
+    .bottom,
+    .button {
+        transition: none;
+    }
+}
