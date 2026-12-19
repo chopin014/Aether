@@ -16,6 +16,7 @@ import React, {
     type LegacyRef,
     type RefObject,
     type PointerEvent,
+    type PointerEventHandler,
     useContext,
     useRef,
 } from "react";
@@ -170,8 +171,12 @@ export const SpaceButton = <T extends keyof HTMLElementTagNameMap>({
     // Set when a press already opened it, so the click that ends the same press does not open it again.
     const openedOnPress = useRef(false);
     const onPointerDown = (ev: PointerEvent<HTMLElement>): void => {
+        // A wrapping menu, such as the desktop server menu, passes its own handler for its touch long-press. The
+        // generic element type makes the prop a union of handlers, which no single event fits until narrowed here.
+        const wrapperPointerDown: PointerEventHandler<HTMLElement> | undefined = props.onPointerDown;
+        wrapperPointerDown?.(ev);
         openedOnPress.current = false;
-        if (!opensOnPress || ev.pointerType !== "mouse" || ev.button !== 0) return;
+        if (ev.defaultPrevented || !opensOnPress || ev.pointerType !== "mouse" || ev.button !== 0) return;
         if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
         // Not a press on one of its own buttons, such as the badge, the menu or the collapse toggle.
         if ((ev.target as Element).closest('[role="button"], button') !== ev.currentTarget) return;

@@ -321,6 +321,32 @@ describe("SpaceItem", () => {
         }
     });
 
+    it("still opens the desktop server menu on a touch long-press", async () => {
+        const getValue = SettingsStore.getValue.bind(SettingsStore);
+        const settings = vi
+            .spyOn(SettingsStore, "getValue")
+            .mockImplementation((name, ...args) => (name === "feature_desktop_shell" ? true : getValue(name, ...args)));
+        vi.mocked(SDKContextClass.instance.spaceStore.getChildSpaces).mockReturnValue([]);
+        vi.mocked(SDKContextClass.instance.spaceStore.getNotificationState).mockReturnValue(
+            new SpaceNotificationState(),
+        );
+        try {
+            render(
+                <SpaceItem space={space} activeSpaces={[]} isPanelCollapsed />,
+                clientAndSDKContextRenderOptions(cli, SDKContextClass.instance),
+            );
+            fireEvent.pointerDown(screen.getByRole("button", { name: "Root Space" }), {
+                pointerType: "touch",
+                button: 0,
+            });
+            // The menu's own long-press timer opens it after a moment.
+            expect(await screen.findByRole("menuitem", { name: "Leave server" }, { timeout: 2000 })).toBeVisible();
+            expect(SDKContextClass.instance.spaceStore.setActiveSpace).not.toHaveBeenCalled();
+        } finally {
+            settings.mockRestore();
+        }
+    });
+
     it("keeps Element's space menu outside the desktop shell", async () => {
         vi.mocked(SDKContextClass.instance.spaceStore.getChildSpaces).mockReturnValue([]);
         render(
