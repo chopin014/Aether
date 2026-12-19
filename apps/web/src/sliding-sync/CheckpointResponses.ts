@@ -22,6 +22,13 @@ import { ResumeSession } from "./ResumeSession";
 
 /** The ordinary lists a checkpoint saves. Search and any other list never count. */
 const CHECKPOINT_LISTS = ["recent", "spaces", "invites", "favourites", "dms", "untagged"];
+/**
+ * How long joining the saved rooms' restores may go without any of them finishing before the resumed connection is
+ * given up, such as when decrypting a room's saved events never ends. Generous: a slow device must not lose its resume.
+ */
+export const RESTORE_STALL_MS = 60_000;
+/** The saved rooms joined at a time, as many as the SDK applies between two yields. */
+const RESTORE_STEP = 8;
 
 type ProfileUpdates = Record<string, { updated?: SyncUserProfile; removed?: string[] } | null>;
 type StickyEvent = NonNullable<CheckpointResponse["stickyEvents"]>[number];
@@ -133,6 +140,8 @@ export class CheckpointResponses {
     // Set until the first response of a resumed connection has joined every saved room's restore.
     private joinSavedRooms = false;
     private detached = false;
+    // Resolved once the connection is let go, so nothing waits on its saved rooms any more.
+    private readonly stopped = Promise.withResolvers<void>();
     private readonly detachListeners: () => void;
 
     /**
@@ -161,6 +170,7 @@ export class CheckpointResponses {
         this.detached = true;
         this.detachListeners();
         this.pending = undefined;
+        this.stopped.resolve();
     }
 
     /** Whether the connection still runs with this commit path: stopping it drops every lifecycle listener. */
@@ -267,6 +277,36 @@ export class CheckpointResponses {
     }
 
     /**
+     * Join every saved room's restore, a few rooms at a time so that progress shows.
+     * @throws if a restore fails, if the connection is let go meanwhile, or if no room finishes restoring for
+     *     {@link RESTORE_STALL_MS}. The response is then not acknowledged and the loop ends.
+     */
+    private async joinRestores(roomIds: string[]): Promise<void> {
+        const stopped = this.stopped.promise.then(() => "stopped" as const);
+        for (let i = 0; i < roomIds.length; i += RESTORE_STEP) {
+            const restoring = this.slidingSync.restoreSavedRooms(roomIds.slice(i, i + RESTORE_STEP));
+            // Ownership is kept while the restore works on crypto, even past a stall. A connection let go for a
+            // takeover is followed by the client stopping, which closes crypto, before ownership is released.
+            ResumeSession.instance.trackOwnedWork(Promise.race([restoring, stopped]));
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            const stalled = new Promise<"stalled">((resolve) => {
+                timer = setTimeout(() => resolve("stalled"), RESTORE_STALL_MS);
+            });
+            try {
+                const outcome = await Promise.race([restoring.then(() => "restored" as const), stalled, stopped]);
+                if (outcome === "stopped") {
+                    throw new Error("Sliding sync connection stopped while saved rooms were restored");
+                }
+                if (outcome === "stalled") {
+                    throw new Error(`Saved rooms made no restore progress for ${RESTORE_STALL_MS} ms`);
+                }
+            } finally {
+                clearTimeout(timer);
+            }
+        }
+    }
+
+    /**
      * Commit an applied response. The SDK awaits this before it acknowledges the response's position; a rejection
      * ends the loop without acknowledging it.
      */
@@ -283,7 +323,7 @@ export class CheckpointResponses {
                 // response leaves out may still be restoring in the background, and its failure must keep the
                 // position unacknowledged. Restores under way are joined; a failed one rejects here.
                 this.joinSavedRooms = false;
-                await this.slidingSync.restoreSavedRooms([...this.cache.restoredRoomIds]);
+                await this.joinRestores([...this.cache.restoredRoomIds]);
                 if (!this.isCurrent) throw new Error("Sliding sync connection stopped while saved rooms were restored");
                 if (!owned()) throw new Error("Sliding sync resume ownership lost");
             }

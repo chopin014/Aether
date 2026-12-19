@@ -15,7 +15,7 @@ import {
     SlidingSyncState,
 } from "matrix-js-sdk/src/sliding-sync";
 
-import { answeredLists, CheckpointResponses, mergeProfiles } from "./CheckpointResponses";
+import { answeredLists, CheckpointResponses, mergeProfiles, RESTORE_STALL_MS } from "./CheckpointResponses";
 import { type ResumeContext } from "./ResumeCheckpoint";
 import { ResumeSession } from "./ResumeSession";
 import { SlidingSyncCache } from "./SlidingSyncCache";
@@ -326,6 +326,77 @@ describe("CheckpointResponses", () => {
             });
             await expect(respond({ pos: "p2" })).rejects.toThrow("stopped while saved rooms were restored");
             expect(cache.checkpoint?.pos).not.toBe("p2");
+        });
+
+        it("gives its first response up, unacknowledged, once saved rooms make no restore progress for a while", async () => {
+            const rooms = Array.from({ length: 10 }, (_, i) => `!room${i}:example.org`);
+            vi.spyOn(cache, "restoredRoomIds", "get").mockReturnValue(new Set(rooms));
+            // Every room restores after a while but the last, such as one whose decryption never ends.
+            const restores = new Map<string, Promise<void>>();
+            const restoreOf = (roomId: string): Promise<void> => {
+                let restore = restores.get(roomId);
+                if (!restore) {
+                    restore = new Promise<void>((resolve) => {
+                        if (roomId !== rooms[9]) setTimeout(resolve, RESTORE_STALL_MS - 1000);
+                    });
+                    restores.set(roomId, restore);
+                }
+                return restore;
+            };
+            sync.restoreSavedRooms.mockImplementation(async (roomIds: string[]) => {
+                await Promise.all(roomIds.map(restoreOf));
+            });
+            const commitResponse = vi.spyOn(cache, "commitResponse");
+            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+            try {
+                let outcome: unknown;
+                void respond({ pos: "p2" }).then(
+                    () => (outcome = "acknowledged"),
+                    (error) => (outcome = error),
+                );
+                // Restoring makes progress: the first rooms finish, so the wait goes on for the rest.
+                await vi.advanceTimersByTimeAsync(RESTORE_STALL_MS + 1000);
+                expect(outcome).toBeUndefined();
+                // Then nothing finishes for the whole stall time.
+                await vi.advanceTimersByTimeAsync(RESTORE_STALL_MS);
+                expect(outcome).toBeInstanceOf(Error);
+                expect((outcome as Error).message).toMatch("no restore progress");
+                expect(commitResponse).not.toHaveBeenCalled();
+                expect(cache.checkpoint?.pos).not.toBe("p2");
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        it("lets ownership go once the connection stops while a saved room's restore never settles", async () => {
+            // This window owns resume.
+            vi.stubGlobal("navigator", {
+                ...navigator,
+                locks: { request: (_name: string, _options: unknown, callback: () => Promise<void>) => callback() },
+            });
+            try {
+                await session.acquire(() => true);
+                responses.detach();
+                responses = new CheckpointResponses(
+                    client,
+                    sync as unknown as SlidingSync,
+                    cache,
+                    context,
+                    session.generation,
+                );
+                responses.resume("saved");
+                sync.restoreSavedRooms.mockReturnValue(new Promise<void>(() => {}));
+                const committing = respond({ pos: "p2" }).catch((error: Error) => error.message);
+                await new Promise((resolve) => setTimeout(resolve, 20));
+                // A takeover lets the connection go, then gives ownership up.
+                responses.detach();
+                const releasing = session.release().then(() => "released");
+                await expect(committing).resolves.toMatch("stopped while saved rooms were restored");
+                const timeout = new Promise((resolve) => setTimeout(() => resolve("still held"), 100));
+                await expect(Promise.race([releasing, timeout])).resolves.toBe("released");
+            } finally {
+                vi.unstubAllGlobals();
+            }
         });
     });
 
