@@ -1299,9 +1299,10 @@ export class ElementCall extends Call {
     }
 
     /**
-     * Whether someone left this call on purpose a moment ago: a device of theirs said farewell as it left (Aether's
-     * call farewell). Others' memberships also disappear when their connection drops and comes back, which this
-     * tells apart. Clients that do not say farewell are never reported as leaving on purpose.
+     * Whether someone who just left this call did so on purpose: the participation of theirs that went last said
+     * farewell as it left (Aether's call farewell). Others' memberships also disappear when their connection drops and
+     * comes back, which this tells apart, also after an earlier farewell of theirs. Clients that do not say farewell
+     * are never reported as leaving on purpose.
      */
     public leftOnPurpose(userId: string): boolean {
         return this.session.aetherLeftOnPurpose(userId);

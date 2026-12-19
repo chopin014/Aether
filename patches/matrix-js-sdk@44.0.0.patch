@@ -3490,7 +3490,7 @@ diff --git a/src/models/room-state.ts b/src/models/room-state.ts
              try {
                  await matrixClient.decryptEventIfNeeded(event);
 diff --git a/src/matrixrtc/MatrixRTCSession.ts b/src/matrixrtc/MatrixRTCSession.ts
-index dde93b1..996be59 100644
+index dde93b1..67315eb 100644
 --- a/src/matrixrtc/MatrixRTCSession.ts
 +++ b/src/matrixrtc/MatrixRTCSession.ts
 @@ -18,7 +18,7 @@ import { type Logger, logger as rootLogger } from "../logger.ts";
@@ -3616,7 +3616,7 @@ index dde93b1..996be59 100644
  
          const leavePromise = this.membershipManager!.leave(timeout);
          this.emit(MatrixRTCSessionEvent.JoinStateChanged, false);
-@@ -666,6 +710,427 @@ export class MatrixRTCSession extends TypedEventEmitter<
+@@ -666,6 +710,462 @@ export class MatrixRTCSession extends TypedEventEmitter<
          return await leavePromise;
      }
  
@@ -3650,6 +3650,16 @@ index dde93b1..996be59 100644
 +     * taken. A device that joins again and leaves again before room state catches up has several.
 +     */
 +    private readonly aetherByes = new Map<string, Map<string, number>>();
++    /**
++     * Aether: the last participation of each device that left our list of members lately, by `user|device`, and in
++     * which recalculation it left (see {@link aetherLeftOnPurpose}).
++     */
++    private readonly aetherDepartures = new Map<
++        string,
++        { userId: string; deviceId: string; joinId?: string; at: number; recalculation: number }
++    >();
++    /** Aether: counts the recalculations of the members, to tell which departures went together. */
++    private aetherRecalculations = 0;
 +
 +    /** Aether: the participation we last said farewell to, so that it is said once. */
 +    private aetherByeJoinId?: string;
@@ -3721,22 +3731,47 @@ index dde93b1..996be59 100644
 +    }
 +
 +    /**
-+     * Aether: whether someone left the call on purpose lately: a device of theirs said farewell within
-+     * {@link BYE_REMEMBERED_MS}. Without a farewell, a membership that disappears may come back at once, as when its
-+     * device lost its connection and joins again.
++     * Aether: whether someone who just left the call did so on purpose: the participation that left (of the device
++     * given, or the last to leave of any of theirs) said farewell, within {@link BYE_REMEMBERED_MS}. Without a
++     * farewell, a membership that disappears may come back at once, as when its device lost its connection and joins
++     * again. A farewell counts only for the participation it ended, not for a later one that drops.
 +     *
 +     * @param userId - Who left.
-+     * @param deviceId - Which of their devices; any of them if not given.
++     * @param deviceId - Which of their devices; whichever left last if not given.
 +     */
 +    public aetherLeftOnPurpose(userId: string, deviceId?: string): boolean {
 +        const now = Date.now();
-+        for (const [key, byes] of this.aetherByes) {
-+            if (![...byes.values()].some((at) => now - at < BYE_REMEMBERED_MS)) continue;
-+            const separator = key.indexOf("|");
-+            if (key.slice(0, separator) !== userId) continue;
-+            if (deviceId === undefined || key.slice(separator + 1) === deviceId) return true;
++        const departed = [...this.aetherDepartures.values()].filter(
++            (d) =>
++                d.userId === userId &&
++                (deviceId === undefined || d.deviceId === deviceId) &&
++                now - d.at < BYE_REMEMBERED_MS,
++        );
++        if (departed.length === 0) return false;
++        const last = Math.max(...departed.map((d) => d.recalculation));
++        return departed
++            .filter((d) => d.recalculation === last)
++            .every((d) => d.joinId !== undefined && this.aetherByes.get(`${d.userId}|${d.deviceId}`)?.has(d.joinId));
++    }
++
++    /**
++     * Aether: notes the participations that are no longer members since the last recalculation, for
++     * {@link aetherLeftOnPurpose}, and forgets those that left long enough ago.
++     */
++    private aetherNoteDepartures(before: CallMembership[], after: CallMembership[]): void {
++        const now = Date.now();
++        const recalculation = ++this.aetherRecalculations;
++        for (const m of before) {
++            const stays = after.some(
++                (n) => n.userId === m.userId && n.deviceId === m.deviceId && n.aetherJoinId === m.aetherJoinId,
++            );
++            if (stays) continue;
++            const { userId, deviceId, aetherJoinId: joinId } = m;
++            this.aetherDepartures.set(`${userId}|${deviceId}`, { userId, deviceId, joinId, at: now, recalculation });
 +        }
-+        return false;
++        for (const [key, { at }] of this.aetherDepartures) {
++            if (now - at >= BYE_REMEMBERED_MS) this.aetherDepartures.delete(key);
++        }
 +    }
 +
 +    /**
@@ -4044,7 +4079,7 @@ index dde93b1..996be59 100644
      /**
       * Get the call intent for the current call, based on what members are advertising. If one or more
       * members disagree on the current call intent, or nobody specifies one then `undefined` is returned.
-@@ -883,10 +1348,12 @@ export class MatrixRTCSession extends TypedEventEmitter<
+@@ -883,11 +1383,14 @@ export class MatrixRTCSession extends TypedEventEmitter<
          // Needs to be computed before `this.memberships` is updated below, since it is derived from it.
          const wasKeyRotationSuppressed = this.isKeyRotationSuppressed;
  
@@ -4059,9 +4094,11 @@ index dde93b1..996be59 100644
 +                this.calculateMembershipsOpts,
 +            ),
          );
++        this.aetherNoteDepartures(oldMemberships, this.memberships);
  
          const changed =
-@@ -920,9 +1387,8 @@ export class MatrixRTCSession extends TypedEventEmitter<
+             oldMemberships.length != this.memberships.length ||
+@@ -920,9 +1423,8 @@ export class MatrixRTCSession extends TypedEventEmitter<
              // If anyone else joins the session it is no longer our responsibility to send the notification.
              // (If we were the joiner we already did sent the notification in the block above.)
              if (this.memberships.length > 0) this.pendingNotificationToSend = undefined;

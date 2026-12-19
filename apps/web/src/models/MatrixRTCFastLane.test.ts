@@ -1075,6 +1075,45 @@ describe("a joiner's hello and a member's farewell", () => {
         expect(members()).toEqual([`${me}|BOB`]);
     });
 
+    it("counts a leave as on purpose only if the participation that went said farewell", async () => {
+        await aliceInState();
+        bye();
+        await settle();
+        expect(session.aetherLeftOnPurpose(alice)).toBe(true);
+        // She joins again, then her connection drops: that participation goes without a farewell.
+        await aliceInState("join-2");
+        expect(members()).toEqual([`${alice}|ALICE`, `${me}|BOB`]);
+        await aliceLeftInState("join-2");
+        await settle();
+        expect(members()).toEqual([`${me}|BOB`]);
+        expect(session.aetherLeftOnPurpose(alice)).toBe(false);
+        expect(session.aetherLeftOnPurpose(alice, "ALICE")).toBe(false);
+    });
+
+    it("counts a leave as on purpose only if the device that went last said farewell", async () => {
+        const otherDevice = stateEvent(
+            EventType.GroupCallMemberPrefix,
+            `_${alice}_ALICE2_m.call`,
+            membershipContent("ALICE2", "join-9"),
+            alice,
+        );
+        room.currentState.setStateEvents([otherDevice]);
+        await aliceInState();
+        expect(members()).toEqual([`${alice}|ALICE`, `${alice}|ALICE2`, `${me}|BOB`]);
+        // One of her devices leaves on purpose, then the other loses its connection.
+        bye();
+        await settle();
+        const leave = stateEvent(EventType.GroupCallMemberPrefix, `_${alice}_ALICE2_m.call`, {}, alice);
+        leave.event.unsigned = { prev_content: membershipContent("ALICE2", "join-9") };
+        room.currentState.setStateEvents([leave]);
+        await session.ensureRecalculateSessionMembers();
+        await settle();
+        expect(members()).toEqual([`${me}|BOB`]);
+        expect(session.aetherLeftOnPurpose(alice)).toBe(false);
+        expect(session.aetherLeftOnPurpose(alice, "ALICE")).toBe(true);
+        expect(session.aetherLeftOnPurpose(alice, "ALICE2")).toBe(false);
+    });
+
     it("forgets that someone left on purpose after a while", async () => {
         await aliceInState();
         bye();
