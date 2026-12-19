@@ -599,6 +599,31 @@ describe("checkpointed sliding sync", () => {
         });
     });
 
+    it("keeps receipts of one reader on one event in different threads apart", async () => {
+        const cache = await seed();
+        const seq = cache.beginResponse();
+        // The unthreaded and the main timeline receipts of one reader, on the same event.
+        cache.observeReceipt(
+            roomId,
+            new MatrixEvent({
+                type: EventType.Receipt,
+                content: { $a: { "m.read": { [peer]: { ts: 3 } } } },
+            }),
+        );
+        cache.observeReceipt(
+            roomId,
+            new MatrixEvent({
+                type: EventType.Receipt,
+                content: { $a: { "m.read": { [peer]: { ts: 4, thread_id: "main" } } } },
+            }),
+        );
+        await cache.commitResponse(seq, response("two"));
+        const saved = (await read()).snapshot?.receipts?.[roomId];
+        const events = Array.isArray(saved) ? saved : [saved];
+        const scopes = events.map((event) => event?.content.$a?.["m.read"]?.[peer]);
+        expect(scopes).toEqual(expect.arrayContaining([{ ts: 3 }, { ts: 4, thread_id: "main" }]));
+    });
+
     it("aborts all puts on quota failure, then clears the previous position", async () => {
         const cache = await seed();
         const seq = cache.beginResponse();
