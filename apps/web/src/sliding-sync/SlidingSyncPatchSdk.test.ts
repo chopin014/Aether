@@ -2638,6 +2638,43 @@ describe("a checkpointed loop started by the client", () => {
         run.client.stopClient();
     });
 
+    it.each([
+        ["a server error", () => new MatrixError({ errcode: "M_UNKNOWN", error: "Server unwell" }, 500)],
+        ["rate limiting", () => new MatrixError({ errcode: "M_LIMIT_EXCEEDED", error: "Slow down" }, 429)],
+        ["a lost connection", () => new ConnectionError("offline")],
+    ])("retries after %s from the committed position, keeping the loop and its inbox cursor", async (_, failure) => {
+        const run = setup({});
+        const toDevice = (request: SyncRequest): unknown =>
+            (request.body.extensions as Record<string, { since?: string }>).to_device?.since;
+        // The loop waits before retrying: up to 5 seconds, without a server's retry delay.
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const failAndRetry = async (count: number): Promise<SyncRequest> => {
+            (await run.nextRequest(count)).fail(failure());
+            await vi.advanceTimersByTimeAsync(5_000);
+            return run.nextRequest(count + 1);
+        };
+        try {
+            // Neither a rejected position nor an acknowledgement: the saved position is asked again, with no cursor.
+            const retry = await failAndRetry(1);
+            expect(retry.qps.pos).toBe("saved");
+            expect(toDevice(retry)).toBeUndefined();
+            expect(run.checkpoint).not.toHaveBeenCalled();
+            retry.reply({ pos: "answer", extensions: { to_device: { events: [], next_batch: "inbox" } } });
+            await vi.waitFor(() => expect(run.checkpoint).toHaveBeenCalledTimes(1));
+
+            // Once a position is committed, a failure retries from it, acknowledging the inbox up to it only.
+            const again = await failAndRetry(3);
+            expect(again.qps.pos).toBe("answer");
+            expect(toDevice(again)).toBe("inbox");
+            expect(run.checkpoint).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.useRealTimers();
+        }
+        expect(await endedSoon(run.ended)).toBe("still running");
+        run.client.stopClient();
+        await expect(run.ended).resolves.toEqual({ stopped: true });
+    });
+
     it("runs an ordinary sliding sync loop as before, and says when it was stopped", async () => {
         const run = setup({ resume: false });
         const first = await run.nextRequest(1);
