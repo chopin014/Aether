@@ -16,9 +16,11 @@ import type { SiteViewApi, SiteViewEvent } from "shared-types";
 import {
     encodeMessage,
     parseMessage,
+    WATCH_MAX_ITEMS,
     WATCH_STATE,
     type WatchState,
 } from "../../activities/watch-together/WatchTogetherProtocol";
+import { PlaylistResolveError } from "../../activities/watch-together/YouTubePlaylistResolver";
 
 class StubPlayer implements WatchPlayer {
     public readonly element = document.createElement("div");
@@ -65,6 +67,7 @@ describe("WatchTogetherViewModel", () => {
     let players: StubPlayer[];
     let deafened: boolean;
     let deafenWatcher: () => void;
+    let resolvePlaylist: ReturnType<typeof vi.fn<(list: string, signal: AbortSignal) => Promise<string[]>>>;
 
     const transport = (): SoundboardTransport => ({
         send: async (payload) => {
@@ -111,9 +114,11 @@ describe("WatchTogetherViewModel", () => {
         vi.spyOn(globalThis, "fetch").mockResolvedValue(
             new Response(JSON.stringify({ title: "Big Buck Bunny", author_name: "Blender" }), { status: 200 }),
         );
+        resolvePlaylist = vi.fn();
         vm = new WatchTogetherViewModel({
             client,
             call,
+            resolvePlaylist: (list, signal) => resolvePlaylist(list, signal),
             createPlayer: (source) => {
                 const player = new StubPlayer(source);
                 players.push(player);
@@ -312,6 +317,184 @@ describe("WatchTogetherViewModel", () => {
             siteVm.dispose();
             Object.assign(window, { electron: undefined });
         }
+    });
+
+    describe("playlists", () => {
+        const LIST = "PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI";
+        const ids = (count: number, from = 0): string[] =>
+            Array.from({ length: count }, (_, i) => `vid${String(i + from).padStart(8, "0")}`);
+        const stateMessages = (): number => sent.filter((p) => parseMessage(p)?.type === WATCH_STATE).length;
+
+        /** Answers oEmbed like YouTube: a title per video, and refusals for the IDs given. */
+        function youTube(
+            refused: Record<string, number> = {},
+            title = (id: string): string => `Song ${id}`,
+            channel = "Channel",
+        ): void {
+            vi.mocked(fetch).mockImplementation(async (input) => {
+                const id = new URL(new URL(input as string).searchParams.get("url")!).searchParams.get("v")!;
+                if (refused[id]) return new Response("", { status: refused[id] });
+                return new Response(JSON.stringify({ title: title(id), author_name: channel }), { status: 200 });
+            });
+        }
+
+        it("adds every video of a playlist link in one change, skipping private and removed ones", async () => {
+            youTube({ vid00000001: 404, vid00000003: 401 });
+            resolvePlaylist.mockResolvedValue(ids(6));
+            vm.setDraft(`https://www.youtube.com/playlist?list=${LIST}`);
+            expect(vm.getSnapshot().draftPlaylist).toEqual({ fromVideo: false, whole: true });
+            const done = vm.submitDraft("play");
+            expect(vm.getSnapshot()).toMatchObject({ adding: true, addStatus: "Opening the playlist…" });
+            await done;
+            expect(resolvePlaylist).toHaveBeenCalledWith(LIST, expect.any(AbortSignal));
+            expect(stateMessages()).toBe(1);
+            expect(lastState().items.map((item) => [item.ref, item.title, item.channel])).toEqual([
+                ["vid00000000", "Song vid00000000", "Channel"],
+                ["vid00000002", "Song vid00000002", "Channel"],
+                ["vid00000004", "Song vid00000004", "Channel"],
+                ["vid00000005", "Song vid00000005", "Channel"],
+            ]);
+            expect(vm.getSnapshot()).toMatchObject({
+                active: true,
+                adding: false,
+                draft: "",
+                draftPlaylist: undefined,
+                addStatus: "Added 4 videos. Skipped 2 private or removed videos.",
+            });
+            expect(vm.getSnapshot().queue[1].thumbnailUrl).toBe("https://i.ytimg.com/vi/vid00000002/mqdefault.jpg");
+        });
+
+        it("starts a video's playlist at that video, or adds just the video when asked", async () => {
+            youTube();
+            resolvePlaylist.mockResolvedValue(ids(5));
+            vm.setDraft(`https://youtu.be/vid00000002?list=${LIST}&t=30`);
+            expect(vm.getSnapshot().draftPlaylist).toEqual({ fromVideo: true, whole: true });
+            await vm.submitDraft("play");
+            expect(lastState().items.map((item) => item.ref)).toEqual(["vid00000002", "vid00000003", "vid00000004"]);
+            expect(lastState().items[0].start).toBe(30);
+            expect(lastState().items[1].start).toBeUndefined();
+
+            vm.setDraft(`https://www.youtube.com/watch?v=vid00000000&list=${LIST}`);
+            vm.setWholePlaylist(false);
+            expect(vm.getSnapshot().draftPlaylist).toEqual({ fromVideo: true, whole: false });
+            // The choice stays while the link is edited.
+            vm.setDraft(`https://www.youtube.com/watch?v=vid00000001&list=${LIST}`);
+            expect(vm.getSnapshot().draftPlaylist?.whole).toBe(false);
+            await vm.submitDraft("queue");
+            expect(resolvePlaylist).toHaveBeenCalledTimes(1);
+            expect(lastState().items.map((item) => item.ref)).toEqual([
+                "vid00000002",
+                "vid00000003",
+                "vid00000004",
+                "vid00000001",
+            ]);
+        });
+
+        it("puts the linked video first when the playlist does not list it", async () => {
+            youTube();
+            resolvePlaylist.mockResolvedValue(ids(2));
+            vm.setDraft(`https://www.youtube.com/watch?v=vid00000009&list=${LIST}`);
+            await vm.submitDraft("play");
+            expect(lastState().items.map((item) => item.ref)).toEqual(["vid00000009", "vid00000000", "vid00000001"]);
+        });
+
+        it("stops at what the queue holds and says how many were left out", async () => {
+            youTube();
+            vm.setDraft("https://youtu.be/aqz-KE-bpKQ");
+            await vm.submitDraft("play");
+            resolvePlaylist.mockResolvedValue(ids(120));
+            vm.setDraft(`https://www.youtube.com/playlist?list=${LIST}`);
+            await vm.submitDraft("queue");
+            expect(lastState().items).toHaveLength(WATCH_MAX_ITEMS);
+            expect(lastState().index).toBe(0);
+            expect(vm.getSnapshot().addStatus).toBe(`Added 49 videos. 71 more didn't fit in the queue.`);
+            // Only as many videos as could be added were looked up.
+            expect(vi.mocked(fetch).mock.calls.length).toBeLessThanOrEqual(1 + WATCH_MAX_ITEMS);
+
+            vm.setDraft(`https://www.youtube.com/playlist?list=${LIST}`);
+            await vm.submitDraft("queue");
+            expect(vm.getSnapshot().addError).toBe("The queue is full. Remove something first.");
+        });
+
+        it("leaves out channel names before titles when the videos do not fit in one message", async () => {
+            youTube({}, (id) => `${id} ${"x".repeat(60)}`, "c".repeat(60));
+            resolvePlaylist.mockResolvedValue(ids(36));
+            vm.setDraft(`https://www.youtube.com/playlist?list=${LIST}`);
+            await vm.submitDraft("play");
+            const items = lastState().items;
+            expect(items).toHaveLength(36);
+            expect(items[0].title).toHaveLength(72);
+            expect(items[0].channel).toBeUndefined();
+            expect(vm.getSnapshot().addStatus).toBe("Added 36 videos.");
+        });
+
+        it("shortens long titles before leaving videos out of one message", async () => {
+            youTube({}, (id) => `${id} ${"x".repeat(150)}`);
+            resolvePlaylist.mockResolvedValue(ids(WATCH_MAX_ITEMS));
+            vm.setDraft(`https://www.youtube.com/playlist?list=${LIST}`);
+            await vm.submitDraft("play");
+            const items = lastState().items;
+            expect(items.length).toBeGreaterThan(30);
+            expect(items[0].title).toHaveLength(60);
+            expect(items[0].channel).toBeUndefined();
+            expect(sent.at(-1)!.byteLength).toBeLessThanOrEqual(8000);
+            expect(vm.getSnapshot().addStatus).toMatch(/more didn't fit in the queue/);
+        });
+
+        it("explains playlists that cannot be added", async () => {
+            vm.setDraft("https://www.youtube.com/playlist?list=RDMMaqz-KE-bpKQ");
+            expect(vm.getSnapshot().draftPlaylist).toBeUndefined();
+            await vm.submitDraft("play");
+            expect(vm.getSnapshot().addError).toMatch(/Mixes are made for each viewer/);
+            expect(resolvePlaylist).not.toHaveBeenCalled();
+
+            resolvePlaylist.mockRejectedValue(new PlaylistResolveError("not_found"));
+            vm.setDraft(`https://www.youtube.com/playlist?list=${LIST}`);
+            await vm.submitDraft("play");
+            expect(vm.getSnapshot()).toMatchObject({
+                adding: false,
+                addStatus: undefined,
+                addError: "This playlist couldn't be opened. It may be private or removed.",
+            });
+
+            resolvePlaylist.mockRejectedValue(new PlaylistResolveError("timeout"));
+            await vm.submitDraft("play");
+            expect(vm.getSnapshot().addError).toMatch(/took too long/);
+
+            youTube({ vid00000000: 404, vid00000001: 403 });
+            resolvePlaylist.mockResolvedValue(ids(2));
+            await vm.submitDraft("play");
+            expect(vm.getSnapshot().addError).toBe("None of the videos in this playlist can be played here.");
+            expect(vm.getSnapshot().active).toBe(false);
+        });
+
+        it("plays just the video of a link from inside a mix", async () => {
+            vm.setDraft("https://www.youtube.com/watch?v=aqz-KE-bpKQ&list=RDaqz-KE-bpKQ&start_radio=1");
+            expect(vm.getSnapshot().draftPlaylist).toBeUndefined();
+            await vm.submitDraft("play");
+            expect(resolvePlaylist).not.toHaveBeenCalled();
+            expect(lastState().items.map((item) => item.ref)).toEqual(["aqz-KE-bpKQ"]);
+        });
+
+        it("takes a pasted playlist link", async () => {
+            youTube();
+            resolvePlaylist.mockResolvedValue(ids(3));
+            expect(vm.addLink(`https://music.youtube.com/playlist?list=${LIST}`)).toBe(true);
+            await vi.waitFor(() => expect(vm.getSnapshot().queue).toHaveLength(3));
+        });
+
+        it("tells others how many videos someone added", async () => {
+            vm.addLink("https://youtu.be/aqz-KE-bpKQ");
+            await vi.waitFor(() => expect(vm.getSnapshot().active).toBe(true));
+            const added = ["a", "b", "c"].map((id) => ({
+                id,
+                source: "youtube" as const,
+                ref: `vid0000000${id}`,
+                addedBy: "@bob:example.org",
+            }));
+            remote({ items: [...lastState().items, ...added] });
+            expect(vm.getSnapshot().notice?.text).toBe("Bob added 3 videos");
+        });
     });
 
     it("is shared by every view of the call and disposed with the last one", () => {

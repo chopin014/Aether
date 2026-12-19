@@ -55,6 +55,7 @@ function makeVm(overrides: Partial<WatchTogetherViewSnapshot> = {}) {
         {
             setDraft: vi.fn(),
             submitDraft: vi.fn(),
+            setWholePlaylist: vi.fn(),
             addLink: vi.fn(),
             togglePlaying: vi.fn(),
             seek: vi.fn(),
@@ -333,6 +334,32 @@ describe("WatchTogetherPanel", () => {
         expect(vm.removeItem).toHaveBeenCalledWith("i2");
         await userEvent.click(screen.getByRole("button", { name: "End for everyone" }));
         expect(vm.stop).toHaveBeenCalled();
+    });
+
+    it("offers the whole playlist or just the video for a video inside a playlist", async () => {
+        const vm = makeVm({
+            draft: "https://www.youtube.com/watch?v=jNQXAC9IVRw&list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI",
+            draftPlaylist: { fromVideo: true, whole: true },
+        });
+        render(<WatchTogetherPanel vm={vm} />);
+        const choice = screen.getByRole("radiogroup", { name: "This link is part of a playlist" });
+        expect(within(choice).getByRole("radio", { name: "Playlist from this video" })).toBeChecked();
+        expect(screen.getByText(/Adds the videos in this playlist/)).toBeInTheDocument();
+        await userEvent.click(within(choice).getByRole("radio", { name: "Just this video" }));
+        expect(vm.setWholePlaylist).toHaveBeenCalledWith(false);
+    });
+
+    it("asks nothing for a playlist link, and shows how adding it goes", () => {
+        const vm = makeVm({
+            draft: "https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI",
+            draftPlaylist: { fromVideo: false, whole: true },
+            adding: true,
+            addStatus: "Checking videos (12 of 47)…",
+        });
+        render(<WatchTogetherPanel vm={vm} />);
+        expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
+        expect(screen.getByRole("status")).toHaveTextContent("Checking videos (12 of 47)…");
+        expect(screen.getByRole("button", { name: "Add to queue" })).toBeDisabled();
     });
 
     it("cannot share a link outside the call", () => {

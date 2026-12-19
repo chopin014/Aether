@@ -84,6 +84,15 @@ export interface WatchTogetherViewSnapshot {
     readonly draft: string;
     readonly adding: boolean;
     readonly addError?: string;
+    /** What adding is doing or did, such as "Checking videos…" or "Added 37 videos"; shown when there is no error. */
+    readonly addStatus?: string;
+    /** The link in the field is a YouTube playlist. */
+    readonly draftPlaylist?: {
+        /** The link opens a video inside the playlist, so the person can pick that video alone. */
+        readonly fromVideo: boolean;
+        /** Adding takes the whole playlist, from that video on; otherwise just the video. */
+        readonly whole: boolean;
+    };
     /** Why this device cannot play the current item. */
     readonly playerError?: string;
     /** For a website: where this person's embedded browser is, compared with the page shared with the call. */
@@ -105,6 +114,8 @@ export interface WatchTogetherViewActions {
     setDraft(text: string): void;
     /** Plays the link in the field now, or adds it to the end of the queue. */
     submitDraft(mode: "play" | "queue"): Promise<void>;
+    /** For a video inside a playlist: whether adding it takes the playlist from that video on, or just the video. */
+    setWholePlaylist(whole: boolean): void;
     /** Takes a pasted link: true when it was playable and was played or queued. */
     addLink(text: string): boolean;
     togglePlaying(): void;
@@ -696,16 +707,47 @@ export function WatchTogetherPanel({ vm }: { vm: WatchTogetherViewModel }): JSX.
                         </button>
                     )}
                 </div>
+                {snapshot.draftPlaylist?.fromVideo && (
+                    <div
+                        className={styles.playlistChoice}
+                        role="radiogroup"
+                        aria-label={_t("desktop|watch_together|playlist_choice")}
+                    >
+                        <label className={styles.playlistOption}>
+                            <input
+                                type="radio"
+                                name="watch-together-playlist"
+                                checked={!snapshot.draftPlaylist.whole}
+                                disabled={snapshot.adding}
+                                onChange={() => vm.setWholePlaylist(false)}
+                            />
+                            {_t("desktop|watch_together|playlist_just_video")}
+                        </label>
+                        <label className={styles.playlistOption}>
+                            <input
+                                type="radio"
+                                name="watch-together-playlist"
+                                checked={snapshot.draftPlaylist.whole}
+                                disabled={snapshot.adding}
+                                onChange={() => vm.setWholePlaylist(true)}
+                            />
+                            {_t("desktop|watch_together|playlist_from_video")}
+                        </label>
+                    </div>
+                )}
                 <Text
                     id="watch-together-link-hint"
                     size="xs"
                     className={snapshot.addError ? styles.error : styles.hint}
-                    role={snapshot.addError ? "alert" : undefined}
+                    role={snapshot.addError ? "alert" : snapshot.addStatus ? "status" : undefined}
                 >
                     {snapshot.addError ??
-                        (snapshot.canOpenSites
-                            ? _t("desktop|watch_together|link_hint_sites")
-                            : _t("desktop|watch_together|link_hint"))}
+                        snapshot.addStatus ??
+                        (snapshot.draftPlaylist?.whole
+                            ? _t("desktop|watch_together|playlist_hint")
+                            : snapshot.canOpenSites
+                              ? _t("desktop|watch_together|link_hint_sites")
+                              : _t("desktop|watch_together|link_hint"))}
                 </Text>
             </form>
 

@@ -1111,6 +1111,7 @@ describe("Watch together", () => {
             {
                 setDraft: vi.fn(),
                 submitDraft: vi.fn(),
+                setWholePlaylist: vi.fn(),
                 addLink: vi.fn((text: string) => text.startsWith("https://youtu.be/")),
                 togglePlaying: vi.fn(),
                 seek: vi.fn(),

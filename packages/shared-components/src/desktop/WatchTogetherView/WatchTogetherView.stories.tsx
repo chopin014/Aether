@@ -8,6 +8,7 @@ import { useMockedViewModel } from "../../core/viewmodel";
 const actions = {
     setDraft: fn(),
     submitDraft: fn(),
+    setWholePlaylist: fn(),
     addLink: fn(),
     togglePlaying: fn(),
     seek: fn(),
@@ -128,4 +129,22 @@ export const PanelBeforeAnything: StoryObj<typeof PanelStory> = {
 export const PanelWithError: StoryObj<typeof PanelStory> = {
     render: (args) => <PanelStory {...args} />,
     args: { ...base, draft: "hello", addError: "That isn't a YouTube or media file link." },
+};
+export const PanelWithPlaylistVideo: StoryObj<typeof PanelStory> = {
+    render: (args) => <PanelStory {...args} />,
+    args: {
+        ...base,
+        draft: "https://www.youtube.com/watch?v=jNQXAC9IVRw&list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI",
+        draftPlaylist: { fromVideo: true, whole: true },
+    },
+};
+export const PanelAddingPlaylist: StoryObj<typeof PanelStory> = {
+    render: (args) => <PanelStory {...args} />,
+    args: {
+        ...base,
+        draft: "https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI",
+        draftPlaylist: { fromVideo: false, whole: true },
+        adding: true,
+        addStatus: "Checking videos (12 of 47)…",
+    },
 };
