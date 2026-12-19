@@ -342,10 +342,10 @@ export class RoomListItemViewModel
             ? undefined
             : getPublishedVoiceState(room, userId, deviceIds, (deviceId) => call?.deviceJoinedAt(userId, deviceId));
         const voiceState = call?.connected ? call.voiceStates.get(userId) : published;
+        // In the call, the user's own share from another device is one of the call's remote shares.
         const isScreenSharing = call?.connected
-            ? userId === client.getUserId()
-                ? call.screenShare.sharing
-                : call.screenShare.remoteSharerIds.includes(userId)
+            ? (userId === client.getUserId() && call.screenShare.sharing) ||
+              call.screenShare.remoteSharerIds.includes(userId)
             : (published?.screensharing ?? false);
         const serverMute = getServerVoiceMute(client, room.roomId, userId);
         return {

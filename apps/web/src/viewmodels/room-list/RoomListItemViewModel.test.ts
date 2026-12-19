@@ -798,6 +798,35 @@ describe("RoomListItemViewModel", () => {
         expect(viewModel.getSnapshot().callParticipants?.[0].isScreenSharing).toBe(true);
     });
 
+    it("marks the user LIVE in their own call while another of their devices shares its screen", () => {
+        const getValue = vi.mocked(SettingsStore.getValue).getMockImplementation()!;
+        vi.mocked(SettingsStore.getValue).mockImplementation((setting, ...args) =>
+            setting === "feature_desktop_shell" ? true : getValue(setting, ...args),
+        );
+        vi.spyOn(room, "isCallRoom").mockReturnValue(true);
+        const me = new RoomMember(room.roomId, matrixClient.getUserId()!);
+        const call = Object.assign(new EventEmitter(), {
+            participants: new Map([[me, new Set(["DESK", "PHONE"])]]),
+            connected: true,
+            callType: CallType.Voice,
+            speakingUserIds: new Set<string>(),
+            soundboardUserIds: new Set<string>(),
+            voiceStates: new Map<string, VoiceState>(),
+            screenShare: NO_SCREEN_SHARE,
+        });
+        vi.mocked(CallStore.instance.getCall).mockReturnValue(call as unknown as Call);
+        viewModel = new RoomListItemViewModel({ room, client: matrixClient, isServerChannel: true });
+
+        // This device is not sharing, the phone is.
+        call.screenShare = { ...NO_SCREEN_SHARE, available: true, remoteSharerIds: [me.userId] };
+        call.emit(CallEvent.ScreenShare, call.screenShare);
+        expect(viewModel.getSnapshot().callParticipants?.[0].isScreenSharing).toBe(true);
+
+        call.screenShare = { ...NO_SCREEN_SHARE, available: true };
+        call.emit(CallEvent.ScreenShare, call.screenShare);
+        expect(viewModel.getSnapshot().callParticipants?.[0].isScreenSharing).toBe(false);
+    });
+
     it("replaces speaking listeners when the room's call changes", () => {
         const getValue = vi.mocked(SettingsStore.getValue).getMockImplementation()!;
         vi.mocked(SettingsStore.getValue).mockImplementation((setting, ...args) =>
