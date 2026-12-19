@@ -212,15 +212,16 @@ export class IndexedDBLogStore {
                 return this.flushAgainPromise;
             }
             // queue up a flush to occur immediately after the pending one completes, whether or not it succeeded.
-            this.flushAgainPromise = this.flushPromise
+            const queued: Promise<void> = this.flushPromise
                 .catch(() => {})
                 .then(() => {
+                    // Another flush may have started since the pending one ended. Stop handing this one out first,
+                    // so that the flush below queues behind that one instead of waiting for itself.
+                    if (this.flushAgainPromise === queued) this.flushAgainPromise = null;
                     return this.flush();
-                })
-                .finally(() => {
-                    this.flushAgainPromise = null;
                 });
-            return this.flushAgainPromise;
+            this.flushAgainPromise = queued;
+            return queued;
         }
         // there is no flush promise or there was but it has finished, so do
         // a brand new one, destroying the chain which may have been built up.

@@ -88,6 +88,24 @@ describe("IndexedDBLogStore", () => {
         await store.connect();
         await expect(store.flush()).resolves.toBeUndefined();
     });
+
+    it("finishes a queued flush when another flush starts just before it runs", async () => {
+        const logger = new ConsoleLogger();
+        const store = new IndexedDBLogStore(new IDBFactory(), logger);
+        await store.connect();
+        logger.log("I", "first");
+        const first = store.flush();
+        const queued = store.flush();
+        await first;
+        // This flush starts before the queued one gets to run.
+        logger.log("I", "third");
+        await store.flush();
+        const outcome = await Promise.race([
+            queued.then(() => "finished"),
+            new Promise((resolve) => setTimeout(() => resolve("stuck"), 100)),
+        ]);
+        expect(outcome).toBe("finished");
+    });
 });
 
 describe("getLogsForReport", () => {
