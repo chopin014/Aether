@@ -1,4 +1,4 @@
-import { type Room } from "matrix-js-sdk/src/matrix";
+import { type MatrixEvent, type Room } from "matrix-js-sdk/src/matrix";
 
 /**
  * The room state event in which each Aether device in a voice channel's call says whether it is muted or
@@ -48,4 +48,16 @@ export function getPublishedVoiceState(
         };
     }
     return state;
+}
+
+/**
+ * Whether a device's voice state event can be believed for its current visit to the call: its owner sent it, and
+ * not before the device's current membership began.
+ *
+ * @param event - The device's {@link VOICE_STATE_EVENT_TYPE} event.
+ * @param userId - Whose device it is.
+ * @param joinedAt - When the device's current membership began, as a server timestamp, or undefined if not known.
+ */
+export function isCurrentVoiceState(event: MatrixEvent, userId: string, joinedAt: number | undefined): boolean {
+    return event.getSender() === userId && (joinedAt === undefined || event.getTs() >= joinedAt);
 }

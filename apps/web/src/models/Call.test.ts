@@ -1643,6 +1643,18 @@ describe("ElementCall with the React component embedding", () => {
         });
     });
 
+    it("says when each device's current membership began", () => {
+        call.session.memberships = [
+            { sender: "@alice:example.org", deviceId: "PHONE", createdTs: () => 1_000 },
+            { sender: "@alice:example.org", deviceId: "LAPTOP", createdTs: () => 2_000 },
+            // Someone else's membership claiming Alice's device does not count.
+            { sender: "@mallory:example.org", deviceId: "DESK", createdTs: () => 3_000 },
+        ] as unknown as typeof call.session.memberships;
+        expect(call.deviceJoinedAt("@alice:example.org", "LAPTOP")).toBe(2_000);
+        expect(call.deviceJoinedAt("@alice:example.org", "DESK")).toBeUndefined();
+        expect(call.deviceJoinedAt("@bob:example.org", "PHONE")).toBeUndefined();
+    });
+
     describe("screen sharing", () => {
         const sharing = {
             available: true,
