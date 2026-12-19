@@ -11,6 +11,8 @@ import PlatformPeg from "../../PlatformPeg";
 import type BasePlatform from "../../BasePlatform";
 import { MatrixClientPeg } from "../../MatrixClientPeg";
 import { ResumeSession } from "../../sliding-sync/ResumeSession";
+import { SlidingSyncManager } from "../../SlidingSyncManager";
+import Modal from "../../Modal";
 import { SETTINGS } from "../Settings";
 
 describe("SlidingSyncResumeController", () => {
@@ -21,6 +23,7 @@ describe("SlidingSyncResumeController", () => {
         vi.spyOn(MatrixClientPeg, "get").mockReturnValue({
             getUserId: () => "@alice:example.org",
             getDeviceId: () => "DEVICE",
+            stopClient: () => order.push("stop"),
         } as unknown as MatrixClient);
         vi.spyOn(ResumeSession.instance, "invalidate").mockImplementation(async () => void order.push("fence"));
         vi.spyOn(PlatformPeg, "get").mockReturnValue({
@@ -43,10 +46,14 @@ describe("SlidingSyncResumeController", () => {
         expect(order).toEqual(["fence", "reload"]);
     });
 
-    it("still reloads when the saved position cannot be fenced", async () => {
+    it("stops syncing and says so, rather than reload, when the saved position cannot be fenced", async () => {
         vi.mocked(ResumeSession.instance.invalidate).mockRejectedValue(new Error("blocked"));
+        const createDialog = vi.spyOn(Modal, "createDialog").mockReturnValue(undefined as never);
+        vi.spyOn(SlidingSyncManager.instance, "shutdown").mockImplementation(async () => void order.push("shutdown"));
         await new SlidingSyncResumeController().onChange(SettingLevel.DEVICE, null, false);
-        expect(order).toEqual(["reload"]);
+        // The position stays trusted: a reload would resume from it.
+        expect(order).toEqual(["shutdown", "stop"]);
+        expect(createDialog).toHaveBeenCalledOnce();
     });
 
     it("only reloads when turned on", async () => {

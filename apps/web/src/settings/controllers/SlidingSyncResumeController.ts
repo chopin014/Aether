@@ -1,16 +1,15 @@
-import { logger } from "matrix-js-sdk/src/logger";
-
 import SettingController from "./SettingController";
 import PlatformPeg from "../../PlatformPeg";
 import { _t } from "../../languageHandler";
 import { SlidingSyncManager } from "../../SlidingSyncManager";
 import { ResumeSession } from "../../sliding-sync/ResumeSession";
+import { stopAfterFailedFence } from "../../sliding-sync/stopAfterFailedFence";
 import { MatrixClientPeg } from "../../MatrixClientPeg";
 import { type SettingLevel } from "../SettingLevel";
 
 /**
  * Controls `feature_sliding_sync_resume`, which applies from the next start. Turning it off fences what was saved to
- * resume first, so no later start continues from it.
+ * resume first, so no later start continues from it; when that fails, syncing stops instead of reloading.
  */
 export class SlidingSyncResumeController extends SettingController {
     public async onChange(_level: SettingLevel, _roomId: string | null, newValue: unknown): Promise<void> {
@@ -21,7 +20,9 @@ export class SlidingSyncResumeController extends SettingController {
             try {
                 await ResumeSession.instance.invalidate(userId, deviceId, SlidingSyncManager.instance.liveCache);
             } catch (error) {
-                logger.warn("SlidingSyncResumeController: could not fence the saved sliding sync position", error);
+                // The saved position is still trusted: syncing stops and nothing reloads past it.
+                await stopAfterFailedFence(client, error);
+                return;
             }
         }
         PlatformPeg.get()?.reload();
