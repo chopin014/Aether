@@ -3,6 +3,7 @@ import { logger } from "matrix-js-sdk/src/logger";
 
 import {
     WatchQueueFullError,
+    WatchStateRejectedError,
     WatchTogetherSession,
     WatchTogetherSessionEvent,
     type WatchTransport,
@@ -227,6 +228,20 @@ describe("WatchTogetherSession", () => {
         const alice = join("alice");
         alice.start([item("i1", { start: 90 })]);
         expect(alice.position()).toBe(90);
+    });
+
+    it("refuses a change the others would reject instead of playing it alone", async () => {
+        const alice = join("alice");
+        const bob = join("bob");
+        alice.start([item("i1")]);
+        await vi.advanceTimersByTimeAsync(call.latency);
+        const sent = call.sent.length;
+        expect(() => alice.enqueue([item("late", { start: 7 * 24 * 3600 + 1 })])).toThrow(WatchStateRejectedError);
+        expect(() => alice.playNow([item("bad", { ref: "bad id" })])).toThrow(WatchStateRejectedError);
+        expect(alice.state?.items.map((i) => i.id)).toEqual(["i1"]);
+        expect(call.sent.length).toBe(sent);
+        await vi.advanceTimersByTimeAsync(call.latency);
+        expect(bob.state).toEqual(alice.state);
     });
 
     it("replays a finished queue from the start of the last item", () => {

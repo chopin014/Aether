@@ -5,6 +5,7 @@ import {
     encodeMessage,
     isNewer,
     parseMessage,
+    parseState,
     WATCH_MAX_ITEMS,
     WATCH_MAX_PAYLOAD_BYTES,
     WATCH_RATES,
@@ -25,6 +26,13 @@ export interface WatchTransport {
 export class WatchQueueFullError extends Error {
     public constructor() {
         super("queue_full");
+    }
+}
+
+/** Thrown for a change the others in the call would refuse, such as a start time out of range. */
+export class WatchStateRejectedError extends Error {
+    public constructor() {
+        super("state_rejected");
     }
 }
 
@@ -356,6 +364,8 @@ export class WatchTogetherSession extends TypedEventEmitter<WatchTogetherSession
         if (encodeMessage({ type: WATCH_STATE, state: next }).byteLength > WATCH_MAX_PAYLOAD_BYTES) {
             throw new WatchQueueFullError();
         }
+        // The others check every state they receive; one they would refuse must not play here alone either.
+        if (!parseState(next)) throw new WatchStateRejectedError();
         this.highestRevision = next.revision;
         this.adopt(next, true, at);
         this.broadcast();

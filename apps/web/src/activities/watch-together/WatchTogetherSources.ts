@@ -1,4 +1,4 @@
-import type { WatchItem, WatchSource } from "./WatchTogetherProtocol";
+import { WATCH_MAX_POSITION, type WatchItem, type WatchSource } from "./WatchTogetherProtocol";
 
 /** A link the shared player can play, before it has an item ID or an author. */
 export interface PlayableLink {
@@ -34,14 +34,21 @@ const YOUTUBE_HOSTS = new Set([
 const YOUTUBE_ID = /^[A-Za-z0-9_-]{11}$/;
 const MEDIA_EXTENSIONS = /\.(mp4|m4v|webm|ogv|ogg|oga|mp3|m4a|aac|wav|flac|opus|mov)$/i;
 
-/** Reads a YouTube `t=` value such as `90`, `90s` or `1h2m3s`. */
+/**
+ * Reads a YouTube `t=` value such as `90`, `90s` or `1h2m3s`. A time past what everyone in the call accepts is
+ * dropped, so the video starts from the beginning instead of the whole change being refused by the others.
+ */
 function parseStartTime(value: string | null): number | undefined {
     if (!value) return;
-    if (/^\d+$/.test(value)) return Number(value) || undefined;
-    const match = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/.exec(value);
-    if (!match || !match[0]) return;
-    const seconds = Number(match[1] ?? 0) * 3600 + Number(match[2] ?? 0) * 60 + Number(match[3] ?? 0);
-    return seconds || undefined;
+    let seconds: number;
+    if (/^\d+$/.test(value)) {
+        seconds = Number(value);
+    } else {
+        const match = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/.exec(value);
+        if (!match || !match[0]) return;
+        seconds = Number(match[1] ?? 0) * 3600 + Number(match[2] ?? 0) * 60 + Number(match[3] ?? 0);
+    }
+    return seconds > 0 && seconds <= WATCH_MAX_POSITION ? seconds : undefined;
 }
 
 function youTubeId(url: URL): string | undefined {

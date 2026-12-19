@@ -25,6 +25,20 @@ describe("parsePlayableLink", () => {
         expect(parsePlayableLink(text)).toEqual({ source: "youtube", ref, ...(start ? { start } : {}) });
     });
 
+    it.each(["604801", "168h0m1s", "999999999999999999999", "0"])(
+        "drops a start time the others in the call would refuse: t=%s",
+        (t) => {
+            expect(parsePlayableLink(`https://youtu.be/aqz-KE-bpKQ?t=${t}`)).toEqual({
+                source: "youtube",
+                ref: "aqz-KE-bpKQ",
+            });
+        },
+    );
+
+    it("keeps a start time of exactly a week", () => {
+        expect(parsePlayableLink("https://youtu.be/aqz-KE-bpKQ?t=604800")?.start).toBe(604800);
+    });
+
     it("accepts https links to media files and drops their fragment", () => {
         expect(parsePlayableLink("https://cdn.example.org/music/Song%20One.MP3#t=5")).toEqual({
             source: "media",
