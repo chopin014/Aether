@@ -3490,7 +3490,7 @@ diff --git a/src/models/room-state.ts b/src/models/room-state.ts
              try {
                  await matrixClient.decryptEventIfNeeded(event);
 diff --git a/src/matrixrtc/MatrixRTCSession.ts b/src/matrixrtc/MatrixRTCSession.ts
-index dde93b1..2babca5 100644
+index dde93b1..c214dbf 100644
 --- a/src/matrixrtc/MatrixRTCSession.ts
 +++ b/src/matrixrtc/MatrixRTCSession.ts
 @@ -18,7 +18,7 @@ import { type Logger, logger as rootLogger } from "../logger.ts";
@@ -3511,7 +3511,7 @@ index dde93b1..2babca5 100644
  import type {
      Statistics,
      RTCNotificationType,
-@@ -50,7 +50,18 @@ import {
+@@ -50,7 +50,22 @@ import {
  import { RTCEncryptionManager } from "./RTCEncryptionManager.ts";
  import { ToDeviceKeyTransport } from "./ToDeviceKeyTransport.ts";
  import { TypedReEmitter } from "../ReEmitter.ts";
@@ -3519,6 +3519,10 @@ index dde93b1..2babca5 100644
 +import { type IContent, MatrixEvent } from "../models/event.ts";
 +import { type ReceivedToDeviceMessage } from "../sync-accumulator.ts";
 +import {
++    BYE_EVENT_TYPE,
++    BYE_REMEMBERED_MS,
++    BYES_KEPT_PER_DEVICE,
++    type ByeContent,
 +    type CallCarrier,
 +    HELLO_EVENT_TYPE,
 +    HELLO_MAX_AGE_MS,
@@ -3531,7 +3535,7 @@ index dde93b1..2babca5 100644
  import { RoomStickyEventsEvent, type RoomStickyEventsMap } from "../models/room-sticky-events.ts";
  import { computeSlotId, getSlotEventContent, isSlotClosed, isSlotOpen } from "./utils.ts";
  
-@@ -512,6 +523,7 @@ export class MatrixRTCSession extends TypedEventEmitter<
+@@ -512,6 +527,7 @@ export class MatrixRTCSession extends TypedEventEmitter<
              | "off"
              | "on"
              | "decryptEventIfNeeded"
@@ -3539,7 +3543,7 @@ index dde93b1..2babca5 100644
          >,
          private roomSubset: Pick<
              Room,
-@@ -586,6 +598,18 @@ export class MatrixRTCSession extends TypedEventEmitter<
+@@ -586,6 +602,18 @@ export class MatrixRTCSession extends TypedEventEmitter<
              this.logger.info(`Already joined to session in room ${this.roomSubset.roomId}: ignoring join call`);
              return;
          } else {
@@ -3558,7 +3562,7 @@ index dde93b1..2babca5 100644
              // Create MembershipManager and pass the RTCSession logger (with room id info)
              this.membershipManager = joinConfig?.unstableSendStickyEvents
                  ? new StickyEventMembershipManager(
-@@ -606,7 +630,10 @@ export class MatrixRTCSession extends TypedEventEmitter<
+@@ -606,7 +634,10 @@ export class MatrixRTCSession extends TypedEventEmitter<
              // Create Encryption manager
              const [room, client, statistics] = [this.roomSubset, this.client, this.statistics];
              const transport = new ToDeviceKeyTransport(ownMembershipIdentity, room.roomId, client, statistics);
@@ -3570,7 +3574,7 @@ index dde93b1..2babca5 100644
                  ownMembershipIdentity,
                  () => this.memberships,
                  transport,
-@@ -616,6 +643,8 @@ export class MatrixRTCSession extends TypedEventEmitter<
+@@ -616,6 +647,8 @@ export class MatrixRTCSession extends TypedEventEmitter<
                      membership: CallMembershipIdentityParts,
                      backendIdentity: string,
                  ) => {
@@ -3579,7 +3583,7 @@ index dde93b1..2babca5 100644
                      this.emit(
                          MatrixRTCSessionEvent.EncryptionKeyChanged,
                          keyBin,
-@@ -626,6 +655,10 @@ export class MatrixRTCSession extends TypedEventEmitter<
+@@ -626,6 +659,10 @@ export class MatrixRTCSession extends TypedEventEmitter<
                  },
                  this.logger,
              );
@@ -3590,7 +3594,7 @@ index dde93b1..2babca5 100644
          }
  
          this.joinConfig = joinConfig;
-@@ -638,6 +671,9 @@ export class MatrixRTCSession extends TypedEventEmitter<
+@@ -638,6 +675,9 @@ export class MatrixRTCSession extends TypedEventEmitter<
              this.emit(MatrixRTCSessionEvent.JoinStateChanged, this.isJoined());
          });
          this.encryptionManager.join(joinConfig, publishedTransports);
@@ -3600,16 +3604,19 @@ index dde93b1..2babca5 100644
  
          this.emit(MatrixRTCSessionEvent.JoinStateChanged, true);
      }
-@@ -659,6 +695,8 @@ export class MatrixRTCSession extends TypedEventEmitter<
+@@ -658,7 +698,11 @@ export class MatrixRTCSession extends TypedEventEmitter<
+ 
          this.logger.info(`Leaving call session in room ${this.roomSubset.roomId}`);
  
++        // Aether: before anything else, so it can still use the media room.
++        this.aetherSayBye();
          this.encryptionManager!.leave();
 +        this.client.off(ClientEvent.ReceivedToDeviceMessage, this.aetherOnToDeviceMessage);
 +        this.aetherKeyTransport = undefined;
  
          const leavePromise = this.membershipManager!.leave(timeout);
          this.emit(MatrixRTCSessionEvent.JoinStateChanged, false);
-@@ -666,6 +704,298 @@ export class MatrixRTCSession extends TypedEventEmitter<
+@@ -666,6 +710,463 @@ export class MatrixRTCSession extends TypedEventEmitter<
          return await leavePromise;
      }
  
@@ -3638,6 +3645,163 @@ index dde93b1..2babca5 100644
 +    private aetherReplacesJoinIds: string[] = [];
 +    /** Aether: the latest join ids each device's membership in room state had, by `user|device`. */
 +    private readonly aetherJoinIdsInState = new Map<string, string[]>();
++    /**
++     * Aether: the participations whose device said farewell, by `user|device`, then by join id, with when it was
++     * taken. A device that joins again and leaves again before room state catches up has several.
++     */
++    private readonly aetherByes = new Map<string, Map<string, number>>();
++    /**
++     * Aether: the last participation of each device that left our list of members lately, by `user|device`, and in
++     * which recalculation it left (see {@link aetherLeftOnPurpose}).
++     */
++    private readonly aetherDepartures = new Map<
++        string,
++        { userId: string; deviceId: string; joinId?: string; at: number; recalculation: number }
++    >();
++    /** Aether: counts the recalculations of the members, to tell which departures went together. */
++    private aetherRecalculations = 0;
++
++    /** Aether: the participation we last said farewell to, so that it is said once. */
++    private aetherByeJoinId?: string;
++
++    /**
++     * Aether: tells the other members that we are leaving our current participation (a farewell, see
++     * {@link BYE_EVENT_TYPE}): through the media room, which is fastest, and through the homeserver in case that
++     * copy is lost. The app calls it as the user asks to leave, ahead of the media layer's own leave, which takes a
++     * moment to get here; leaving the session says it too. The media room is kept open while it is encrypted (see
++     * {@link CallCarrier.hold}). Members who do not take it see us leave once our membership event reaches them.
++     */
++    public aetherSayBye(): void {
++        const joinId = (this.membershipManager as { aetherCurrentJoinId?: string } | undefined)?.aetherCurrentJoinId;
++        const ownUserId = this.client.getUserId();
++        const ownDeviceId = this.client.getDeviceId();
++        if (!joinId || !this.isJoined() || this.aetherByeJoinId === joinId) return;
++        this.aetherByeJoinId = joinId;
++        const devices = this.memberships
++            .filter((m) => !(m.userId === ownUserId && m.deviceId === ownDeviceId))
++            .map((m) => ({ userId: m.userId, deviceId: m.deviceId }));
++        if (devices.length === 0) return;
++        const bye: ByeContent = { room_id: this.roomSubset.roomId, join_id: joinId, ts: Date.now() };
++        const carrier = this.aetherCarrier;
++        if (carrier) {
++            const sending = sendSealed(this.client, carrier, BYE_EVENT_TYPE, devices, { ...bye }).then(
++                (sent) => this.logger.info(`Said farewell to ${sent.length} device(s) through the media room`),
++                (error) => this.logger.warn("Could not say farewell through the media room", error),
++            );
++            carrier.hold?.(sending);
++        }
++        this.client
++            .encryptAndSendToDevice(BYE_EVENT_TYPE, devices, { ...bye })
++            .catch((error) => this.logger.warn("Could not say farewell through the homeserver", error));
++    }
++
++    /**
++     * Aether: takes a member's farewell (see {@link aetherSayBye}). Once its Olm encryption authenticates the
++     * sending device, the participation it names leaves the call at once, if it is the one we count the device in:
++     * a farewell only ever ends its own sender's participation, and no later one of the same device.
++     */
++    private async aetherTakeBye(
++        content: Partial<ByeContent>,
++        { sender, senderDevice }: { sender: string; senderDevice?: string },
++    ): Promise<void> {
++        const { join_id: joinId, ts } = content;
++        if (content.room_id !== this.roomSubset.roomId || !senderDevice) return;
++        if (typeof joinId !== "string" || typeof ts !== "number" || Math.abs(Date.now() - ts) > HELLO_MAX_AGE_MS) return;
++        if (sender === this.client.getUserId() && senderDevice === this.client.getDeviceId()) return;
++        const counted = this.memberships.find((m) => m.userId === sender && m.deviceId === senderDevice);
++        if (counted?.aetherJoinId !== joinId) return;
++        const key = `${sender}|${senderDevice}`;
++        const byes = this.aetherByes.get(key) ?? new Map<string, number>();
++        byes.set(joinId, Date.now());
++        // The recalculation below keeps the farewells of the device few (see aetherWithoutByes).
++        this.aetherByes.set(key, byes);
++        const provisional = this.aetherProvisional.get(key);
++        if (provisional?.membership.aetherJoinId === joinId) {
++            clearTimeout(provisional.timer);
++            this.aetherProvisional.delete(key);
++            this.aetherHelloWindows.delete(key);
++        }
++        this.aetherRetire(sender, senderDevice, joinId);
++        this.logger.info(`Took the farewell of ${key}`);
++        await this.ensureRecalculateSessionMembers();
++    }
++
++    /**
++     * Aether: whether someone who just left the call did so on purpose: the participation that left (of the device
++     * given, or the last to leave of any of theirs) said farewell, within {@link BYE_REMEMBERED_MS}. Without a
++     * farewell, a membership that disappears may come back at once, as when its device lost its connection and joins
++     * again. A farewell counts only for the participation it ended, not for a later one that drops.
++     *
++     * @param userId - Who left.
++     * @param deviceId - Which of their devices; whichever left last if not given.
++     */
++    public aetherLeftOnPurpose(userId: string, deviceId?: string): boolean {
++        const now = Date.now();
++        const departed = [...this.aetherDepartures.values()].filter(
++            (d) =>
++                d.userId === userId &&
++                (deviceId === undefined || d.deviceId === deviceId) &&
++                now - d.at < BYE_REMEMBERED_MS,
++        );
++        if (departed.length === 0) return false;
++        const last = Math.max(...departed.map((d) => d.recalculation));
++        return departed
++            .filter((d) => d.recalculation === last)
++            .every((d) => d.joinId !== undefined && this.aetherByes.get(`${d.userId}|${d.deviceId}`)?.has(d.joinId));
++    }
++
++    /**
++     * Aether: notes the participations that are no longer members since the last recalculation, for
++     * {@link aetherLeftOnPurpose}, and forgets those that left long enough ago.
++     */
++    private aetherNoteDepartures(before: CallMembership[], after: CallMembership[]): void {
++        const now = Date.now();
++        const recalculation = ++this.aetherRecalculations;
++        for (const m of before) {
++            const stays = after.some(
++                (n) => n.userId === m.userId && n.deviceId === m.deviceId && n.aetherJoinId === m.aetherJoinId,
++            );
++            if (stays) continue;
++            const { userId, deviceId, aetherJoinId: joinId } = m;
++            this.aetherDepartures.set(`${userId}|${deviceId}`, { userId, deviceId, joinId, at: now, recalculation });
++        }
++        for (const [key, { at }] of this.aetherDepartures) {
++            if (now - at >= BYE_REMEMBERED_MS) this.aetherDepartures.delete(key);
++        }
++    }
++
++    /**
++     * Aether: the memberships of room state without the participations whose device said farewell, which room state
++     * may go on showing until the leave event reaches us. A farewell is forgotten once room state has moved past its
++     * participation and {@link BYE_REMEMBERED_MS} have passed, or sooner once a device has more than
++     * {@link BYES_KEPT_PER_DEVICE}, oldest first. A farewell whose participation room state still shows is never
++     * forgotten: that participation would come back into the call.
++     */
++    private aetherWithoutByes(fromState: CallMembership[]): CallMembership[] {
++        if (this.aetherByes.size === 0) return fromState;
++        const now = Date.now();
++        const result = fromState.filter(
++            (m) =>
++                m.aetherJoinId === undefined || !this.aetherByes.get(`${m.userId}|${m.deviceId}`)?.has(m.aetherJoinId),
++        );
++        for (const [key, byes] of this.aetherByes) {
++            // User ids have no "|"; device ids might.
++            const separator = key.indexOf("|");
++            const [userId, deviceId] = [key.slice(0, separator), key.slice(separator + 1)];
++            const stillInState = (joinId: string): boolean =>
++                fromState.some((m) => m.userId === userId && m.deviceId === deviceId && m.aetherJoinId === joinId);
++            for (const [joinId, at] of byes) {
++                if (now - at >= BYE_REMEMBERED_MS && !stillInState(joinId)) byes.delete(joinId);
++            }
++            // A device that joins and leaves again many times before room state catches up may have more.
++            for (const joinId of byes.keys()) {
++                if (byes.size <= BYES_KEPT_PER_DEVICE) break;
++                if (!stillInState(joinId)) byes.delete(joinId);
++            }
++            if (byes.size === 0) this.aetherByes.delete(key);
++        }
++        return result;
++    }
 +
 +    /**
 +     * Aether: sets or clears the call's fast lane: the media layer passes it once its media room (LiveKit) is
@@ -3720,6 +3884,12 @@ index dde93b1..2babca5 100644
 +     * is what lets the members exchange keys with the joiner now: nobody gets a key without appearing in the call.
 +     */
 +    private readonly aetherOnToDeviceMessage = ({ message, encryptionInfo }: ReceivedToDeviceMessage): void => {
++        if (message.type === BYE_EVENT_TYPE && encryptionInfo && this.isJoined()) {
++            void this.aetherTakeBye(message.content as Partial<ByeContent>, encryptionInfo).catch((error) =>
++                this.logger.warn("Could not take a farewell", error),
++            );
++            return;
++        }
 +        if (message.type !== HELLO_EVENT_TYPE || !encryptionInfo || !this.isJoined()) return;
 +        void this.aetherTakeHello(message.content as Partial<HelloContent>, encryptionInfo).catch((error) =>
 +            this.logger.warn("Could not take a hello", error),
@@ -3845,6 +4015,8 @@ index dde93b1..2babca5 100644
 +            const seen = this.aetherJoinIdsInState.get(key) ?? [];
 +            if (!seen.includes(m.aetherJoinId)) this.aetherJoinIdsInState.set(key, [...seen, m.aetherJoinId].slice(-8));
 +        }
++        // Participations whose device said farewell are over, whatever room state still shows.
++        fromState = this.aetherWithoutByes(fromState);
 +        // A device's next membership event ends the time its hellos counted for.
 +        for (const [key, { stateEventId, joinId, stateKey }] of this.aetherHelloWindows) {
 +            // User ids have no "|"; device ids might.
@@ -3908,7 +4080,7 @@ index dde93b1..2babca5 100644
      /**
       * Get the call intent for the current call, based on what members are advertising. If one or more
       * members disagree on the current call intent, or nobody specifies one then `undefined` is returned.
-@@ -883,10 +1213,12 @@ export class MatrixRTCSession extends TypedEventEmitter<
+@@ -883,11 +1384,14 @@ export class MatrixRTCSession extends TypedEventEmitter<
          // Needs to be computed before `this.memberships` is updated below, since it is derived from it.
          const wasKeyRotationSuppressed = this.isKeyRotationSuppressed;
  
@@ -3923,9 +4095,11 @@ index dde93b1..2babca5 100644
 +                this.calculateMembershipsOpts,
 +            ),
          );
++        this.aetherNoteDepartures(oldMemberships, this.memberships);
  
          const changed =
-@@ -920,9 +1252,8 @@ export class MatrixRTCSession extends TypedEventEmitter<
+             oldMemberships.length != this.memberships.length ||
+@@ -920,9 +1424,8 @@ export class MatrixRTCSession extends TypedEventEmitter<
              // If anyone else joins the session it is no longer our responsibility to send the notification.
              // (If we were the joiner we already did sent the notification in the block above.)
              if (this.memberships.length > 0) this.pendingNotificationToSend = undefined;
@@ -3938,10 +4112,10 @@ index dde93b1..2babca5 100644
          this.encryptionManager?.onMembershipsUpdate(oldMemberships);
 diff --git a/src/matrixrtc/AetherFastLane.ts b/src/matrixrtc/AetherFastLane.ts
 new file mode 100644
-index 0000000..1989adf
+index 0000000..94bde68
 --- /dev/null
 +++ b/src/matrixrtc/AetherFastLane.ts
-@@ -0,0 +1,113 @@
+@@ -0,0 +1,146 @@
 +/**
 + * Aether: the call's fast lane.
 + *
@@ -3969,6 +4143,34 @@ index 0000000..1989adf
 +
 +/** The to-device event type of a joiner's hello. Its content is {@link HelloContent}. */
 +export const HELLO_EVENT_TYPE = "io.aether.call.hello";
++
++/**
++ * The to-device event type of a member's farewell, sent as it leaves the call. Its content is {@link ByeContent}.
++ *
++ * Leaving takes the leaver's membership event through the homeserver and the other members' sync, the slowest way
++ * the others can learn it. The farewell reaches them through the media room first, Olm-encrypted like a hello, so
++ * they can take the leaver out of the call at once, and know the leave was meant rather than a dropped connection.
++ */
++export const BYE_EVENT_TYPE = "io.aether.call.bye";
++
++/** How long a member counts as having left on purpose after its farewell was taken. */
++export const BYE_REMEMBERED_MS = 30_000;
++
++/**
++ * How many of a device's farewells are kept while room state may still show their participations, besides those
++ * whose participation it does show, which are always kept.
++ */
++export const BYES_KEPT_PER_DEVICE = 8;
++
++/** The content of a {@link BYE_EVENT_TYPE} to-device event. */
++export interface ByeContent {
++    /** The room of the call left. */
++    room_id: string;
++    /** The join id of the participation that ends: a farewell ends no other participation of the device. */
++    join_id: string;
++    /** When it was sent, by the sender's clock. */
++    ts: number;
++}
 +
 +/** How long a membership known only from a hello counts, waiting for its state event. */
 +export const PROVISIONAL_MEMBERSHIP_MS = 8_000;
@@ -4010,6 +4212,11 @@ index 0000000..1989adf
 +    canReach(userId: string, deviceId: string): boolean;
 +    /** Sends an Olm-encrypted to-device message to a device in the media room. Delivery is best effort. */
 +    send(userId: string, deviceId: string, message: SealedMessage): void;
++    /**
++     * Keeps the media room connected until `until` settles, for a little while at most, so that a message still
++     * being encrypted as we leave the call goes out before the room closes.
++     */
++    hold?(until: Promise<unknown>): void;
 +}
 +
 +/**

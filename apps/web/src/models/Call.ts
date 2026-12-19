@@ -1299,6 +1299,16 @@ export class ElementCall extends Call {
     }
 
     /**
+     * Whether someone who just left this call did so on purpose: the participation of theirs that went last said
+     * farewell as it left (Aether's call farewell). Others' memberships also disappear when their connection drops and
+     * comes back, which this tells apart, also after an earlier farewell of theirs. Clients that do not say farewell
+     * are never reported as leaving on purpose.
+     */
+    public leftOnPurpose(userId: string): boolean {
+        return this.session.aetherLeftOnPurpose(userId);
+    }
+
+    /**
      * Who has a membership but no media connection, and who has one, while this device's media connection is up; null
      * while it is not (see DmCallRinger.reportWaitingForMedia).
      */
@@ -1402,6 +1412,9 @@ export class ElementCall extends Call {
             return super.disconnect();
         }
         if (this.desktopDisconnect) return this.desktopDisconnect;
+        // The others hear of it first: the call's own leave reaches the session only once the engine has handled the
+        // hangup, and by then its farewell may not make it out of the media room before it closes.
+        this.session.aetherSayBye();
         // Leaving is local: the cue answers the click, before the rest of the app and the engine catch up.
         this.playLeaveCue();
         this.setLocalLeavePending(true);
