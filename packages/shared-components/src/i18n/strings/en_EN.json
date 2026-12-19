@@ -887,6 +887,7 @@
             "recording": "Press a key · Esc to cancel",
             "title": "Keybinds"
         },
+        "live_badge": "LIVE",
         "message_display": {
             "compact": "Compact",
             "compact_description": "Time, name and message share one line, so more of the conversation fits.",
