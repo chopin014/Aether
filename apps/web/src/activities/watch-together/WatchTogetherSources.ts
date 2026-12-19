@@ -53,12 +53,26 @@ function youTubeId(url: URL): string | undefined {
     if (kind === "shorts" || kind === "live" || kind === "embed" || kind === "v") return id;
 }
 
-/**
- * Recognises a link the shared player can play: any common form of YouTube video link, or an https link to an
- * audio or video file. With `sites`, any other https page is a site to watch together in the desktop app. Returns
- * undefined for anything else, including text that merely contains a link.
- */
-export function parsePlayableLink(text: string, options: { sites?: boolean } = {}): PlayableLink | undefined {
+/** A link to a YouTube playlist, possibly opened at one of its videos. */
+export interface PlaylistLink {
+    /** The playlist ID, from the link's `list=` parameter. */
+    readonly list: string;
+    /** The video the link opens at, for a link to a video inside a playlist. */
+    readonly video?: PlayableLink;
+    /**
+     * An automatic mix such as "My Mix" or a song's radio. YouTube makes a different one for each viewer and keeps
+     * adding to it, so it cannot be shared as a list.
+     */
+    readonly mix: boolean;
+}
+
+const YOUTUBE_LIST_ID = /^[A-Za-z0-9_-]{2,64}$/;
+
+/** Mixes start with RD; YouTube Music's curated playlists (RDCLAK…) share the prefix but are ordinary lists. */
+const isMix = (list: string): boolean => list.startsWith("RD") && !list.startsWith("RDCLAK");
+
+/** Parses user input as an http(s) URL, adding https:// when there is no scheme. */
+function parseUrl(text: string): URL | undefined {
     const trimmed = text.trim();
     if (!trimmed || /\s/.test(trimmed) || trimmed.length > 2048) return;
     let url: URL;
@@ -68,6 +82,37 @@ export function parsePlayableLink(text: string, options: { sites?: boolean } = {
         return;
     }
     if (url.protocol !== "https:" && url.protocol !== "http:") return;
+    return url;
+}
+
+/**
+ * Recognises a link to a YouTube playlist: a playlist page (`youtube.com/playlist?list=…`, also on
+ * `music.youtube.com` and `m.youtube.com`), a video watched inside a playlist (`watch?v=…&list=…`,
+ * `youtu.be/…?list=…`) or a playlist embed. Returns undefined for anything else, including single videos.
+ */
+export function parsePlaylistLink(text: string): PlaylistLink | undefined {
+    const url = parseUrl(text);
+    if (!url) return;
+    const host = url.hostname.toLowerCase();
+    if (host !== "youtu.be" && !YOUTUBE_HOSTS.has(host)) return;
+    const list = url.searchParams.get("list");
+    if (!list || !YOUTUBE_LIST_ID.test(list)) return;
+    const mix = isMix(list);
+    // "videoseries" happens to look like a video ID, so the embed of a whole playlist is checked first.
+    if (url.pathname === "/playlist" || url.pathname === "/embed/videoseries") return { list, mix };
+    const video = parsePlayableLink(url.href);
+    if (video?.source === "youtube") return { list, video, mix };
+    if (url.pathname === "/watch" && !url.searchParams.has("v")) return { list, mix };
+}
+
+/**
+ * Recognises a link the shared player can play: any common form of YouTube video link, or an https link to an
+ * audio or video file. With `sites`, any other https page is a site to watch together in the desktop app. Returns
+ * undefined for anything else, including text that merely contains a link.
+ */
+export function parsePlayableLink(text: string, options: { sites?: boolean } = {}): PlayableLink | undefined {
+    const url = parseUrl(text);
+    if (!url) return;
     const id = youTubeId(url);
     if (id !== undefined) {
         if (!YOUTUBE_ID.test(id)) return;
