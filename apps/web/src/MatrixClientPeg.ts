@@ -9,7 +9,14 @@ SPDX-License-Identifier: AGPL-3.0-only OR GPL-3.0-only OR LicenseRef-Element-Com
 Please see LICENSE files in the repository root for full details.
 */
 
-import { type IStartClientOpts, type MatrixClient, MemoryStore, PendingEventOrdering } from "matrix-js-sdk/src/matrix";
+import {
+    ClientEvent,
+    type IStartClientOpts,
+    type MatrixClient,
+    MemoryStore,
+    PendingEventOrdering,
+    SyncState,
+} from "matrix-js-sdk/src/matrix";
 import * as utils from "matrix-js-sdk/src/utils";
 import { logger } from "matrix-js-sdk/src/logger";
 import type { X509ClientInitOpts } from "@element-hq/element-web-module-api";
@@ -36,6 +43,9 @@ import { initialiseDehydrationIfEnabled } from "./utils/device/dehydration";
 import { LegacyCryptoStoreError } from "./utils/LegacyCryptoStoreError.ts";
 import { markStartup } from "./performance/StartupTimings";
 import { parseQsFromFragment } from "./vector/url_utils";
+
+/** How a sliding sync loop started by the client ended. */
+type SlidingSyncLoopOutcome = Parameters<NonNullable<IStartClientOpts["onSlidingSyncLoopEnded"]>>[0];
 
 export interface MatrixClientPegAssignOpts {
     /**
@@ -405,6 +415,12 @@ class MatrixClientPegClass implements IMatrixClientPeg {
             opts.slidingSyncSnapshot = SlidingSyncManager.instance.snapshotLoader(this.matrixClient);
             // A resumed start continues from its checkpoint, committing each response before acknowledging it.
             opts.slidingSyncResume = SlidingSyncManager.instance.resumeFor(this.matrixClient);
+            if (opts.slidingSyncResume) {
+                opts.onSlidingSyncLoopEnded = (outcome): void =>
+                    void this.recoverResumedSync(client, outcome).catch((error) =>
+                        logger.error("MatrixClientPeg: could not recover from the resumed sliding sync ending", error),
+                    );
+            }
             // The saved rooms are applied in batches, each worked out once by what depends on every room.
             opts.slidingSyncSavedRoomsBatch = SlidingSyncManager.instance.holdForSavedRooms;
             this.fallBackWhenSlidingSyncFails(this.matrixClient);
@@ -473,6 +489,44 @@ class MatrixClientPegClass implements IMatrixClientPeg {
 
     /** Reload, to use regular sync, once no call is connected, if the client still syncs with sliding sync. */
     private async reloadOnceNoCall(client: MatrixClient): Promise<void> {
+        await this.waitForNoCall("sliding sync fails on this server; using regular sync once the call ends");
+        if (!SlidingSyncManager.instance.isActiveFor(client)) return;
+        logger.warn("MatrixClientPeg: sliding sync fails on this server; reloading to use regular sync");
+        await this.fenceResume(client);
+        PlatformPeg.get()?.reload();
+    }
+
+    /**
+     * Recover a resumed sliding sync connection that ended by itself. Whatever was saved to resume is fenced first,
+     * so the next start syncs afresh. A rejected position reloads into that fresh start; any other failure does so
+     * once per browser session, then shows the sync error instead of reloading again. Reloading hangs up on a call,
+     * so it waits for any call to end.
+     */
+    private async recoverResumedSync(client: MatrixClient, outcome: SlidingSyncLoopOutcome): Promise<void> {
+        if (outcome.stopped) return;
+        const userId = client.getUserId();
+        const deviceId = client.getDeviceId();
+        if (!userId || !deviceId) return;
+        await this.fenceResume(client);
+        if (outcome.rejected) {
+            logger.warn("MatrixClientPeg: the saved sliding sync position was rejected; starting afresh");
+            // The fence above already keeps the next start from resuming; this also holds if it could not be kept.
+            ResumeSession.instance.setFreshStartBypass(userId, deviceId);
+        } else if (ResumeSession.instance.takeRecoveryRetry(userId, deviceId)) {
+            logger.warn("MatrixClientPeg: the resumed sliding sync failed; starting afresh", outcome.error);
+        } else {
+            logger.error("MatrixClientPeg: the resumed sliding sync failed again", outcome.error);
+            const error = outcome.error instanceof Error ? outcome.error : new Error(String(outcome.error));
+            client.emit(ClientEvent.Sync, SyncState.Error, client.getSyncState(), { error });
+            return;
+        }
+        await this.waitForNoCall("reloading to sync afresh once the call ends");
+        if (!SlidingSyncManager.instance.isActiveFor(client)) return;
+        PlatformPeg.get()?.reload();
+    }
+
+    /** Wait until no call is connected, logging the given reason if one is. */
+    private async waitForNoCall(reason: string): Promise<void> {
         // Loaded here: the call stores depend on this module.
         const [{ CallStore, CallStoreEvent }, { SDKContextClass }, { LegacyCallHandlerEvent }] = await Promise.all([
             import("./stores/CallStore"),
@@ -483,7 +537,7 @@ class MatrixClientPegClass implements IMatrixClientPeg {
         const legacyCalls = SDKContextClass.instance.legacyCallHandler;
         const inCall = (): boolean => calls.connectedCalls.size > 0 || legacyCalls.getAllActiveCalls().length > 0;
         if (inCall()) {
-            logger.warn("MatrixClientPeg: sliding sync fails on this server; using regular sync once the call ends");
+            logger.warn(`MatrixClientPeg: ${reason}`);
             await new Promise<void>((resolve) => {
                 const check = (): void => {
                     if (inCall()) return;
@@ -497,10 +551,6 @@ class MatrixClientPegClass implements IMatrixClientPeg {
                 legacyCalls.on(LegacyCallHandlerEvent.CallState, check);
             });
         }
-        if (!SlidingSyncManager.instance.isActiveFor(client)) return;
-        logger.warn("MatrixClientPeg: sliding sync fails on this server; reloading to use regular sync");
-        await this.fenceResume(client);
-        PlatformPeg.get()?.reload();
     }
 
     /**

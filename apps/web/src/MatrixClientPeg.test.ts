@@ -10,7 +10,14 @@ Please see LICENSE files in the repository root for full details.
 
 import { vi, describe, it, expect, beforeEach, afterEach } from "vitest";
 import { logger } from "matrix-js-sdk/src/logger";
-import { ClientEvent, MatrixError, type IPushRules, type MatrixClient } from "matrix-js-sdk/src/matrix";
+import {
+    ClientEvent,
+    type IPushRules,
+    type IStartClientOpts,
+    type MatrixClient,
+    MatrixError,
+    SyncState,
+} from "matrix-js-sdk/src/matrix";
 import fetchMock from "@fetch-mock/vitest";
 import { advanceDateAndTime, stubClient, createTestClient } from "test-utils";
 
@@ -475,6 +482,103 @@ describe("MatrixClientPeg", () => {
                     await testPeg.start();
                     expect(resumeFor).toHaveBeenCalledWith(testPeg.safeGet());
                     expect(startClient.mock.calls[0][0]?.slidingSyncResume).toBe(resume);
+                });
+
+                describe("when a resumed connection ends by itself", () => {
+                    let reload: ReturnType<typeof vi.fn>;
+                    let order: string[];
+
+                    beforeEach(() => {
+                        vi.spyOn(SlidingSyncManager.instance, "serverOffersSlidingSync").mockResolvedValue(true);
+                        vi.spyOn(SlidingSyncManager.instance, "setup").mockResolvedValue(undefined);
+                        vi.spyOn(SlidingSyncManager.instance, "isActiveFor").mockReturnValue(true);
+                        vi.spyOn(SlidingSyncManager.instance, "resumeFor").mockReturnValue({
+                            pos: "saved",
+                            connId: "aether-resume-v1",
+                            shape: "s",
+                            checkpoint: vi.fn(),
+                        });
+                        order = [];
+                        vi.spyOn(ResumeSession.instance, "invalidate").mockImplementation(
+                            async () => void order.push("fence"),
+                        );
+                        reload = vi.fn(() => order.push("reload"));
+                        vi.spyOn(PlatformPeg, "get").mockReturnValue({ reload } as unknown as BasePlatform);
+                    });
+
+                    afterEach(() => sessionStorage.clear());
+
+                    /** Start the client, and return how its sliding sync loop is told to end. */
+                    async function start(): Promise<NonNullable<IStartClientOpts["onSlidingSyncLoopEnded"]>> {
+                        const startClient = vi.spyOn(testPeg.safeGet(), "startClient").mockResolvedValue(undefined);
+                        await testPeg.start();
+                        const ended = startClient.mock.calls.at(-1)![0]?.onSlidingSyncLoopEnded;
+                        expect(ended).toBeDefined();
+                        return ended!;
+                    }
+
+                    async function settle(): Promise<void> {
+                        await vi.dynamicImportSettled();
+                        for (let i = 0; i < 20; i++) await Promise.resolve();
+                    }
+
+                    it("leaves a loop the client stopped itself alone", async () => {
+                        (await start())({ stopped: true });
+                        await settle();
+                        expect(order).toEqual([]);
+                    });
+
+                    it("fences a rejected position and reloads once into a fresh start", async () => {
+                        (await start())({ stopped: false, rejected: new Error("M_UNKNOWN_POS") });
+                        await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+                        expect(order).toEqual(["fence", "reload"]);
+                        const client = testPeg.safeGet();
+                        expect(
+                            ResumeSession.instance.consumeFreshStartBypass(client.getUserId()!, client.getDeviceId()!),
+                        ).toBe(true);
+                    });
+
+                    it("reloads after a failure once per session, then shows the sync error", async () => {
+                        const failure = new Error("could not apply");
+                        (await start())({ stopped: false, error: failure });
+                        await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+                        expect(order).toEqual(["fence", "reload"]);
+
+                        // The start after that reload fails as well.
+                        const syncState = vi.fn();
+                        testPeg.safeGet().on(ClientEvent.Sync, syncState);
+                        (await start())({ stopped: false, error: failure });
+                        await vi.waitFor(() =>
+                            expect(syncState).toHaveBeenCalledWith(SyncState.Error, expect.anything(), {
+                                error: failure,
+                            }),
+                        );
+                        await settle();
+                        expect(order).toEqual(["fence", "reload", "fence"]);
+                    });
+
+                    it("reloads only once a call has ended, as reloading would hang up on it", async () => {
+                        const { CallStore, CallStoreEvent } = await import("./stores/CallStore");
+                        const connected = new Set([{} as never]);
+                        vi.spyOn(CallStore.instance, "connectedCalls", "get").mockImplementation(() => connected);
+                        (await start())({ stopped: false, rejected: new Error("M_UNKNOWN_POS") });
+                        await settle();
+                        // Fenced at once; only the reload waits.
+                        expect(order).toEqual(["fence"]);
+
+                        connected.clear();
+                        CallStore.instance.emit(CallStoreEvent.ConnectedCalls, connected);
+                        await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+                    });
+                });
+
+                it("does not watch an ordinary connection's loop for recovery", async () => {
+                    vi.spyOn(SlidingSyncManager.instance, "serverOffersSlidingSync").mockResolvedValue(true);
+                    vi.spyOn(SlidingSyncManager.instance, "setup").mockResolvedValue(undefined);
+                    vi.spyOn(SlidingSyncManager.instance, "resumeFor").mockReturnValue(undefined);
+                    const startClient = vi.spyOn(testPeg.safeGet(), "startClient").mockResolvedValue(undefined);
+                    await testPeg.start();
+                    expect(startClient.mock.calls[0][0]?.onSlidingSyncLoopEnded).toBeUndefined();
                 });
 
                 it("sets the manager up without an adoption for an ordinary start", async () => {
