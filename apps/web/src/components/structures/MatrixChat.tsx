@@ -352,9 +352,10 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
             // we failed to get the lock. onSessionLockStolen should already have been called, so nothing left to do.
             return;
         }
-        // A login with resumable sliding sync state is owned by one window at a time. Until this one owns it, it
-        // opens no crypto, touches no saved rooms and syncs nothing: the window before it may still be finishing.
-        if (ResumeSession.instance.hasPriorState()) {
+        // A login with resumable sliding sync, or state saved by it, is owned by one window at a time. Until this one
+        // owns it, it opens no crypto, touches no saved rooms and syncs nothing: the window before it may still be
+        // finishing.
+        if (SettingsStore.getValue("feature_sliding_sync_resume") || ResumeSession.instance.hasPriorState()) {
             await ResumeSession.instance.acquire(() => !Lifecycle.isSessionLockStolen());
             if (Lifecycle.isSessionLockStolen()) return;
         }

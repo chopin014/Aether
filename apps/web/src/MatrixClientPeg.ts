@@ -369,8 +369,7 @@ class MatrixClientPegClass implements IMatrixClientPeg {
         const client = this.matrixClient;
         const plan = await ResumeSession.instance.plan(
             {
-                // Turned on by `feature_sliding_sync_resume` once a resumed connection can make its first request.
-                enabled: false,
+                enabled: !!SettingsStore.getValue("feature_sliding_sync_resume"),
                 userId: client.getUserId(),
                 deviceId: client.getDeviceId(),
                 isGuest: client.isGuest(),

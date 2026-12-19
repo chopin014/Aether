@@ -191,6 +191,33 @@ test.describe("Sliding Sync", () => {
         await expect(dialog.getByRole("button", { name: "Cancel" })).toHaveAttribute("aria-disabled", "true");
     });
 
+    test("continues from where this device left off on the next start, with resuming turned on", async ({
+        page,
+        app,
+        testRoom,
+    }) => {
+        // Resuming is kept on this device only, and applies from the next start.
+        await page.evaluate(() => localStorage.setItem("mx_labs_feature_feature_sliding_sync_resume", "true"));
+        await page.reload();
+        await page.getByRole("option", { name: "Open room Test Room" }).click();
+        await app.client.sendMessage(testRoom.roomId, "Before the restart");
+        await expect(page.getByText("Before the restart")).toBeVisible();
+        // Each answer is saved before the next request acknowledges it: let a few go by.
+        await page.waitForTimeout(3000);
+
+        const firstRequest = page.waitForRequest("**/org.matrix.simplified_msc3575/sync**");
+        await page.reload();
+        const request = await firstRequest;
+        // The first request continues the saved connection instead of starting afresh.
+        expect(new URL(request.url()).searchParams.get("pos")).toBeTruthy();
+        expect(request.postDataJSON().conn_id).toBe("aether-resume-v1");
+        await expect(page.getByText("Before the restart")).toBeVisible();
+
+        // It keeps syncing from there.
+        await app.client.sendMessage(testRoom.roomId, "After the restart");
+        await expect(page.getByText("After the restart")).toBeVisible();
+    });
+
     test.describe("in the desktop shell", () => {
         test.use({ config: { features: { feature_simplified_sliding_sync: true, feature_desktop_shell: true } } });
 

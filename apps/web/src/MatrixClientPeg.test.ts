@@ -595,6 +595,21 @@ describe("MatrixClientPeg", () => {
                     });
                 });
 
+                it.each([
+                    [false, false],
+                    [true, true],
+                ])("plans a resume only with resuming turned on (%s)", async (on, enabled) => {
+                    vi.spyOn(SlidingSyncManager.instance, "serverOffersSlidingSync").mockResolvedValue(true);
+                    vi.spyOn(SlidingSyncManager.instance, "setup").mockResolvedValue(undefined);
+                    const getValue = vi.mocked(SettingsStore.getValue).getMockImplementation()!;
+                    vi.mocked(SettingsStore.getValue).mockImplementation((name, ...args) =>
+                        name === "feature_sliding_sync_resume" ? on : getValue(name, ...args),
+                    );
+                    const plan = vi.spyOn(ResumeSession.instance, "plan").mockResolvedValue({ kind: "ordinary" });
+                    await testPeg.start();
+                    expect(plan.mock.calls[0][0].enabled).toBe(enabled);
+                });
+
                 it("gives the client the manager's repair for restored timelines' lost history", async () => {
                     vi.spyOn(SlidingSyncManager.instance, "serverOffersSlidingSync").mockResolvedValue(true);
                     vi.spyOn(SlidingSyncManager.instance, "setup").mockResolvedValue(undefined);
