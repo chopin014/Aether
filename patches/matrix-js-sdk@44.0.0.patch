@@ -1643,14 +1643,17 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
  /**
   * A copy of SyncApi such that it can be used as a drop-in replacement for sync v2. For the actual
   * sliding sync API, see sliding-sync.ts or the class SlidingSync.
-@@ -428,7 +647,28 @@ export class SlidingSyncSdk {
+@@ -428,7 +647,31 @@ export class SlidingSyncSdk {
      private syncStateData?: ISyncStateData;
      private lastPos: string | null = null;
      private failCount = 0;
 +    private stopped = false;
 +    /** Ends the wait between failed attempts to fetch push rules. */
 +    private wakePushRules?: () => void;
-+    // The rejected resume position, if that is why a checkpointed loop ended.
++    // Set for a checkpointed loop: failures to apply saved or live data end it instead of being logged.
++    private strict = false;
++    // Why a checkpointed loop ended, other than by stop(): the first failure, or the rejected resume position.
++    private failure?: { error: unknown };
 +    private rejection?: Error;
 +    // The saved snapshot while its rooms are still being applied, and each room's restore once started. A room's
 +    // saved data is applied once, before any live data for it.
@@ -1672,7 +1675,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
  
      public constructor(
          private readonly slidingSync: SlidingSync,
-@@ -445,9 +685,11 @@ export class SlidingSyncSdk {
+@@ -445,9 +688,11 @@ export class SlidingSyncSdk {
  
          this.slidingSync.on(SlidingSyncEvent.Lifecycle, this.onLifecycle.bind(this));
          this.slidingSync.on(SlidingSyncEvent.RoomData, this.onRoomData.bind(this));
@@ -1685,7 +1688,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
          const extensions: Extension<any, any>[] = [
              new ExtensionToDevice(e2eeCollector),
              new ExtensionAccountData(this.client),
-@@ -455,28 +697,41 @@ export class SlidingSyncSdk {
+@@ -455,28 +700,59 @@ export class SlidingSyncSdk {
              new ExtensionReceipts(this.client),
              new ExtensionStickyEvents(this.client),
          ];
@@ -1711,8 +1714,6 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
 -                    roomData,
 -                );
 -                return;
--            }
--            room = _createAndReEmitRoom(this.client, roomId, this.opts);
 +    private async onRoomData(roomId: string, roomData: MSC3575RoomData, fromSnapshot = false): Promise<void> {
 +        // Live data lands on top of the room's saved data, which may still be waiting its turn.
 +        if (!fromSnapshot) {
@@ -1726,6 +1727,12 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
 +            return;
 +        }
 +        if (!roomData.initial) {
++            // A checkpointed loop has every joined room it was told about, saved or live: a change to one it lacks
++            // means what it builds on is incomplete. Invitations, knocks and the user's own departure carry no base.
++            const stripped = roomData.invite_state || (roomData as { knock_state?: unknown }).knock_state;
++            if (this.strict && !fromSnapshot && !stripped && !this.endsMembership(roomData)) {
++                throw new Error(`Sliding sync: no base for joined room ${roomId}`);
++            }
 +            this.syncOpts.logger.debug("initial flag not set but no stored room exists for room ", roomId, roomData);
 +            return;
 +        }
@@ -1736,12 +1743,25 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
 +            // A room seen for the first time that was not added, such as when adding it failed, leaves nothing waiting
 +            // for keys on it.
 +            if (this.client.getRoom(roomId) !== room) this.stopWaitingForKeys(roomId);
++        }
++    }
++
++    /** Whether room data carries the user's own leave or ban, so the room needs no base. */
++    private endsMembership(roomData: MSC3575RoomData): boolean {
++        const userId = this.client.getUserId();
++        let membership: unknown;
++        for (const event of [...(roomData.required_state ?? []), ...(roomData.timeline ?? [])]) {
++            if (event.type === EventType.RoomMember && (event as IStateEvent).state_key === userId) {
++                membership = event.content?.membership;
+             }
+-            room = _createAndReEmitRoom(this.client, roomId, this.opts);
          }
 -        await this.processRoomData(this.client, room, roomData);
++        return membership === KnownMembership.Leave || membership === KnownMembership.Ban;
      }
  
      private onLifecycle(state: SlidingSyncState, resp: MSC3575SlidingSyncResponse | null, err?: Error): void {
-@@ -484,13 +739,17 @@ export class SlidingSyncSdk {
+@@ -484,13 +760,17 @@ export class SlidingSyncSdk {
              this.syncOpts.logger.debug("onLifecycle", state, err);
          }
          switch (state) {
@@ -1760,7 +1780,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
                      this.updateSyncState(SyncState.Prepared, {
                          oldSyncToken: undefined,
                          nextSyncToken: resp.pos,
-@@ -512,7 +771,8 @@ export class SlidingSyncSdk {
+@@ -512,7 +792,8 @@ export class SlidingSyncSdk {
                  if (err) {
                      this.failCount += 1;
                      this.updateSyncState(
@@ -1770,7 +1790,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
                          {
                              error: new MatrixError(err),
                          },
-@@ -651,7 +911,12 @@ export class SlidingSyncSdk {
+@@ -651,7 +932,12 @@ export class SlidingSyncSdk {
          return false;
      }
  
@@ -1784,7 +1804,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
          roomData = ensureNameEvent(client, room.roomId, roomData);
          const stateEvents = mapEvents(this.client, room.roomId, roomData.required_state);
          // Prevent events from being decrypted ahead of time
-@@ -659,6 +924,8 @@ export class SlidingSyncSdk {
+@@ -659,6 +945,8 @@ export class SlidingSyncSdk {
          // room::decryptCriticalEvent is in charge of decrypting all the events
          // required for a client to function properly
          let timelineEvents = mapEvents(this.client, room.roomId, roomData.timeline, false);
@@ -1793,7 +1813,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
          const ephemeralEvents: MatrixEvent[] = []; // TODO this.mapSyncEventsFormat(joinObj.ephemeral);
  
          // TODO: handle threaded / beacon events
-@@ -669,6 +936,8 @@ export class SlidingSyncSdk {
+@@ -669,6 +957,8 @@ export class SlidingSyncSdk {
          // necessarily set `initial` in the latter case, so without checking `expanded_timeline` the older events would
          // be appended after the newer ones we already have.
          const expandedTimeline = roomData.expanded_timeline || roomData.unstable_expanded_timeline;
@@ -1802,7 +1822,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
          if (roomData.limited || roomData.initial || expandedTimeline) {
              // we should not know about any of these timeline entries if this is a genuinely new room.
              // If we do, then we've effectively done scrollback.
-@@ -703,20 +972,33 @@ export class SlidingSyncSdk {
+@@ -703,20 +993,33 @@ export class SlidingSyncSdk {
                      newEvents.unshift(recvEvent);
                  }
              }
@@ -1842,7 +1862,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
              // We track unread notifications ourselves in encrypted rooms, so don't
              // bother setting it here. We trust our calculations better than the
              // server's for this case, and therefore will assume that our non-zero
-@@ -738,7 +1020,11 @@ export class SlidingSyncSdk {
+@@ -738,7 +1041,11 @@ export class SlidingSyncSdk {
  
          if (roomData.invite_state) {
              const inviteStateEvents = mapEvents(this.client, room.roomId, roomData.invite_state);
@@ -1854,7 +1874,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
              if (roomData.initial) {
                  room.recalculate();
                  this.client.store.storeRoom(room);
-@@ -750,9 +1036,15 @@ export class SlidingSyncSdk {
+@@ -750,9 +1057,15 @@ export class SlidingSyncSdk {
              return;
          }
  
@@ -1871,7 +1891,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
              room.getLiveTimeline().setPaginationToken(roomData.prev_batch ?? null, EventTimeline.BACKWARDS);
          }
  
-@@ -809,14 +1101,49 @@ export class SlidingSyncSdk {
+@@ -809,14 +1122,49 @@ export class SlidingSyncSdk {
              }
          } */
  
@@ -1923,7 +1943,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
  
          room.setMSC4186SummaryData(roomData.heroes, roomData.joined_count, roomData.invited_count);
  
-@@ -825,6 +1152,19 @@ export class SlidingSyncSdk {
+@@ -825,6 +1173,20 @@ export class SlidingSyncSdk {
          room._unstable_addStickyEvents(timelineEvents.filter((e) => e.unstableStickyInfo !== undefined));
  
          room.recalculate();
@@ -1937,13 +1957,14 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
 +                    fromSnapshot,
 +                });
 +            } catch (error) {
++                if (this.strict) throw error;
 +                this.syncOpts.logger.warn("Room history observer failed", error);
 +            }
 +        }
          if (roomData.initial) {
              client.store.storeRoom(room);
              client.emit(ClientEvent.Room, room);
-@@ -832,17 +1172,15 @@ export class SlidingSyncSdk {
+@@ -832,17 +1194,15 @@ export class SlidingSyncSdk {
  
          // check if any timeline events should bing and add them to the notifEvents array:
          // we'll purge this once we've fully processed the sync response
@@ -1968,7 +1989,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
          ephemeralEvents.forEach(function (e) {
              client.emit(ClientEvent.Event, e);
          });
-@@ -853,6 +1191,82 @@ export class SlidingSyncSdk {
+@@ -853,6 +1213,82 @@ export class SlidingSyncSdk {
          room.decryptCriticalEvents();
      }
  
@@ -2051,7 +2072,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
      /**
       * Injects events into a room's model.
       * @param stateEventList - A list of state events. This is the state
-@@ -887,20 +1301,11 @@ export class SlidingSyncSdk {
+@@ -887,20 +1323,11 @@ export class SlidingSyncSdk {
              liveTimeline.initialiseState(stateEventList);
          }
  
@@ -2076,7 +2097,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
              room.oldState.setStateEvents(stateEventList);
              room.currentState.setStateEvents(stateEventList);
          }
-@@ -931,6 +1336,13 @@ export class SlidingSyncSdk {
+@@ -931,6 +1358,13 @@ export class SlidingSyncSdk {
                  addToState: false,
              });
          }
@@ -2090,7 +2111,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
  
          room.recalculate();
  
-@@ -982,21 +1394,224 @@ export class SlidingSyncSdk {
+@@ -982,21 +1416,244 @@ export class SlidingSyncSdk {
      }
  
      public retryImmediately(): boolean {
@@ -2106,16 +2127,18 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
 +    public async sync(resume?: SlidingSyncResume): Promise<void> {
 +        if (resume && !this.syncOpts.cryptoCallbacks) throw new Error("Checkpointing requires crypto");
          this.syncOpts.logger.debug("Sliding sync init loop");
- 
--        //   1) We need to get push rules so we can check if events should bing as we get
--        //      them from /sync.
--        while (!this.client.isGuest()) {
++        // Before anything saved is applied: a checkpointed loop must not build on data it failed to apply.
++        this.strict = !!resume;
++
 +        // Show what the last session saved while the first request is under way. Responses are processed once the
 +        // rooms shown first are in place and push rules have loaded, so notification and crypto processing stay
 +        // behind the rule gate. Each room's live data lands on top of its saved data.
 +        const shownFirst = this.restoreSnapshot();
 +        const ready = Promise.all([this.preparePushRules(), shownFirst]).then(() => undefined);
++        // The loop stops on a failed startup without saying why; keep the reason for the owner.
++        if (resume) ready.catch((error) => this.fail(error));
 +        await this.slidingSync.start(ready, resume);
++        if (this.failure) throw this.failure.error;
 +    }
 +
 +    /**
@@ -2135,6 +2158,17 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
 +        if (this.rejection) return { stopped: this.stopped, rejected: this.rejection };
 +        return { stopped: this.stopped, ...(failed && { error }) };
 +    }
+ 
+-        //   1) We need to get push rules so we can check if events should bing as we get
+-        //      them from /sync.
+-        while (!this.client.isGuest()) {
++    /** End a checkpointed loop that cannot go on, such as one whose saved rooms failed to apply in the background. */
++    private fail(error: unknown): void {
++        if (this.stopped) return;
++        this.failure ??= { error };
++        this.syncOpts.logger.error("Sliding sync: stopping after a failure", error);
++        this.slidingSync.stop();
++    }
 +
 +    /**
 +     * Apply what an earlier session saved, then announce {@link SyncState.Prepared} so the client can be used while
@@ -2149,6 +2183,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
 +        try {
 +            snapshot = await load();
 +        } catch (error) {
++            if (this.strict) throw error;
 +            this.syncOpts.logger.warn("Sliding sync: could not load the saved snapshot", error);
 +            return;
 +        }
@@ -2166,6 +2201,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
 +        try {
 +            if (snapshot.accountData?.length) applyGlobalAccountData(this.client, snapshot.accountData);
 +        } catch (error) {
++            if (this.strict) throw error;
 +            this.syncOpts.logger.warn("Sliding sync: could not apply the saved account data", error);
 +        }
 +        const byActivity = Object.entries(snapshot.rooms)
@@ -2199,12 +2235,16 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
 +            catchingUp: true,
 +            fromCache: true,
 +        });
-+        void this.restoreRooms(rest, true).then(() => {
-+            // Every saved room is in place: later live data needs no check, and the snapshot can be let go.
-+            this.snapshot = undefined;
-+            this.roomRestores.clear();
-+            this.slidingSync.setSavedRooms(undefined);
-+        });
++        void this.restoreRooms(rest, true).then(
++            () => {
++                // Every saved room is in place: later live data needs no check, and the snapshot can be let go.
++                this.snapshot = undefined;
++                this.roomRestores.clear();
++                this.slidingSync.setSavedRooms(undefined);
++            },
++            // Only a checkpointed loop's restores can fail. Nothing waits on these rooms yet, so stop now.
++            (error) => this.fail(error),
++        );
 +    }
 +
 +    /**
@@ -2299,6 +2339,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
 +            if (receipt) processEphemeralEvents(this.client, roomId, [receipt]);
 +            this.client.getRoomHistoryObserver()?.onSavedRoomApplied(room);
 +        } catch (error) {
++            if (this.strict) throw error;
 +            this.syncOpts.logger.warn(`Sliding sync: could not apply the saved room ${roomId}`, error);
 +        }
 +    }
@@ -2320,7 +2361,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
                  this.syncOpts.logger.debug("Got push rules");
                  this.client.pushRules = result;
                  break;
-@@ -1005,11 +1620,20 @@ export class SlidingSyncSdk {
+@@ -1005,11 +1662,20 @@ export class SlidingSyncSdk {
                  if (this.shouldAbortSync(<MatrixError>err)) {
                      return;
                  }
@@ -2344,7 +2385,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
      }
  
      /**
-@@ -1017,7 +1641,16 @@ export class SlidingSyncSdk {
+@@ -1017,7 +1683,16 @@ export class SlidingSyncSdk {
       */
      public stop(): void {
          this.syncOpts.logger.debug("SyncApi.stop");
@@ -2361,7 +2402,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
      }
  
      /**
-@@ -1099,6 +1732,22 @@ function ensureNameEvent(client: MatrixClient, roomId: string, roomData: MSC3575
+@@ -1099,6 +1774,22 @@ function ensureNameEvent(client: MatrixClient, roomId: string, roomData: MSC3575
      return roomData;
  }
  
@@ -2484,7 +2525,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
  }
  
  export type SlidingSyncEventHandlerMap = {
-@@ -305,8 +347,83 @@ export type SlidingSyncEventHandlerMap = {
+@@ -305,8 +347,86 @@ export type SlidingSyncEventHandlerMap = {
          resp: MSC3575SlidingSyncResponse | null,
          err?: Error,
      ) => void;
@@ -2556,6 +2597,9 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
 +    return typeof error === "object" && error !== null && positionRejections.has(error);
 +}
 +
++/** The extensions whose data is per room, which a saved room must be applied before. */
++const PER_ROOM_EXTENSIONS = ["account_data", "receipts", "typing", "org.matrix.msc4354.sticky_events"];
++
 +/** A validated starting point, or a new connection if pos is absent. */
 +export interface SlidingSyncResume {
 +    pos?: string;
@@ -2568,7 +2612,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
  /**
   * SlidingSync is a high-level data structure which controls the majority of sliding sync.
   * It has no hooks into JS SDK except for needing a MatrixClient to perform the HTTP request.
-@@ -317,13 +434,30 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -317,13 +437,30 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
      private lists: Map<string, SlidingList>;
      private listModifiedCount = 0;
      private terminated = false;
@@ -2600,7 +2644,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
  
      // map of custom subscription name to the subscription
      private customSubscriptions: Map<string, MSC3575RoomSubscription> = new Map();
-@@ -332,6 +466,8 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -332,6 +469,8 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
  
      private pendingReq?: Promise<MSC3575SlidingSyncResponse>;
      private abortController?: AbortController;
@@ -2609,7 +2653,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
  
      /**
       * Create a new sliding sync instance
-@@ -363,11 +499,29 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -363,11 +502,29 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
       * @param sub - The subscription information.
       */
      public addCustomSubscription(name: string, sub: MSC3575RoomSubscription): void {
@@ -2643,7 +2687,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
      }
  
      /**
-@@ -378,14 +532,22 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -378,14 +535,22 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
       * will be used.
       */
      public useCustomSubscription(roomId: string, name: string): void {
@@ -2673,7 +2717,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
      }
  
      /**
-@@ -465,6 +627,54 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -465,6 +630,54 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
          return new Set(Array.from(this.desiredRoomSubscriptions));
      }
  
@@ -2728,7 +2772,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
      /**
       * Modify the room subscriptions for the sync API. Calling this function will interrupt the
       * /sync request to resend new subscriptions. If the /sync stream has not started, this will
-@@ -472,7 +682,18 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -472,7 +685,18 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
       * @param s - The new desired room subscriptions.
       */
      public modifyRoomSubscriptions(s: Set<string>): void {
@@ -2748,7 +2792,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
          this.resend();
      }
  
-@@ -482,8 +703,11 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -482,8 +706,11 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
       * @param rs - The new room subscription fields to fetch.
       */
      public modifyRoomSubscriptionInfo(rs: MSC3575RoomSubscription): void {
@@ -2761,7 +2805,30 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
          this.resend();
      }
  
-@@ -547,7 +771,17 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -535,6 +762,22 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+         }
+     }
+ 
++    /**
++     * Apply the saved data of every room the per-room extensions of a response name, joining restores under way, so
++     * none of their data is applied to a room that is not in place yet.
++     */
++    private async restoreRoomsForExtensions(ext: Record<string, object>): Promise<void> {
++        const roomIds = new Set<string>();
++        for (const name of PER_ROOM_EXTENSIONS) {
++            const rooms = (ext[name] as { rooms?: unknown } | undefined)?.rooms;
++            if (!rooms || typeof rooms !== "object") continue;
++            for (const roomId of Object.keys(rooms)) {
++                if (this.hasSavedRoom(roomId)) roomIds.add(roomId);
++            }
++        }
++        if (roomIds.size) await this.restoreSavedRooms([...roomIds]);
++    }
++
+     /**
+      * Invoke all attached room data listeners.
+      * @param roomId - The room which received some data.
+@@ -547,7 +790,17 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
          if (!roomData.timeline) {
              roomData.timeline = [];
          }
@@ -2780,7 +2847,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
      }
  
      /**
-@@ -569,6 +803,7 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -569,6 +822,7 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
       */
      public resend(): void {
          this.needsResend = true;
@@ -2788,7 +2855,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
          this.abortController?.abort();
          this.abortController = new AbortController();
      }
-@@ -578,12 +813,21 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -578,12 +832,21 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
       */
      public stop(): void {
          this.terminated = true;
@@ -2810,7 +2877,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
      /**
       * Re-setup this connection e.g in the event of an expired session.
       */
-@@ -593,60 +837,110 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -593,60 +856,110 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
          this.lists.forEach((l) => {
              l.setModified(true);
          });
@@ -2949,7 +3016,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
                  // mark all these lists as having been sent as sticky so we don't keep sending sticky params
                  this.lists.forEach((l) => {
                      l.setModified(false);
-@@ -664,42 +958,99 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -664,42 +977,104 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
                  });
                  this.invokeLifecycleListeners(SlidingSyncState.RequestFinished, resp);
              } catch (err) {
@@ -3041,6 +3108,11 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
              }
  
              this.invokeLifecycleListeners(SlidingSyncState.Complete, resp);
++            if (resume) {
++                // Per-room extension data lands on the room's saved data, which may still wait its turn.
++                await this.restoreRoomsForExtensions(resp.extensions);
++                if (this.terminated) return;
++            }
              await this.onPostExtensionsResponse(resp.extensions);
 +            if (resume && this.terminated) return;
 +            this.emit(SlidingSyncEvent.Applied, resp);

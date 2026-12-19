@@ -2567,6 +2567,13 @@ describe("a checkpointed loop started by the client", () => {
         return { client, sync, requests, nextRequest, checkpoint, ended: ended.promise, starting, crypto };
     }
 
+    /** How the loop ended, or "still running" if it has not ended within the time a failure takes to end it. */
+    const endedSoon = (ended: Promise<SlidingSyncLoopOutcome>): Promise<SlidingSyncLoopOutcome | "still running"> =>
+        Promise.race([
+            ended,
+            new Promise<"still running">((resolve) => setTimeout(() => resolve("still running"), 1000)),
+        ]);
+
     const joined = (id: string): MSC3575RoomData => ({
         name: id,
         initial: true,
@@ -2638,5 +2645,127 @@ describe("a checkpointed loop started by the client", () => {
         run.client.stopClient();
         await expect(run.ended).resolves.toEqual({ stopped: true });
         expect(run.checkpoint).not.toHaveBeenCalled();
+    });
+
+    describe("restoring saved rooms", () => {
+        const id = (i: number): string => `!r${i}:example.org`;
+        const many = (count: number): SlidingSyncSnapshot => ({
+            rooms: Object.fromEntries(
+                Array.from({ length: count }, (_, i) => [
+                    id(i),
+                    { ...joined(id(i)), initial: undefined, bump_stamp: i },
+                ]),
+            ),
+        });
+
+        it("ends the loop when the snapshot cannot be loaded, processing nothing", async () => {
+            const failure = new Error("storage broken");
+            const run = setup({ snapshot: () => Promise.reject(failure) });
+            // An answer to a request sent meanwhile is never applied.
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            for (const request of run.requests) request.reply({ pos: "answer", rooms: { [roomId]: joined(roomId) } });
+            expect(await endedSoon(run.ended)).toEqual({ stopped: false, error: failure });
+            expect(run.client.getRoom(roomId)).toBeNull();
+            expect(run.checkpoint).not.toHaveBeenCalled();
+            run.client.stopClient();
+        });
+
+        it("ends the loop when a saved room shown first cannot be applied", async () => {
+            const failure = new Error("observer failed");
+            const run = setup({
+                snapshot: async () => many(2),
+                prepare: (client) =>
+                    client.setRoomHistoryObserver({
+                        onSyncTimeline: () => {
+                            throw failure;
+                        },
+                        onHistoryPage: () => {},
+                        onSavedRoomApplied: () => {},
+                    }),
+            });
+            (await run.nextRequest(1)).reply({ pos: "answer" });
+            expect(await endedSoon(run.ended)).toEqual({ stopped: false, error: failure });
+            expect(run.checkpoint).not.toHaveBeenCalled();
+            run.client.stopClient();
+        });
+
+        it("ends the loop as soon as a saved room applied in the background fails", async () => {
+            const failure = new Error("receipt replay failed");
+            // Rooms past the first twenty are applied in the background. The oldest fails.
+            const run = setup({
+                snapshot: async () => many(25),
+                prepare: (client) =>
+                    client.setRoomHistoryObserver({
+                        onSyncTimeline: () => {},
+                        onHistoryPage: () => {},
+                        onSavedRoomApplied: (room) => {
+                            if (room.roomId === id(0)) throw failure;
+                        },
+                    }),
+            });
+            expect(await endedSoon(run.ended)).toEqual({ stopped: false, error: failure });
+            // The request under way is let go: no answer to it can be acknowledged.
+            expect(run.requests).toHaveLength(1);
+            expect(run.checkpoint).not.toHaveBeenCalled();
+            run.client.stopClient();
+        });
+
+        it("ends the loop when the server changes a joined room it has no base for", async () => {
+            const run = setup({});
+            (await run.nextRequest(1)).reply({
+                pos: "answer",
+                rooms: { [roomId]: { ...joined(roomId), initial: undefined } },
+            });
+            const outcome = await endedSoon(run.ended);
+            expect(outcome).toEqual({ stopped: false, error: expect.any(Error) });
+            expect(String((outcome as SlidingSyncLoopOutcome).error)).toContain(`no base for joined room ${roomId}`);
+            expect(run.checkpoint).not.toHaveBeenCalled();
+            run.client.stopClient();
+        });
+
+        it("takes a change to a room it has no base for when the user left it", async () => {
+            const run = setup({});
+            const leave = {
+                ...requiredState[1],
+                room_id: roomId,
+                event_id: "$leave",
+                content: { membership: "leave" },
+            };
+            (await run.nextRequest(1)).reply({
+                pos: "answer",
+                rooms: { [roomId]: { name: "Room", required_state: [], timeline: [leave] } },
+            });
+            await vi.waitFor(() => expect(run.checkpoint).toHaveBeenCalled());
+            run.client.stopClient();
+            await expect(run.ended).resolves.toEqual({ stopped: true });
+        });
+
+        it("applies a saved room before the per-room extension data of a response that names it", async () => {
+            // Background rooms wait for an idle page that never comes.
+            vi.stubGlobal("requestIdleCallback", () => 0);
+            const run = setup({ snapshot: async () => many(25) });
+            await vi.waitFor(() => expect(run.client.getRoom(id(24))).not.toBeNull());
+            expect(run.client.getRoom(id(0))).toBeNull();
+            (await run.nextRequest(1)).reply({
+                pos: "answer",
+                extensions: {
+                    receipts: {
+                        rooms: {
+                            [id(0)]: {
+                                type: EventType.Receipt,
+                                content: { [`$m-${id(0)}`]: { "m.read": { "@bob:example.org": { ts: 5 } } } },
+                            },
+                        },
+                    },
+                    account_data: { global: [], rooms: { [id(1)]: [{ type: "org.example.tag", content: { a: 1 } }] } },
+                },
+            });
+            await vi.waitFor(() => expect(run.checkpoint).toHaveBeenCalled());
+            expect(run.client.getRoom(id(0))?.getEventReadUpTo("@bob:example.org")).toBe(`$m-${id(0)}`);
+            expect(run.client.getRoom(id(1))?.getAccountData("org.example.tag")?.getContent()).toEqual({ a: 1 });
+            // Rooms the response did not name still wait their turn.
+            expect(run.client.getRoom(id(2))).toBeNull();
+            run.client.stopClient();
+        });
     });
 });
