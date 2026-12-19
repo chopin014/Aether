@@ -132,6 +132,11 @@ export type RemotePlayGuestState =
           readonly busy: boolean;
           /** Whether the sharer can give someone their keyboard and mouse now. */
           readonly control: boolean;
+          /**
+           * Whether this device is one its owner has not verified, so the sharer cannot give it their keyboard and
+           * mouse, only a controller seat.
+           */
+          readonly controlNeedsVerifiedDevice?: boolean;
       }
     | { readonly kind: "requesting"; readonly hostName: string; readonly control: boolean }
     | {
@@ -1221,9 +1226,12 @@ function Offer({
                         <JoinOption
                             icon={<KeyboardIcon width={22} height={22} aria-hidden="true" />}
                             label={_t("desktop|remote_play|ask_for_control")}
-                            description={_t("desktop|remote_play|ask_for_control_description", {
-                                name: displayName,
-                            })}
+                            description={
+                                state.controlNeedsVerifiedDevice
+                                    ? _t("desktop|remote_play|join_control_unverified")
+                                    : _t("desktop|remote_play|ask_for_control_description", { name: displayName })
+                            }
+                            disabled={state.controlNeedsVerifiedDevice}
                             onClick={() => join(true)}
                             testId="remote-play-ask-control"
                         />

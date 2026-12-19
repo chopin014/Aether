@@ -86,6 +86,8 @@ class FakeElementCall extends EventEmitter {
 const queueToDevice = vi.fn(async () => {});
 
 let turnServers: { urls: string[]; username: string; credential: string }[] = [];
+/** How this device's own verification looks to the app; unverified unless a test says otherwise. */
+let ownDeviceStatus: { signedByOwner: boolean; crossSigningVerified: boolean; localVerified: boolean } | null = null;
 let fallbackAllowed = false;
 
 function fakeClient(): MatrixClient {
@@ -95,7 +97,8 @@ function fakeClient(): MatrixClient {
             eventType: "m.room.encrypted",
             batch: devices.map((device) => ({ ...(device as object), payload })),
         }),
-        getDeviceVerificationStatus: async () => null,
+        getDeviceVerificationStatus: async (userId: string, deviceId: string) =>
+            userId === me.userId && deviceId === me.deviceId ? ownDeviceStatus : null,
     };
     return Object.assign(emitter, {
         getUserId: () => me.userId,
@@ -152,6 +155,7 @@ describe("RemotePlayViewModel", () => {
     }
 
     beforeEach(() => {
+        ownDeviceStatus = null;
         letOthersPlaySetting = false;
         const getValue = SettingsStore.getValue.bind(SettingsStore);
         vi.spyOn(SettingsStore, "getValue").mockImplementation(((name: string, ...rest: unknown[]) =>
@@ -472,6 +476,7 @@ describe("RemotePlayViewModel", () => {
                 hasController: false,
                 busy: false,
                 control: false,
+                controlNeedsVerifiedDevice: false,
             },
         });
 
@@ -904,6 +909,21 @@ describe("RemotePlayViewModel", () => {
                 encodeOffer({ session: "aliceSession1", open: true, seats: 4, players: [], control: true }),
             );
             await settle();
+        });
+
+        it("says control needs this device verified, until it is", async () => {
+            await vi.waitFor(() =>
+                expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({
+                    control: true,
+                    controlNeedsVerifiedDevice: true,
+                }),
+            );
+            // Verified elsewhere meanwhile: coming back to the app finds out.
+            ownDeviceStatus = { signedByOwner: true, crossSigningVerified: false, localVerified: false };
+            window.dispatchEvent(new Event("focus"));
+            await vi.waitFor(() =>
+                expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ controlNeedsVerifiedDevice: false }),
+            );
         });
 
         it("offers control and asks for it", async () => {

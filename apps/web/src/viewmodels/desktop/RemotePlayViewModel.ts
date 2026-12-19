@@ -208,6 +208,11 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
     private wasSharing = false;
     /** A choice just made, until the setting reports it. */
     private letOthersPlayChoice: boolean | null = null;
+    /**
+     * Whether this device is verified by its owner, which a sharer needs before giving it their keyboard and mouse;
+     * null until known.
+     */
+    private ownDeviceVerified: boolean | null = null;
     /** The controller type the person chose, if they did. */
     private chosenPadType = storedPadType();
     /** Installing the missing controller driver, while it is missing. */
@@ -310,6 +315,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         // Last: the guest and host above still tell the other side they are going.
         this.disposables.track(() => this.control.dispose());
         this.guest.setFocused(typeof document === "undefined" || this.hasFocus());
+        void this.checkOwnDevice();
         this.bindTransport();
         // A share already on when the call's views open was started before: it keeps its mode.
         this.wasSharing = call.screenShare.sharing;
@@ -395,7 +401,24 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         return document.hasFocus() || this.focusedStageWindow() !== undefined;
     }
 
+    /** Looks again whether this device is verified, as the person may have just verified it elsewhere. */
+    private async checkOwnDevice(): Promise<void> {
+        const { client } = this.props;
+        const userId = client.getUserId();
+        const deviceId = client.getDeviceId();
+        if (!userId || !deviceId) return;
+        try {
+            const verified = mayControl(await this.trustOf({ userId, deviceId }));
+            if (this.isDisposed || verified === this.ownDeviceVerified) return;
+            this.ownDeviceVerified = verified;
+            this.refresh();
+        } catch (error) {
+            logger.warn("Remote play: could not check whether this device is verified", error);
+        }
+    }
+
     private readonly onFocus = (): void => {
+        if (this.hasFocus()) void this.checkOwnDevice();
         // With the call in one window there is nothing to hand over to: let go at once.
         if (this.hasFocus() || this.stageWindows.size === 0) {
             clearTimeout(this.focusTimer);
@@ -587,6 +610,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
                 hasController,
                 busy,
                 control: offer.control,
+                controlNeedsVerifiedDevice: offer.control && this.ownDeviceVerified === false,
             };
         }
         switch (phase.kind) {
