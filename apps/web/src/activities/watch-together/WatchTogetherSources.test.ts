@@ -101,6 +101,9 @@ describe("parsePlaylistLink", () => {
         [`www.youtube.com/playlist?list=${list}`, list],
         [`https://www.youtube.com/watch?list=${list}`, list],
         [`https://www.youtube.com/embed/videoseries?list=${list}`, list],
+        [`https://www.youtube.com/embed?listType=playlist&list=${list}`, list],
+        [`https://www.youtube-nocookie.com/embed?list=${list}&listType=playlist&index=2`, list],
+        [`https://www.youtube.com/embed/?list=${list}`, list],
         [
             "https://music.youtube.com/playlist?list=RDCLAK5uy_kmPRjHDECIcuVwnKsx2Ng7fyNgFKWNJFs",
             "RDCLAK5uy_kmPRjHDECIcuVwnKsx2Ng7fyNgFKWNJFs",
@@ -140,6 +143,8 @@ describe("parsePlaylistLink", () => {
         "https://www.youtube.com/playlist?list=bad%20id",
         "https://example.org/playlist?list=PL123",
         "https://www.youtube.com/watch?v=short&list=PL123",
+        "https://www.youtube.com/embed?listType=user_uploads&list=SomeChannel",
+        "https://www.youtube.com/embed?listType=search&list=cats",
         "check https://www.youtube.com/playlist?list=PL123",
     ])("is not a playlist: %s", (text) => {
         expect(parsePlaylistLink(text)).toBeUndefined();

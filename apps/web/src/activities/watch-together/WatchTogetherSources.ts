@@ -95,7 +95,8 @@ function parseUrl(text: string): URL | undefined {
 /**
  * Recognises a link to a YouTube playlist: a playlist page (`youtube.com/playlist?list=…`, also on
  * `music.youtube.com` and `m.youtube.com`), a video watched inside a playlist (`watch?v=…&list=…`,
- * `youtu.be/…?list=…`) or a playlist embed. Returns undefined for anything else, including single videos.
+ * `youtu.be/…?list=…`) or a playlist embed (`embed/videoseries?list=…`, `embed?listType=playlist&list=…`).
+ * Returns undefined for anything else, including single videos.
  */
 export function parsePlaylistLink(text: string): PlaylistLink | undefined {
     const url = parseUrl(text);
@@ -105,8 +106,13 @@ export function parsePlaylistLink(text: string): PlaylistLink | undefined {
     const list = url.searchParams.get("list");
     if (!list || !YOUTUBE_LIST_ID.test(list)) return;
     const mix = isMix(list);
-    // "videoseries" happens to look like a video ID, so the embed of a whole playlist is checked first.
-    if (url.pathname === "/playlist" || url.pathname === "/embed/videoseries") return { list, mix };
+    // "videoseries" happens to look like a video ID, so the embed of a whole playlist is checked first. The
+    // documented embed, `/embed?listType=playlist&list=…`, has no video; its other list types name a channel or a
+    // search, not a playlist.
+    const embedPlaylist =
+        (url.pathname === "/embed" || url.pathname === "/embed/") &&
+        (url.searchParams.get("listType") ?? "playlist") === "playlist";
+    if (url.pathname === "/playlist" || url.pathname === "/embed/videoseries" || embedPlaylist) return { list, mix };
     const video = parsePlayableLink(url.href);
     if (video?.source === "youtube") return { list, video, mix };
     if (url.pathname === "/watch" && !url.searchParams.has("v")) return { list, mix };
