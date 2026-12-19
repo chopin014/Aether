@@ -2790,6 +2790,119 @@ describe("SlidingSyncManager", () => {
                     expect(manager.resumeFor(client)).toBeUndefined();
                 });
 
+                describe("continuing from the saved base", () => {
+                    const saved = "!saved:example.org";
+                    const savedHint = "!saved-hint:example.org";
+                    const unsaved = "!unsaved:example.org";
+                    const listNames = ["recent", "spaces", "invites", "favourites", "dms", "untagged"];
+                    const lists = Object.fromEntries(
+                        listNames.map((name) => [name, { ranges: [[0, 199]], count: 150 }]),
+                    );
+                    const empty = (pos: string): MSC3575SlidingSyncResponse => ({
+                        pos,
+                        lists: {},
+                        rooms: {},
+                        extensions: {},
+                    });
+
+                    async function setUpResumed(
+                        initialRoomId?: string,
+                        prefetch?: { roomId?: string; spaceId?: string },
+                    ): Promise<SlidingSync> {
+                        vi.spyOn(SlidingSyncCache.prototype, "read").mockResolvedValue(null);
+                        vi.spyOn(SlidingSyncCache.prototype, "adopt").mockResolvedValue({
+                            rooms: { [saved]: {} as never, [savedHint]: {} as never },
+                        });
+                        vi.spyOn(SlidingSyncCache.prototype, "checkpoint", "get").mockReturnValue({
+                            ...checkpoint,
+                            lists,
+                        });
+                        manager.prefetchSnapshot(client);
+                        const adoption = (await manager.adoptForResume(client, context))!;
+                        return (await manager.setup(client, initialRoomId, prefetch, adoption))!;
+                    }
+
+                    /** The response, as the answer to a request that asked about the given rooms. */
+                    function answering(sync: SlidingSync, response: MSC3575SlidingSyncResponse, roomIds: string[]) {
+                        vi.spyOn(sync, "getRequestForResponse").mockImplementation((answered) =>
+                            answered === response
+                                ? { roomSubscriptions: new Map(roomIds.map((roomId) => [roomId, {}])) }
+                                : undefined,
+                        );
+                    }
+
+                    it("asks again for the ranges its checkpoint was answered with, even for a deep link", async () => {
+                        const sync = await setUpResumed("!deep:example.org");
+                        for (const name of listNames.filter((name) => name !== "recent")) {
+                            expect(sync.getListParams(name)?.ranges).toEqual([[0, 199]]);
+                        }
+                        // The fixed list keeps its one range.
+                        expect(sync.getListParams("recent")?.ranges).not.toEqual([[0, 199]]);
+                    });
+
+                    it("keeps ranges the account has outgrown and grows only lists that outgrew them", async () => {
+                        const sync = await setUpResumed();
+                        vi.spyOn(sync, "getListData").mockImplementation((name) => ({
+                            joinedCount: name === "untagged" ? 300 : 20,
+                            roomIndexToRoomId: {},
+                        }));
+                        sync.emit(SlidingSyncEvent.Lifecycle, SlidingSyncState.Complete, empty("p1"));
+                        await waitFor(() => expect(sync.getListParams("untagged")?.ranges).toEqual([[0, 299]]));
+                        expect(sync.getListParams("dms")?.ranges).toEqual([[0, 199]]);
+                    });
+
+                    it.each([
+                        [savedHint, true],
+                        [unsaved, false],
+                    ])("keeps the Home hint %s the first answer left out: %s", async (roomId, kept) => {
+                        const sync = await setUpResumed(undefined, { roomId });
+                        const bootstrap = (manager as unknown as { bootstrapRooms: Set<string> }).bootstrapRooms;
+                        expect(bootstrap.has(roomId)).toBe(true);
+                        sync.emit(SlidingSyncEvent.Lifecycle, SlidingSyncState.Complete, empty("p1"));
+                        expect(bootstrap.has(roomId)).toBe(kept);
+                    });
+
+                    it.each([
+                        [saved, true],
+                        [unsaved, false],
+                    ])("keeps the deep-linked room %s the first answer left out: %s", async (roomId, kept) => {
+                        const sync = await setUpResumed(roomId);
+                        const bootstrap = (manager as unknown as { bootstrapRooms: Set<string> }).bootstrapRooms;
+                        expect(bootstrap.has(roomId)).toBe(true);
+                        sync.emit(SlidingSyncEvent.Lifecycle, SlidingSyncState.Complete, empty("p1"));
+                        expect(bootstrap.has(roomId)).toBe(kept);
+                    });
+
+                    it("does not take a saved room an answer left out to be absent", async () => {
+                        const sync = await setUpResumed();
+                        void manager.setRoomVisible(saved);
+                        await new Promise((resolve) => setTimeout(resolve, 0));
+                        const response = empty("p1");
+                        answering(sync, response, [saved]);
+                        sync.emit(SlidingSyncEvent.Lifecycle, SlidingSyncState.Complete, response);
+                        await new Promise((resolve) => setTimeout(resolve, 0));
+                        expect(manager.mayStillArrive(saved)).toBe(true);
+                    });
+
+                    it("does not fail a saved room's demanded state, or call it unsupplied, when left out", async () => {
+                        const sync = await setUpResumed();
+                        const internals = manager as unknown as {
+                            stateDemands: { roomIds(): string[]; absent(roomId: string): void };
+                            discoveries: Set<string>;
+                            unsuppliedRooms: Set<string>;
+                        };
+                        vi.spyOn(internals.stateDemands, "roomIds").mockReturnValue([saved, unsaved]);
+                        const absent = vi.spyOn(internals.stateDemands, "absent");
+                        internals.discoveries.add(saved).add(unsaved);
+                        const response = empty("p1");
+                        answering(sync, response, [saved, unsaved]);
+                        sync.emit(SlidingSyncEvent.Applied, response);
+                        sync.emit(SlidingSyncEvent.Lifecycle, SlidingSyncState.Complete, response);
+                        expect(absent.mock.calls).toEqual([[unsaved]]);
+                        expect([...internals.unsuppliedRooms]).toEqual([unsaved]);
+                    });
+                });
+
                 it("is not used for an ordinary start", async () => {
                     const setCountsSource = vi.spyOn(SlidingSyncCache.prototype, "setCountsSource");
                     await manager.setup(client);
@@ -3054,7 +3167,7 @@ describe("SlidingSyncManager", () => {
         it("uses the baseUrl", async () => {
             await manager.setup(client);
             expect(untypedManager.configure).toHaveBeenCalled();
-            expect(untypedManager.configure).toHaveBeenCalledWith(client, client.baseUrl, undefined);
+            expect(untypedManager.configure).toHaveBeenCalledWith(client, client.baseUrl, undefined, undefined);
             expect(untypedManager.startSpidering).toHaveBeenCalled();
         });
     });

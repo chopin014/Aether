@@ -90,7 +90,7 @@ import {
     requiredStateIncludes,
 } from "./sliding-sync/RoomStateDemands";
 import { SlidingSyncCache } from "./sliding-sync/SlidingSyncCache";
-import { type ResumeCheckpoint, type ResumeContext } from "./sliding-sync/ResumeCheckpoint";
+import { type AnsweredLists, type ResumeCheckpoint, type ResumeContext } from "./sliding-sync/ResumeCheckpoint";
 import { ResumeSession } from "./sliding-sync/ResumeSession";
 import { CheckpointResponses } from "./sliding-sync/CheckpointResponses";
 import { NotificationCountEngine } from "./sliding-sync/notification-counts/NotificationCountEngine";
@@ -388,6 +388,9 @@ export class SlidingSyncManager {
     // Rooms the response being applied has data for, published once it has been applied.
     private readonly arrivingLiveRooms = new Set<string>();
     private readonly leftWhileAway = new Set<string>();
+    // The rooms of the validated base a resumed connection continues from, fixed before the SDK takes any of them.
+    // An answer without one of them says nothing about it: the server sends only what changed.
+    private savedBase: ReadonlySet<string> = new Set();
     // Told when it changes whether a room may still arrive or has, such as for a channel opened before it arrived.
     private readonly arrivalListeners = new Set<() => void>();
     // What is held while sync applies a batch of rooms, such as the Space store working out every Space's rooms once
@@ -431,7 +434,12 @@ export class SlidingSyncManager {
         return SlidingSyncManager.internalInstance;
     }
 
-    private configure(client: MatrixClient, proxyUrl: string, initialRoomId?: string): SlidingSync {
+    private configure(
+        client: MatrixClient,
+        proxyUrl: string,
+        initialRoomId?: string,
+        savedLists?: AnsweredLists,
+    ): SlidingSync {
         this.detachCache?.();
         this.detachCache = undefined;
         this.cancelInitialPreparations?.();
@@ -477,6 +485,7 @@ export class SlidingSyncManager {
         this.failures = 0;
         this.forgotten = 0;
         this.leftWhileAway.clear();
+        this.savedBase = new Set();
         this.spaceTree = new Set();
         this.spaceChannels = new Set();
         this.stopFollowingSpaceTree();
@@ -488,6 +497,17 @@ export class SlidingSyncManager {
         // create the set of lists we will use.
         const lists = new Map();
         for (const listName in sssLists) {
+            if (savedLists) {
+                // A resumed connection asks again for the ranges its checkpoint was answered with, even for a deep
+                // link: the server sends only what changed in them. The fixed list keeps its one range.
+                const saved = savedLists[listName]?.ranges[0];
+                const definition = this.listDefinition(listName);
+                lists.set(listName, {
+                    ...definition,
+                    ranges: FIXED_LISTS.has(listName) || !saved ? definition.ranges : [[0, saved[1]]],
+                });
+                continue;
+            }
             // A resolved destination takes priority over background room discovery on the first response.
             if (initialRoomId?.startsWith("!")) break;
             lists.set(listName, {
@@ -636,7 +656,7 @@ export class SlidingSyncManager {
                     continue;
                 const expanded = preparation.phase === "expanding" && preparation.received;
                 this.settleInitialTimeline(roomId, expanded);
-                if (!response.rooms[roomId]) this.bootstrapRooms.delete(roomId);
+                if (!response.rooms[roomId] && !this.isSavedBase(roomId)) this.bootstrapRooms.delete(roomId);
             }
             if (this.initialTimelines.size === 0) cancel();
         };
@@ -995,7 +1015,8 @@ export class SlidingSyncManager {
                 }
                 // Only an answer to a request that asked about the room says anything about it.
                 if (!slidingSync.getRequestForResponse(response)?.roomSubscriptions.has(roomId)) return;
-                if (response.rooms?.[roomId]) return;
+                // A saved room the server did not send is unchanged: it is shown once its saved data is applied.
+                if (response.rooms?.[roomId] || this.isSavedBase(roomId)) return;
                 // The server has answered this subscription without the room. Stop asking for its history.
                 logger.log("SlidingSync setRoomVisible: the server did not send", roomId);
                 this.absentRooms.add(roomId);
@@ -1201,6 +1222,14 @@ export class SlidingSyncManager {
     }
 
     /**
+     * Whether a room is in the saved base a resumed connection continues from, and not known to be left: the server
+     * leaving it out of an answer means it did not change, not that it is gone.
+     */
+    private isSavedBase(roomId: string): boolean {
+        return this.savedBase.has(roomId) && !this.leftWhileAway.has(roomId);
+    }
+
+    /**
      * Whether a room this device saved turned out to be one the user left, or was removed from, while it was away.
      * @param roomId - The room.
      */
@@ -1401,7 +1430,7 @@ export class SlidingSyncManager {
             if (!subscription) continue;
             if (this.client?.getRoom(roomId)) {
                 this.stateDemands.answered(roomId, keptCurrent(roomId, subscription.required_state ?? []));
-            } else if (!response.rooms?.[roomId]) {
+            } else if (!response.rooms?.[roomId] && !this.isSavedBase(roomId)) {
                 // Sliding sync serves only rooms the user is in.
                 this.stateDemands.absent(roomId);
             }
@@ -1483,7 +1512,7 @@ export class SlidingSyncManager {
         for (const roomId of this.discoveries) {
             if (!asked.has(roomId)) continue;
             this.discoveries.delete(roomId);
-            if (!this.client?.getRoom(roomId)) this.unsuppliedRooms.add(roomId);
+            if (!this.client?.getRoom(roomId) && !this.isSavedBase(roomId)) this.unsuppliedRooms.add(roomId);
             this.spaceTreeChanged = true;
         }
     }
@@ -1772,7 +1801,11 @@ export class SlidingSyncManager {
     ): Promise<SlidingSync | undefined> {
         // Used by the cache set-up and the snapshot loader, only for the client it was made for.
         this.adoption = adoption;
-        const slidingSync = this.configure(client, client.baseUrl, initialRoomId);
+        // A connection resumed from a checkpoint continues with its saved lists, and its saved rooms stand until the
+        // server says otherwise.
+        const resumed = adoption?.client === client && !adoption.cache.isClosed ? adoption.checkpoint : undefined;
+        const slidingSync = this.configure(client, client.baseUrl, initialRoomId, resumed?.lists);
+        if (resumed) this.savedBase = new Set(Object.keys(adoption?.snapshot?.rooms ?? {}));
         this.roomsShownFirst = [initialRoomId, prefetch?.roomId, prefetch?.spaceId].filter(
             (roomId): roomId is string => !!roomId?.startsWith("!"),
         );
@@ -1806,7 +1839,7 @@ export class SlidingSyncManager {
                 slidingSync.off(SlidingSyncEvent.Lifecycle, onFirstResponse);
                 if (this.slidingSync !== slidingSync) return;
                 for (const roomId of hinted) {
-                    if (response.rooms?.[roomId]) continue;
+                    if (response.rooms?.[roomId] || this.isSavedBase(roomId)) continue;
                     this.bootstrapRooms.delete(roomId);
                     this.expectedSpaces.delete(roomId);
                     this.leases.cancelPrefetch(roomId);
@@ -1829,7 +1862,8 @@ export class SlidingSyncManager {
         this.applySubscriptions(slidingSync);
         this.attachCache(client, slidingSync);
         logger.info("Simplified Sliding Sync activated at", client.baseUrl);
-        void this.startSpidering(slidingSync, SPIDER_BATCH_SIZE, SPIDER_GAP_MS, true);
+        // A resumed connection's lists only grow where the account outgrew them.
+        void this.startSpidering(slidingSync, SPIDER_BATCH_SIZE, SPIDER_GAP_MS, !resumed);
         return slidingSync;
     }
 
