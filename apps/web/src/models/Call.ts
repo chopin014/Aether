@@ -1411,6 +1411,9 @@ export class ElementCall extends Call {
             return super.disconnect();
         }
         if (this.desktopDisconnect) return this.desktopDisconnect;
+        // The others hear of it first: the call's own leave reaches the session only once the engine has handled the
+        // hangup, and by then its farewell may not make it out of the media room before it closes.
+        this.session.aetherSayBye();
         // Leaving is local: the cue answers the click, before the rest of the app and the engine catch up.
         this.playLeaveCue();
         this.setLocalLeavePending(true);

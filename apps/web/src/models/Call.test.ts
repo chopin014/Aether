@@ -1298,6 +1298,19 @@ describe("ElementCall with the React component embedding", () => {
         }
     });
 
+    it("says farewell to the call as the user leaves, before the engine handles the hangup", async () => {
+        enabledSettings.add("feature_desktop_shell");
+        try {
+            call.setJoinRequested(true);
+            const disconnecting = call.disconnect();
+            expect(call.session.aetherSayBye).toHaveBeenCalledOnce();
+            expect(call.locallyLeaving).toBe(true);
+            await disconnecting;
+        } finally {
+            enabledSettings.delete("feature_desktop_shell");
+        }
+    });
+
     it("tells someone who said farewell as they left apart from someone whose connection dropped", () => {
         vi.spyOn(call.session, "aetherLeftOnPurpose").mockImplementation((userId) => userId === "@alice:example.org");
         expect(call.leftOnPurpose("@alice:example.org")).toBe(true);

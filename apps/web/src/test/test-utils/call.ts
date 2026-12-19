@@ -194,6 +194,7 @@ export function setUpClientRoomAndStores(): {
         getConsensusCallIntent: vi.fn().mockReturnValue(undefined),
         isJoined: vi.fn().mockReturnValue(false),
         leave: vi.fn().mockResolvedValue(true),
+        aetherSayBye: vi.fn(),
         aetherLeftOnPurpose: vi.fn().mockReturnValue(false),
         room,
     }) as unknown as Mocked<MatrixRTCSession>;
