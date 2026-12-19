@@ -2249,6 +2249,83 @@ describe("ElementCall with the React component embedding", () => {
             }
         });
 
+        /** A mounted call component; the desktop shell's voice settings are left out of these tests. */
+        const lobbyHandle = (): ElementCallHandle => {
+            vi.spyOn(DesktopVoicePipeline.instance, "attach").mockReturnValue(() => {});
+            return {} as ElementCallHandle;
+        };
+
+        it.each([
+            ["left", false],
+            ["still shown", true],
+        ])(
+            "joins without the lobby when asked to after the lobby was opened and %s without joining",
+            async (_, lobbyShown) => {
+                vi.spyOn(room, "isCallRoom").mockReturnValue(true);
+                enabledSettings.add("feature_desktop_shell");
+                const getValue = vi.mocked(SettingsStore.getValue).getMockImplementation()!;
+                vi.mocked(SettingsStore.getValue).mockImplementation((name, ...args) =>
+                    name === "desktopAlwaysPreviewVideo" ? (true as never) : getValue(name, ...args),
+                );
+                const restarted = vi.fn();
+                call.on(CallEvent.ComponentRestart, restarted);
+                try {
+                    // The user opens the channel's lobby to see their camera first.
+                    const opened = call.start({});
+                    expect(call.componentOptions.config.skipLobby).toBe(false);
+                    call.setComponentHandle(lobbyHandle());
+                    call.markReady();
+                    await opened;
+                    // They go elsewhere without joining: the lobby unmounts, the call stays.
+                    if (!lobbyShown) call.setComponentHandle(null);
+                    const generation = call.componentGeneration;
+
+                    // Watch Stream asks to join straight away.
+                    const joined = call.start({ skipLobby: true });
+                    expect(call.componentOptions.config.skipLobby).toBe(true);
+                    expect(call.joinRequested).toBe(true);
+                    // A lobby still shown is replaced by the call, as no new one would be mounted.
+                    expect(restarted).toHaveBeenCalledTimes(lobbyShown ? 1 : 0);
+                    expect(call.componentGeneration).toBe(lobbyShown ? generation + 1 : generation);
+                    call.markReady();
+                    await joined;
+                } finally {
+                    call.off(CallEvent.ComponentRestart, restarted);
+                    call.setJoinRequested(false);
+                    vi.mocked(SettingsStore.getValue).mockImplementation(getValue);
+                    enabledSettings.delete("feature_desktop_shell");
+                }
+            },
+        );
+
+        it("keeps the options of a call being joined from its lobby when asked to skip the lobby", async () => {
+            vi.spyOn(room, "isCallRoom").mockReturnValue(true);
+            enabledSettings.add("feature_desktop_shell");
+            const getValue = vi.mocked(SettingsStore.getValue).getMockImplementation()!;
+            vi.mocked(SettingsStore.getValue).mockImplementation((name, ...args) =>
+                name === "desktopAlwaysPreviewVideo" ? (true as never) : getValue(name, ...args),
+            );
+            const restarted = vi.fn();
+            call.on(CallEvent.ComponentRestart, restarted);
+            try {
+                const opened = call.start({});
+                call.setComponentHandle(lobbyHandle());
+                call.markReady();
+                await opened;
+                // The user pressed Join in the lobby; restarting the call now would interrupt that join.
+                call.setJoinRequested(true);
+                const again = call.start({ skipLobby: true });
+                expect(call.componentOptions.config.skipLobby).toBe(false);
+                expect(restarted).not.toHaveBeenCalled();
+                await again;
+            } finally {
+                call.off(CallEvent.ComponentRestart, restarted);
+                call.setJoinRequested(false);
+                vi.mocked(SettingsStore.getValue).mockImplementation(getValue);
+                enabledSettings.delete("feature_desktop_shell");
+            }
+        });
+
         it("detects DMs and voice calls like the widget URL does", () => {
             vi.spyOn(DMRoomMap.shared(), "getUserIdForRoomId").mockReturnValue("@bob:example.org");
             call.widgetGenerationParameters = { voiceOnly: true };

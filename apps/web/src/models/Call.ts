@@ -1452,6 +1452,18 @@ export class ElementCall extends Call {
         this.answering = answering === true;
 
         if (ElementCall.usesReactComponent) {
+            // A lobby opened earlier and left without joining keeps the options it was shown with. Asking now to join
+            // without the lobby, as Watch Stream does, decides them afresh and shows the call anew.
+            if (
+                parameters.skipLobby === true &&
+                !this.connected &&
+                !this.joinRequested &&
+                this.frozenComponentOptions !== null &&
+                this.frozenComponentOptions.config.skipLobby !== true
+            ) {
+                this.frozenComponentOptions = null;
+                this.componentNeedsRestart = true;
+            }
             // Starting without a lobby joins straight away: show the call as joining from now on.
             if (SettingsStore.getValue("feature_desktop_shell") && this.componentOptions.config.skipLobby === true) {
                 this.setJoinRequested(true);
