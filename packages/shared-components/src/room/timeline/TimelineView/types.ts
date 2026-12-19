@@ -311,6 +311,11 @@ export interface TimelineViewProps {
      * either way. Omitted, it all happens before the first paint.
      */
     settleAfterPaint?: boolean;
+    /**
+     * Whether the first rows are drawn by a render that React can split into short tasks, rather than in one go in the
+     * task that published them. Later snapshots are drawn as they are published. Omitted, the first rows are too.
+     */
+    deferFirstRows?: boolean;
 }
 
 /**

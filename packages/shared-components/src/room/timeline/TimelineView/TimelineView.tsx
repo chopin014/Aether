@@ -8,6 +8,7 @@
 import React, {
     memo,
     useCallback,
+    useDeferredValue,
     useEffect,
     useLayoutEffect,
     useRef,
@@ -212,8 +213,15 @@ export function TimelineView({
     paddingBlock = 0,
     execution,
     settleAfterPaint = false,
+    deferFirstRows = false,
 }: TimelineViewProps): JSX.Element {
-    const snapshot = useViewModel(vm);
+    const published = useViewModel(vm);
+    // With `deferFirstRows`, the snapshot that brings the first rows is drawn by a render React can split into short
+    // tasks: a published snapshot is otherwise drawn in one go, in the task that published it. Once rows are drawn,
+    // every snapshot is drawn as published, so that the scroll anchoring sees each change as it happens.
+    const deferred = useDeferredValue(published);
+    const rowsDrawnRef = useRef(false);
+    const snapshot = deferFirstRows && !rowsDrawnRef.current ? deferred : published;
 
     // Whether the view is suspended; see `TimelineViewExecution.suspended`. The ref is for the callbacks below, which
     // can learn of a suspension before React renders again; the state draws the rows kept from before it.
@@ -958,6 +966,7 @@ export function TimelineView({
     // this very commit, such as by a row it drew, as those rows are what the page now holds.
     useLayoutEffect(() => {
         if (drawn) drawnRef.current = drawn;
+        if (items.length > 0) rowsDrawnRef.current = true;
     });
 
     return (

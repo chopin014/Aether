@@ -599,6 +599,7 @@ export function NewTimelineRenderer({
                 paddingBlock={LIST_PADDING_PX}
                 execution={lent?.placing}
                 settleAfterPaint={isSlicedRoomSwitch()}
+                deferFirstRows={isSlicedRoomSwitch()}
             />
         </div>
     );

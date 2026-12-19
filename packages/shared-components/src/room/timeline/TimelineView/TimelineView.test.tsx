@@ -59,6 +59,8 @@ interface FakeVm {
     actions: Actions;
     /** Push a new snapshot and notify subscribers (wrapped in act). */
     update: (patch: Partial<TimelineViewSnapshot>) => void;
+    /** Push a new snapshot and notify subscribers outside act, as a view model does. */
+    publish: (patch: Partial<TimelineViewSnapshot>) => void;
 }
 
 function makeFakeVm(initial: Partial<TimelineViewSnapshot> = {}): FakeVm {
@@ -93,7 +95,12 @@ function makeFakeVm(initial: Partial<TimelineViewSnapshot> = {}): FakeVm {
             listeners.forEach((l) => l());
         });
     };
-    return { vm, actions, update };
+    // Tells the listeners outside `act`, as a view model would, so that React schedules the render itself.
+    const publish = (patch: Partial<TimelineViewSnapshot>): void => {
+        snapshot = { ...snapshot, ...patch };
+        listeners.forEach((l) => l());
+    };
+    return { vm, actions, update, publish };
 }
 
 // Each row is a fixed 40px so the virtualizer measures a deterministic layout.
@@ -318,6 +325,38 @@ describe("<TimelineView />", () => {
                 expect(actual).toBeCloseTo(expected, 0);
             });
             expect(scroller).toHaveStyle({ visibility: "visible" });
+        },
+    );
+
+    it.each([
+        { deferFirstRows: false, drawnAtOnce: true },
+        { deferFirstRows: true, drawnAtOnce: false },
+    ])(
+        "draws the first rows in the update that publishes them unless deferred (deferFirstRows: $deferFirstRows)",
+        async ({ deferFirstRows, drawnAtOnce }) => {
+            const { vm, actions, publish } = makeFakeVm({ items: [] });
+            render(
+                <div style={{ height: VIEWPORT_HEIGHT, width: 320 }}>
+                    <TimelineView vm={vm} renderItem={renderItem} deferFirstRows={deferFirstRows} />
+                </div>,
+            );
+            const scroller = screen.getByTestId("timeline-scroller");
+            // Published outside `act`, as by the view model, so React draws it as it would in the app: the update
+            // the store makes is drawn in a microtask, and a deferred render after it, in tasks of its own.
+            publish({ items: eventItems(30) });
+            await Promise.resolve();
+            expect(scroller.querySelectorAll("li").length > 0).toBe(drawnAtOnce);
+
+            // Either way the rows come, placed at the newest message, and later snapshots are drawn as published.
+            await waitFor(() => expect(actions.onAnchorReached).toHaveBeenCalledExactlyOnceWith(null));
+            expect(scroller).toHaveStyle({ visibility: "visible" });
+            expect(screen.getByTestId("row-evt-29").getBoundingClientRect().bottom).toBeCloseTo(
+                scroller.getBoundingClientRect().bottom,
+                0,
+            );
+            publish({ items: eventItems(31) });
+            await Promise.resolve();
+            expect(screen.getByTestId("row-evt-30")).toBeInTheDocument();
         },
     );
 
