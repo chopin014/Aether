@@ -1252,8 +1252,9 @@ describe("DesktopCallStageViewModel", () => {
     });
 
     it("links each sharer's tile to their screen, and unlinks it when the share stops", () => {
-        const person = (userId: string, local: boolean): AetherParticipantMediaItem => ({
-            id: `p-${userId}`,
+        // The engine gives each device its own tile, and names a device's share after its tile.
+        const person = (userId: string, deviceId: string, local: boolean): AetherParticipantMediaItem => ({
+            id: `${userId}:${deviceId}:0`,
             userId,
             displayName: userId,
             local,
@@ -1270,11 +1271,11 @@ describe("DesktopCallStageViewModel", () => {
             video: null,
             microphoneVolume: local ? null : createVolumeController(1, false),
         });
-        const screen = (id: string, userId: string, local: boolean): AetherScreenShareMediaItem => ({
-            id,
-            userId,
-            displayName: userId,
-            local,
+        const screen = (of: AetherParticipantMediaItem): AetherScreenShareMediaItem => ({
+            id: `${of.id}:screen-share`,
+            userId: of.userId,
+            displayName: of.userId,
+            local: of.local,
             videoEnabled: true,
             audioEnabled: false,
             unencryptedWarning: false,
@@ -1282,26 +1283,77 @@ describe("DesktopCallStageViewModel", () => {
             video: null,
             streamAudioVolume: null,
         });
-        const me = person("@me:example.org", true);
-        const bob = person("@bob:example.org", false);
+        const me = person("@me:example.org", "DESK", true);
+        const myPhone = person("@me:example.org", "PHONE", false);
+        const bob = person("@bob:example.org", "LAPTOP", false);
         const vm = new DesktopCallStageViewModel({
             client: mockClient,
             call: mockCall,
             bridge: createBridge({
-                participants: [me, bob],
-                // Our own share from another device is not this device's share.
-                screenShares: [screen("s-bob", bob.userId, false), screen("s-phone", me.userId, false)],
+                participants: [me, myPhone, bob],
+                // Our own share from another device is that device's share, not this one's.
+                screenShares: [screen(bob), screen(myPhone)],
             }),
         });
         const linked = (): Record<string, string | undefined> =>
-            Object.fromEntries(vm.getSnapshot().participants.map((p) => [p.userId, p.screenShareTileId]));
-        expect(linked()).toEqual({ [me.userId]: undefined, [bob.userId]: "s-bob" });
+            Object.fromEntries(vm.getSnapshot().participants.map((p) => [p.id, p.screenShareTileId]));
+        expect(linked()).toEqual({ [me.id]: undefined, [myPhone.id]: screen(myPhone).id, [bob.id]: screen(bob).id });
 
-        vm.setBridge(createBridge({ participants: [me, bob], screenShares: [screen("s-own", me.userId, true)] }));
-        expect(linked()).toEqual({ [me.userId]: "s-own", [bob.userId]: undefined });
+        vm.setBridge(createBridge({ participants: [me, myPhone, bob], screenShares: [screen(me)] }));
+        expect(linked()).toEqual({ [me.id]: screen(me).id, [myPhone.id]: undefined, [bob.id]: undefined });
 
-        vm.setBridge(createBridge({ participants: [me, bob], screenShares: [] }));
-        expect(linked()).toEqual({ [me.userId]: undefined, [bob.userId]: undefined });
+        vm.setBridge(createBridge({ participants: [me, myPhone, bob], screenShares: [] }));
+        expect(linked()).toEqual({ [me.id]: undefined, [myPhone.id]: undefined, [bob.id]: undefined });
+        vm.dispose();
+    });
+
+    it("links each of a person's devices to its own share", () => {
+        const device = (deviceId: string): AetherParticipantMediaItem => ({
+            id: `@alice:example.org:${deviceId}:0`,
+            userId: "@alice:example.org",
+            displayName: "Alice",
+            local: false,
+            speaking: false,
+            audioEnabled: true,
+            videoEnabled: false,
+            deafened: false,
+            mirror: false,
+            waitingForMedia: false,
+            unencryptedWarning: false,
+            encryptionStatus: "okay",
+            handRaisedAt: null,
+            reactionEmoji: null,
+            video: null,
+            microphoneVolume: createVolumeController(1, false),
+        });
+        const share = (of: AetherParticipantMediaItem): AetherScreenShareMediaItem => ({
+            id: `${of.id}:screen-share`,
+            userId: of.userId,
+            identity: of.id,
+            displayName: of.displayName,
+            local: false,
+            videoEnabled: true,
+            audioEnabled: false,
+            unencryptedWarning: false,
+            encryptionStatus: "okay",
+            video: null,
+            streamAudioVolume: null,
+        });
+        const laptop = device("LAPTOP");
+        const phone = device("PHONE");
+        const vm = new DesktopCallStageViewModel({
+            client: mockClient,
+            call: mockCall,
+            bridge: createBridge({ participants: [laptop, phone], screenShares: [share(phone)] }),
+        });
+        const linked = (): Record<string, string | undefined> =>
+            Object.fromEntries(vm.getSnapshot().participants.map((p) => [p.id, p.screenShareTileId]));
+        // Only the device that shares is LIVE.
+        expect(linked()).toEqual({ [laptop.id]: undefined, [phone.id]: share(phone).id });
+
+        // Sharing from both, each badge opens its own device's stream.
+        vm.setBridge(createBridge({ participants: [laptop, phone], screenShares: [share(laptop), share(phone)] }));
+        expect(linked()).toEqual({ [laptop.id]: share(laptop).id, [phone.id]: share(phone).id });
         vm.dispose();
     });
 

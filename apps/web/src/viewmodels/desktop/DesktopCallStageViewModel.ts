@@ -67,14 +67,14 @@ const clampVolumePercent = (percent: number): number =>
     Number.isFinite(percent) ? Math.max(0, Math.min(MAX_USER_VOLUME * 100, Math.round(percent))) : 100;
 
 /**
- * The screen a participant shares, if any: this device's own share for the user's tile, otherwise one from the same
- * person on another device.
+ * The screen a participant tile's device shares, if any. The call engine gives each device its own participant tile,
+ * and names that device's share after it (`<participant tile id>:screen-share`), so a person sharing from one of two
+ * devices only marks that device's tile.
  */
 const sharedScreenOf = (
     item: AetherParticipantMediaItem,
     screenShares: readonly AetherScreenShareMediaItem[],
-): AetherScreenShareMediaItem | undefined =>
-    screenShares.find((share) => share.local === item.local && share.userId === item.userId);
+): AetherScreenShareMediaItem | undefined => screenShares.find((share) => share.id === `${item.id}:screen-share`);
 
 const mapParticipantTile = (
     client: MatrixClient,
