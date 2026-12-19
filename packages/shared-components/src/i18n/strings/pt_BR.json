@@ -1182,6 +1182,7 @@
             "recording": "Pressione uma tecla · Esc para cancelar",
             "title": "Atalhos de teclado"
         },
+        "live_badge": "AO VIVO",
         "updates": {
             "background_description": "O Aether verifica novas versões automaticamente e as baixa em segundo plano.",
             "check": "Verificar atualizações",

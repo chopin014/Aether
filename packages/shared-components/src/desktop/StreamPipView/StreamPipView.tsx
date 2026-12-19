@@ -181,7 +181,7 @@ export function StreamPipView({ vm }: StreamPipViewProps): JSX.Element {
                             {snapshot.channelName}
                         </Text>
                     </div>
-                    <span className={styles.live}>{_t("desktop|call_stage|live_badge")}</span>
+                    <span className={styles.live}>{_t("desktop|live_badge")}</span>
                 </div>
                 <button
                     type="button"

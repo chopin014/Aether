@@ -701,16 +701,16 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
                 <button
                     type="button"
                     className={styles.watchStreamButton}
-                    aria-label={_t("desktop|call_stage|watch_stream_of", { name: tile.displayName })}
+                    aria-label={_t("desktop|call_stage|watch_stream", { name: tile.displayName })}
                     data-testid={`stream-watch-${tile.userId}`}
                     onClick={() => vm.watchStream?.(tile.id)}
                 >
-                    {_t("desktop|call_stage|watch_stream")}
+                    {_t("desktop|call_stage|start_watching")}
                 </button>
             </div>
             <div className={styles.tileTopBar}>
                 <div className={styles.tileBadgeGroup}>
-                    <span className={styles.liveBadge}>{_t("desktop|call_stage|live_badge")}</span>
+                    <span className={styles.liveBadge}>{_t("desktop|live_badge")}</span>
                 </div>
             </div>
         </div>
@@ -1515,17 +1515,17 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
                                         <Text size="sm" weight="semibold" className={styles.lobbyLiveName}>
                                             {person.displayName}
                                         </Text>
-                                        <span className={styles.liveBadge}>{_t("desktop|call_stage|live_badge")}</span>
+                                        <span className={styles.liveBadge}>{_t("desktop|live_badge")}</span>
                                         <button
                                             type="button"
                                             className={styles.lobbySecondaryBtn}
-                                            aria-label={_t("desktop|call_stage|watch_stream_of", {
+                                            aria-label={_t("desktop|call_stage|watch_stream", {
                                                 name: person.displayName,
                                             })}
                                             data-testid={`lobby-watch-${person.userId}`}
                                             onClick={() => vm.watchStreamOf?.(person.userId)}
                                         >
-                                            {_t("desktop|call_stage|watch_stream")}
+                                            {_t("desktop|call_stage|start_watching")}
                                         </button>
                                     </li>
                                 ))}
