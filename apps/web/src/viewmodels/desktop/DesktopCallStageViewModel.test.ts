@@ -29,6 +29,8 @@ import * as RoomInvite from "../../RoomInvite";
 import { VoiceUserPreferences, VoiceUserPreferencesEvent } from "../../audio/desktop/VoiceUserPreferences";
 import { VoiceUserMenuViewModel } from "./VoiceUserMenuViewModel";
 import { getServerVoiceMute, onServerVoiceMutesChanged } from "../../utils/call/serverVoiceMute";
+import { StreamWatching, streamKey } from "../../utils/call/StreamWatching";
+import { EngineSound } from "../../utils/call/stream-sound-mocks";
 
 vi.mock("../../utils/call/serverVoiceMute", async (importOriginal) => ({
     ...(await importOriginal<typeof import("../../utils/call/serverVoiceMute")>()),
@@ -214,6 +216,7 @@ describe("DesktopCallStageViewModel", () => {
 
     const mockCall = Object.assign(new EventEmitter(), {
         soundboardUserIds: new Set<string>(),
+        streamWatching: new StreamWatching(),
         participants: new Map(),
         roomId: "!voice:example.org",
         setLocalLeavePending: vi.fn(),
@@ -238,6 +241,7 @@ describe("DesktopCallStageViewModel", () => {
                 }) as unknown as RichProfileStore,
         );
         setRinging.mockClear();
+        mockCall.streamWatching.reset();
         vi.mocked(mockCall.setLocalLeavePending).mockReset();
         vi.mocked(mockCall.disconnect).mockReset().mockResolvedValue(undefined);
     });
@@ -775,6 +779,7 @@ describe("DesktopCallStageViewModel", () => {
         };
         const call = Object.assign(new EventEmitter(), {
             soundboardUserIds: new Set<string>(),
+            streamWatching: new StreamWatching(),
             roomId: "!dm:example.org",
             setLocalLeavePending: vi.fn(),
             disconnect: vi.fn().mockResolvedValue(undefined),
@@ -1286,6 +1291,8 @@ describe("DesktopCallStageViewModel", () => {
             streamAudioVolume: streamVol,
         };
 
+        // The user watches Bob's stream, so its sound plays.
+        mockCall.streamWatching.watch(streamKey(share));
         const vm = new DesktopCallStageViewModel({
             client: mockClient,
             call: mockCall,
@@ -1715,6 +1722,157 @@ describe("DesktopCallStageViewModel", () => {
                 layoutMode: "spotlight",
                 spotlightTileId: WATCH_TOGETHER_TILE_ID,
             });
+            vm.dispose();
+        });
+    });
+
+    describe("watching streams", () => {
+        const engineSound = (): AetherMediaVolumeController => {
+            const ctrl = {
+                volume: 1,
+                muted: false,
+                setVolume: vi.fn(),
+                toggleMuted: vi.fn(),
+            };
+            return ctrl;
+        };
+        const remoteShare = (
+            userId: string,
+            streamAudioVolume: AetherMediaVolumeController | null = null,
+        ): AetherScreenShareMediaItem => ({
+            id: `s-${userId}`,
+            userId,
+            identity: `${userId}:DEVICE`,
+            displayName: userId,
+            local: false,
+            videoEnabled: true,
+            audioEnabled: true,
+            unencryptedWarning: false,
+            encryptionStatus: "okay",
+            video: null,
+            streamAudioVolume,
+        });
+        const BOB = "@bob:example.org";
+        const CAROL = "@carol:example.org";
+
+        it("offers a stream someone starts instead of showing it, and keeps its sound muted", () => {
+            const sound = engineSound();
+            const vm = new DesktopCallStageViewModel({
+                client: mockClient,
+                call: mockCall,
+                bridge: createBridge({ screenShares: [remoteShare(BOB, sound)] }),
+            });
+            expect(vm.getSnapshot().spotlightTileId).not.toBe(`s-${BOB}`);
+            expect(vm.getSnapshot().screenShares[0]).toMatchObject({ watching: false, streamAudioMuted: true });
+            expect(sound.toggleMuted).toHaveBeenCalledOnce();
+            vm.dispose();
+        });
+
+        it("watches a stream on request, brings it into view and plays its sound", () => {
+            const sound = engineSound();
+            const vm = new DesktopCallStageViewModel({
+                client: mockClient,
+                call: mockCall,
+                bridge: createBridge({ screenShares: [remoteShare(BOB, sound)] }),
+            });
+            vm.watchStream(`s-${BOB}`);
+            expect(vm.getSnapshot()).toMatchObject({ layoutMode: "spotlight", spotlightTileId: `s-${BOB}` });
+            expect(vm.getSnapshot().screenShares[0]).toMatchObject({ watching: true, streamAudioMuted: false });
+            expect(sound.toggleMuted).toHaveBeenCalledTimes(2);
+            expect(mockCall.streamWatching.watchedStream?.userId).toBe(BOB);
+            vm.dispose();
+        });
+
+        it("stops watching while staying in the call, handing the stage to the next stream or the grid", () => {
+            const vm = new DesktopCallStageViewModel({
+                client: mockClient,
+                call: mockCall,
+                bridge: createBridge({ screenShares: [remoteShare(BOB), remoteShare(CAROL)] }),
+            });
+            vm.watchStream(`s-${CAROL}`);
+            vm.watchStream(`s-${BOB}`);
+            expect(vm.getSnapshot().spotlightTileId).toBe(`s-${BOB}`);
+
+            vm.stopWatchingStream(`s-${BOB}`);
+            expect(vm.getSnapshot()).toMatchObject({ layoutMode: "spotlight", spotlightTileId: `s-${CAROL}` });
+            expect(vm.getSnapshot().screenShares.map((s) => s.watching)).toEqual([false, true]);
+
+            vm.stopWatchingStream(`s-${CAROL}`);
+            expect(vm.getSnapshot()).toMatchObject({ layoutMode: "grid", spotlightTileId: null });
+            expect(mockCall.disconnect).not.toHaveBeenCalled();
+            vm.dispose();
+        });
+
+        it("silences a stream turned up from mute once the user stops watching it", () => {
+            const engine = new EngineSound();
+            const vm = new DesktopCallStageViewModel({
+                client: mockClient,
+                call: mockCall,
+                bridge: createBridge({ screenShares: [remoteShare(BOB, engine.controller())] }),
+            });
+            vm.watchStream(`s-${BOB}`);
+            vm.toggleScreenShareAudioMuted(`s-${BOB}`);
+            vm.setScreenShareAudioVolume(`s-${BOB}`, 80);
+            expect(engine.volume).toBe(0.8);
+
+            vm.stopWatchingStream(`s-${BOB}`);
+            expect(engine.muted).toBe(true);
+            vm.dispose();
+        });
+
+        it("leaves fullscreen when the stream shown in it is no longer watched", async () => {
+            const exit = vi.fn().mockResolvedValue(undefined);
+            Object.defineProperty(document, "exitFullscreen", { configurable: true, value: exit });
+            const vm = new DesktopCallStageViewModel({
+                client: mockClient,
+                call: mockCall,
+                bridge: createBridge({ screenShares: [remoteShare(BOB)] }),
+            });
+            vm.watchStream(`s-${BOB}`);
+            Object.defineProperty(document, "fullscreenElement", { configurable: true, value: document.body });
+            document.dispatchEvent(new Event("fullscreenchange"));
+            expect(vm.getSnapshot().isFullscreen).toBe(true);
+
+            vm.stopWatchingStream(`s-${BOB}`);
+            expect(exit).toHaveBeenCalledOnce();
+            Object.defineProperty(document, "fullscreenElement", { configurable: true, value: null });
+            document.dispatchEvent(new Event("fullscreenchange"));
+            vm.dispose();
+        });
+
+        it("shows a stream watched from elsewhere once the call has it, and focuses it on request", () => {
+            mockCall.streamWatching.requestWatch(BOB);
+            const vm = new DesktopCallStageViewModel({ client: mockClient, call: mockCall, bridge: createBridge() });
+            vm.setBridge(createBridge({ screenShares: [remoteShare(CAROL), remoteShare(BOB)] }));
+            expect(vm.getSnapshot()).toMatchObject({ layoutMode: "spotlight", spotlightTileId: `s-${BOB}` });
+
+            vm.watchStream(`s-${CAROL}`);
+            expect(vm.getSnapshot().spotlightTileId).toBe(`s-${CAROL}`);
+            // Going back to the call from the floating stream window brings its stream into view.
+            mockCall.streamWatching.focus(`${BOB}:DEVICE`);
+            expect(vm.getSnapshot().spotlightTileId).toBe(`s-${BOB}`);
+            vm.dispose();
+        });
+
+        it("hands the call's streams to the floating window only while the stage shows them", () => {
+            const vm = new DesktopCallStageViewModel({
+                client: mockClient,
+                call: mockCall,
+                bridge: createBridge({ screenShares: [remoteShare(BOB)] }),
+            });
+            expect(mockCall.streamWatching.presented).toBe(true);
+            expect(mockCall.streamWatching.streams.map((s) => s.userId)).toEqual([BOB]);
+            vm.dispose();
+            expect(mockCall.streamWatching.presented).toBe(false);
+        });
+
+        it("joins from the lobby to watch someone's stream", () => {
+            const bridge = createBridge();
+            const vm = new DesktopCallStageViewModel({ client: mockClient, call: mockCall, bridge });
+            vm.watchStreamOf(BOB);
+            expect(bridge.actions.joinCall).toHaveBeenCalledOnce();
+            vm.setBridge(createBridge({ screenShares: [remoteShare(BOB)] }));
+            expect(vm.getSnapshot().screenShares[0].watching).toBe(true);
             vm.dispose();
         });
     });

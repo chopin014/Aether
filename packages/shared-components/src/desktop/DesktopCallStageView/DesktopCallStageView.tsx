@@ -12,9 +12,11 @@ import { createPortal } from "react-dom";
 import { Text, useIdColorHash } from "@vector-im/compound-web";
 import {
     ChevronDownIcon,
+    CloseIcon,
     CollapseIcon,
     ErrorIcon,
     ExpandIcon,
+    FullScreenIcon,
     GridIcon,
     SpotlightViewIcon,
     HeadphonesOffSolidIcon,
@@ -23,6 +25,7 @@ import {
     PopOutIcon,
     RaisedHandSolidIcon,
     ShareScreenSolidIcon,
+    StopIcon,
     UserAddSolidIcon,
     VoiceCallSolidIcon,
     VolumeOffIcon,
@@ -61,6 +64,8 @@ import { useDominantColour } from "../DesktopProfileIdentity/DesktopProfileIdent
 import { useCallStageWindow } from "./useCallStageWindow";
 import { useCallTileMotion } from "./useCallTileMotion";
 import { useCallGridLayout } from "./useCallGridLayout";
+import { StreamPreview } from "./StreamPreview";
+import { canPopOutVideo, popOutVideo } from "./popOutVideo";
 import { VoiceUserMenuView, type VoiceUserMenuViewModel } from "../VoiceUserMenuView";
 import { MAX_PLAYBACK_VOLUME_PERCENT } from "../playbackVolume";
 import styles from "./DesktopCallStageView.module.css";
@@ -172,6 +177,12 @@ export interface DesktopCallStageScreenShareTile {
     readonly hasStreamAudioVolumeControl: boolean;
     readonly streamAudioVolumePercent: number;
     readonly streamAudioMuted: boolean;
+    /**
+     * Whether the user watches this stream. Someone else's stream is offered with a preview and a "Watch Stream"
+     * button until they choose to watch it, and they can stop watching it while staying in the call. Absent means
+     * watched; the user's own stream is always shown to them.
+     */
+    readonly watching?: boolean;
 }
 
 /** Complete immutable presentation state consumed by the desktop call view. */
@@ -231,6 +242,8 @@ export interface DesktopCallStageViewSnapshot {
     readonly callees: readonly DesktopCallStageCallee[];
     /** Everyone already in the call, previewed in the lobby before the user joins. */
     readonly lobbyParticipants: readonly DesktopCallStageCallee[];
+    /** The people in the call who are live, offered in the lobby so the user can join to watch them. */
+    readonly liveStreamers?: readonly DesktopCallStageCallee[];
     /** The menu of the person whose tile menu is open, or null when none is. */
     readonly participantMenu: VoiceUserMenuViewModel | null;
     /** Electron's current display-media callback supplies a video track only. */
@@ -275,6 +288,12 @@ export interface DesktopCallStageViewActions {
     setLayoutMode(mode: DesktopCallStageLayoutMode): void;
     setScreenShareAudioVolume(tileId: string, volumePercent: number): void;
     toggleScreenShareAudioMuted(tileId: string): void;
+    /** Starts watching someone's stream, and brings it into view. */
+    watchStream?(tileId: string): void;
+    /** Stops watching a stream while staying in the call: the stage goes back to the call as it was. */
+    stopWatchingStream?(tileId: string): void;
+    /** Joins the call from its lobby to watch someone's stream. */
+    watchStreamOf?(userId: string): void;
     openInviteDialog(): void;
     /** Rings the people of a conversation who are not in its call again. */
     ringAgain?(): void;
@@ -643,12 +662,78 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
         return anchor;
     };
 
+    /**
+     * Someone's stream the user does not watch: a preview of it, and a button to watch it. Watching it is the user's
+     * choice, as in Discord, and stopping brings this back.
+     */
+    const renderStreamOffer = (tile: DesktopCallStageScreenShareTile, compact: boolean): JSX.Element => (
+        <div
+            key={tile.id}
+            className={styles.tile}
+            data-kind="screen_share"
+            data-watching="false"
+            data-compact={compact || undefined}
+            data-screenshare-id={tile.userId}
+            data-testid={`call-tile-stream-offer-${tile.userId}`}
+        >
+            {/* The whole tile watches the stream on a click; the button below is the one to reach by keyboard. */}
+            <button
+                type="button"
+                className={styles.tileClickSurface}
+                tabIndex={-1}
+                aria-hidden="true"
+                onClick={() => vm.watchStream?.(tile.id)}
+            />
+            {tile.video && tile.videoEnabled && (
+                <StreamPreview attachment={tile.video} testId={`stream-preview-${tile.userId}`} />
+            )}
+            <div className={styles.streamOffer}>
+                <div className={styles.avatarCircle}>
+                    {tile.avatarUrl ? (
+                        <img src={tile.avatarUrl} alt="" className={styles.avatarImage} />
+                    ) : (
+                        <span>{tile.initialLetter}</span>
+                    )}
+                </div>
+                <Text size="sm" weight="semibold" className={styles.streamOfferTitle}>
+                    {_t("desktop|call_stage|user_is_live", { name: tile.displayName })}
+                </Text>
+                <button
+                    type="button"
+                    className={styles.watchStreamButton}
+                    aria-label={_t("desktop|call_stage|watch_stream", { name: tile.displayName })}
+                    data-testid={`stream-watch-${tile.userId}`}
+                    onClick={() => vm.watchStream?.(tile.id)}
+                >
+                    {_t("desktop|call_stage|start_watching")}
+                </button>
+            </div>
+            <div className={styles.tileTopBar}>
+                <div className={styles.tileBadgeGroup}>
+                    <span className={styles.liveBadge}>{_t("desktop|live_badge")}</span>
+                </div>
+            </div>
+        </div>
+    );
+
     const renderScreenShareTile = (
         tile: DesktopCallStageScreenShareTile,
         isSpotlight: boolean,
         preview = false,
     ): JSX.Element => {
+        if (!tile.local && tile.watching === false) return renderStreamOffer(tile, preview);
         const isMenuOpen = snapshot.openTileMenuId === tile.id;
+        /** Stopping comes first among a stream's actions: it is how the user gets back to the call. */
+        const stopLabel = tile.local
+            ? _t("desktop|call_stage|stop_stream_btn")
+            : _t("desktop|call_stage|stop_watching_user", { name: tile.displayName });
+        const stop = (): void => {
+            if (!tile.local) vm.stopWatchingStream?.(tile.id);
+            else if (snapshot.shareComputer === "on" || snapshot.shareComputer === "starting")
+                vm.stopSharingComputer?.();
+            else vm.toggleScreenShare();
+        };
+        const canStop = tile.local ? snapshot.sharingScreen : !!vm.stopWatchingStream;
         const streamVolumePercent = tile.streamAudioMuted ? 0 : tile.streamAudioVolumePercent;
         const qualityLabel = snapshot.screenShareQuality.resolutionHeight
             ? `${snapshot.screenShareQuality.resolutionHeight}p ${snapshot.screenShareQuality.frameRate}fps`
@@ -714,6 +799,21 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
                     </div>
                     {!preview && (
                         <div className={styles.tileActions}>
+                            {!isSpotlight && canStop && (
+                                <button
+                                    type="button"
+                                    className={styles.tileActionBtn}
+                                    aria-label={stopLabel}
+                                    title={stopLabel}
+                                    data-testid={`stream-stop-${tile.userId}`}
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        stop();
+                                    }}
+                                >
+                                    {tile.local ? <StopIcon /> : <CloseIcon />}
+                                </button>
+                            )}
                             {tile.hasStreamAudioVolumeControl && (
                                 <>
                                     {!isSpotlight && (
@@ -777,6 +877,42 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
                                 }}
                             >
                                 {isSpotlight ? <CollapseIcon /> : <ExpandIcon />}
+                            </button>
+                            {!tile.local && canPopOutVideo() && (
+                                <button
+                                    type="button"
+                                    className={styles.tileActionBtn}
+                                    aria-label={_t("desktop|call_stage|pop_out_stream")}
+                                    title={_t("desktop|call_stage|pop_out_stream")}
+                                    data-testid={`stream-pop-out-${tile.userId}`}
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        void popOutVideo(e.currentTarget.closest('[data-kind="screen_share"]'));
+                                    }}
+                                >
+                                    <PopOutIcon />
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                className={styles.tileActionBtn}
+                                aria-label={
+                                    snapshot.isFullscreen && isSpotlight
+                                        ? _t("desktop|call_stage|exit_fullscreen")
+                                        : _t("desktop|call_stage|fullscreen")
+                                }
+                                title={
+                                    snapshot.isFullscreen && isSpotlight
+                                        ? _t("desktop|call_stage|exit_fullscreen")
+                                        : _t("desktop|call_stage|fullscreen")
+                                }
+                                data-testid={`stream-fullscreen-${tile.userId}`}
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    focusFullscreen(tile.id);
+                                }}
+                            >
+                                <FullScreenIcon />
                             </button>
                         </div>
                     )}
@@ -896,6 +1032,21 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
                                 </span>
                             </div>
                         </div>
+                    )}
+                    {isSpotlight && !preview && canStop && (
+                        <button
+                            type="button"
+                            className={styles.stopStreamPill}
+                            data-local={tile.local || undefined}
+                            data-testid={`stream-stop-${tile.userId}`}
+                            aria-label={stopLabel}
+                            onClick={stop}
+                        >
+                            {tile.local ? <StopIcon /> : <CloseIcon />}
+                            {tile.local
+                                ? _t("desktop|call_stage|stop_stream_btn")
+                                : _t("desktop|call_stage|stop_watching")}
+                        </button>
                     )}
                 </div>
             </div>
@@ -1092,9 +1243,10 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
     const watchTogether = snapshot.watchTogetherActive ? snapshot.watchTogether : undefined;
     const effectiveSpotlightId =
         snapshot.spotlightTileId ??
-        (watchTogether ? WATCH_TOGETHER_TILE_ID : allScreenShares.length > 0 ? allScreenShares[0].id : null);
+        (watchTogether ? WATCH_TOGETHER_TILE_ID : (allScreenShares.find((s) => s.watching !== false)?.id ?? null));
     const spotlightWatch = !!watchTogether && effectiveSpotlightId === WATCH_TOGETHER_TILE_ID;
-    const spotlightShare = allScreenShares.find((s) => s.id === effectiveSpotlightId) ?? null;
+    const spotlightShare =
+        allScreenShares.find((s) => s.id === effectiveSpotlightId && (s.local || s.watching !== false)) ?? null;
     const spotlightParticipant =
         spotlightShare === null ? (allParticipants.find((p) => p.id === effectiveSpotlightId) ?? null) : null;
     const hasSpotlight =
@@ -1164,7 +1316,7 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
     const tilesShown = !snapshot.fatalError && snapshot.phase !== "ended" && snapshot.phase !== "lobby";
     const shownShares = tilesShown
         ? (hasSpotlight ? (spotlightShare ? [spotlightShare] : []) : allScreenShares)
-              .filter((tile) => !tile.local)
+              .filter((tile) => !tile.local && tile.watching !== false)
               .map((tile) => tile.sharerIdentity ?? tile.userId)
         : [];
     const shownSharesKey = shownShares.join("\n");
@@ -1348,6 +1500,36 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
                         )}
                         {!snapshot.localVideoEnabled && snapshot.lobbyParticipants.length > 0 && (
                             <LobbyPreview people={snapshot.lobbyParticipants} />
+                        )}
+                        {vm.watchStreamOf && !!snapshot.liveStreamers?.length && (
+                            <ul className={styles.lobbyLive} data-testid="call-lobby-live">
+                                {snapshot.liveStreamers.map((person) => (
+                                    <li key={person.userId} className={styles.lobbyLiveRow}>
+                                        <span className={styles.lobbyLiveAvatar} aria-hidden="true">
+                                            {person.avatarUrl ? (
+                                                <img src={person.avatarUrl} alt="" className={styles.avatarImage} />
+                                            ) : (
+                                                person.initialLetter
+                                            )}
+                                        </span>
+                                        <Text size="sm" weight="semibold" className={styles.lobbyLiveName}>
+                                            {person.displayName}
+                                        </Text>
+                                        <span className={styles.liveBadge}>{_t("desktop|live_badge")}</span>
+                                        <button
+                                            type="button"
+                                            className={styles.lobbySecondaryBtn}
+                                            aria-label={_t("desktop|call_stage|watch_stream", {
+                                                name: person.displayName,
+                                            })}
+                                            data-testid={`lobby-watch-${person.userId}`}
+                                            onClick={() => vm.watchStreamOf?.(person.userId)}
+                                        >
+                                            {_t("desktop|call_stage|start_watching")}
+                                        </button>
+                                    </li>
+                                ))}
+                            </ul>
                         )}
                         <Text as="h3" size="lg" weight="semibold" className={styles.lobbyTitle}>
                             {snapshot.roomName}

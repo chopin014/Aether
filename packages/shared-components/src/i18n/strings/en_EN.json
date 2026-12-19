@@ -521,6 +521,7 @@
             "output_device_title": "Output Device",
             "participant_options": "Options for %(name)s",
             "participant_tile_aria": "Participant %(name)s",
+            "pop_out_stream": "Pop Out Stream",
             "popout_call": "Pop out call",
             "popout_failed": "Could not open the floating call window. Please try again.",
             "raise_hand": "Raise hand",
@@ -530,6 +531,7 @@
             "resolution_source": "Source",
             "restore_grid": "Return to grid",
             "retry": "Try Again",
+            "return_to_call": "Return to call",
             "return_to_lobby": "Return to lobby",
             "ring": "Ring",
             "screenshare_error": "Could not share screen: %(error)s",
@@ -542,9 +544,13 @@
             "sharing_screen": "Sharing screen",
             "show_members": "Show Members",
             "start_stream_btn": "Go Live",
+            "start_watching": "Watch Stream",
             "stop_sharing": "Stop Streaming",
             "stop_stream_btn": "Stop Streaming",
+            "stop_watching": "Stop Watching",
+            "stop_watching_user": "Stop watching %(name)s's stream",
             "stream_of_user": "%(name)s's Stream",
+            "stream_pip_waiting": "Waiting for the stream…",
             "stream_quality_settings": "Stream Quality",
             "stream_tile_aria": "Screen share from %(name)s",
             "stream_volume_options": "Stream volume for %(name)s",
@@ -555,8 +561,10 @@
             "unencrypted_media_warning": "Media is not end-to-end encrypted",
             "unmute_microphone": "Unmute microphone",
             "unmute_stream_audio": "Unmute %(name)s's stream audio",
+            "user_is_live": "%(name)s is live",
             "video_only_capture": "This desktop capture shares video only.",
             "waiting_for_media": "Connecting media...",
+            "watch_stream": "Watch %(name)s's stream",
             "your_stream_suffix": "%(name)s (Your Stream)",
             "your_stream_watching": "You are sharing your screen"
         },
@@ -887,6 +895,7 @@
             "recording": "Press a key · Esc to cancel",
             "title": "Keybinds"
         },
+        "live_badge": "LIVE",
         "message_display": {
             "compact": "Compact",
             "compact_description": "Time, name and message share one line, so more of the conversation fits.",
@@ -1847,7 +1856,8 @@
             "unignore": "Stop ignoring",
             "user_volume": "User volume",
             "user_volume_for": "Volume for %(name)s",
-            "verify": "Verify"
+            "verify": "Verify",
+            "watch_stream": "Watch Stream"
         },
         "voice_video": {
             "advanced_voice": "Show advanced voice settings",

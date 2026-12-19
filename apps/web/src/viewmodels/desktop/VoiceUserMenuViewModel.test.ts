@@ -21,6 +21,11 @@ import { disconnectVoiceMember, moveVoiceMember } from "../../utils/call/moveVoi
 import { SERVER_VOICE_MUTE_EVENT_TYPE } from "../../utils/call/serverVoiceMute";
 import { showServerNicknameDialog } from "../../components/views/desktop/DesktopServerNicknameDialog";
 import { mayChangeNickname, serverOfRoom } from "../../utils/serverNickname";
+import { isUserLive } from "../../utils/call/liveStreamers";
+import { watchStream } from "../../utils/call/watchStream";
+import { VOICE_STATE_EVENT_TYPE } from "../../utils/call/publishedVoiceState";
+import { CallStore } from "../../stores/CallStore";
+import { CallEvent, type Call } from "../../models/Call";
 
 vi.mock("../../components/views/desktop/DesktopServerNicknameDialog", () => ({ showServerNicknameDialog: vi.fn() }));
 vi.mock("../../utils/serverNickname", async (importOriginal) => ({
@@ -30,6 +35,8 @@ vi.mock("../../utils/serverNickname", async (importOriginal) => ({
 }));
 
 vi.mock("../../Modal");
+vi.mock("../../utils/call/watchStream", () => ({ watchStream: vi.fn() }));
+vi.mock("../../utils/call/liveStreamers", () => ({ isUserLive: vi.fn(() => false) }));
 vi.mock("../../utils/dm/findDMRoom", () => ({ findDMRoom: vi.fn(() => null) }));
 vi.mock("../../verification", () => ({ verifyUser: vi.fn() }));
 vi.mock("../../utils/call/moveVoiceMember", () => ({ moveVoiceMember: vi.fn(), disconnectVoiceMember: vi.fn() }));
@@ -469,5 +476,42 @@ describe("VoiceUserMenuViewModel", () => {
         vm.dispose();
         vi.mocked(serverOfRoom).mockReturnValue(undefined);
         vi.mocked(mayChangeNickname).mockReturnValue(false);
+    });
+
+    it("offers watching the person's stream while they are live, and follows them going live", () => {
+        const call = new EventEmitter();
+        vi.spyOn(CallStore.instance, "getCall").mockReturnValue(call as unknown as Call);
+        const vm = create();
+        expect(vm.getSnapshot().live).toBe(false);
+        expect(isUserLive).toHaveBeenCalledWith(client, room, BOB);
+
+        // They start sharing in the call the user is in.
+        vi.mocked(isUserLive).mockReturnValue(true);
+        call.emit(CallEvent.ScreenShare);
+        expect(vm.getSnapshot().live).toBe(true);
+        vm.watchStream();
+        expect(watchStream).toHaveBeenCalledWith(room, BOB);
+
+        // They stop, as their published voice state says.
+        vi.mocked(isUserLive).mockReturnValue(false);
+        room.currentState.setStateEvents([
+            new MatrixEvent({
+                type: VOICE_STATE_EVENT_TYPE,
+                state_key: `${BOB}_BOB`,
+                room_id: ROOM_ID,
+                sender: BOB,
+                content: { screensharing: false },
+            }),
+        ]);
+        expect(vm.getSnapshot().live).toBe(false);
+        vm.dispose();
+    });
+
+    it("never offers watching the user's own stream", () => {
+        vi.mocked(isUserLive).mockReturnValue(true);
+        const vm = create(ME);
+        expect(vm.getSnapshot().live).toBe(false);
+        vm.dispose();
+        vi.mocked(isUserLive).mockReturnValue(false);
     });
 });

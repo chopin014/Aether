@@ -85,6 +85,8 @@ export interface VoiceUserMenuViewSnapshot {
     readonly serverVoiceMute?: { readonly muted: boolean; readonly deafened: boolean };
     /** Whether the user may change the person's nickname in the channel's server: their own, or as a moderator. */
     readonly canChangeNickname: boolean;
+    /** Whether the person shares their screen in the call, so the menu offers to watch their stream. */
+    readonly live?: boolean;
 }
 
 /** What choosing an entry in the voice user menu does. */
@@ -115,6 +117,8 @@ export interface VoiceUserMenuViewActions {
     toggleServerDeafened(): void;
     /** Opens the dialog that changes the person's nickname in the server. */
     changeNickname(): void;
+    /** Opens the call with the person's stream in view, joining it first if the user is not in it. */
+    watchStream?(): void;
 }
 
 /** The view model behind the voice user menu. */
@@ -431,6 +435,17 @@ export function VoiceUserMenuView({ vm, position, ownerDocument, onClose }: Voic
             }}
             onContextMenu={(event) => event.preventDefault()}
         >
+            {s.live && vm.watchStream && (
+                <>
+                    <Item
+                        onHover={closeSubMenu}
+                        label={_t("desktop|voice_user_menu|watch_stream")}
+                        onSelect={select(vm.watchStream)}
+                        testId="voice-user-menu-watch-stream"
+                    />
+                    <Separator />
+                </>
+            )}
             <Item
                 onHover={closeSubMenu}
                 label={_t("desktop|voice_user_menu|profile")}

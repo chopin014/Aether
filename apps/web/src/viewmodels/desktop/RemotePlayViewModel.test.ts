@@ -913,10 +913,15 @@ describe("RemotePlayViewModel", () => {
             expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ kind: "playing", direct: null });
             expect(video.srcObject).toBeNull();
 
+            expect(vm.directPictureOf(aliceShare)).toBeNull();
+
             direct = picture;
             guest.emit(GuestEvent.Changed);
             expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ kind: "playing", direct: stats });
             expect(video.srcObject).toBe(picture);
+            // Other views of the share show it too, and only for the share it comes from.
+            expect(vm.directPictureOf(aliceShare)).toBe(picture);
+            expect(vm.directPictureOf("@someone:example.org:ELSE")).toBeNull();
 
             // The direct connection closed: back to the call's picture.
             direct = null;
@@ -1054,9 +1059,11 @@ describe("RemotePlayViewModel", () => {
         create();
         const second = RemotePlayViewModel.acquire({ client: fakeClient(), call: call as unknown as ElementCall });
         expect(second.vm).toBe(vm);
+        expect(RemotePlayViewModel.of(call as unknown as ElementCall)).toBe(vm);
         second.release();
         expect(vm.isDisposed).toBe(false);
         release();
         expect(vm.isDisposed).toBe(true);
+        expect(RemotePlayViewModel.of(call as unknown as ElementCall)).toBeNull();
     });
 });

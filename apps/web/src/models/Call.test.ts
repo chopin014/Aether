@@ -1643,6 +1643,18 @@ describe("ElementCall with the React component embedding", () => {
         });
     });
 
+    it("says when each device's current membership began", () => {
+        call.session.memberships = [
+            { sender: "@alice:example.org", deviceId: "PHONE", createdTs: () => 1_000 },
+            { sender: "@alice:example.org", deviceId: "LAPTOP", createdTs: () => 2_000 },
+            // Someone else's membership claiming Alice's device does not count.
+            { sender: "@mallory:example.org", deviceId: "DESK", createdTs: () => 3_000 },
+        ] as unknown as typeof call.session.memberships;
+        expect(call.deviceJoinedAt("@alice:example.org", "LAPTOP")).toBe(2_000);
+        expect(call.deviceJoinedAt("@alice:example.org", "DESK")).toBeUndefined();
+        expect(call.deviceJoinedAt("@bob:example.org", "PHONE")).toBeUndefined();
+    });
+
     describe("screen sharing", () => {
         const sharing = {
             available: true,
@@ -1677,9 +1689,38 @@ describe("ElementCall with the React component embedding", () => {
             expect(call.floatsOffScreen).toBe(false);
             call.handleScreenShare(sharing);
             expect(call.floatsOffScreen).toBe(true);
+            // A stage that shows the call's streams lets a watched stream float on its own instead.
+            const stage = {};
+            call.streamWatching.setStreams(stage, []);
+            expect(call.floatsOffScreen).toBe(false);
+            call.streamWatching.stopReporting(stage);
+            expect(call.floatsOffScreen).toBe(true);
             enabledSettings.delete("feature_element_call_react");
             call.handleScreenShare(NO_SCREEN_SHARE);
             expect(call.floatsOffScreen).toBe(true);
+        });
+
+        it("forgets which streams the user watched when the call closes", () => {
+            const stage = {};
+            const share = {
+                id: "s-alice",
+                userId: "@alice:example.org",
+                identity: "@alice:example.org:ALICE",
+                displayName: "Alice",
+                local: false,
+                videoEnabled: true,
+                audioEnabled: true,
+                unencryptedWarning: false,
+                encryptionStatus: "okay" as const,
+                video: null,
+                streamAudioVolume: null,
+            };
+            call.streamWatching.setStreams(stage, [share]);
+            call.streamWatching.watch("@alice:example.org:ALICE");
+            expect(call.streamWatching.watchedStream).toBe(share);
+            call.handleClose();
+            expect(call.streamWatching.watchedStream).toBeNull();
+            expect(call.streamWatching.presented).toBe(false);
         });
 
         it("toggles our screen share through the component handle", async () => {
@@ -2186,6 +2227,137 @@ describe("ElementCall with the React component embedding", () => {
             try {
                 expect(call.getCallOptions().config).toMatchObject({ returnToLobby: true, skipLobby: false });
             } finally {
+                vi.mocked(SettingsStore.getValue).mockImplementation(getValue);
+                enabledSettings.delete("feature_desktop_shell");
+            }
+        });
+
+        it("joins a desktop voice channel without its lobby when asked to, even when the user always previews video", () => {
+            vi.spyOn(room, "isCallRoom").mockReturnValue(true);
+            enabledSettings.add("feature_desktop_shell");
+            const getValue = vi.mocked(SettingsStore.getValue).getMockImplementation()!;
+            vi.mocked(SettingsStore.getValue).mockImplementation((name, ...args) =>
+                name === "desktopAlwaysPreviewVideo" ? (true as never) : getValue(name, ...args),
+            );
+            try {
+                // As Watch Stream does: the call starts asking to skip its lobby.
+                call.widgetGenerationParameters = { skipLobby: true };
+                expect(call.componentOptions.config).toMatchObject({ returnToLobby: true, skipLobby: true });
+            } finally {
+                vi.mocked(SettingsStore.getValue).mockImplementation(getValue);
+                enabledSettings.delete("feature_desktop_shell");
+            }
+        });
+
+        /** A mounted call component; the desktop shell's voice settings are left out of these tests. */
+        const lobbyHandle = (): ElementCallHandle => {
+            vi.spyOn(DesktopVoicePipeline.instance, "attach").mockReturnValue(() => {});
+            return {} as ElementCallHandle;
+        };
+
+        it.each([
+            ["left", false],
+            ["still shown", true],
+        ])(
+            "joins without the lobby when asked to after the lobby was opened and %s without joining",
+            async (_, lobbyShown) => {
+                vi.spyOn(room, "isCallRoom").mockReturnValue(true);
+                enabledSettings.add("feature_desktop_shell");
+                const getValue = vi.mocked(SettingsStore.getValue).getMockImplementation()!;
+                vi.mocked(SettingsStore.getValue).mockImplementation((name, ...args) =>
+                    name === "desktopAlwaysPreviewVideo" ? (true as never) : getValue(name, ...args),
+                );
+                const restarted = vi.fn();
+                call.on(CallEvent.ComponentRestart, restarted);
+                try {
+                    // The user opens the channel's lobby to see their camera first.
+                    const opened = call.start({});
+                    expect(call.componentOptions.config.skipLobby).toBe(false);
+                    call.setComponentHandle(lobbyHandle());
+                    call.markReady();
+                    await opened;
+                    // They go elsewhere without joining: the lobby unmounts, the call stays.
+                    if (!lobbyShown) call.setComponentHandle(null);
+                    const generation = call.componentGeneration;
+
+                    // Watch Stream asks to join straight away.
+                    const joined = call.start({ skipLobby: true });
+                    expect(call.componentOptions.config.skipLobby).toBe(true);
+                    expect(call.joinRequested).toBe(true);
+                    // A lobby still shown is replaced by the call, as no new one would be mounted.
+                    expect(restarted).toHaveBeenCalledTimes(lobbyShown ? 1 : 0);
+                    expect(call.componentGeneration).toBe(lobbyShown ? generation + 1 : generation);
+                    call.markReady();
+                    await joined;
+                } finally {
+                    call.off(CallEvent.ComponentRestart, restarted);
+                    call.setJoinRequested(false);
+                    vi.mocked(SettingsStore.getValue).mockImplementation(getValue);
+                    enabledSettings.delete("feature_desktop_shell");
+                }
+            },
+        );
+
+        it("does not restart the call it mounted when Watch Stream is asked for again while joining", async () => {
+            vi.spyOn(room, "isCallRoom").mockReturnValue(true);
+            enabledSettings.add("feature_desktop_shell");
+            const getValue = vi.mocked(SettingsStore.getValue).getMockImplementation()!;
+            vi.mocked(SettingsStore.getValue).mockImplementation((name, ...args) =>
+                name === "desktopAlwaysPreviewVideo" ? (true as never) : getValue(name, ...args),
+            );
+            const restarted = vi.fn();
+            call.on(CallEvent.ComponentRestart, restarted);
+            try {
+                // A lobby opened and left without joining.
+                const opened = call.start({});
+                call.setComponentHandle(lobbyHandle());
+                call.markReady();
+                await opened;
+                call.setComponentHandle(null);
+
+                // Watch Stream: with nothing mounted, the call that mounts next reads the new options.
+                const joined = call.start({ skipLobby: true });
+                call.setComponentHandle(lobbyHandle());
+                call.markReady();
+                await joined;
+
+                // Asked again before that call has joined: it is already joining, so it must not restart.
+                const again = call.start({ skipLobby: true });
+                call.markReady();
+                await again;
+                expect(restarted).not.toHaveBeenCalled();
+                expect(call.componentOptions.config.skipLobby).toBe(true);
+            } finally {
+                call.off(CallEvent.ComponentRestart, restarted);
+                call.setJoinRequested(false);
+                vi.mocked(SettingsStore.getValue).mockImplementation(getValue);
+                enabledSettings.delete("feature_desktop_shell");
+            }
+        });
+
+        it("keeps the options of a call being joined from its lobby when asked to skip the lobby", async () => {
+            vi.spyOn(room, "isCallRoom").mockReturnValue(true);
+            enabledSettings.add("feature_desktop_shell");
+            const getValue = vi.mocked(SettingsStore.getValue).getMockImplementation()!;
+            vi.mocked(SettingsStore.getValue).mockImplementation((name, ...args) =>
+                name === "desktopAlwaysPreviewVideo" ? (true as never) : getValue(name, ...args),
+            );
+            const restarted = vi.fn();
+            call.on(CallEvent.ComponentRestart, restarted);
+            try {
+                const opened = call.start({});
+                call.setComponentHandle(lobbyHandle());
+                call.markReady();
+                await opened;
+                // The user pressed Join in the lobby; restarting the call now would interrupt that join.
+                call.setJoinRequested(true);
+                const again = call.start({ skipLobby: true });
+                expect(call.componentOptions.config.skipLobby).toBe(false);
+                expect(restarted).not.toHaveBeenCalled();
+                await again;
+            } finally {
+                call.off(CallEvent.ComponentRestart, restarted);
+                call.setJoinRequested(false);
                 vi.mocked(SettingsStore.getValue).mockImplementation(getValue);
                 enabledSettings.delete("feature_desktop_shell");
             }

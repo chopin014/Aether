@@ -409,6 +409,11 @@ test(
             await page.getByRole("button", { name: "Stream Quality", exact: true }).click();
             await page.getByRole("checkbox").check();
             await page.getByRole("button", { name: "Go Live", exact: true }).click();
+            // Someone else's stream is offered until the viewer chooses to watch it.
+            const watch = bobPage.getByTestId(`stream-watch-${user.userId}`);
+            await expect(watch).toBeVisible({ timeout: 30_000 });
+            await expect(bobPage.getByTestId(`screenshare-video-${user.userId}`)).toHaveCount(0);
+            await watch.click();
             const remoteScreen = bobPage.getByTestId(`screenshare-video-${user.userId}`);
             await expect(remoteScreen).toBeVisible({ timeout: 30_000 });
             await expect
