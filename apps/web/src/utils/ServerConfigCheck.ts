@@ -1,15 +1,40 @@
 import { type IConfigOptions } from "../IConfigOptions";
+import SdkConfig from "../SdkConfig";
 import { type ValidatedServerConfig } from "./ValidatedServerConfig";
 
-let pendingCheck: Promise<unknown> | undefined;
+let pendingCheck: Promise<void> | undefined;
+let checking = false;
+let checkedConfig: ValidatedServerConfig | undefined;
 
 /**
  * Note that the default server's configuration is being checked with the server in the background, while the app
  * starts with {@link provisionalServerConfig}.
- * @param check - The check. Its failure is handled by whoever started it.
+ * @param check - The check, giving the checked configuration once it is in the app's config. Its failure is handled by
+ *     whoever started it.
  */
-export function setPendingServerConfigCheck(check: Promise<unknown> | undefined): void {
-    pendingCheck = check;
+export function setPendingServerConfigCheck(check: Promise<ValidatedServerConfig | undefined> | undefined): void {
+    checkedConfig = undefined;
+    checking = !!check;
+    if (!check) {
+        pendingCheck = undefined;
+        return;
+    }
+    const tracked: Promise<void> = check.then(
+        (config) => {
+            if (pendingCheck !== tracked) return;
+            checkedConfig = config;
+            checking = false;
+        },
+        () => {
+            if (pendingCheck === tracked) checking = false;
+        },
+    );
+    pendingCheck = tracked;
+}
+
+/** Whether the default server's configuration is still being checked in the background. */
+export function isServerConfigCheckPending(): boolean {
+    return checking;
 }
 
 /**
@@ -18,7 +43,15 @@ export function setPendingServerConfigCheck(check: Promise<unknown> | undefined)
  * for this first. Never rejects.
  */
 export async function serverConfigChecked(): Promise<void> {
-    await pendingCheck?.catch(() => {});
+    await pendingCheck;
+}
+
+/**
+ * Put the checked configuration of the default server back into the app's config, if the background check has
+ * finished. For whatever replaces the whole config with one made before the check finished.
+ */
+export function applyCheckedServerConfig(): void {
+    if (checkedConfig) SdkConfig.add({ validated_server_config: checkedConfig });
 }
 
 function httpUrl(value: string | undefined): URL | undefined {

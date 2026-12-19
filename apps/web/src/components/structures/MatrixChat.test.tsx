@@ -79,6 +79,8 @@ import { DRAFT_LAST_CLEANUP_KEY } from "../../DraftCleaner";
 import { UIFeature } from "../../settings/UIFeature";
 import AutoDiscoveryUtils from "../../utils/AutoDiscoveryUtils";
 import { type ValidatedServerConfig } from "../../utils/ValidatedServerConfig";
+import { setPendingServerConfigCheck } from "../../utils/ServerConfigCheck";
+import SdkConfig from "../../SdkConfig";
 import Modal from "../../Modal.tsx";
 import { SetupEncryptionStore } from "../../stores/SetupEncryptionStore.ts";
 import { ShareFormat } from "../../dispatcher/payloads/SharePayload.ts";
@@ -265,6 +267,31 @@ describe("<MatrixChat />", () => {
         "LegacyCallHandler: missing <audio",
     );
 
+    /**
+     * The app's config as it starts while the default server is checked in the background: without what only the
+     * server can say, such as how it signs people in. Signing in goes straight to the sign-in form.
+     */
+    const provisionalLoginConfig = (): ComponentProps<typeof MatrixChat>["config"] => ({
+        ...defaultProps.config,
+        validated_server_config: { ...serverConfig, delegatedAuthentication: undefined },
+        embedded_pages: { login_for_welcome: true },
+    });
+
+    /** Lets signing in with OAuth register this app with the server's metadata from {@link makeDelegatedAuthMetadata}. */
+    function mockOAuthClientRegistration(): void {
+        fetchMock.post(makeDelegatedAuthMetadata().registration_endpoint!, { client_id: "abc123" });
+        mockPlatformPeg({
+            destroyPickleKey: vi.fn(),
+            getOAuthClientMetadata: vi.fn().mockReturnValue({
+                client_name: "App name",
+                client_uri: "https://company",
+                redirect_uris: ["https://app"],
+                logo_uri: "https://company/logo.png",
+                application_type: "web",
+            }),
+        });
+    }
+
     /** populate storage with details of a persisted session */
     async function populateStorageForSession() {
         localStorage.setItem("mx_hs_url", serverConfig.hsUrl);
@@ -346,6 +373,7 @@ describe("<MatrixChat />", () => {
 
         localStorage.clear();
         vi.clearAllTimers();
+        setPendingServerConfigCheck(undefined);
 
         // RTL cleanup won't touch roots we render ourselves so clean those up manually
         await clearAllModals();
@@ -454,6 +482,53 @@ describe("<MatrixChat />", () => {
         await waitFor(() =>
             expect(vi.mocked(SDKContextClass.instance.resizeNotifier.notifyLeftHandleResized)).toHaveBeenCalled(),
         );
+    });
+
+    describe("while the default server is checked in the background", () => {
+        it("waits for the check before offering to sign in", async () => {
+            mockOAuthClientRegistration();
+            const check = Promise.withResolvers<ValidatedServerConfig | undefined>();
+            setPendingServerConfigCheck(check.promise);
+            getComponent({ config: provisionalLoginConfig() });
+            await act(() => sleep(50));
+            expect(screen.queryByRole("heading", { name: "Sign in" })).not.toBeInTheDocument();
+
+            const checked = { ...serverConfig, delegatedAuthentication: makeDelegatedAuthMetadata() };
+            SdkConfig.add({ validated_server_config: checked });
+            check.resolve(checked);
+
+            await expect(screen.findByRole("button", { name: "Continue" })).resolves.toBeVisible();
+        });
+
+        it("keeps what the check found when it finished before the app was drawn", async () => {
+            mockOAuthClientRegistration();
+            const checked = { ...serverConfig, delegatedAuthentication: makeDelegatedAuthMetadata() };
+            setPendingServerConfigCheck(Promise.resolve(checked));
+            await flushPromises();
+
+            // The app's config was taken before the check finished.
+            getComponent({ config: provisionalLoginConfig() });
+
+            await expect(screen.findByRole("button", { name: "Continue" })).resolves.toBeVisible();
+        });
+
+        it("waits for the check before the arrival offers to sign in", async () => {
+            const getValue = SettingsStore.getValue.bind(SettingsStore);
+            vi.spyOn(SettingsStore, "getValue").mockImplementation((setting, ...args) =>
+                setting === "feature_desktop_shell" ? true : getValue(setting, ...args),
+            );
+            const check = Promise.withResolvers<ValidatedServerConfig | undefined>();
+            setPendingServerConfigCheck(check.promise);
+            getComponent();
+            await act(() => sleep(50));
+            expect(screen.queryByRole("heading", { level: 1, name: "Talk in another orbit" })).not.toBeInTheDocument();
+
+            check.resolve(serverConfig);
+
+            await expect(
+                screen.findByRole("heading", { level: 1, name: "Talk in another orbit" }),
+            ).resolves.toBeInTheDocument();
+        });
     });
 
     describe("the arrival, in the desktop shell", () => {
@@ -1626,6 +1701,26 @@ describe("<MatrixChat />", () => {
                     await dispatchLogoutAndWait();
 
                     expect(defaultProps.onNewScreen).toHaveBeenLastCalledWith("login", false);
+                });
+
+                it("signs in again with what the default server supports once it is checked", async () => {
+                    mockOAuthClientRegistration();
+                    // The session opened while the default server was still being checked in the background.
+                    const check = Promise.withResolvers<ValidatedServerConfig | undefined>();
+                    setPendingServerConfigCheck(check.promise);
+                    await getComponentAndWaitForReady({
+                        config: provisionalLoginConfig(),
+                    });
+                    await dispatchLogoutAndWait();
+                    expect(defaultProps.onNewScreen).toHaveBeenLastCalledWith("login", false);
+                    // The sign-in form waits for the check.
+                    expect(screen.queryByRole("heading", { name: "Sign in" })).not.toBeInTheDocument();
+
+                    const checked = { ...serverConfig, delegatedAuthentication: makeDelegatedAuthMetadata() };
+                    SdkConfig.add({ validated_server_config: checked });
+                    check.resolve(checked);
+
+                    await expect(screen.findByRole("button", { name: "Continue" })).resolves.toBeVisible();
                 });
 
                 describe("without delegated auth", () => {

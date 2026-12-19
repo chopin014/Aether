@@ -1,7 +1,15 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { type IConfigOptions } from "../IConfigOptions";
-import { provisionalServerConfig, serverConfigChecked, setPendingServerConfigCheck } from "./ServerConfigCheck";
+import SdkConfig from "../SdkConfig";
+import {
+    applyCheckedServerConfig,
+    isServerConfigCheckPending,
+    provisionalServerConfig,
+    serverConfigChecked,
+    setPendingServerConfigCheck,
+} from "./ServerConfigCheck";
+import { type ValidatedServerConfig } from "./ValidatedServerConfig";
 
 const config = (options: Partial<IConfigOptions>): IConfigOptions => options as IConfigOptions;
 
@@ -52,7 +60,7 @@ describe("serverConfigChecked", () => {
     });
 
     it("waits for the check, and does not reject when it fails", async () => {
-        const check = Promise.withResolvers<void>();
+        const check = Promise.withResolvers<ValidatedServerConfig | undefined>();
         setPendingServerConfigCheck(check.promise);
         let done = false;
         const waiting = serverConfigChecked().then(() => (done = true));
@@ -61,5 +69,48 @@ describe("serverConfigChecked", () => {
 
         check.reject(new Error("offline"));
         await expect(waiting).resolves.toBe(true);
+    });
+
+    it("says whether the check is still running", async () => {
+        expect(isServerConfigCheckPending()).toBe(false);
+        const check = Promise.withResolvers<ValidatedServerConfig | undefined>();
+        setPendingServerConfigCheck(check.promise);
+        expect(isServerConfigCheckPending()).toBe(true);
+
+        check.reject(new Error("offline"));
+        await serverConfigChecked();
+        expect(isServerConfigCheckPending()).toBe(false);
+    });
+});
+
+describe("applyCheckedServerConfig", () => {
+    const provisional = provisionalServerConfig(config({ default_hs_url: "https://synapse" }))!;
+    const checked: ValidatedServerConfig = { ...provisional, hsName: "checked" };
+
+    afterEach(() => {
+        setPendingServerConfigCheck(undefined);
+        SdkConfig.reset();
+    });
+
+    it("puts the checked configuration back over a config taken before the check finished", async () => {
+        setPendingServerConfigCheck(Promise.resolve(checked));
+        await serverConfigChecked();
+
+        SdkConfig.put({ validated_server_config: provisional });
+        applyCheckedServerConfig();
+        expect(SdkConfig.get("validated_server_config")).toEqual(checked);
+    });
+
+    it("leaves the config alone while checking, or when the check failed", async () => {
+        SdkConfig.put({ validated_server_config: provisional });
+        const check = Promise.withResolvers<ValidatedServerConfig | undefined>();
+        setPendingServerConfigCheck(check.promise);
+        applyCheckedServerConfig();
+        expect(SdkConfig.get("validated_server_config")).toEqual(provisional);
+
+        check.resolve(undefined);
+        await serverConfigChecked();
+        applyCheckedServerConfig();
+        expect(SdkConfig.get("validated_server_config")).toEqual(provisional);
     });
 });

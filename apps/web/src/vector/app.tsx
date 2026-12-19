@@ -118,7 +118,13 @@ export async function loadApp(urlParams: URLParams, matrixChatRef: React.Ref<Mat
         config = SdkConfig.get();
         hasPossibleToken = true;
         setPendingServerConfigCheck(
-            verifyServerConfig().catch((e) => logger.warn("Could not check the default homeserver's configuration", e)),
+            verifyServerConfig().then(
+                (checked) => checked.validated_server_config,
+                (e) => {
+                    logger.warn("Could not check the default homeserver's configuration", e);
+                    return undefined;
+                },
+            ),
         );
     } else {
         // Don't bother loading the app until the config is verified
