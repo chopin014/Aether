@@ -649,6 +649,11 @@ export class SlidingSyncCache {
         this.scheduleWrite();
     }
 
+    /** The rooms whose rows are kept now, joined ones and any still waiting to be confirmed or dropped. */
+    public get roomIds(): ReadonlySet<string> {
+        return new Set(this.rooms.keys());
+    }
+
     /** The position validated with the loaded rows, or the last successfully committed position. */
     public get checkpoint(): ResumeCheckpoint | undefined {
         return this.resume;

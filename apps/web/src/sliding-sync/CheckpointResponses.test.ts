@@ -1,0 +1,364 @@
+// @vitest-environment happy-dom
+
+import "fake-indexeddb/auto";
+
+import EventEmitter from "node:events";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EventType, type MatrixClient } from "matrix-js-sdk/src/matrix";
+import {
+    type MSC3575List,
+    type MSC3575RoomData,
+    type MSC3575SlidingSyncResponse,
+    type SlidingSync,
+    SlidingSyncEvent,
+    type SlidingSyncSentRequest,
+    SlidingSyncState,
+} from "matrix-js-sdk/src/sliding-sync";
+
+import { answeredLists, CheckpointResponses, mergeProfiles } from "./CheckpointResponses";
+import { type ResumeContext } from "./ResumeCheckpoint";
+import { ResumeSession } from "./ResumeSession";
+import { SlidingSyncCache } from "./SlidingSyncCache";
+
+const userId = "@alice:example.org";
+const deviceId = "DEVICE";
+const peer = "@bob:example.org";
+const general = "!general:example.org";
+const random = "!random:example.org";
+
+const context: ResumeContext = {
+    baseUrl: "https://example.org",
+    sessionNonce: "nonce",
+    deviceKeyFingerprint: "keys",
+    shape: "shape",
+    conn_id: "aether-resume-v1",
+};
+
+const NAMES = ["recent", "spaces", "invites", "favourites", "dms", "untagged"];
+
+/** The six lists as a covering request sends them. */
+const coveringLists = (end = 399): Record<string, MSC3575List> =>
+    Object.fromEntries(NAMES.map((name) => [name, { ranges: [[0, name === "recent" ? 19 : end]] } as MSC3575List]));
+
+/** The lists of the first request of a fresh connection, before they grow to the account. */
+const bootstrapLists = (): Record<string, MSC3575List> =>
+    Object.fromEntries(NAMES.map((name) => [name, { ranges: [[0, 0]] } as MSC3575List]));
+
+const counts = (count = 2): MSC3575SlidingSyncResponse["lists"] =>
+    Object.fromEntries(NAMES.map((name) => [name, { count: name === "invites" ? 0 : count }])) as never;
+
+const message = (id: string) => ({
+    type: EventType.RoomMessage,
+    event_id: id,
+    sender: peer,
+    origin_server_ts: 1,
+    content: { msgtype: "m.text", body: id },
+});
+
+const room = (fields: Partial<MSC3575RoomData> = {}): MSC3575RoomData =>
+    ({
+        name: "Room",
+        initial: true,
+        required_state: [],
+        timeline: [message(`$m-${Math.random()}`)],
+        ...fields,
+    }) as never;
+
+/** A sliding sync connection that answers for itself: the test drives each response through its lifecycle. */
+class FakeSlidingSync extends EventEmitter {
+    public readonly sent = new Map<MSC3575SlidingSyncResponse, SlidingSyncSentRequest>();
+
+    public getRequestForResponse(response: MSC3575SlidingSyncResponse): SlidingSyncSentRequest | undefined {
+        return this.sent.get(response);
+    }
+}
+
+describe("CheckpointResponses", () => {
+    let sync: FakeSlidingSync;
+    let cache: SlidingSyncCache;
+    let client: MatrixClient;
+    let joined: string[];
+    let session: ResumeSession;
+    let responses: CheckpointResponses;
+
+    /** Apply a response as the connection would, then commit it. */
+    async function respond(
+        response: Partial<MSC3575SlidingSyncResponse> & { pos: string },
+        sent: Partial<SlidingSyncSentRequest> = {},
+    ): Promise<MSC3575SlidingSyncResponse> {
+        const full = { lists: counts(), rooms: {}, extensions: {}, ...response } as MSC3575SlidingSyncResponse;
+        sync.sent.set(full, { lists: coveringLists(), shape: context.shape, roomSubscriptions: new Map(), ...sent });
+        sync.emit(SlidingSyncEvent.Lifecycle, SlidingSyncState.RequestFinished, full);
+        for (const [roomId, data] of Object.entries(full.rooms)) cache.observeRoomData(roomId, data);
+        sync.emit(SlidingSyncEvent.Lifecycle, SlidingSyncState.Complete, full);
+        await responses.checkpoint(full);
+        return full;
+    }
+
+    async function saved(): Promise<SlidingSyncCache> {
+        const next = new SlidingSyncCache(userId, deviceId);
+        await next.adopt(context);
+        return next;
+    }
+
+    beforeEach(async () => {
+        session = ResumeSession.resetForTests();
+        vi.spyOn(session, "isOwner", "get").mockReturnValue(true);
+        sync = new FakeSlidingSync();
+        joined = [general, random];
+        client = {
+            getSafeUserId: () => userId,
+            getJoinedRooms: vi.fn(async () => ({ joined_rooms: [...joined] })),
+        } as unknown as MatrixClient;
+        cache = new SlidingSyncCache(userId, deviceId);
+        await cache.adopt(context);
+        responses = new CheckpointResponses(client, sync as unknown as SlidingSync, cache, context, session.generation);
+    });
+
+    afterEach(async () => {
+        responses.detach();
+        vi.restoreAllMocks();
+        ResumeSession.resetForTests();
+        await SlidingSyncCache.deleteAll();
+    });
+
+    it("starts the connection from the saved position, or a new one, under the context's connection", () => {
+        expect(responses.resume("saved")).toMatchObject({ pos: "saved", connId: context.conn_id, shape: "shape" });
+        expect(responses.resume(undefined).pos).toBeUndefined();
+    });
+
+    it("earns one complete base once a fresh connection covers the account", async () => {
+        // The first request asks only for the first room of each list: nothing is saved as a position yet.
+        await respond({ pos: "p1", rooms: { [general]: room() } }, { lists: bootstrapLists() });
+        expect(cache.checkpoint).toBeUndefined();
+        expect(client.getJoinedRooms).not.toHaveBeenCalled();
+
+        await respond({ pos: "p2", rooms: { [random]: room() } });
+        expect(cache.checkpoint).toMatchObject({ pos: "p2", conn_id: context.conn_id });
+        expect(cache.checkpoint?.lists.dms).toEqual({ ranges: [[0, 399]], count: 2 });
+        expect([...cache.checkpoint!.roomIds].sort()).toEqual([general, random].sort());
+        await cache.dispose();
+        const next = await saved();
+        expect(next.checkpoint?.pos).toBe("p2");
+        await next.dispose();
+    });
+
+    it("saves the account data, receipts and profiles the server sent with the response", async () => {
+        await respond({
+            pos: "p1",
+            rooms: { [general]: room({ timeline: [message("$read")] }), [random]: room() },
+            extensions: {
+                "account_data": {
+                    global: [{ type: "org.example.setting", content: { on: true } }, { content: {} }],
+                    rooms: { [general]: [{ type: "m.fully_read", content: { event_id: "$read" } }] },
+                },
+                "receipts": {
+                    rooms: {
+                        [general]: {
+                            type: EventType.Receipt,
+                            content: { $read: { "m.read": { [peer]: { ts: 5 } } } },
+                        },
+                    },
+                },
+                "org.matrix.msc4262.profiles": { users: { [peer]: { updated: { displayname: "Bob" } } } },
+            },
+        });
+        expect(cache.checkpoint?.pos).toBe("p1");
+        await cache.dispose();
+        const next = await saved();
+        const snapshot = await next.load().catch(() => null);
+        expect(snapshot).toBeNull(); // Adopted once already.
+        expect(next.restoredProfiles.get(peer)).toEqual({ displayname: "Bob" });
+        await next.dispose();
+        const shown = new SlidingSyncCache(userId, deviceId);
+        const rows = (await shown.adopt(context))!;
+        expect(rows.accountData?.map((event) => event.type)).toEqual(["org.example.setting"]);
+        expect(rows.roomAccountData?.[general]?.map((event) => event.type)).toEqual(["m.fully_read"]);
+        expect(rows.receipts?.[general]).toMatchObject({ content: { $read: { "m.read": { [peer]: { ts: 5 } } } } });
+        await shown.dispose();
+    });
+
+    it("keeps a profile projection across responses, nulling removed fields and dropping users sent as null", async () => {
+        const profiles = "org.matrix.msc4262.profiles";
+        await respond({
+            pos: "p1",
+            rooms: { [general]: room(), [random]: room() },
+            extensions: { [profiles]: { users: { [peer]: { updated: { displayname: "Bob", status: "away" } } } } },
+        });
+        await respond({
+            pos: "p2",
+            extensions: {
+                [profiles]: {
+                    users: { [peer]: { removed: ["status"] }, "@carol:example.org": { updated: { displayname: "C" } } },
+                },
+            },
+        });
+        await respond({ pos: "p3", extensions: { [profiles]: { users: { "@carol:example.org": null } } } });
+        await cache.dispose();
+        const next = await saved();
+        expect([...next.restoredProfiles]).toEqual([[peer, { displayname: "Bob", status: null }]]);
+        await next.dispose();
+    });
+
+    it("does not save a position while the rows kept differ from the rooms the user is in", async () => {
+        joined = [general, random, "!missing:example.org"];
+        await respond({ pos: "p1", rooms: { [general]: room(), [random]: room() } });
+        expect(cache.checkpoint).toBeUndefined();
+    });
+
+    it("does not save a position when the user's rooms could not be checked", async () => {
+        vi.mocked(client.getJoinedRooms).mockRejectedValue(new Error("offline"));
+        await respond({ pos: "p1", rooms: { [general]: room(), [random]: room() } });
+        expect(cache.checkpoint).toBeUndefined();
+    });
+
+    it("does not save a position for an answer missing a list's count", async () => {
+        const lists = counts();
+        delete (lists as Record<string, unknown>).dms;
+        await respond({ pos: "p1", lists, rooms: { [general]: room(), [random]: room() } });
+        expect(cache.checkpoint).toBeUndefined();
+        expect(client.getJoinedRooms).not.toHaveBeenCalled();
+    });
+
+    it("asks for the user's rooms again only when a response may have changed them", async () => {
+        await respond({ pos: "p1", rooms: { [general]: room(), [random]: room() } });
+        await respond({ pos: "p2", rooms: { [general]: room({ initial: false, timeline: [message("$new")] }) } });
+        expect(client.getJoinedRooms).toHaveBeenCalledTimes(1);
+        expect(cache.checkpoint?.pos).toBe("p2");
+
+        joined = [general];
+        const leave = {
+            type: EventType.RoomMember,
+            state_key: userId,
+            sender: userId,
+            event_id: "$leave",
+            origin_server_ts: 2,
+            content: { membership: "leave" },
+        };
+        await respond({ pos: "p3", rooms: { [random]: room({ initial: false, timeline: [leave as never] }) } });
+        expect(client.getJoinedRooms).toHaveBeenCalledTimes(2);
+        // The left room's row went with the leave, so the base is complete without it.
+        expect(cache.checkpoint).toMatchObject({ pos: "p3", roomIds: [general] });
+    });
+
+    it("never acknowledges a response asked with another request shape", async () => {
+        await respond({ pos: "p1", rooms: { [general]: room(), [random]: room() } });
+        await expect(respond({ pos: "p2" }, { shape: "other" })).rejects.toThrow("shape changed");
+        expect(cache.checkpoint?.pos).toBe("p1");
+    });
+
+    it("never acknowledges a response once this window no longer owns resume", async () => {
+        vi.spyOn(session, "isOwner", "get").mockReturnValue(false);
+        await expect(respond({ pos: "p1", rooms: { [general]: room(), [random]: room() } })).rejects.toThrow(
+            "ownership lost",
+        );
+        expect(cache.checkpoint).toBeUndefined();
+    });
+
+    it("never acknowledges a response from before the session was fenced", async () => {
+        session.retire();
+        await expect(respond({ pos: "p1" })).rejects.toThrow("ownership lost");
+    });
+
+    it("never acknowledges a response committed after this window stopped owning resume", async () => {
+        const commit = cache.commitResponse.bind(cache);
+        vi.spyOn(cache, "commitResponse").mockImplementation(async (...args) => {
+            await commit(...args);
+            // Such as a takeover while the transaction ran.
+            session.retire();
+        });
+        await expect(respond({ pos: "p1", rooms: { [general]: room(), [random]: room() } })).rejects.toThrow(
+            "ownership lost",
+        );
+    });
+
+    it("never acknowledges a response it could not save", async () => {
+        vi.spyOn(cache, "commitResponse").mockRejectedValue(new Error("quota"));
+        await expect(respond({ pos: "p1", rooms: { [general]: room(), [random]: room() } })).rejects.toThrow("quota");
+    });
+
+    it("never acknowledges a response it was not told about", async () => {
+        await expect(responses.checkpoint({ pos: "p1" } as MSC3575SlidingSyncResponse)).rejects.toThrow("not begun");
+        const begun = { pos: "p2", lists: counts(), rooms: {}, extensions: {} } as MSC3575SlidingSyncResponse;
+        sync.sent.set(begun, { lists: coveringLists(), shape: context.shape, roomSubscriptions: new Map() });
+        sync.emit(SlidingSyncEvent.Lifecycle, SlidingSyncState.RequestFinished, begun);
+        await expect(responses.checkpoint({ ...begun })).rejects.toThrow("not begun");
+    });
+
+    it("keeps the commit as work a window taking over waits for", async () => {
+        const track = vi.spyOn(session, "trackOwnedWork");
+        await respond({ pos: "p1", rooms: { [general]: room(), [random]: room() } });
+        expect(track).toHaveBeenCalledWith(expect.any(Promise));
+    });
+
+    it("declines a position while the user has an invite", async () => {
+        const invited = { ...counts(), invites: { count: 1 } } as MSC3575SlidingSyncResponse["lists"];
+        await respond({ pos: "p1", lists: invited, rooms: { [general]: room(), [random]: room() } });
+        expect(cache.checkpoint).toBeUndefined();
+        await respond({
+            pos: "p2",
+            rooms: { "!invite:example.org": { invite_state: [], timeline: [], required_state: [] } as never },
+        });
+        expect(cache.checkpoint).toBeUndefined();
+    });
+
+    it("declines a position while sticky events the server sent are alive", async () => {
+        await respond({
+            pos: "p1",
+            rooms: { [general]: room(), [random]: room() },
+            extensions: {
+                "org.matrix.msc4354.sticky_events": {
+                    rooms: { [general]: { events: [{ unsigned: { msc4354_sticky_duration_ttl_ms: 60_000 } }] } },
+                },
+            },
+        });
+        expect(cache.checkpoint).toBeUndefined();
+    });
+});
+
+describe("answeredLists", () => {
+    it("pairs each ordinary list's ranges as sent with its answered count, ignoring others", () => {
+        const sent: Record<string, MSC3575List> = { ...coveringLists(99), search: { ranges: [[0, 9]] } };
+        const { lists, complete } = answeredLists(sent, { lists: counts(50) } as MSC3575SlidingSyncResponse);
+        expect(complete).toBe(true);
+        expect(Object.keys(lists).sort()).toEqual([...NAMES].sort());
+        expect(lists.spaces).toEqual({ ranges: [[0, 99]], count: 50 });
+        // A copy: a later change to the sent request is never saved.
+        expect(lists.spaces.ranges[0]).not.toBe(sent.spaces.ranges[0]);
+    });
+
+    it("leaves out a list without an answered count, and says the answer is incomplete", () => {
+        const response = { lists: { ...counts(), dms: {} } } as unknown as MSC3575SlidingSyncResponse;
+        const { lists, complete } = answeredLists(coveringLists(), response);
+        expect(complete).toBe(false);
+        expect(lists.dms).toBeUndefined();
+        expect(lists.recent).toBeDefined();
+    });
+
+    it("is incomplete without the request it answers", () => {
+        expect(answeredLists(undefined, { lists: counts() } as MSC3575SlidingSyncResponse)).toEqual({
+            lists: {},
+            complete: false,
+        });
+    });
+});
+
+describe("mergeProfiles", () => {
+    it("changes nothing for an empty or missing extension", () => {
+        expect(mergeProfiles(new Map(), undefined)).toBeUndefined();
+        expect(mergeProfiles(new Map(), {})).toBeUndefined();
+    });
+
+    it("merges into a copy, as the client stores profile updates", () => {
+        const current = new Map([[peer, { displayname: "Bob", avatar_url: "mxc://a" }]]);
+        const merged = mergeProfiles(current, {
+            [peer]: { updated: { displayname: "Robert" }, removed: ["avatar_url"] },
+            "@carol:example.org": { updated: { displayname: "Carol" } },
+        })!;
+        expect(merged).not.toBe(current);
+        expect(current.get(peer)).toEqual({ displayname: "Bob", avatar_url: "mxc://a" });
+        expect(merged.get(peer)).toEqual({ displayname: "Robert", avatar_url: null });
+        expect(merged.get("@carol:example.org")).toEqual({ displayname: "Carol" });
+        expect(mergeProfiles(merged, { [peer]: null })!.has(peer)).toBe(false);
+    });
+});
