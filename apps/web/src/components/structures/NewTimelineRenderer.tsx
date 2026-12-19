@@ -39,6 +39,7 @@ import {
 } from "matrix-js-sdk/src/matrix";
 import { currentRoomEntryVisit, notifyRoomEntryReady, onRoomEntryVisit } from "../../performance/RoomEntryReady";
 import { markRoomSwitch } from "../../performance/RoomSwitchPerformance";
+import { isSlicedRoomSwitch } from "../../performance/SlicedRoomSwitch";
 import type { RoomTimelineViewModel } from "../../viewmodels/room/timeline/RoomTimelineViewModel";
 import { createTimelineVisitBinding } from "../../viewmodels/room/timeline/TimelineVisitBinding";
 import { sendStateOf } from "../../viewmodels/room/timeline/sendState";
@@ -597,6 +598,7 @@ export function NewTimelineRenderer({
                 onItemsPainted={entryPainted ? undefined : onItemsPainted}
                 paddingBlock={LIST_PADDING_PX}
                 execution={lent?.placing}
+                settleAfterPaint={isSlicedRoomSwitch()}
             />
         </div>
     );

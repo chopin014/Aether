@@ -321,6 +321,29 @@ describe("<TimelineView />", () => {
         },
     );
 
+    it("shows the placed rows at once and settles in a task after the first paint when asked", async () => {
+        const { vm, actions } = makeFakeVm({ items: eventItems(30), isAtBottom: false });
+        render(
+            <div style={{ height: VIEWPORT_HEIGHT, width: 320 }}>
+                <TimelineView vm={vm} renderItem={renderItem} settleAfterPaint />
+            </div>,
+        );
+        const scroller = screen.getByTestId("timeline-scroller");
+        const jumpButton = (): HTMLElement | null =>
+            screen.queryByRole("button", { name: "Scroll to most recent messages" });
+        // Placed and shown in the commit that rendered it; the view model and the buttons over it wait.
+        expect(scroller).toHaveStyle({ visibility: "visible" });
+        expect(screen.getByTestId("row-evt-29").getBoundingClientRect().bottom).toBeCloseTo(
+            scroller.getBoundingClientRect().bottom,
+            0,
+        );
+        expect(actions.onAnchorReached).not.toHaveBeenCalled();
+        expect(jumpButton()).toBeNull();
+
+        await waitFor(() => expect(actions.onAnchorReached).toHaveBeenCalledExactlyOnceWith(null));
+        expect(jumpButton()).toBeInTheDocument();
+    });
+
     it("places the first load and shows it before the first paint, when its rows are already mounted", () => {
         const { vm, actions } = makeFakeVm({ items: eventItems(30) });
         renderTimeline(vm);
