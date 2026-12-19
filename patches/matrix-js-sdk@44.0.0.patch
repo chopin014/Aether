@@ -900,7 +900,15 @@ index b86d711..e023710 100644
      /**
       * Sends events directly to specific devices using Matrix's to-device
       * messaging system. The batch will be split up into appropriately sized
-@@ -9153,6 +9312,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -8975,6 +9134,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+             baseUrl: proxyBaseUrl,
+             localTimeoutMs: clientTimeout,
+             abortSignal,
++            measureJsonParseAs: "aether:sync:json-parse",
+         });
+     }
+ 
+@@ -9153,6 +9313,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
   * accurate notification_count
   */
  export function fixNotificationCountOnDecryption(cli: MatrixClient, event: MatrixEvent): void {
@@ -3084,7 +3092,15 @@ index 7303fab..f724e8d 100644
 diff --git a/src/http-api/fetch.ts b/src/http-api/fetch.ts
 --- a/src/http-api/fetch.ts
 +++ b/src/http-api/fetch.ts
-@@ -68,6 +68,30 @@
+@@ -34,6 +34,7 @@ import { anySignal, parseErrorResponse, timeoutSignal } from "./utils.ts";
+ import { sanitizeUrlForLogs } from "./logging.ts";
+ import { type QueryDict } from "../utils.ts";
+ import { TokenManager, TokenRefreshOutcome } from "./refresh.ts";
++import { aetherTimingsEnabled, measureSince } from "../aether-timing.ts";
+ 
+ export class FetchHttpApi<O extends IHttpOpts> {
+     private abortController = new AbortController();
+@@ -68,6 +69,30 @@ export class FetchHttpApi<O extends IHttpOpts> {
          return this.tokenManager.revokeTokens();
      }
  
@@ -3115,6 +3131,21 @@ diff --git a/src/http-api/fetch.ts b/src/http-api/fetch.ts
      public fetch(resource: URL | string, options?: RequestInit): ReturnType<typeof globalThis.fetch> {
          if (this.opts.fetchFn) {
              return this.opts.fetchFn(resource, options);
+@@ -336,6 +361,14 @@ export class FetchHttpApi<O extends IHttpOpts> {
+         if (opts.rawResponseBody) {
+             return (await res.blob()) as T;
+         } else if (jsonResponse) {
++            if (opts.measureJsonParseAs && aetherTimingsEnabled()) {
++                // Aether: read the text first, so the time spent parsing it is told apart from receiving it.
++                const text = await res.text();
++                const parseStart = performance.now();
++                const parsed = JSON.parse(text);
++                measureSince(opts.measureJsonParseAs, parseStart, { chars: text.length });
++                return parsed;
++            }
+             return await res.json();
+         } else {
+             return (await res.text()) as T;
 diff --git a/src/http-api/refresh.ts b/src/http-api/refresh.ts
 --- a/src/http-api/refresh.ts
 +++ b/src/http-api/refresh.ts
@@ -4270,3 +4301,166 @@ index 9f60401..6c1800b 100644
                  opts.progressHandler?.({
                      loaded: ev.loaded,
                      total: ev.total,
+diff --git a/src/aether-timing.ts b/src/aether-timing.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..272844f5aca85c4a20287008c99536eec483e9aa
+--- /dev/null
++++ b/src/aether-timing.ts
+@@ -0,0 +1,46 @@
++/**
++ * Aether: timings of SDK work done on the page's main thread, kept as `performance.measure` entries so a benchmark
++ * can add them up. They are recorded only when the page set `aetherRoomSwitchMarks` on its window before the client
++ * started, the switch the app's own room switch marks use. Otherwise nothing is wrapped and nothing is recorded.
++ */
++
++/** What a page sets on its window to have SDK work timed. */
++interface AetherTimingsGlobal {
++    aetherRoomSwitchMarks?: unknown;
++}
++
++/** At most about this many entries of each name are kept; older ones are cleared, should nobody collect them. */
++const MAX_ENTRIES_PER_NAME = 5000;
++
++/** How often, in entries of one name, the number kept is checked against {@link MAX_ENTRIES_PER_NAME}. */
++const CHECK_EVERY = 500;
++
++const recordedSinceCheck = new Map<string, number>();
++
++/** Whether the page asked for SDK work to be timed. */
++export function aetherTimingsEnabled(): boolean {
++    return (globalThis as AetherTimingsGlobal).aetherRoomSwitchMarks === true;
++}
++
++/**
++ * Record a `performance.measure` named `name` from `start` until now.
++ * @param name - The entry's name, such as `aether:crypto:decryptRoomEvent`.
++ * @param start - When the work began, from `performance.now()`.
++ * @param detail - Extra numbers to keep with the entry. Nothing a message or a key holds goes here.
++ */
++export function measureSince(name: string, start: number, detail?: Record<string, number | boolean>): void {
++    try {
++        const count = (recordedSinceCheck.get(name) ?? 0) + 1;
++        if (count >= CHECK_EVERY) {
++            recordedSinceCheck.set(name, 0);
++            if (performance.getEntriesByName(name, "measure").length >= MAX_ENTRIES_PER_NAME) {
++                performance.clearMeasures(name);
++            }
++        } else {
++            recordedSinceCheck.set(name, count);
++        }
++        performance.measure(name, { start, end: performance.now(), detail });
++    } catch {
++        // Timings are only diagnostics.
++    }
++}
+diff --git a/src/http-api/interface.ts b/src/http-api/interface.ts
+index bc71d861a8364199e7351d65896424afef498515..9861a5c64affceeb1759de6b2faed002af978654 100644
+--- a/src/http-api/interface.ts
++++ b/src/http-api/interface.ts
+@@ -153,6 +153,13 @@ export interface BaseRequestOpts extends Pick<RequestInit, "priority"> {
+      *    instead of parsing it as JSON.
+      */
+     rawResponseBody?: boolean;
++
++    /**
++     * Aether: when SDK work is being timed (see `aetherTimingsEnabled`), the name of a `performance.measure` entry
++     * covering the parse of the JSON response. The response is then read as text first, so the entry holds only the
++     * parse. It has no effect otherwise.
++     */
++    measureJsonParseAs?: string;
+ }
+ 
+ export interface IRequestOpts extends BaseRequestOpts {
+diff --git a/src/rust-crypto/index.ts b/src/rust-crypto/index.ts
+index a799388df16c151e84edaed215050c59321a7bbb..8b7f18ae9e08c52342d727705ea96da3f74fc883 100644
+--- a/src/rust-crypto/index.ts
++++ b/src/rust-crypto/index.ts
+@@ -28,6 +28,7 @@ import {
+     migrateRoomSettingsFromLegacyCrypto,
+ } from "./libolm_migration.ts";
+ import { type CryptoCallbacks } from "../crypto-api/index.ts";
++import { timeOlmMachineCalls } from "./olm-machine-timing.ts";
+ 
+ /**
+  * The arguments used to initialise RustCrypto, passed in to initRustCrypto.
+@@ -193,6 +194,8 @@ async function initOlmMachine(
+         x509Signer,
+         x509Validity,
+     );
++    // Aether: time the machine's calls when the page asked for it, before anything else uses it.
++    timeOlmMachineCalls(olmMachine);
+ 
+     // A final migration step, now that we have an OlmMachine.
+     if (legacyCryptoStore) {
+diff --git a/src/rust-crypto/olm-machine-timing.ts b/src/rust-crypto/olm-machine-timing.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..23ef72c597148fd854d291cd748582f734e1a1f1
+--- /dev/null
++++ b/src/rust-crypto/olm-machine-timing.ts
+@@ -0,0 +1,66 @@
++import type { OlmMachine } from "@matrix-org/matrix-sdk-crypto-wasm";
++
++import { aetherTimingsEnabled, measureSince } from "../aether-timing.ts";
++
++/** The start of each timed call's entry name; the method's name follows it. */
++export const CRYPTO_TIMING_PREFIX = "aether:crypto:";
++
++/** Methods left untimed: lifecycle, and callback registration done once at start. */
++function isTimedMethod(name: string): boolean {
++    if (name === "constructor" || name === "free" || name === "close") return false;
++    return !name.startsWith("__") && !name.startsWith("register");
++}
++
++/**
++ * Aether: time every call made to `olmMachine`'s methods, as `performance.measure` entries named
++ * `aether:crypto:<method>`, when the page asked for SDK work to be timed (see {@link aetherTimingsEnabled}). Otherwise
++ * this does nothing, and the machine's methods stay as they are.
++ *
++ * Each entry runs from the call until its result is ready, so for a method returning a promise it includes waiting
++ * for the crypto store. Its `detail.sync` holds the part spent before the method returned, and `detail.failed` is set
++ * when the call threw or its promise rejected.
++ *
++ * The methods are replaced on the instance itself, so every user of the machine is timed and the instance stays the
++ * one the WebAssembly bindings know.
++ * @param olmMachine - The machine to time.
++ */
++export function timeOlmMachineCalls(olmMachine: OlmMachine): void {
++    if (!aetherTimingsEnabled()) return;
++    const prototype = Object.getPrototypeOf(olmMachine) as Record<string, unknown>;
++    for (const method of Object.getOwnPropertyNames(prototype)) {
++        if (!isTimedMethod(method)) continue;
++        const descriptor = Object.getOwnPropertyDescriptor(prototype, method);
++        if (typeof descriptor?.value !== "function") continue;
++        const original = descriptor.value as (...args: unknown[]) => unknown;
++        const name = CRYPTO_TIMING_PREFIX + method;
++        Object.defineProperty(olmMachine, method, {
++            configurable: true,
++            writable: true,
++            value: function (this: OlmMachine, ...args: unknown[]): unknown {
++                const start = performance.now();
++                let result: unknown;
++                try {
++                    result = original.apply(this, args);
++                } catch (e) {
++                    measureSince(name, start, { sync: performance.now() - start, failed: true });
++                    throw e;
++                }
++                const sync = performance.now() - start;
++                if (!(result instanceof Promise)) {
++                    measureSince(name, start, { sync });
++                    return result;
++                }
++                return result.then(
++                    (value) => {
++                        measureSince(name, start, { sync });
++                        return value;
++                    },
++                    (e) => {
++                        measureSince(name, start, { sync, failed: true });
++                        throw e;
++                    },
++                );
++            },
++        });
++    }
++}
