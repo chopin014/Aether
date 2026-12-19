@@ -280,6 +280,35 @@ describe("CallMemberLoader", () => {
         loader.dispose();
     });
 
+    it("asks for the member of a sticky call membership that arrives later", async () => {
+        vi.spyOn(Date, "now").mockReturnValue(NOW);
+        const { room, loader, demands } = setup([]);
+        loader.check();
+        expect(demands).toHaveLength(0);
+
+        room._unstable_addStickyEvents([
+            new MatrixEvent({
+                type: EventType.RTCMembership,
+                sender: "@dave:server",
+                room_id: roomId,
+                event_id: "$sticky-dave",
+                origin_server_ts: NOW,
+                msc4354_sticky: { duration_ms: 3_600_000 },
+                content: {
+                    application: { type: "m.call" },
+                    slot_id: "m.call#ROOM",
+                    member: { device_id: "DAVE", user_id: "@dave:server", id: "dave", membership: "join" },
+                    msc4354_sticky_key: "dave",
+                },
+            } as ConstructorParameters<typeof MatrixEvent>[0]),
+        ]);
+
+        expect(demands).toHaveLength(1);
+        expect(demands[0].userIds).toEqual(["@dave:server"]);
+        expect(loader.loading).toBe(true);
+        loader.dispose();
+    });
+
     it("asks for nothing without sliding sync", () => {
         vi.spyOn(Date, "now").mockReturnValue(NOW);
         const { loader, demandRoomState } = setup();

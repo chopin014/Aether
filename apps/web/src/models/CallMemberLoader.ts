@@ -1,4 +1,12 @@
-import { EventType, type MatrixClient, type MatrixEvent, type Room, RoomStateEvent } from "matrix-js-sdk/src/matrix";
+import {
+    EventType,
+    type MatrixClient,
+    type MatrixEvent,
+    type Room,
+    RoomStateEvent,
+    RoomStickyEventsEvent,
+    type StickyMatrixEvent,
+} from "matrix-js-sdk/src/matrix";
 import { DEFAULT_EXPIRE_DURATION } from "matrix-js-sdk/src/matrixrtc";
 import { logger as rootLogger } from "matrix-js-sdk/src/logger";
 
@@ -92,6 +100,7 @@ export class CallMemberLoader {
         private readonly onLoadingChange: () => void,
     ) {
         room.on(RoomStateEvent.Events, this.onRoomState);
+        room.on(RoomStickyEventsEvent.Update, this.onStickyEvents);
     }
 
     /**
@@ -107,10 +116,20 @@ export class CallMemberLoader {
         if (this.retryTimer !== undefined) clearTimeout(this.retryTimer);
         this.retryTimer = undefined;
         this.room.off(RoomStateEvent.Events, this.onRoomState);
+        this.room.off(RoomStickyEventsEvent.Update, this.onStickyEvents);
     }
 
     private readonly onRoomState = (event: MatrixEvent): void => {
         if (event.getType() === EventType.GroupCallMemberPrefix) this.check();
+    };
+
+    private readonly onStickyEvents = (
+        added: StickyMatrixEvent[],
+        updated: { current: StickyMatrixEvent; previous: StickyMatrixEvent }[],
+    ): void => {
+        // Only new or updated memberships can name someone new: one that ended names nobody.
+        const changed = [...added, ...updated.map(({ current }) => current)];
+        if (changed.some((event) => event.getType() === EventType.RTCMembership)) this.check();
     };
 
     /** Ask for the members the call is missing. */
