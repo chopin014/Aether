@@ -73,6 +73,8 @@ export function warmHomeserverConnection(store: HomeserverOriginStore, session: 
     session
         .fetch(`${saved}/_matrix/client/versions`, {
             credentials: "omit",
+            // The first hop already opens the connection; a redirect could only lead somewhere unchecked.
+            redirect: "error",
             signal: AbortSignal.timeout(WARM_UP_TIMEOUT_MS),
         })
         .then((response) => response.arrayBuffer())

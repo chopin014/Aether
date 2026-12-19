@@ -103,6 +103,14 @@ describe("homeserver preconnect", () => {
             expect(init.signal).toBeInstanceOf(AbortSignal);
         });
 
+        it("does not follow a redirect to another address", () => {
+            store.value = "https://matrix.example.org";
+            warmHomeserverConnection(store, { fetch } as never);
+
+            const [, init] = fetch.mock.calls[0]!;
+            expect(init.redirect).toBe("error");
+        });
+
         it("does nothing when nobody is signed in", () => {
             warmHomeserverConnection(store, { fetch } as never);
             expect(fetch).not.toHaveBeenCalled();
