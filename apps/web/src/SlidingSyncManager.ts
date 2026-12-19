@@ -89,6 +89,8 @@ import {
     requiredStateIncludes,
 } from "./sliding-sync/RoomStateDemands";
 import { SlidingSyncCache } from "./sliding-sync/SlidingSyncCache";
+import { type ResumeCheckpoint, type ResumeContext } from "./sliding-sync/ResumeCheckpoint";
+import { ResumeSession } from "./sliding-sync/ResumeSession";
 import { NotificationCountEngine } from "./sliding-sync/notification-counts/NotificationCountEngine";
 
 // how long to long poll for
@@ -202,6 +204,21 @@ const sssLists: Record<string, MSC3575List> = {
         required_state: CATALOG_STATE,
     },
 };
+
+/**
+ * A session's saved rows adopted for a resumable start: the cache, the snapshot to show and, if the rows matched,
+ * the checkpoint to resume from. Built once, before the manager is set up, and used once.
+ */
+export interface ResumeAdoption {
+    client: MatrixClient;
+    cache: SlidingSyncCache;
+    context: ResumeContext;
+    snapshot: SlidingSyncSnapshot | null;
+    /** Absent when nothing matched: the connection starts without a position and earns its first checkpoint. */
+    checkpoint?: ResumeCheckpoint;
+    /** The owner generation the adoption belongs to. */
+    generation: number;
+}
 
 /** Lists whose range stays at its first page while the others grow to every room. */
 const FIXED_LISTS = new Set(["recent"]);
@@ -394,13 +411,16 @@ export class SlidingSyncManager {
 
     // What this device keeps of the session's rooms, shown at the next start before the server answers.
     private cache?: SlidingSyncCache;
-    // A cache whose saved rooms are already being read, before the client is set up, and that read.
+    // A cache whose saved rooms are already being read, before the client is set up.
     private prefetched?: {
         client: MatrixClient;
         cache: SlidingSyncCache;
-        snapshot: Promise<SlidingSyncSnapshot | null>;
     };
+    // The saved rows adopted for a resumable start, used by the next setup.
+    private adoption?: ResumeAdoption;
     private detachCache?: () => void;
+    // The cache being let go, whose last write a shutdown waits for.
+    private cacheDisposal?: Promise<void>;
     private countEngine?: NotificationCountEngine;
 
     public static get instance(): SlidingSyncManager {
@@ -1744,7 +1764,10 @@ export class SlidingSyncManager {
         client: MatrixClient,
         initialRoomId?: string,
         prefetch?: { roomId?: string; spaceId?: string },
+        adoption?: ResumeAdoption,
     ): Promise<SlidingSync | undefined> {
+        // Used by the cache set-up and the snapshot loader, only for the client it was made for.
+        this.adoption = adoption;
         const slidingSync = this.configure(client, client.baseUrl, initialRoomId);
         this.roomsShownFirst = [initialRoomId, prefetch?.roomId, prefetch?.spaceId].filter(
             (roomId): roomId is string => !!roomId?.startsWith("!"),
@@ -1814,20 +1837,57 @@ export class SlidingSyncManager {
     public snapshotLoader(client: MatrixClient): (() => Promise<SlidingSyncSnapshot | null>) | undefined {
         const cache = this.cache;
         if (!cache || this.client !== client) return undefined;
-        // A read started early is used once; a later start reads afresh. One made for another client is let go.
-        const prefetched = this.prefetched?.cache === cache ? this.prefetched.snapshot : undefined;
+        // An early read is used by the cache that made it. One made for another client is let go.
         if (this.prefetched && this.prefetched.cache !== cache) void this.prefetched.cache.dispose();
         this.prefetched = undefined;
+        // A resumable start shows exactly the rows its checkpoint was validated with, once.
+        const adoption = this.adoption?.cache === cache ? this.adoption : undefined;
+        this.adoption = undefined;
+        let consumed = false;
         return async () => {
-            const read = await (prefetched ?? cache.load());
+            if (consumed) throw new Error("The saved snapshot was already consumed");
+            consumed = true;
+            const read = adoption ? adoption.snapshot : await cache.adopt(undefined);
             // Deleted meanwhile, such as by a logout in another window: nothing saved is shown.
             const snapshot = cache.isClosed ? null : read;
+            // A saved position is never resumed without the rows it was saved with.
+            if (adoption?.checkpoint && !snapshot) throw new Error("The rows of the saved position are gone");
             // Restored rooms show the counts they had, worked out from what was saved with them.
             if (snapshot && this.client === client) this.countEngine?.useSaved(cache.restoredCounts);
+            // Saved profiles go in before any profile change the first response brings is applied over them.
+            if (adoption && cache.restoredProfiles.size > 0) {
+                await client.store.storeUserProfiles(new Map(cache.restoredProfiles));
+            }
             // The room and Space the app opens at start are shown before the rest.
             if (snapshot) snapshot.priorityRoomIds = [...this.roomsShownFirst];
             return snapshot;
         };
+    }
+
+    /**
+     * Adopt the rows read early for a resumable start, checked against the owner's context, before {@link setup}.
+     * Rows that do not match are deleted and the start goes without a position.
+     * @param client - The client about to be set up.
+     * @param context - The owner's frozen context.
+     * @returns The adoption to pass to {@link setup}, or undefined when ownership or the cache was lost meanwhile:
+     *     the plan is cancelled.
+     */
+    public async adoptForResume(client: MatrixClient, context: ResumeContext): Promise<ResumeAdoption | undefined> {
+        const session = ResumeSession.instance;
+        const generation = session.generation;
+        const userId = client.getUserId();
+        const deviceId = client.getDeviceId();
+        if (!userId || !deviceId) return undefined;
+        let cache = this.prefetched?.client === client ? this.prefetched.cache : undefined;
+        if (!cache || cache.isClosed) {
+            if (this.prefetched) void this.prefetched.cache.dispose();
+            cache = new SlidingSyncCache(userId, deviceId);
+            this.prefetched = { client, cache };
+        }
+        const snapshot = await cache.adopt(context);
+        if (!session.isOwner || !session.isCurrent(generation) || cache.isClosed) return undefined;
+        const checkpoint = snapshot ? cache.checkpoint : undefined;
+        return { client, cache, context, snapshot, checkpoint, generation };
     }
 
     /**
@@ -1841,8 +1901,18 @@ export class SlidingSyncManager {
         if (!userId || !deviceId) return;
         // An earlier read nobody used is dropped; the cache in use stays.
         if (this.prefetched && this.prefetched.cache !== this.cache) void this.prefetched.cache.dispose();
+        // Rows a fenced session could not delete are never shown: deleting them is tried again instead.
+        if (ResumeSession.instance.isOrphaned(userId, deviceId)) {
+            this.prefetched = undefined;
+            void ResumeSession.instance
+                .invalidate(userId, deviceId)
+                .catch((error) => logger.warn("SlidingSync: could not delete the rows of a fenced session", error));
+            return;
+        }
         const cache = new SlidingSyncCache(userId, deviceId);
-        this.prefetched = { client, cache, snapshot: cache.load() };
+        // Only read here: the rows are checked once it is known whether this start resumes.
+        void cache.read().catch(() => undefined);
+        this.prefetched = { client, cache };
     }
 
     /**
@@ -1853,11 +1923,8 @@ export class SlidingSyncManager {
     public async hasPrefetchedSnapshot(client: MatrixClient): Promise<boolean> {
         const prefetched = this.prefetched;
         if (!prefetched || prefetched.client !== client) return false;
-        try {
-            return (await prefetched.snapshot) !== null;
-        } catch {
-            return false;
-        }
+        // Only rows that could be shown count: anything else makes the server's answer decide.
+        return prefetched.cache.hasUsableRows();
     }
 
     /** Let go of the saved rooms read before set-up, such as when the client syncs without sliding sync after all. */
@@ -1874,7 +1941,9 @@ export class SlidingSyncManager {
         // An early read for this client is adopted, unless its saved data was deleted meanwhile. One for another
         // client, or a deleted one, is let go.
         let prefetched: SlidingSyncCache | undefined;
-        if (this.prefetched?.client === client && !this.prefetched.cache.isClosed) {
+        if (this.adoption?.client === client && !this.adoption.cache.isClosed) {
+            prefetched = this.adoption.cache;
+        } else if (this.prefetched?.client === client && !this.prefetched.cache.isClosed) {
             prefetched = this.prefetched.cache;
         } else if (this.prefetched) {
             void this.prefetched.cache.dispose();
@@ -1958,8 +2027,28 @@ export class SlidingSyncManager {
             client.off(RoomEvent.Receipt, onReceipt);
             document.removeEventListener("visibilitychange", onPageHidden);
             window.removeEventListener("pagehide", onPageHide);
-            void cache.dispose().finally(() => cache.setCountsSource(undefined));
+            const disposal = cache.dispose().finally(() => cache.setCountsSource(undefined));
+            this.cacheDisposal = disposal.catch((error) =>
+                logger.warn("SlidingSync: could not close the cache", error),
+            );
         };
+    }
+
+    /** The open cache of the session being started or synced, if any: fencing it beats deleting its database. */
+    public get liveCache(): SlidingSyncCache | undefined {
+        const cache = this.cache ?? this.adoption?.cache ?? this.prefetched?.cache;
+        return cache && !cache.isClosed ? cache : undefined;
+    }
+
+    /**
+     * Stop syncing and let the cache go, waiting for its last write. For handing the session to another window or
+     * logging out, where nothing may be written after this resolves.
+     */
+    public async shutdown(): Promise<void> {
+        this.slidingSync?.stop();
+        this.detachCache?.();
+        this.detachCache = undefined;
+        await this.cacheDisposal;
     }
 
     /**

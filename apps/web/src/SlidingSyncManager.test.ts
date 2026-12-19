@@ -46,6 +46,8 @@ import {
 } from "./SlidingSyncManager";
 import SettingsStore from "./settings/SettingsStore";
 import { SlidingSyncCache } from "./sliding-sync/SlidingSyncCache";
+import { ResumeSession } from "./sliding-sync/ResumeSession";
+import { type ResumeCheckpoint, type ResumeContext } from "./sliding-sync/ResumeCheckpoint";
 import { CATALOG_STATE } from "./sliding-sync/roomStateProfiles";
 import { type RoomSubscriptionLeases } from "./sliding-sync/RoomSubscriptionLeases";
 import { DEMAND_LINGER_MS, RoomStateUnavailableError } from "./sliding-sync/RoomStateDemands";
@@ -2574,8 +2576,8 @@ describe("SlidingSyncManager", () => {
 
         it("asks for the room and Space opened at start to be shown first", async () => {
             await manager.setup(client, undefined, { roomId: "!room", spaceId: "!space" });
-            const cache = (manager as unknown as { cache: { load(): Promise<unknown> } }).cache;
-            vi.spyOn(cache, "load").mockResolvedValue({ rooms: {} });
+            const cache = (manager as unknown as { cache: { adopt(): Promise<unknown> } }).cache;
+            vi.spyOn(cache, "adopt").mockResolvedValue({ rooms: {} });
             await expect(manager.snapshotLoader(client)!()).resolves.toEqual({
                 rooms: {},
                 priorityRoomIds: ["!room", "!space"],
@@ -2583,30 +2585,37 @@ describe("SlidingSyncManager", () => {
         });
 
         it("starts reading the saved rooms before set-up, and uses that cache and read once", async () => {
-            const load = vi.spyOn(SlidingSyncCache.prototype, "load").mockResolvedValue({ rooms: {} });
+            const read = vi.spyOn(SlidingSyncCache.prototype, "read").mockResolvedValue(null);
+            const adopt = vi.spyOn(SlidingSyncCache.prototype, "adopt").mockResolvedValue({ rooms: {} });
             manager.prefetchSnapshot(client);
-            expect(load).toHaveBeenCalledTimes(1);
+            expect(read).toHaveBeenCalledTimes(1);
+            // Nothing is checked against the session before it is known whether the start resumes.
+            expect(adopt).not.toHaveBeenCalled();
             await manager.setup(client);
             const internals = manager as unknown as { cache: SlidingSyncCache; prefetched?: unknown };
-            expect(load.mock.contexts[0]).toBe(internals.cache);
+            expect(read.mock.contexts[0]).toBe(internals.cache);
             await expect(manager.snapshotLoader(client)!()).resolves.toEqual({ rooms: {}, priorityRoomIds: [] });
-            expect(load).toHaveBeenCalledTimes(1);
-            // A later start reads afresh.
+            expect(adopt.mock.contexts[0]).toBe(internals.cache);
+            expect(adopt).toHaveBeenCalledWith(undefined);
+            // A later start uses a cache of its own.
+            await manager.setup(client);
             await manager.snapshotLoader(client)!();
-            expect(load).toHaveBeenCalledTimes(2);
+            expect(adopt).toHaveBeenCalledTimes(2);
+            expect(adopt.mock.contexts[1]).not.toBe(adopt.mock.contexts[0]);
         });
 
         it("does not use an early read made for another client", async () => {
-            const load = vi.spyOn(SlidingSyncCache.prototype, "load").mockResolvedValue(null);
+            const read = vi.spyOn(SlidingSyncCache.prototype, "read").mockResolvedValue(null);
+            const adopt = vi.spyOn(SlidingSyncCache.prototype, "adopt").mockResolvedValue(null);
             manager.prefetchSnapshot(stubClient());
             await manager.setup(client);
             await manager.snapshotLoader(client)!();
-            expect(load).toHaveBeenCalledTimes(2);
-            expect(load.mock.contexts[1]).toBe((manager as unknown as { cache: SlidingSyncCache }).cache);
+            expect(read.mock.contexts[0]).not.toBe((manager as unknown as { cache: SlidingSyncCache }).cache);
+            expect(adopt.mock.contexts[0]).toBe((manager as unknown as { cache: SlidingSyncCache }).cache);
         });
 
         it("reads afresh, rather than adopt an early read whose saved data was deleted before set-up", async () => {
-            vi.spyOn(SlidingSyncCache.prototype, "load").mockResolvedValue({ rooms: { "!a": {} as never } });
+            vi.spyOn(SlidingSyncCache.prototype, "adopt").mockResolvedValue({ rooms: { "!a": {} as never } });
             manager.prefetchSnapshot(client);
             const early = (manager as unknown as { prefetched: { cache: SlidingSyncCache } }).prefetched.cache;
             await SlidingSyncCache.deleteAll();
@@ -2621,7 +2630,7 @@ describe("SlidingSyncManager", () => {
 
         it("drops saved rooms read early when the cache is deleted while the client starts", async () => {
             const read = Promise.withResolvers<{ rooms: Record<string, never> }>();
-            vi.spyOn(SlidingSyncCache.prototype, "load").mockReturnValue(read.promise as never);
+            vi.spyOn(SlidingSyncCache.prototype, "adopt").mockReturnValue(read.promise as never);
             manager.prefetchSnapshot(client);
             await manager.setup(client);
             const loader = manager.snapshotLoader(client)!;
@@ -2646,26 +2655,28 @@ describe("SlidingSyncManager", () => {
         });
 
         it("says whether this device has rooms saved from sliding sync for a client, from the early read", async () => {
-            const load = vi.spyOn(SlidingSyncCache.prototype, "load");
+            const read = vi.spyOn(SlidingSyncCache.prototype, "read");
             await expect(manager.hasPrefetchedSnapshot(client)).resolves.toBe(false);
 
-            load.mockResolvedValueOnce(null);
+            read.mockResolvedValue(null);
             manager.prefetchSnapshot(client);
             await expect(manager.hasPrefetchedSnapshot(client)).resolves.toBe(false);
 
-            load.mockResolvedValueOnce({ rooms: {} });
+            const room = { roomId: "!a", state: {}, accountData: {}, receipts: {}, timeline: [], prevBatch: "t" };
+            const rows = { rooms: [room], accountData: [], resume: undefined, profiles: undefined } as never;
+            read.mockResolvedValue(rows);
             manager.prefetchSnapshot(client);
             await expect(manager.hasPrefetchedSnapshot(client)).resolves.toBe(true);
             // Not for another client, nor when the read fails.
             await expect(manager.hasPrefetchedSnapshot(stubClient())).resolves.toBe(false);
-            load.mockRejectedValueOnce(new Error("storage broken"));
+            read.mockRejectedValue(new Error("storage broken"));
             manager.prefetchSnapshot(client);
             await expect(manager.hasPrefetchedSnapshot(client)).resolves.toBe(false);
         });
 
         it("lets go of an early read when the client syncs without sliding sync after all", async () => {
             const dispose = vi.spyOn(SlidingSyncCache.prototype, "dispose");
-            vi.spyOn(SlidingSyncCache.prototype, "load").mockResolvedValue(null);
+            vi.spyOn(SlidingSyncCache.prototype, "read").mockResolvedValue(null);
             manager.prefetchSnapshot(client);
             const early = (manager as unknown as { prefetched: { cache: SlidingSyncCache } }).prefetched.cache;
             manager.discardPrefetchedSnapshot();
@@ -2675,11 +2686,126 @@ describe("SlidingSyncManager", () => {
 
         it("lets go of an early read made for another client", async () => {
             const dispose = vi.spyOn(SlidingSyncCache.prototype, "dispose");
-            vi.spyOn(SlidingSyncCache.prototype, "load").mockResolvedValue(null);
+            vi.spyOn(SlidingSyncCache.prototype, "read").mockResolvedValue(null);
             manager.prefetchSnapshot(stubClient());
             const early = (manager as unknown as { prefetched: { cache: SlidingSyncCache } }).prefetched.cache;
             await manager.setup(client);
             expect(dispose.mock.contexts).toContain(early);
+        });
+
+        describe("resuming", () => {
+            const context = { conn_id: "aether-resume-v1" } as ResumeContext;
+            const checkpoint = { pos: "saved" } as ResumeCheckpoint;
+            let session: ResumeSession;
+
+            beforeEach(() => {
+                session = ResumeSession.resetForTests();
+                vi.spyOn(session, "isOwner", "get").mockReturnValue(true);
+            });
+
+            afterEach(() => {
+                ResumeSession.resetForTests();
+                localStorage.clear();
+            });
+
+            it("adopts the early read with the owner's context, and the setup shows exactly those rows", async () => {
+                vi.spyOn(SlidingSyncCache.prototype, "read").mockResolvedValue(null);
+                const snapshot = { rooms: { "!a": {} as never } };
+                const adopt = vi.spyOn(SlidingSyncCache.prototype, "adopt").mockResolvedValue(snapshot);
+                vi.spyOn(SlidingSyncCache.prototype, "checkpoint", "get").mockReturnValue(checkpoint);
+                manager.prefetchSnapshot(client);
+                const early = (manager as unknown as { prefetched: { cache: SlidingSyncCache } }).prefetched.cache;
+                const adoption = (await manager.adoptForResume(client, context))!;
+                expect(adopt).toHaveBeenCalledWith(context);
+                expect(adoption).toMatchObject({ client, cache: early, context, snapshot, checkpoint });
+                expect(manager.liveCache).toBe(early);
+
+                await manager.setup(client, undefined, undefined, adoption);
+                expect((manager as unknown as { cache: SlidingSyncCache }).cache).toBe(early);
+                const loader = manager.snapshotLoader(client)!;
+                await expect(loader()).resolves.toBe(snapshot);
+                // The rows are checked once, by the adoption.
+                expect(adopt).toHaveBeenCalledTimes(1);
+                await expect(loader()).rejects.toThrow("already consumed");
+            });
+
+            it("puts the saved profiles in the store before the first response can change them", async () => {
+                vi.spyOn(SlidingSyncCache.prototype, "read").mockResolvedValue(null);
+                vi.spyOn(SlidingSyncCache.prototype, "adopt").mockResolvedValue({ rooms: {} });
+                const profiles = new Map([["@bob:example.org", { displayname: "Bob" }]]);
+                vi.spyOn(SlidingSyncCache.prototype, "restoredProfiles", "get").mockReturnValue(profiles as never);
+                const store = vi.fn();
+                (client.store as unknown as { storeUserProfiles: unknown }).storeUserProfiles = store;
+                manager.prefetchSnapshot(client);
+                const adoption = await manager.adoptForResume(client, context);
+                await manager.setup(client, undefined, undefined, adoption);
+                await manager.snapshotLoader(client)!();
+                expect(store).toHaveBeenCalledWith(profiles);
+                expect(store.mock.calls[0][0]).not.toBe(profiles);
+            });
+
+            it("never pairs a saved position with rows that are gone", async () => {
+                vi.spyOn(SlidingSyncCache.prototype, "read").mockResolvedValue(null);
+                vi.spyOn(SlidingSyncCache.prototype, "adopt").mockResolvedValue(null);
+                manager.prefetchSnapshot(client);
+                const adoption = (await manager.adoptForResume(client, context))!;
+                expect(adoption.checkpoint).toBeUndefined();
+                await manager.setup(client, undefined, undefined, { ...adoption, checkpoint });
+                await expect(manager.snapshotLoader(client)!()).rejects.toThrow("rows of the saved position are gone");
+            });
+
+            it.each([
+                ["ownership is lost", () => vi.spyOn(session, "isOwner", "get").mockReturnValue(false)],
+                ["the session is fenced", () => session.retire()],
+            ])("cancels the adoption when %s while the rows are checked", async (_, lose) => {
+                vi.spyOn(SlidingSyncCache.prototype, "read").mockResolvedValue(null);
+                vi.spyOn(SlidingSyncCache.prototype, "adopt").mockImplementation(async () => {
+                    lose();
+                    return { rooms: {} };
+                });
+                manager.prefetchSnapshot(client);
+                await expect(manager.adoptForResume(client, context)).resolves.toBeUndefined();
+            });
+
+            it("does not use an adoption made for another client", async () => {
+                vi.spyOn(SlidingSyncCache.prototype, "read").mockResolvedValue(null);
+                const adopt = vi.spyOn(SlidingSyncCache.prototype, "adopt").mockResolvedValue({ rooms: {} });
+                const other = stubClient();
+                manager.prefetchSnapshot(other);
+                const adoption = (await manager.adoptForResume(other, context))!;
+                await manager.setup(client, undefined, undefined, adoption);
+                expect((manager as unknown as { cache: SlidingSyncCache }).cache).not.toBe(adoption.cache);
+                await manager.snapshotLoader(client)!();
+                expect(adopt).toHaveBeenLastCalledWith(undefined);
+            });
+
+            it("shows nothing of a fenced session whose rows could not be deleted, and deletes them again", async () => {
+                localStorage.setItem(`aether_sliding_sync_orphaned:${client.getUserId()}|${client.getDeviceId()}`, "1");
+                const read = vi.spyOn(SlidingSyncCache.prototype, "read");
+                const invalidate = vi.spyOn(session, "invalidate").mockResolvedValue(undefined);
+                manager.prefetchSnapshot(client);
+                expect(read).not.toHaveBeenCalled();
+                expect(invalidate).toHaveBeenCalledWith(client.getUserId(), client.getDeviceId());
+                await expect(manager.hasPrefetchedSnapshot(client)).resolves.toBe(false);
+            });
+        });
+
+        it("stops syncing and waits for the cache's last write when shut down", async () => {
+            const sync = (await manager.setup(client))!;
+            const stop = vi.spyOn(sync, "stop");
+            const cache = (manager as unknown as { cache: SlidingSyncCache }).cache;
+            expect(manager.liveCache).toBe(cache);
+            const written = Promise.withResolvers<void>();
+            vi.spyOn(cache, "dispose").mockReturnValue(written.promise);
+            let done = false;
+            const stopping = manager.shutdown().then(() => (done = true));
+            expect(stop).toHaveBeenCalled();
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(done).toBe(false);
+            written.resolve();
+            await stopping;
+            expect(done).toBe(true);
         });
 
         it("writes what it keeps at once when the page is hidden or closed", async () => {
