@@ -2959,10 +2959,42 @@ describe("SlidingSyncManager", () => {
                     });
                 });
 
+                it("reads each adopted room's history anchor at set-up, repairing only while it is resumed", async () => {
+                    vi.spyOn(SlidingSyncCache.prototype, "read").mockResolvedValue(null);
+                    vi.spyOn(SlidingSyncCache.prototype, "adopt").mockResolvedValue({
+                        rooms: { "!a": {} as never, "!b": {} as never },
+                    });
+                    vi.spyOn(SlidingSyncCache.prototype, "checkpoint", "get").mockReturnValue(checkpoint);
+                    const historyAnchor = vi
+                        .spyOn(SlidingSyncCache.prototype, "historyAnchor")
+                        .mockImplementation((roomId) => (roomId === "!a" ? "$a" : undefined));
+                    manager.prefetchSnapshot(client);
+                    const adoption = (await manager.adoptForResume(client, context))!;
+                    await manager.setup(client, undefined, undefined, adoption);
+                    // Read now: a later commit may trim the saved timeline and move the anchor.
+                    historyAnchor.mockReturnValue("$moved");
+                    const repair = manager.historyRepairFor(client) as unknown as {
+                        anchors: Map<string, string>;
+                        isCurrent(): boolean;
+                        onLeft(roomId: string): void;
+                    };
+                    expect(repair.anchors).toEqual(new Map([["!a", "$a"]]));
+                    expect(manager.historyRepairFor(stubClient())).toBeUndefined();
+                    // A room whose anchor the server refuses, and that the user turns out to have left, is dropped.
+                    const forget = vi.spyOn(SlidingSyncCache.prototype, "forgetRooms");
+                    repair.onLeft("!a");
+                    expect(manager.wasLeftWhileAway("!a")).toBe(true);
+                    expect(forget).toHaveBeenCalledWith(["!a"]);
+                    expect(repair.isCurrent()).toBe(true);
+                    session.retire();
+                    expect(repair.isCurrent()).toBe(false);
+                });
+
                 it("is not used for an ordinary start", async () => {
                     const setCountsSource = vi.spyOn(SlidingSyncCache.prototype, "setCountsSource");
                     await manager.setup(client);
                     expect(manager.resumeFor(client)).toBeUndefined();
+                    expect(manager.historyRepairFor(client)).toBeUndefined();
                     expect(setCountsSource.mock.calls.at(-1)![1]).toBeUndefined();
                     const cache = (manager as unknown as { cache: SlidingSyncCache }).cache;
                     const observe = vi.spyOn(cache, "observeAccountData");

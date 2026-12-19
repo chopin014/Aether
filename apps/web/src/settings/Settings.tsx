@@ -38,6 +38,7 @@ import { ImageSize } from "./enums/ImageSize";
 import { MetaSpace } from "../stores/spaces";
 import SdkConfig from "../SdkConfig";
 import SlidingSyncController from "./controllers/SlidingSyncController";
+import { SlidingSyncResumeController } from "./controllers/SlidingSyncResumeController";
 import { FontWatcher } from "./watchers/FontWatcher";
 import ServerSupportUnstableFeatureController from "./controllers/ServerSupportUnstableFeatureController";
 import { WatchManager } from "./WatchManager";
@@ -211,6 +212,7 @@ export interface Settings {
     "feature_jump_to_date": IFeature;
     "feature_sliding_sync": IBaseSetting<boolean>;
     "feature_simplified_sliding_sync": IFeature;
+    "feature_sliding_sync_resume": IFeature;
     "feature_element_call_video_rooms": IFeature;
     "feature_element_call_react": IFeature;
     "feature_matrixrtc_slots": IFeature;
@@ -606,6 +608,17 @@ export const SETTINGS: Settings & { test_setting: IBaseSetting<string> } = {
         // Used where the server offers it: see MatrixClientPeg.assign, which falls back to regular sync elsewhere.
         default: true,
         controller: new SlidingSyncController(),
+    },
+    "feature_sliding_sync_resume": {
+        isFeature: true,
+        labsGroup: LabGroup.Developer,
+        // This device only: whether a saved position can be continued depends on this device's own storage.
+        supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS,
+        displayName: _td("labs|sliding_sync_resume"),
+        description: _td("labs|sliding_sync_resume_description"),
+        shouldWarn: true,
+        default: false,
+        controller: new SlidingSyncResumeController(),
     },
     "feature_element_call_video_rooms": {
         isFeature: true,

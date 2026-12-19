@@ -2266,6 +2266,20 @@ describe("<MatrixChat />", () => {
                 expect(Lifecycle.attemptDelegatedAuthLogin).not.toHaveBeenCalled();
             });
 
+            it("waits for ownership with resuming turned on, even before anything was saved", async () => {
+                const session = ResumeSession.resetForTests();
+                const getValue = SettingsStore.getValue.bind(SettingsStore);
+                vi.spyOn(SettingsStore, "getValue").mockImplementation((name, ...args) =>
+                    name === "feature_sliding_sync_resume" ? true : getValue(name, ...args),
+                );
+                const acquire = vi.spyOn(session, "acquire").mockResolvedValue(true);
+                vi.spyOn(Lifecycle, "attemptDelegatedAuthLogin");
+                getComponent({});
+                await flushPromises();
+                expect(acquire).toHaveBeenCalled();
+                expect(Lifecycle.attemptDelegatedAuthLogin).toHaveBeenCalled();
+            });
+
             it("does not wait for ownership where no login saved any", async () => {
                 const session = ResumeSession.resetForTests();
                 const acquire = vi.spyOn(session, "acquire");

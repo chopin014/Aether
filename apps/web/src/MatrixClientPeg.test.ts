@@ -595,6 +595,34 @@ describe("MatrixClientPeg", () => {
                     });
                 });
 
+                it.each([
+                    [false, false],
+                    [true, true],
+                ])("plans a resume only with resuming turned on (%s)", async (on, enabled) => {
+                    vi.spyOn(SlidingSyncManager.instance, "serverOffersSlidingSync").mockResolvedValue(true);
+                    vi.spyOn(SlidingSyncManager.instance, "setup").mockResolvedValue(undefined);
+                    const getValue = vi.mocked(SettingsStore.getValue).getMockImplementation()!;
+                    vi.mocked(SettingsStore.getValue).mockImplementation((name, ...args) =>
+                        name === "feature_sliding_sync_resume" ? on : getValue(name, ...args),
+                    );
+                    const plan = vi.spyOn(ResumeSession.instance, "plan").mockResolvedValue({ kind: "ordinary" });
+                    await testPeg.start();
+                    expect(plan.mock.calls[0][0].enabled).toBe(enabled);
+                });
+
+                it("gives the client the manager's repair for restored timelines' lost history", async () => {
+                    vi.spyOn(SlidingSyncManager.instance, "serverOffersSlidingSync").mockResolvedValue(true);
+                    vi.spyOn(SlidingSyncManager.instance, "setup").mockResolvedValue(undefined);
+                    const repair = { canRepair: () => false, repair: async () => {} };
+                    const historyRepairFor = vi
+                        .spyOn(SlidingSyncManager.instance, "historyRepairFor")
+                        .mockReturnValue(repair as never);
+                    const startClient = vi.spyOn(testPeg.safeGet(), "startClient").mockResolvedValue(undefined);
+                    await testPeg.start();
+                    expect(historyRepairFor).toHaveBeenCalledWith(testPeg.safeGet());
+                    expect(startClient.mock.calls[0][0]?.timelineHistoryRepair).toBe(repair);
+                });
+
                 it("does not watch an ordinary connection's loop for recovery", async () => {
                     vi.spyOn(SlidingSyncManager.instance, "serverOffersSlidingSync").mockResolvedValue(true);
                     vi.spyOn(SlidingSyncManager.instance, "setup").mockResolvedValue(undefined);

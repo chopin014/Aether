@@ -369,8 +369,7 @@ class MatrixClientPegClass implements IMatrixClientPeg {
         const client = this.matrixClient;
         const plan = await ResumeSession.instance.plan(
             {
-                // Turned on by `feature_sliding_sync_resume` once a resumed connection can make its first request.
-                enabled: false,
+                enabled: !!SettingsStore.getValue("feature_sliding_sync_resume"),
                 userId: client.getUserId(),
                 deviceId: client.getDeviceId(),
                 isGuest: client.isGuest(),
@@ -416,6 +415,8 @@ class MatrixClientPegClass implements IMatrixClientPeg {
             opts.slidingSyncSnapshot = SlidingSyncManager.instance.snapshotLoader(this.matrixClient);
             // A resumed start continues from its checkpoint, committing each response before acknowledging it.
             opts.slidingSyncResume = SlidingSyncManager.instance.resumeFor(this.matrixClient);
+            // Restored timelines whose saved history token was dropped find it again when paged back.
+            opts.timelineHistoryRepair = SlidingSyncManager.instance.historyRepairFor(this.matrixClient);
             if (opts.slidingSyncResume) {
                 opts.onSlidingSyncLoopEnded = (outcome): void =>
                     void this.recoverResumedSync(client, outcome).catch((error) =>
