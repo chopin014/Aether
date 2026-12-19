@@ -1,6 +1,5 @@
 // What the benchmarks share: seeding the account through the client-server API and watching the page as it runs.
 import { type APIRequestContext, type Page } from "@playwright/test";
-import { rejectToastIfExists } from "@element-hq/element-web-playwright-common";
 
 import { expect } from "../../element-web-test";
 import type { Credentials } from "../../plugins/homeserver";
@@ -118,9 +117,86 @@ export async function startupMarks(page: Page): Promise<Record<string, number>> 
 
 /** Close the toasts that can cover the room list, such as "Verify this device". */
 export async function dismissToasts(page: Page): Promise<void> {
-    await rejectToastIfExists(page, "Verify this device", { timeout: 50 });
-    if (await rejectToastIfExists(page, "Turn on key storage", { timeout: 50 })) {
-        await page.getByRole("button", { name: "Yes, dismiss" }).click();
+    // One toast is shown at a time, the next once the one before is closed. Each is closed by a click sent straight
+    // to its dismissing button: while a toast slides in, which takes longer on a page with its CPU slowed down, the
+    // pointer would land on what is around the button.
+    for (let closed = 0; closed < 5; closed++) {
+        const toast = page
+            .locator(".mx_Toast_toast")
+            .filter({ hasText: /Verify this device|Turn on key storage|Notifications/ })
+            .first();
+        if ((await toast.count()) === 0) return;
+        const text = await toast.innerText();
+        await toast.getByTestId("toast-buttons").locator('button[data-kind="secondary"]').dispatchEvent("click");
+        if (text.includes("Turn on key storage")) {
+            await page.getByRole("button", { name: "Yes, dismiss" }).dispatchEvent("click");
+        }
+        // The toast's element can stay for the next toast, so wait for its text to go.
+        await expect
+            .poll(async () => (await page.locator(".mx_Toast_toast").allInnerTexts()).includes(text), {
+                timeout: 5_000,
+            })
+            .toBe(false)
+            .catch(() => undefined);
     }
-    await rejectToastIfExists(page, "Notifications", { timeout: 50 });
+}
+
+/** The CPU slowdown asked for with `AETHER_BENCHMARK_CPU_THROTTLE`, such as 2 for half speed; 1 for none. */
+export function cpuThrottleFromEnv(value = process.env.AETHER_BENCHMARK_CPU_THROTTLE): number {
+    const rate = Number(value || 1);
+    if (!Number.isFinite(rate) || rate < 1) {
+        throw new Error(`AETHER_BENCHMARK_CPU_THROTTLE must be a number of at least 1, not ${value}`);
+    }
+    return rate;
+}
+
+/**
+ * Milliseconds a fixed piece of work takes on `page`'s main thread. It runs for over a hundred milliseconds at full
+ * speed, as the throttle slows the page down by pausing it at intervals: shorter work can fall between two pauses.
+ */
+function timeFixedWork(page: Page): Promise<number> {
+    return page.evaluate(() => {
+        const start = performance.now();
+        let sum = 0;
+        for (let i = 0; i < 4e7; i++) sum += Math.sqrt(i);
+        // Use the result, so the loop cannot be left out.
+        return performance.now() - start + (sum < 0 ? 1 : 0);
+    });
+}
+
+/** The middle of `values`. */
+function median(values: number[]): number {
+    const sorted = [...values].sort((a, b) => a - b);
+    return sorted[Math.floor(sorted.length / 2)];
+}
+
+/**
+ * Slow `page`'s main thread down `rate` times, as on a slower machine, through DevTools
+ * (`Emulation.setCPUThrottlingRate`). The browser keeps the rate across the page's loads and reloads.
+ *
+ * Checks that it took effect: a fixed piece of work is timed with and without the slowdown, in turns, so that other
+ * load on the machine affects both alike. Fails when DevTools refuses the rate or the work is not clearly slower, so a
+ * run never reports numbers as slowed down that were not. Run it on a page that is not being measured.
+ * @returns the slowdown measured, for the results.
+ */
+export async function throttleCpu(page: Page, rate: number): Promise<number> {
+    if (rate === 1) return 1;
+    const session = await page.context().newCDPSession(page);
+    // The slowdown has to be clearly there, not exactly `rate`: the measurement is rough on a busy machine.
+    const wanted = 1 + (rate - 1) / 4;
+    let measured = 0;
+    for (let attempt = 0; attempt < 3 && measured < wanted; attempt++) {
+        const ratios: number[] = [];
+        for (let pair = 0; pair < 5; pair++) {
+            await session.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+            const plain = await timeFixedWork(page);
+            await session.send("Emulation.setCPUThrottlingRate", { rate });
+            ratios.push((await timeFixedWork(page)) / plain);
+        }
+        measured = median(ratios);
+    }
+    console.log(`[benchmark] CPU slowed down ${rate}x (measured ${measured.toFixed(2)}x)`);
+    expect(measured, `CPU throttle of ${rate}x took effect`).toBeGreaterThanOrEqual(wanted);
+    // The session is left attached: the rate lasts as long as it does.
+    return measured;
 }

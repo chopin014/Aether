@@ -5,6 +5,7 @@
  *   AETHER_BENCHMARK=1 [AETHER_BENCHMARK_OUT=results.jsonl] [AETHER_BENCHMARK_RUNS=5] \
  *     [AETHER_BENCHMARK_LABS=feature_new_timeline] [AETHER_BENCHMARK_LATENCY_MS=150] \
  *     [AETHER_BENCHMARK_SWITCH_PASSES=20] [AETHER_BENCHMARK_AFTER_SWITCH_MS=300] [AETHER_BENCHMARK_ENCRYPTED=1] \
+ *     [AETHER_BENCHMARK_CPU_THROTTLE=2] [AETHER_BENCHMARK_CLOSE_PANEL=1] \
  *     pnpm exec playwright test playwright/e2e/benchmarks --project=Chrome
  *
  * A step the build cannot do, such as opening a Space's channels, is recorded under `failures` and fails the test
@@ -18,7 +19,16 @@ import { type Page } from "@playwright/test";
 
 import { expect, test } from "../../element-web-test";
 import { add, blockingWithin, longestOverlapping, type Samples, summarise, withoutProbes } from "./metrics";
-import { Api, dismissToasts, inBatches, type LongTaskWindow, startupMarks, watchLongTasks } from "./benchPage";
+import {
+    Api,
+    cpuThrottleFromEnv,
+    dismissToasts,
+    inBatches,
+    type LongTaskWindow,
+    startupMarks,
+    throttleCpu,
+    watchLongTasks,
+} from "./benchPage";
 import { installReadableCheck, type ReadableTarget, type ReadableWindow } from "./readableTimeline";
 import {
     ROOM_SWITCH_MARK_PREFIX,
@@ -56,6 +66,10 @@ const AFTER_SWITCH_MS = Number(process.env.AETHER_BENCHMARK_AFTER_SWITCH_MS ?? 3
 // Whether every seeded room has encryption turned on, for what the app does differently in encrypted rooms. The
 // messages are still sent in the clear, as the seeding has no keys to encrypt with, so nothing is decrypted.
 const ENCRYPTED = Boolean(process.env.AETHER_BENCHMARK_ENCRYPTED);
+// How many times slower the page's CPU runs, as on a slower machine; see throttleCpu. 1 for full speed.
+const CPU_THROTTLE = cpuThrottleFromEnv();
+// Whether the channel switches run with the right panel closed in every room, as in a single-column layout.
+const CLOSE_PANEL = Boolean(process.env.AETHER_BENCHMARK_CLOSE_PANEL);
 
 interface SeededAccount {
     /** A room opened directly at startup, as its newest message. */
@@ -260,6 +274,29 @@ async function timeClickToText(page: Page, click: () => Promise<void>, target: R
 }
 
 /**
+ * Close the right panel in every room, and keep it closed in rooms not shown yet, whose stored choice would otherwise
+ * give way to the desktop shell's default of an open panel.
+ */
+async function closeRightPanels(page: Page): Promise<void> {
+    await page.evaluate(async () => {
+        const win = window as unknown as {
+            mxMatrixClientPeg: { get(): { getRooms(): { roomId: string }[] } };
+            mxSettingsStore: {
+                setValue(name: string, roomId: string, level: string, value: unknown): Promise<void>;
+            };
+            mxSdkContext: { rightPanelStore: { hide(roomId: string): void } };
+        };
+        for (const room of win.mxMatrixClientPeg.get().getRooms()) {
+            await win.mxSettingsStore.setValue("RightPanel.phases", room.roomId, "room-device", {
+                isOpen: false,
+                history: [{ phase: "MemberList", state: {} }],
+            });
+            win.mxSdkContext.rightPanelStore.hide(room.roomId);
+        }
+    });
+}
+
+/**
  * {@link timeClickToText} into `samples` under `metric`, with its longest task under `<metric>, longest task`, how
  * long the click waited for the page under `<metric>, input delay`, and when each phase of opening the room was reached
  * under `<metric>, phase <name>`. Toasts
@@ -328,6 +365,14 @@ for (const protocol of ["regular", "sliding"] as const) {
                     await new Promise((resolve) => setTimeout(resolve, LATENCY_MS));
                     await route.fallback();
                 });
+            }
+
+            // The slowdown is checked on a page of the app's origin that is not the app, so the start measured next is
+            // already slowed down and the check's own work is not in it.
+            let cpuThrottleMeasured = 1;
+            if (CPU_THROTTLE > 1) {
+                await page.goto("/config.json");
+                cpuThrottleMeasured = await throttleCpu(page, CPU_THROTTLE);
             }
 
             // Opening the account for the first time on this device: nothing is cached.
@@ -434,6 +479,7 @@ for (const protocol of ["regular", "sliding"] as const) {
                     { timeout: 10_000 },
                 );
                 current = reopened.name;
+                if (CLOSE_PANEL) await closeRightPanels(page);
                 for (let run = 0; run < SWITCH_PASSES; run++) {
                     for (const channel of space.channels) {
                         // Clicking the channel already open measures nothing.
@@ -470,6 +516,9 @@ for (const protocol of ["regular", "sliding"] as const) {
                 switchPasses: SWITCH_PASSES,
                 afterSwitchMs: AFTER_SWITCH_MS,
                 encrypted: ENCRYPTED,
+                cpuThrottle: CPU_THROTTLE,
+                cpuThrottleMeasured,
+                closePanel: CLOSE_PANEL,
                 homeserver: homeserver.baseUrl,
                 metrics: summarise(samples),
                 failures,
