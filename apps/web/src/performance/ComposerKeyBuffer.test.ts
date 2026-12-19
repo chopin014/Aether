@@ -62,6 +62,13 @@ describe("ComposerKeyBuffer", () => {
         expect(buffer.take("!b:server")).toBe("k");
     });
 
+    it("tells a room's composer when another room's composer is awaited", () => {
+        expect(buffer.awaitsOtherThan("!a:server")).toBe(false);
+        buffer.expect("!b:server");
+        expect(buffer.awaitsOtherThan("!a:server")).toBe(true);
+        expect(buffer.awaitsOtherThan("!b:server")).toBe(false);
+    });
+
     it("forgets everything on reset", () => {
         buffer.expect("!a:server");
         buffer.capture("q");

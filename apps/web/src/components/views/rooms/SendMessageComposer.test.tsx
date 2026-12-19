@@ -290,6 +290,33 @@ describe("<SendMessageComposer/>", () => {
                 expect(getComponent().container.textContent).toBe("ac");
             });
 
+            it("sends keys typed into it while another room is being drawn to that room", () => {
+                const { container } = getComponent();
+                const editor = container.querySelector(".mx_BasicMessageComposer_input")!;
+                composerKeyBuffer.expect("otherroom");
+
+                const typed = new KeyboardEvent("keydown", { key: "x", bubbles: true, cancelable: true });
+                editor.dispatchEvent(typed);
+                expect(typed.defaultPrevented).toBe(true);
+                // A shortcut is still this composer's.
+                const paste = new KeyboardEvent("keydown", {
+                    key: "v",
+                    ctrlKey: true,
+                    bubbles: true,
+                    cancelable: true,
+                });
+                editor.dispatchEvent(paste);
+                expect(paste.defaultPrevented).toBe(false);
+
+                composerKeyBuffer.stopExpecting("otherroom");
+                expect(composerKeyBuffer.take("otherroom")).toBe("x");
+                expect(composerKeyBuffer.take("myfakeroom")).toBe("");
+                // Once no other room is awaited, keys are typed here as usual.
+                const own = new KeyboardEvent("keydown", { key: "y", bubbles: true, cancelable: true });
+                editor.dispatchEvent(own);
+                expect(own.defaultPrevented).toBe(false);
+            });
+
             it("leaves them for the room's own composer, not a thread's", () => {
                 typeFor("myfakeroom", "x");
                 const thread = getComponent(

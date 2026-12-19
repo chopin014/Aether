@@ -13,6 +13,14 @@ export function isSlicedRoomSwitch(): boolean {
 }
 
 /**
+ * Whether a room's message composer is drawn a task after its messages: with the lab on, for the plain composer only.
+ * The keys typed meanwhile are kept by the composer key buffer, which only the plain composer takes them from.
+ */
+export function slicesRoomComposer(): boolean {
+    return isSlicedRoomSwitch() && !SettingsStore.getValue("feature_wysiwyg_composer");
+}
+
+/**
  * Forget the value read, for tests that change the lab.
  * @knipignore - exported for tests
  */

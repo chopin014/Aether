@@ -229,6 +229,18 @@ export class SendMessageComposer extends React.Component<ISendMessageComposerPro
         if (this.editorRef.current?.isComposing(event)) {
             return;
         }
+        // While the next room is being drawn, this room's composer may still have focus: what is typed belongs there.
+        if (
+            this.context.timelineRenderingType === TimelineRenderingType.Room &&
+            composerKeyBuffer.awaitsOtherThan(this.props.room.roomId) &&
+            !event.ctrlKey &&
+            !event.metaKey &&
+            !event.altKey &&
+            composerKeyBuffer.capture(event.key)
+        ) {
+            event.preventDefault();
+            return;
+        }
         const replyingToThread = this.props.relation?.key === THREAD_RELATION_TYPE.name;
         const action = getKeyBindingsManager().getMessageComposerAction(event);
         switch (action) {

@@ -6,7 +6,7 @@ SPDX-License-Identifier: AGPL-3.0-only OR GPL-3.0-only OR LicenseRef-Element-Com
 Please see LICENSE files in the repository root for full details.
 */
 
-import React, { type JSX, createRef, lazy } from "react";
+import React, { type JSX, createRef, lazy, startTransition } from "react";
 import {
     ClientEvent,
     createClient,
@@ -102,6 +102,8 @@ import VerificationRequestToast from "../views/toasts/VerificationRequestToast";
 import PerformanceMonitor, { PerformanceEntryNames } from "../../performance";
 import { markStartup } from "../../performance/StartupTimings";
 import { prefetchAliasPreview } from "../../performance/AliasRoomSummary";
+import { slicesRoomComposer } from "../../performance/SlicedRoomSwitch";
+import { composerKeyBuffer } from "../../performance/ComposerKeyBuffer";
 import UIStore, { UI_EVENTS } from "../../stores/UIStore";
 import SoftLogout from "./auth/SoftLogout";
 import { initSentry } from "../../sentry";
@@ -253,6 +255,8 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
 
     // What to focus on next component update, if anything
     private focusNext: FocusNextType;
+    /** The room whose view is being drawn as a transition, when room switches are sliced; see `viewRoom`. */
+    private pendingRoomSwitch: string | null = null;
     private subTitleStatus: string;
     private prevWindowWidth: number;
 
@@ -1250,21 +1254,50 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
         if (roomInfo.event_id && roomInfo.highlighted) {
             presentedId += "/" + roomInfo.event_id;
         }
-        this.setState(
-            {
-                view: Views.LOGGED_IN,
-                currentRoomId: roomInfo.room_id ?? null,
-                page_type: PageType.RoomView,
-                threepidInvite: roomInfo.threepid_invite,
-                roomOobData: roomInfo.oob_data,
-                forceTimeline: roomInfo.forceTimeline,
-                ready: true,
-                roomJustCreatedOpts: roomInfo.justCreatedOpts,
-            },
-            () => {
-                this.notifyNewScreen("room/" + presentedId, replaceLast);
-            },
-        );
+        const nextState = {
+            view: Views.LOGGED_IN,
+            currentRoomId: roomInfo.room_id ?? null,
+            page_type: PageType.RoomView,
+            threepidInvite: roomInfo.threepid_invite,
+            roomOobData: roomInfo.oob_data,
+            forceTimeline: roomInfo.forceTimeline,
+            ready: true,
+            roomJustCreatedOpts: roomInfo.justCreatedOpts,
+        };
+        const notifyNewScreen = (): void => this.notifyNewScreen("room/" + presentedId, replaceLast);
+
+        // A switch still being drawn is superseded: keys typed from now on go where this navigation leads.
+        if (this.pendingRoomSwitch !== null && this.pendingRoomSwitch !== roomInfo.room_id) {
+            composerKeyBuffer.stopExpecting(this.pendingRoomSwitch);
+            this.pendingRoomSwitch = null;
+        }
+        const nextRoomId = roomInfo.room_id;
+        const switchesRooms =
+            this.state.view === Views.LOGGED_IN &&
+            this.state.page_type === PageType.RoomView &&
+            !!this.state.currentRoomId &&
+            !!nextRoomId &&
+            nextRoomId !== this.state.currentRoomId;
+        if (!switchesRooms || !slicesRoomComposer()) {
+            this.setState(nextState, notifyNewScreen);
+            return;
+        }
+
+        // Draw the next room's view as a transition, which React splits into short tasks, rather than all in the task
+        // that handled the click. The room on screen stays until then, so the keys typed meanwhile are kept for the next
+        // room's composer instead of reaching this one's.
+        this.pendingRoomSwitch = nextRoomId;
+        composerKeyBuffer.expect(nextRoomId);
+        startTransition(() => {
+            this.setState(nextState, () => {
+                if (this.pendingRoomSwitch === nextRoomId) this.pendingRoomSwitch = null;
+                // Drawn or not, the room's own view now waits for its composer if it is shown.
+                if (this.state.page_type !== PageType.RoomView || this.state.currentRoomId !== nextRoomId) {
+                    composerKeyBuffer.stopExpecting(nextRoomId);
+                }
+                notifyNewScreen();
+            });
+        });
     }
 
     private viewSomethingBehindModal(): void {

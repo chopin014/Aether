@@ -158,7 +158,7 @@ import { RoomUploadContextProvider } from "../../viewmodels/room/RoomUploadViewM
 import { EventPresentationContextProvider } from "../../utils/EventPresentationContextProvider";
 import { markRoomSwitch } from "../../performance/RoomSwitchPerformance";
 import { composerKeyBuffer } from "../../performance/ComposerKeyBuffer";
-import { isSlicedRoomSwitch } from "../../performance/SlicedRoomSwitch";
+import { slicesRoomComposer } from "../../performance/SlicedRoomSwitch";
 import { DeferredComposer } from "./DeferredComposer";
 import { myTimeoutEnd, RoleStore, RoleStoreEvent } from "../../roles/RoleStore";
 import { viewedAsPermissions, ViewAsRoleStore, ViewAsRoleStoreEvent } from "../../roles/ViewAsRoleStore";
@@ -454,7 +454,7 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
      * as each room gets a view of its own. Not with the rich text composer, which does not take the keys typed before
      * it is drawn.
      */
-    private readonly slicedSwitch = isSlicedRoomSwitch() && !SettingsStore.getValue("feature_wysiwyg_composer");
+    private readonly slicedSwitch = slicesRoomComposer();
     /** Whether the last render drew the composer or its placeholder, so that keys are kept for it only while it may come. */
     private composerShown = false;
     private dispatcherRef?: string;

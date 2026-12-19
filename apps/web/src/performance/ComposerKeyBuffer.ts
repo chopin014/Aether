@@ -31,6 +31,11 @@ export class ComposerKeyBuffer {
         return this.awaitedRoomId !== null;
     }
 
+    /** Whether the composer of a room other than `roomId` is awaited, so that keys typed in `roomId` belong to it. */
+    public awaitsOtherThan(roomId: string): boolean {
+        return this.awaitedRoomId !== null && this.awaitedRoomId !== roomId;
+    }
+
     /**
      * Keep `key` for the awaited composer, if one is awaited and the key is a single character.
      * @returns Whether the key was kept, in which case its default action must be prevented, or it would be typed twice
