@@ -688,6 +688,8 @@ export const SETTINGS: Settings & { test_setting: IBaseSetting<string> } = {
         // On by default: opening a channel as the mouse button goes down, as Discord does, saves the time the button
         // is held, which is longer than the rest of a switch to a visited channel.
         default: true,
+        // Rows read it as they are built, so a change takes effect on reload rather than leaving some rows behind.
+        controller: new ReloadOnChangeController(),
     },
     "feature_retained_room_timeline": {
         // A deployment's config.json wins over the choice saved on the device, so it can turn the experiment off.

@@ -729,22 +729,26 @@ describe("RoomListItemViewModel", () => {
         });
 
         it.each([
-            [false, true, true],
-            [true, true, false],
-            [false, false, false],
+            [false, true, true, true, true],
+            [true, true, true, true, false],
+            [false, false, true, true, false],
+            // A call room outside a server's channel list, or without the desktop shell, still waits for the click.
+            [true, true, false, true, false],
+            [true, true, true, false, false],
         ] as const)(
-            "opens on press only for rooms other than voice channels, while the setting is on (call: %s, setting: %s)",
-            (isCall, setting, opensOnPress) => {
+            "opens on press only for rooms that are not calls, while the setting is on " +
+                "(call: %s, setting: %s, server channel: %s, desktop shell: %s)",
+            (isCall, setting, isServerChannel, desktopShell, opensOnPress) => {
                 const getValue = vi.mocked(SettingsStore.getValue).getMockImplementation()!;
                 vi.mocked(SettingsStore.getValue).mockImplementation((name, ...args) =>
                     name === "feature_desktop_shell"
-                        ? true
+                        ? desktopShell
                         : name === "feature_open_on_press"
                           ? setting
                           : getValue(name, ...args),
                 );
                 vi.spyOn(room, "isCallRoom").mockReturnValue(isCall);
-                viewModel = new RoomListItemViewModel({ room, client: matrixClient, isServerChannel: true });
+                viewModel = new RoomListItemViewModel({ room, client: matrixClient, isServerChannel });
                 expect(viewModel.getSnapshot().opensOnPress).toBe(opensOnPress);
             },
         );

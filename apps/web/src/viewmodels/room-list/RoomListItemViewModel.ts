@@ -747,9 +747,10 @@ export class RoomListItemViewModel
             isLowPriority,
             isDm,
             channelKind,
-            // A voice channel is joined by opening it, so it waits for the click: pressing it to drag it elsewhere must
-            // not join its call.
-            opensOnPress: channelKind !== "voice" && SettingsStore.getValue("feature_open_on_press"),
+            // A voice channel or other call room may be joined by opening it, so it waits for the click: pressing it to
+            // drag it elsewhere must not join its call. Decided by the room's type, however its row is drawn.
+            opensOnPress:
+                !room.isCallRoom() && !room.isElementVideoRoom() && SettingsStore.getValue("feature_open_on_press"),
             memberCount,
             channelIconUrl,
             canEditChannel,
