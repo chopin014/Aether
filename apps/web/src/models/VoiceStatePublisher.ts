@@ -13,6 +13,11 @@ const logger = rootLogger.getChild("VoiceStatePublisher");
 /** How long to wait for mute and deafen toggles to settle before telling the room, so a burst sends one event. */
 export const VOICE_STATE_PUBLISH_DELAY_MS = 750;
 
+/** How long to wait before sending again after a send failed; it doubles with each failure in a row. */
+export const VOICE_STATE_RETRY_MIN_MS = 1_000;
+/** The longest wait between attempts while the homeserver keeps refusing. */
+export const VOICE_STATE_RETRY_MAX_MS = 30_000;
+
 /**
  * Keeps this device's {@link VOICE_STATE_EVENT_TYPE} state in a voice channel current while it is in the call, and
  * clears it on leaving, so that people who have not joined can see who is muted, deafened or sharing their screen.
@@ -22,9 +27,17 @@ export const VOICE_STATE_PUBLISH_DELAY_MS = 750;
  */
 export class VoiceStatePublisher {
     private timer?: number;
+    private retryTimer?: number;
+    private retryDelayMs = VOICE_STATE_RETRY_MIN_MS;
     private disposed = false;
     /** What we last sent, which the room's state only shows once it comes back through sync. */
     private lastSent?: Partial<PublishedVoiceStateContent>;
+    /**
+     * Whether a send is on its way. Only one is sent at a time, so an earlier state can never land after a later one;
+     * a change meanwhile is sent once it is done.
+     */
+    private sending = false;
+    private sendWhenDone = false;
 
     public constructor(
         private readonly call: Call,
@@ -40,6 +53,7 @@ export class VoiceStatePublisher {
     public dispose(): void {
         this.disposed = true;
         window.clearTimeout(this.timer);
+        window.clearTimeout(this.retryTimer);
         this.call.off(CallEvent.VoiceStates, this.schedule);
         this.call.off(CallEvent.ScreenShare, this.schedule);
         this.call.off(CallEvent.ConnectionState, this.onConnectionState);
@@ -78,6 +92,13 @@ export class VoiceStatePublisher {
     }
 
     private readonly publish = (): void => {
+        if (this.sending) {
+            this.sendWhenDone = true;
+            return;
+        }
+        window.clearTimeout(this.retryTimer);
+        this.retryTimer = undefined;
+
         const userId = this.client.getSafeUserId();
         const deviceId = this.client.getDeviceId();
         const content = this.desiredContent();
@@ -98,13 +119,38 @@ export class VoiceStatePublisher {
         }
         if (!this.room.currentState.maySendStateEvent(VOICE_STATE_EVENT_TYPE, userId)) return;
 
+        this.sending = true;
+        this.sendWhenDone = false;
         this.lastSent = content;
-        this.client.sendStateEvent(this.room.roomId, VOICE_STATE_EVENT_TYPE, content, stateKey).catch((error) => {
-            // Compare with the room again next time, so a later change retries.
-            if (this.lastSent === content) this.lastSent = undefined;
-            logger.warn(`Could not publish voice state in ${this.room.roomId}`, error);
-        });
+        this.client.sendStateEvent(this.room.roomId, VOICE_STATE_EVENT_TYPE, content, stateKey).then(
+            () => {
+                this.sending = false;
+                this.retryDelayMs = VOICE_STATE_RETRY_MIN_MS;
+                // Whatever changed while this was on its way is sent now, so the latest state wins.
+                if (this.sendWhenDone) this.publish();
+            },
+            (error) => {
+                this.sending = false;
+                // Compare with the room again, so the state is sent again unless the room already says it.
+                this.lastSent = undefined;
+                logger.warn(`Could not publish voice state in ${this.room.roomId}`, error);
+                this.retry();
+            },
+        );
     };
+
+    /**
+     * Sends the current state again after a failed send, waiting longer after each failure in a row. Nothing else may
+     * happen in the call to prompt a send, and a share that stopped would otherwise stay LIVE for everyone. It keeps
+     * trying until a send succeeds or the call is gone.
+     */
+    private retry(): void {
+        if (this.disposed) return;
+        window.clearTimeout(this.retryTimer);
+        const delay = this.retryDelayMs;
+        this.retryDelayMs = Math.min(delay * 2, VOICE_STATE_RETRY_MAX_MS);
+        this.retryTimer = window.setTimeout(this.publish, delay);
+    }
 
     /**
      * Adds the voice state event to the room's permissions at the level everyone has, when the room does not

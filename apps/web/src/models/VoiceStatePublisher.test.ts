@@ -14,12 +14,22 @@ import { type ScreenShareState, type VoiceState } from "@element-hq/element-call
 import { createTestClient } from "test-utils";
 
 import { type Call, CallEvent, ConnectionState, NO_SCREEN_SHARE } from "./Call";
-import { VOICE_STATE_PUBLISH_DELAY_MS, VoiceStatePublisher } from "./VoiceStatePublisher";
+import {
+    VOICE_STATE_PUBLISH_DELAY_MS,
+    VOICE_STATE_RETRY_MAX_MS,
+    VOICE_STATE_RETRY_MIN_MS,
+    VoiceStatePublisher,
+} from "./VoiceStatePublisher";
 import { VOICE_STATE_EVENT_TYPE, voiceStateKey } from "../utils/call/publishedVoiceState";
 
 const ME = "@me:server";
 const DEVICE = "DEVICE";
 const KEY = voiceStateKey(ME, DEVICE);
+
+/** Lets sends that have already settled finish, so the next one can go out. */
+const settle = async (): Promise<void> => {
+    await vi.advanceTimersByTimeAsync(0);
+};
 
 class FakeCall extends EventEmitter {
     public connectionState = ConnectionState.Disconnected;
@@ -125,12 +135,12 @@ describe("VoiceStatePublisher", () => {
         vi.useRealTimers();
     });
 
-    it("publishes this device's state once toggles settle, and clears it on leaving", () => {
+    it("publishes this device's state once toggles settle, and clears it on leaving", async () => {
         setPowerLevels(0, { [VOICE_STATE_EVENT_TYPE]: 0 });
         call.connect();
         call.report(true, false);
         call.report(true, true);
-        vi.advanceTimersByTime(VOICE_STATE_PUBLISH_DELAY_MS);
+        await vi.advanceTimersByTimeAsync(VOICE_STATE_PUBLISH_DELAY_MS);
         expect(sendStateEvent).toHaveBeenCalledTimes(1);
         expect(sendStateEvent).toHaveBeenCalledWith(
             room.roomId,
@@ -145,16 +155,16 @@ describe("VoiceStatePublisher", () => {
         expect(sendStateEvent).toHaveBeenCalledWith(room.roomId, VOICE_STATE_EVENT_TYPE, {}, KEY);
     });
 
-    it("does not send the leave twice while it is on its way", () => {
+    it("does not send the leave twice while it is on its way", async () => {
         setPowerLevels(0, { [VOICE_STATE_EVENT_TYPE]: 0 });
         call.connect();
         call.report(true, false);
-        vi.advanceTimersByTime(VOICE_STATE_PUBLISH_DELAY_MS);
+        await vi.advanceTimersByTimeAsync(VOICE_STATE_PUBLISH_DELAY_MS);
         call.disconnect();
         // The call reports nobody once it closes, before the leave has come back through sync.
         call.voiceStates = new Map();
         call.emit(CallEvent.VoiceStates, call.voiceStates);
-        vi.advanceTimersByTime(VOICE_STATE_PUBLISH_DELAY_MS);
+        await vi.advanceTimersByTimeAsync(VOICE_STATE_PUBLISH_DELAY_MS);
         expect(sendStateEvent.mock.calls.map(([, , content]) => content)).toEqual([
             { muted: true, deafened: false, screensharing: false },
             {},
@@ -166,12 +176,82 @@ describe("VoiceStatePublisher", () => {
         sendStateEvent.mockRejectedValueOnce(new Error("offline"));
         call.connect();
         call.report(true, false);
-        vi.advanceTimersByTime(VOICE_STATE_PUBLISH_DELAY_MS);
-        await vi.waitFor(() => expect(sendStateEvent).toHaveBeenCalledTimes(1));
-        await Promise.resolve();
+        await vi.advanceTimersByTimeAsync(VOICE_STATE_PUBLISH_DELAY_MS);
+        expect(sendStateEvent).toHaveBeenCalledTimes(1);
         call.report(true, false);
-        vi.advanceTimersByTime(VOICE_STATE_PUBLISH_DELAY_MS);
+        await vi.advanceTimersByTimeAsync(VOICE_STATE_PUBLISH_DELAY_MS);
         expect(sendStateEvent).toHaveBeenCalledTimes(2);
+    });
+
+    it("keeps sending a stopped share again until the homeserver takes it, with nothing else happening", async () => {
+        setPowerLevels(0, { [VOICE_STATE_EVENT_TYPE]: 0 });
+        call.connect();
+        call.report(false, false);
+        call.share(true);
+        await vi.advanceTimersByTimeAsync(VOICE_STATE_PUBLISH_DELAY_MS);
+        setPublished({ muted: false, deafened: false, screensharing: true });
+
+        // The homeserver is briefly unreachable when the share stops.
+        sendStateEvent.mockRejectedValueOnce(new Error("offline")).mockRejectedValueOnce(new Error("offline"));
+        call.share(false);
+        await vi.advanceTimersByTimeAsync(VOICE_STATE_PUBLISH_DELAY_MS);
+        expect(sendStateEvent).toHaveBeenCalledTimes(2);
+
+        // It waits longer after each failure in a row.
+        await vi.advanceTimersByTimeAsync(VOICE_STATE_RETRY_MIN_MS);
+        expect(sendStateEvent).toHaveBeenCalledTimes(3);
+        await vi.advanceTimersByTimeAsync(VOICE_STATE_RETRY_MIN_MS);
+        expect(sendStateEvent).toHaveBeenCalledTimes(3);
+        await vi.advanceTimersByTimeAsync(VOICE_STATE_RETRY_MIN_MS);
+        expect(sendStateEvent).toHaveBeenCalledTimes(4);
+        expect(sendStateEvent).toHaveBeenLastCalledWith(
+            room.roomId,
+            VOICE_STATE_EVENT_TYPE,
+            { muted: false, deafened: false, screensharing: false },
+            KEY,
+        );
+
+        // Once it went through, it stops.
+        await vi.advanceTimersByTimeAsync(VOICE_STATE_RETRY_MAX_MS * 2);
+        expect(sendStateEvent).toHaveBeenCalledTimes(4);
+    });
+
+    it("stops retrying once the call is gone", async () => {
+        setPowerLevels(0, { [VOICE_STATE_EVENT_TYPE]: 0 });
+        sendStateEvent.mockRejectedValue(new Error("offline"));
+        call.connect();
+        call.report(true, false);
+        await vi.advanceTimersByTimeAsync(VOICE_STATE_PUBLISH_DELAY_MS);
+        expect(sendStateEvent).toHaveBeenCalledTimes(1);
+        publisher.dispose();
+        await vi.advanceTimersByTimeAsync(VOICE_STATE_RETRY_MAX_MS * 2);
+        expect(sendStateEvent).toHaveBeenCalledTimes(1);
+    });
+
+    it("sends one state at a time, so a slow start cannot land after the stop", async () => {
+        setPowerLevels(0, { [VOICE_STATE_EVENT_TYPE]: 0 });
+        call.connect();
+        call.report(false, false);
+        await vi.advanceTimersByTimeAsync(VOICE_STATE_PUBLISH_DELAY_MS);
+        sendStateEvent.mockClear();
+
+        let finishStart!: () => void;
+        sendStateEvent.mockImplementationOnce(
+            () => new Promise((resolve) => (finishStart = () => resolve({ event_id: "$start" }))),
+        );
+        call.share(true);
+        await vi.advanceTimersByTimeAsync(VOICE_STATE_PUBLISH_DELAY_MS);
+        call.share(false);
+        await vi.advanceTimersByTimeAsync(VOICE_STATE_PUBLISH_DELAY_MS);
+        // The stop waits for the start to finish.
+        expect(sendStateEvent).toHaveBeenCalledTimes(1);
+
+        finishStart();
+        await settle();
+        expect(sendStateEvent.mock.calls.map(([, , content]) => content)).toEqual([
+            { muted: false, deafened: false, screensharing: true },
+            { muted: false, deafened: false, screensharing: false },
+        ]);
     });
 
     it("does not resend what the room already says", () => {
@@ -184,12 +264,12 @@ describe("VoiceStatePublisher", () => {
         expect(sendStateEvent).not.toHaveBeenCalled();
     });
 
-    it("publishes when we start and stop sharing our screen", () => {
+    it("publishes when we start and stop sharing our screen", async () => {
         setPowerLevels(0, { [VOICE_STATE_EVENT_TYPE]: 0 });
         call.connect();
         call.report(false, false);
         call.share(true);
-        vi.advanceTimersByTime(VOICE_STATE_PUBLISH_DELAY_MS);
+        await vi.advanceTimersByTimeAsync(VOICE_STATE_PUBLISH_DELAY_MS);
         expect(sendStateEvent).toHaveBeenLastCalledWith(
             room.roomId,
             VOICE_STATE_EVENT_TYPE,
@@ -198,7 +278,7 @@ describe("VoiceStatePublisher", () => {
         );
 
         call.share(false);
-        vi.advanceTimersByTime(VOICE_STATE_PUBLISH_DELAY_MS);
+        await vi.advanceTimersByTimeAsync(VOICE_STATE_PUBLISH_DELAY_MS);
         expect(sendStateEvent).toHaveBeenLastCalledWith(
             room.roomId,
             VOICE_STATE_EVENT_TYPE,
