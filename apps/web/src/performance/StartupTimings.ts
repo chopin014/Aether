@@ -9,7 +9,8 @@ export type StartupStep =
     | "crypto_ready"
     | "sync_starting"
     | "chats_from_cache"
-    | "chats_shown";
+    | "chats_shown"
+    | "room_shown";
 
 const PREFIX = "aether:startup:";
 const recorded = new Set<StartupStep>();

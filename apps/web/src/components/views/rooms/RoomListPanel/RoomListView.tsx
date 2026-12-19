@@ -10,6 +10,7 @@ import {
     RoomListView as SharedRoomListView,
     useCreateAutoDisposedViewModel,
     type Room as SharedRoom,
+    type RoomListViewSnapshot,
 } from "@element-hq/web-shared-components";
 import { Room } from "matrix-js-sdk/src/matrix";
 
@@ -22,6 +23,12 @@ import { Landmark, LandmarkNavigation } from "../../../../accessibility/Landmark
 import { RoomListViewModel } from "../../../../viewmodels/room-list/RoomListViewModel";
 import { SDKContext } from "../../../../contexts/SDKContext.ts";
 import { markStartup } from "../../../../performance/StartupTimings";
+import { useFirstScreenPart } from "../../../../performance/useFirstScreenPart";
+
+/** Whether the room list shows rooms, rather than loading or having none to show. */
+function showsRooms({ isLoadingRooms, sections }: RoomListViewSnapshot): boolean {
+    return !isLoadingRooms && sections.some((section) => section.roomIds.length > 0);
+}
 
 /**
  * RoomListView component using shared components with proper MVVM pattern.
@@ -50,6 +57,10 @@ export function RoomListView(): JSX.Element {
         markWhenShown();
         return unsubscribe;
     }, [vm]);
+
+    // The app's first screen waits for the list to show rooms. A list with none to show does not hold it up for long:
+    // see FirstScreen.
+    useFirstScreenPart("chats", vm, showsRooms);
 
     // Render avatar for each room - memoized to prevent re-renders
     const renderAvatar = useCallback((room: SharedRoom): ReactNode => {

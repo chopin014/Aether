@@ -101,6 +101,7 @@ import ErrorBoundary from "../views/elements/ErrorBoundary";
 import VerificationRequestToast from "../views/toasts/VerificationRequestToast";
 import PerformanceMonitor, { PerformanceEntryNames } from "../../performance";
 import { markStartup } from "../../performance/StartupTimings";
+import { FirstScreen } from "../../performance/FirstScreen";
 import {
     applyCheckedServerConfig,
     isServerConfigCheckPending,
@@ -556,6 +557,7 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
 
     public componentDidUpdate(prevProps: IProps, prevState: IState): void {
         this.followArrival();
+        this.reportFirstScreen();
         if (this.shouldTrackPageChange(prevState, this.state)) {
             const durationMs = this.stopPageChangeTimer();
             if (durationMs != null) {
@@ -2477,6 +2479,33 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
             fragmentAfterLogin = `/${initialScreenAfterLogin.screen}`;
         }
         return fragmentAfterLogin;
+    }
+
+    /**
+     * Tell the desktop host once the first screen that is not a loading screen is showing, so it shows its window with
+     * that screen in it. For someone signed in, that is their chats and the room they had open.
+     */
+    private reportFirstScreen(): void {
+        const firstScreen = FirstScreen.instance;
+        if (firstScreen.shown) return;
+        // A sign-in screen waiting for the default server's check shows the loading screen: see getView.
+        if (this.state.serverConfigPending && SERVER_CONFIG_VIEWS.has(this.state.view)) return;
+        switch (this.state.view) {
+            case Views.LOADING:
+            case Views.PENDING_CLIENT_START:
+                return;
+            case Views.LOGGED_IN:
+                // Until then, the loading screen shows: see getView.
+                if (!this.state.ready || !this.state.page_type) return;
+                firstScreen.signedInScreenShowing(
+                    this.state.page_type === PageType.RoomView && this.state.currentRoomId
+                        ? ["chats", "room"]
+                        : ["chats"],
+                );
+                return;
+            default:
+                firstScreen.screenShown();
+        }
     }
 
     private getView(): JSX.Element {

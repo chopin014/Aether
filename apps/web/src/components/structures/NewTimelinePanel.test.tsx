@@ -32,6 +32,7 @@ import { SDKContext } from "../../contexts/SDKContext";
 import * as roomEntry from "../../performance/RoomEntryReady";
 import * as roomSwitch from "../../performance/RoomSwitchPerformance";
 import DMRoomMap from "../../utils/DMRoomMap";
+import { FirstScreen } from "../../performance/FirstScreen";
 
 // The room's introduction has its own tests and needs the whole room view around it.
 vi.mock("../views/rooms/NewRoomIntro", () => ({
@@ -449,6 +450,23 @@ describe("<NewTimelinePanel />", () => {
         act(() => paintedItems.current?.([eventRow(event)]));
         expect(ready).toHaveBeenCalledWith(client, ROOM_ID, roomEntry.currentRoomEntryVisit(client, ROOM_ID));
         expect(mark).toHaveBeenCalledWith("painted", ROOM_ID);
+    });
+
+    it("tells the app's first screen when the room shows messages, and not while it only loads", async () => {
+        const firstScreen = new FirstScreen(() => {});
+        vi.spyOn(FirstScreen, "instance", "get").mockReturnValue(firstScreen);
+        const partDrawn = vi.spyOn(firstScreen, "partDrawn");
+        const nextFrame = (): Promise<number> => new Promise((resolve) => requestAnimationFrame(resolve));
+
+        withItems([{ kind: "loading", key: "loading" } as TimelineItem]);
+        renderPanel().unmount();
+        await nextFrame();
+        expect(partDrawn).not.toHaveBeenCalled();
+
+        withItems([eventRow(event)]);
+        renderPanel();
+        await nextFrame();
+        expect(partDrawn).toHaveBeenCalledExactlyOnceWith("room");
     });
 
     it("notifies its first paint again for a new visit to the room while it is still shown", () => {
