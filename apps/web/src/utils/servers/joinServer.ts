@@ -11,8 +11,10 @@ import { ChooseServerChannelsDialog } from "../../components/views/dialogs/Choos
 import { waitForRoom } from "../room/waitForRoom";
 import { UnjoinedChannelsStore } from "../../stores/spaces/UnjoinedChannelsStore";
 import {
+    joinChannels,
     joinChannelsUntilHeldBack,
     listServerChildren,
+    type JoinChannelsResult,
     type ServerChannel,
     type ServerChildren,
 } from "./serverChannels";
@@ -158,11 +160,25 @@ export async function onServerJoined(client: MatrixClient, spaceId: string): Pro
     if (channels.length <= JOIN_ALL_LIMIT && SettingsStore.getValue("Spaces.joinAllChannels")) {
         // Joins go in the server's order, so the first text channel is among the first joined, held back or not.
         const first = channels.find((channel) => channel.kind === "text");
-        await joinChannelsUntilHeldBack(client, channels, undefined, {
+        let opened = false;
+        let allJoined: Promise<JoinChannelsResult> | undefined;
+        await joinChannelsUntilHeldBack(client, channels, (...args) => (allJoined = joinChannels(...args)), {
             onJoined: (roomId) => {
-                if (roomId === first?.roomId) openJoinedChannel(spaceId, roomId);
+                if (roomId !== first?.roomId) return;
+                opened = true;
+                openJoinedChannel(spaceId, roomId);
             },
         });
+        // If the first text channel could not be joined, such as one the user is banned from, open the first text
+        // channel that was, once every join is done. That may be after this returns, when the joins were held back.
+        void allJoined?.then(
+            ({ joined }) => {
+                if (opened) return;
+                const fallback = channels.find((channel) => channel.kind === "text" && joined.includes(channel.roomId));
+                if (fallback) openJoinedChannel(spaceId, fallback.roomId);
+            },
+            (error) => logger.warn("Could not join the channels of a joined server", error),
+        );
         return;
     }
     // The picker shows the server itself, so it waits for sync to bring it.
