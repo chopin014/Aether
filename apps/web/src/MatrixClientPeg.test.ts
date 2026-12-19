@@ -466,6 +466,17 @@ describe("MatrixClientPeg", () => {
                     }
                 });
 
+                it("starts the client from where the manager says the connection resumes", async () => {
+                    vi.spyOn(SlidingSyncManager.instance, "serverOffersSlidingSync").mockResolvedValue(true);
+                    vi.spyOn(SlidingSyncManager.instance, "setup").mockResolvedValue(undefined);
+                    const resume = { pos: "saved", connId: "aether-resume-v1", shape: "s", checkpoint: vi.fn() };
+                    const resumeFor = vi.spyOn(SlidingSyncManager.instance, "resumeFor").mockReturnValue(resume);
+                    const startClient = vi.spyOn(testPeg.safeGet(), "startClient").mockResolvedValue(undefined);
+                    await testPeg.start();
+                    expect(resumeFor).toHaveBeenCalledWith(testPeg.safeGet());
+                    expect(startClient.mock.calls[0][0]?.slidingSyncResume).toBe(resume);
+                });
+
                 it("sets the manager up without an adoption for an ordinary start", async () => {
                     vi.spyOn(SlidingSyncManager.instance, "serverOffersSlidingSync").mockResolvedValue(true);
                     vi.spyOn(ResumeSession.instance, "plan").mockResolvedValue({ kind: "ordinary" });

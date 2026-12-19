@@ -649,6 +649,11 @@ export class SlidingSyncCache {
         this.scheduleWrite();
     }
 
+    /** The rooms whose rows are kept now, joined ones and any still waiting to be confirmed or dropped. */
+    public get roomIds(): ReadonlySet<string> {
+        return new Set(this.rooms.keys());
+    }
+
     /** The position validated with the loaded rows, or the last successfully committed position. */
     public get checkpoint(): ResumeCheckpoint | undefined {
         return this.resume;
@@ -913,15 +918,23 @@ export class SlidingSyncCache {
             if (accountData.length > 0) snapshot.roomAccountData[room.roomId] = accountData;
             const receipts = Object.values(room.receipts);
             if (receipts.length > 0) {
-                const content: Record<string, Record<string, Record<string, { ts: number; thread_id?: string }>>> = {};
+                // Receipts of one reader on one event and type in different threads, such as unthreaded and `main`,
+                // would overwrite each other in one event: each further one goes in an event of its own.
+                const contents: Record<string, Record<string, Record<string, { ts: number; thread_id?: string }>>>[] = [
+                    {},
+                ];
                 for (const { eventId, type, threadId, ts, reader } of receipts) {
                     if (reader && !this.context) continue;
-                    ((content[eventId] ??= {})[type] ??= {})[reader ?? this.userId] = {
+                    const user = reader ?? this.userId;
+                    let content = contents.find((free) => !free[eventId]?.[type]?.[user]);
+                    if (!content) contents.push((content = {}));
+                    ((content[eventId] ??= {})[type] ??= {})[user] = {
                         ts,
                         ...(threadId ? { thread_id: threadId } : {}),
                     };
                 }
-                snapshot.receipts[room.roomId] = { type: EventType.Receipt, content };
+                const events = contents.map((content) => ({ type: EventType.Receipt, content }));
+                snapshot.receipts[room.roomId] = events.length === 1 ? events[0] : events;
             }
         }
         return snapshot;

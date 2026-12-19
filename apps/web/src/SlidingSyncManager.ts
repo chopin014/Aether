@@ -59,6 +59,7 @@ import {
     MSC3575_STATE_KEY_ME,
     SlidingSync,
     SlidingSyncEvent,
+    type SlidingSyncResume,
     SlidingSyncState,
     type SlidingSyncSnapshot,
 } from "matrix-js-sdk/src/sliding-sync";
@@ -91,6 +92,7 @@ import {
 import { SlidingSyncCache } from "./sliding-sync/SlidingSyncCache";
 import { type ResumeCheckpoint, type ResumeContext } from "./sliding-sync/ResumeCheckpoint";
 import { ResumeSession } from "./sliding-sync/ResumeSession";
+import { CheckpointResponses } from "./sliding-sync/CheckpointResponses";
 import { NotificationCountEngine } from "./sliding-sync/notification-counts/NotificationCountEngine";
 
 // how long to long poll for
@@ -419,6 +421,8 @@ export class SlidingSyncManager {
     // The saved rows adopted for a resumable start, used by the next setup.
     private adoption?: ResumeAdoption;
     private detachCache?: () => void;
+    // The resumable connection's starting point, once its cache is attached.
+    private resumeStart?: { client: MatrixClient; slidingSync: SlidingSync; resume: SlidingSyncResume };
     // The cache being let go, whose last write a shutdown waits for.
     private cacheDisposal?: Promise<void>;
     private countEngine?: NotificationCountEngine;
@@ -1963,11 +1967,21 @@ export class SlidingSyncManager {
             if (this.prefetched?.cache === prefetched) this.prefetched = undefined;
             prefetched = undefined;
         }
+        // Only an adopted cache checkpoints: it was checked against the owner's context.
+        const adoption =
+            this.adoption?.client === client && this.adoption.cache === prefetched ? this.adoption : undefined;
         this.cache = orphaned
             ? undefined
             : (prefetched ?? (userId && deviceId ? new SlidingSyncCache(userId, deviceId) : undefined));
+        this.resumeStart = undefined;
         const cache = this.cache;
         if (!cache) return;
+        const responses = adoption
+            ? new CheckpointResponses(client, slidingSync, cache, adoption.context, adoption.generation)
+            : undefined;
+        if (responses) {
+            this.resumeStart = { client, slidingSync, resume: responses.resume(adoption?.checkpoint?.pos) };
+        }
 
         const onRoomData = (roomId: string, data: MSC3575RoomData): void => {
             cache.observeRoomData(roomId, data);
@@ -2015,20 +2029,30 @@ export class SlidingSyncManager {
         };
         slidingSync.on(SlidingSyncEvent.RoomData, onRoomData);
         slidingSync.on(SlidingSyncEvent.Lifecycle, onComplete);
-        client.on(ClientEvent.Sync, onSync);
+        // A checkpointing connection saves only what the server sent, read from each response: never what the client
+        // announces, such as restored, local or implied events.
+        if (!responses) client.on(ClientEvent.Sync, onSync);
         document.addEventListener("visibilitychange", onPageHidden);
         window.addEventListener("pagehide", onPageHide);
-        // Each room's notification count ledger is saved with it, as its counts were last published.
-        cache.setCountsSource((roomId) => countEngine?.save(roomId));
+        // Each room's notification count ledger is saved with it, as its counts were last published. A checkpoint
+        // waits for the counts a response left to work out, in bounded turns.
+        cache.setCountsSource(
+            (roomId) => countEngine?.save(roomId),
+            responses && countEngine ? () => countEngine.drainPending() : undefined,
+        );
         countEngine?.setChangeListener((roomId) => cache.observeCounts(roomId));
-        // A room changed by a response is written once the whole response is applied, receipts included.
+        // A room changed by a response is written once the whole response is applied, receipts included. A
+        // checkpointing connection commits each response instead, before its position is acknowledged.
         const onResponse = (state: SlidingSyncState, response: unknown, error?: Error): void => {
             if (state === SlidingSyncState.RequestFinished && response && !error) cache.beginResponse();
         };
         const onApplied = (): void => cache.endResponse();
-        slidingSync.on(SlidingSyncEvent.Lifecycle, onResponse);
-        slidingSync.on(SlidingSyncEvent.Applied, onApplied);
+        if (!responses) {
+            slidingSync.on(SlidingSyncEvent.Lifecycle, onResponse);
+            slidingSync.on(SlidingSyncEvent.Applied, onApplied);
+        }
         this.detachCache = (): void => {
+            responses?.detach();
             // The last write still checks each room's counts are ready: those that are, are published first.
             countEngine?.finishPending();
             countEngine?.setChangeListener(undefined);
@@ -2047,6 +2071,16 @@ export class SlidingSyncManager {
                 logger.warn("SlidingSync: could not close the cache", error),
             );
         };
+    }
+
+    /**
+     * Where a checkpointing connection starts: the saved position, or a new connection that earns its first
+     * checkpoint. Undefined unless the client was set up with an adoption of its saved rows.
+     * @param client - The client set up.
+     */
+    public resumeFor(client: MatrixClient): SlidingSyncResume | undefined {
+        const start = this.resumeStart;
+        return start?.client === client && start.slidingSync === this.slidingSync ? start.resume : undefined;
     }
 
     /** The open cache of the session being started or synced, if any: fencing it beats deleting its database. */
