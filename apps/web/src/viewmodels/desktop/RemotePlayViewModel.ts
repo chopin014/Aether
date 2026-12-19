@@ -69,6 +69,12 @@ interface Props {
 /** A finished game's message goes away by itself after this long. */
 const ENDED_MESSAGE_MS = 8_000;
 
+/**
+ * How long after this device's share stops while others can play a new share still counts as the same one: a change
+ * to the share, such as turning its sound on, stops and starts it again, and the players stay welcome.
+ */
+const SHARE_RESTART_MS = 10_000;
+
 /** Where this device remembers who shows over a game played fullscreen. */
 const VOICE_OVERLAY_KEY = "aether_remote_play_voice_overlay";
 const PAD_TYPE_KEY = "aether_remote_play_pad_type";
@@ -188,6 +194,8 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
     private starting = false;
     /** Whether to let others ask to play once this device's screen share starts: it is being started for that. */
     private hostOnShare = false;
+    /** Until when a share that starts again goes on letting others play, after one stopped while they could. */
+    private resumeHostingUntil = 0;
     /** Installing the missing controller driver, while it is missing. */
     private driver: RemotePlayDriverState = "ready";
     /** Whether the driver installer finished, so a driver still missing needs a restart rather than another install. */
@@ -385,9 +393,12 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
 
     private readonly onScreenShare = (): void => {
         // A game share ends with the screen share: every player's controller goes with it.
-        if (!this.props.call.screenShare.sharing && this.host) this.stopHosting();
-        else if (this.props.call.screenShare.sharing && this.hostOnShare) {
+        if (!this.props.call.screenShare.sharing && this.host) {
+            this.stopHosting();
+            this.resumeHostingUntil = Date.now() + SHARE_RESTART_MS;
+        } else if (this.props.call.screenShare.sharing && (this.hostOnShare || Date.now() < this.resumeHostingUntil)) {
             this.hostOnShare = false;
+            this.resumeHostingUntil = 0;
             void this.startHosting();
         } else this.refresh();
     };
@@ -864,6 +875,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
 
     public stopHosting = (): void => {
         const host = this.host;
+        this.resumeHostingUntil = 0;
         this.host = null;
         this.controlGeneration++;
         this.stopClipboardEvents?.();

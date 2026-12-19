@@ -218,6 +218,47 @@ describe("RemotePlayViewModel", () => {
             expect(vm.getSnapshot().shareComputer).toBe("on");
         });
 
+        it("goes on letting others play when the share starts again at once, as turning its sound on does", async () => {
+            create();
+            call.share(true);
+            vm.hostWhenShared();
+            await settle();
+            expect(vm.getSnapshot().shareComputer).toBe("on");
+            // The share stops and starts again with its sound.
+            call.share(false);
+            expect(vm.getSnapshot().host).toBeNull();
+            call.share(true);
+            await settle();
+            expect(vm.getSnapshot().shareComputer).toBe("on");
+        });
+
+        it("does not let others play in a share started long after, or after they were stopped", async () => {
+            vi.useFakeTimers({ toFake: ["Date"] });
+            try {
+                create();
+                call.share(true);
+                vm.hostWhenShared();
+                await settle();
+                call.share(false);
+                vi.setSystemTime(Date.now() + 60_000);
+                call.share(true);
+                await settle();
+                expect(vm.getSnapshot().shareComputer).toBe("off");
+
+                vm.hostWhenShared();
+                await settle();
+                expect(vm.getSnapshot().shareComputer).toBe("on");
+                // Stopped on purpose: a share right after only shows the screen.
+                vm.stopHosting();
+                call.share(false);
+                call.share(true);
+                await settle();
+                expect(vm.getSnapshot().shareComputer).toBe("off");
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
         it("cannot be shared outside the desktop app", () => {
             window.electron = undefined;
             create();
