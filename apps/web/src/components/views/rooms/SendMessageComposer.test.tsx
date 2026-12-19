@@ -36,6 +36,7 @@ import { SDKContext } from "../../../contexts/SDKContext.ts";
 import { UrlPreviewApi } from "../../../modules/UrlPreviewApi.ts";
 import { attachUrlPreviews } from "../../../utils/messages";
 import { ROOM_SWITCH_MARK_PREFIX, type RoomSwitchMarksWindow } from "../../../performance/RoomSwitchPerformance";
+import { composerKeyBuffer } from "../../../performance/ComposerKeyBuffer";
 
 vi.mock("../../../utils/local-room", () => ({
     doMaybeLocalRoomAction: vi.fn(),
@@ -241,6 +242,221 @@ describe("<SendMessageComposer/>", () => {
                 delete (window as RoomSwitchMarksWindow).aetherRoomSwitchMarks;
                 performance.clearMarks();
             }
+        });
+
+        describe("keys typed before the room's composer was drawn", () => {
+            const otherRoom = mkStubRoom("otherroom", "otherroom", mockClient) as any;
+            const typeFor = (roomId: string, text: string): void => {
+                composerKeyBuffer.expect(roomId);
+                for (const key of text) expect(composerKeyBuffer.capture(key)).toBe(true);
+                composerKeyBuffer.stopExpecting(roomId);
+            };
+
+            beforeEach(() => composerKeyBuffer.reset());
+
+            it("adds them after the room's draft, once", () => {
+                localStorage.setItem(
+                    "mx_cider_state_myfakeroom",
+                    JSON.stringify({ parts: [{ type: "plain", text: "Draft " }] }),
+                );
+                typeFor("myfakeroom", "hi");
+
+                const first = getComponent();
+                expect(first.container.textContent).toBe("Draft hi");
+                first.unmount();
+
+                // The next composer for the room has the draft with them, and does not add them again.
+                expect(getComponent().container.textContent).toBe("Draft hi");
+            });
+
+            it("gives each room only its own keys through rapid switches from one room to another and back", () => {
+                // A is opened and a key typed before its composer appears, then B, then A again.
+                composerKeyBuffer.expect("myfakeroom");
+                composerKeyBuffer.capture("a");
+                composerKeyBuffer.stopExpecting("myfakeroom");
+                composerKeyBuffer.expect("otherroom");
+                composerKeyBuffer.capture("b");
+                composerKeyBuffer.stopExpecting("otherroom");
+                composerKeyBuffer.expect("myfakeroom");
+                composerKeyBuffer.capture("c");
+                composerKeyBuffer.stopExpecting("myfakeroom");
+
+                const a = getComponent();
+                expect(a.container.textContent).toBe("ac");
+                a.unmount();
+                const b = getComponent({ room: otherRoom });
+                expect(b.container.textContent).toBe("b");
+                b.unmount();
+                expect(getComponent().container.textContent).toBe("ac");
+            });
+
+            it("sends keys typed into it while another room is being drawn to that room", () => {
+                const { container } = getComponent();
+                const editor = container.querySelector(".mx_BasicMessageComposer_input")!;
+                composerKeyBuffer.expect("otherroom");
+
+                const typed = new KeyboardEvent("keydown", { key: "x", bubbles: true, cancelable: true });
+                editor.dispatchEvent(typed);
+                expect(typed.defaultPrevented).toBe(true);
+                // A shortcut is still this composer's.
+                const paste = new KeyboardEvent("keydown", {
+                    key: "v",
+                    ctrlKey: true,
+                    bubbles: true,
+                    cancelable: true,
+                });
+                editor.dispatchEvent(paste);
+                expect(paste.defaultPrevented).toBe(false);
+
+                composerKeyBuffer.stopExpecting("otherroom");
+                expect(composerKeyBuffer.take("otherroom")).toBe("x");
+                expect(composerKeyBuffer.take("myfakeroom")).toBe("");
+                // Once no other room is awaited, keys are typed here as usual.
+                const own = new KeyboardEvent("keydown", { key: "y", bubbles: true, cancelable: true });
+                editor.dispatchEvent(own);
+                expect(own.defaultPrevented).toBe(false);
+            });
+
+            it("leaves them for the room's own composer, not a thread's", () => {
+                typeFor("myfakeroom", "x");
+                const thread = getComponent(
+                    {},
+                    { ...defaultRoomContext, timelineRenderingType: TimelineRenderingType.Thread },
+                );
+                expect(thread.container.textContent).toBe("");
+                thread.unmount();
+                expect(getComponent().container.textContent).toBe("x");
+            });
+
+            describe("while another room is being opened", () => {
+                // As in a browser, keys, pastes and input method compositions go to whatever has focus.
+                const focused = (): HTMLElement => (document.activeElement as HTMLElement | null) ?? document.body;
+                // Lets a send started by a key reach the client, as it would after attachUrlPreviews.
+                const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 20));
+                const clipboard = (text: string): DataTransfer =>
+                    ({
+                        types: ["text/plain"],
+                        files: [],
+                        getData: (type: string) => (type === "text/plain" ? text : ""),
+                    }) as unknown as DataTransfer;
+
+                /** Draws this room's composer with a draft and focus in it, then starts opening another room. */
+                const leaveWithDraft = (draft: string): ReturnType<typeof getComponent> => {
+                    vi.mocked(doMaybeLocalRoomAction).mockImplementation(
+                        <T,>(roomId: string, fn: (actualRoomId: string) => Promise<T>) => fn(roomId),
+                    );
+                    mockPlatformPeg({ overrideBrowserShortcuts: vi.fn().mockReturnValue(false) });
+                    localStorage.setItem(
+                        "mx_cider_state_myfakeroom",
+                        JSON.stringify({ parts: [{ type: "plain", text: draft }] }),
+                    );
+                    const result = getComponent();
+                    const editor = result.container.querySelector<HTMLElement>(".mx_BasicMessageComposer_input")!;
+                    expect(document.activeElement).toBe(editor);
+                    composerKeyBuffer.expect("otherroom");
+                    return result;
+                };
+
+                beforeEach(() => vi.mocked(mockClient.sendMessage).mockClear());
+
+                it("does not send this room's draft on Enter", async () => {
+                    const { container } = leaveWithDraft("Draft");
+
+                    await userEvent.keyboard("{Enter}");
+                    // Not even should the key reach this composer.
+                    const enter = fireEvent.keyDown(container.querySelector(".mx_BasicMessageComposer_input")!, {
+                        key: "Enter",
+                    });
+                    await settle();
+
+                    expect(mockClient.sendMessage).not.toHaveBeenCalled();
+                    expect(enter).toBe(false);
+                    expect(container.textContent).toBe("Draft");
+                });
+
+                it("applies Backspace to what is kept for the other room, not to this room's draft", async () => {
+                    const { container } = leaveWithDraft("Draft");
+                    const editor = container.querySelector<HTMLElement>(".mx_BasicMessageComposer_input")!;
+                    composerKeyBuffer.capture("x");
+                    composerKeyBuffer.capture("y");
+
+                    await userEvent.keyboard("{Backspace}");
+                    // Should the key reach this composer, it still goes to the other room, and the editor does not
+                    // delete anything.
+                    const backspace = fireEvent.keyDown(editor, { key: "Backspace" });
+
+                    // Not prevented, its default action would delete the last character of this room's draft.
+                    expect(backspace).toBe(false);
+                    expect(container.textContent).toBe("Draft");
+                    composerKeyBuffer.stopExpecting("otherroom");
+                    expect(composerKeyBuffer.take("otherroom")).toBe("x");
+                });
+
+                it("keeps a paste for the other room, not in this room's draft", async () => {
+                    const { container } = leaveWithDraft("Draft");
+
+                    await userEvent.paste("pasted");
+                    expect(container.textContent).toBe("Draft");
+                    // Should the paste reach this composer, it goes to the other room as plain text.
+                    fireEvent.paste(container.querySelector(".mx_BasicMessageComposer_input")!, {
+                        clipboardData: clipboard("pasted"),
+                    });
+
+                    expect(container.textContent).toBe("Draft");
+                    composerKeyBuffer.stopExpecting("otherroom");
+                    expect(composerKeyBuffer.take("otherroom")).toBe("pasted");
+                });
+
+                it("does not let an input method composition land in this room's draft", async () => {
+                    const { container } = leaveWithDraft("Draft");
+                    const editor = container.querySelector<HTMLElement>(".mx_BasicMessageComposer_input")!;
+
+                    // An input method composes into the element with focus: the editor, should it have kept it.
+                    const compose = async (text: string): Promise<void> => {
+                        const target = focused();
+                        fireEvent.compositionStart(target);
+                        if (target === editor) {
+                            const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+                            let textNode = walker.nextNode() as Text;
+                            while (walker.nextNode()) textNode = walker.currentNode as Text;
+                            textNode.data += text;
+                            document.getSelection()!.collapse(textNode, textNode.data.length);
+                        }
+                        fireEvent.compositionEnd(target);
+                        await settle();
+                    };
+                    await compose("漢字");
+                    // Nor can focus come back to it meanwhile.
+                    editor.focus();
+                    await compose("漢字");
+
+                    expect(container.textContent).toBe("Draft");
+                    expect(document.activeElement).not.toBe(editor);
+                });
+
+                it("adds a paste kept for the room with its line breaks when its composer is drawn", () => {
+                    composerKeyBuffer.expect("myfakeroom");
+                    composerKeyBuffer.insert("one\ntwo");
+                    composerKeyBuffer.stopExpecting("myfakeroom");
+
+                    const { container } = getComponent();
+
+                    // One line each.
+                    const lines = container.querySelector(".mx_BasicMessageComposer_input")!.children;
+                    expect(Array.from(lines, (line) => line.textContent)).toEqual(["one", "two"]);
+                });
+
+                it("gives focus back should the other room not be opened after all", async () => {
+                    const { container } = leaveWithDraft("Draft");
+                    const editor = container.querySelector<HTMLElement>(".mx_BasicMessageComposer_input")!;
+                    expect(document.activeElement).not.toBe(editor);
+
+                    composerKeyBuffer.stopExpecting("otherroom");
+                    await Promise.resolve();
+
+                    expect(document.activeElement).toBe(editor);
+                });
+            });
         });
 
         it("renders text and placeholder correctly", () => {

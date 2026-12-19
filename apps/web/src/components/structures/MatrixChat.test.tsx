@@ -90,6 +90,8 @@ import { SDKContextClass } from "../../contexts/SDKContextClass";
 import { type QrLoginCredentials } from "../../components/views/auth/LoginWithQR.tsx";
 import { storeAuthContext } from "../../utils/oauth/persistOAuthSettings.ts";
 import { loadArrivalSession, saveArrivalSession } from "../../viewmodels/auth/arrivalSession.ts";
+import { composerKeyBuffer } from "../../performance/ComposerKeyBuffer";
+import { resetSlicedRoomSwitch } from "../../performance/SlicedRoomSwitch";
 
 // Stub out ThemeWatcher as the necessary bits for themes are done in element-web's index.html and thus are lacking here,
 // plus JSDOM's implementation of CSSStyleDeclaration has a bunch of differences to real browsers which cause issues.
@@ -1085,6 +1087,96 @@ describe("<MatrixChat />", () => {
                     expect(chat["firstSyncComplete"]).toBe(false);
                 },
             );
+        });
+
+        describe("when room switches are sliced", () => {
+            const shown = "!shown:server.org";
+            const next = "!next:server.org";
+            type Done = () => void;
+
+            beforeEach(() => {
+                const getValue = SettingsStore.getValue.bind(SettingsStore);
+                vi.spyOn(SettingsStore, "getValue").mockImplementation((name, ...args) =>
+                    name === "feature_sliced_room_switch" ? true : getValue(name, ...args),
+                );
+                resetSlicedRoomSwitch();
+                composerKeyBuffer.reset();
+                vi.spyOn(MatrixClientPeg, "safeGet").mockReturnValue(mockClient);
+                vi.spyOn(SDKContextClass.instance.roomViewStore, "getCallSwitch").mockReturnValue(undefined);
+            });
+
+            afterEach(() => {
+                resetSlicedRoomSwitch();
+                composerKeyBuffer.reset();
+            });
+
+            /** A chat showing `shown`, whose updates are recorded rather than applied. */
+            const showingRoom = (): { chat: MatrixChat; update: ReturnType<typeof vi.fn> } => {
+                const chat = new MatrixChat(defaultProps);
+                chat.state = {
+                    ...chat.state,
+                    view: Views.LOGGED_IN,
+                    page_type: PageType.RoomView,
+                    currentRoomId: shown,
+                };
+                chat["firstSyncComplete"] = true;
+                chat["notifyNewScreen"] = vi.fn();
+                const update = vi.fn();
+                vi.spyOn(chat, "setState").mockImplementation(update);
+                return { chat, update };
+            };
+            const view = (chat: MatrixChat, roomId: string): Promise<void> =>
+                chat["viewRoom"]({ action: Action.ViewRoom, room_id: roomId, metricsTrigger: undefined });
+
+            it("keeps the keys typed before the next room is drawn for that room", async () => {
+                const { chat, update } = showingRoom();
+                await view(chat, next);
+                expect(update).toHaveBeenCalledWith(
+                    expect.objectContaining({ currentRoomId: next }),
+                    expect.any(Function),
+                );
+                // Typed while the room being left is still on screen: not for its composer.
+                expect(composerKeyBuffer.capture("h")).toBe(true);
+                expect(composerKeyBuffer.take(shown)).toBe("");
+                expect(composerKeyBuffer.take(next)).toBe("h");
+
+                // Drawn: the room's own view now decides how long its composer is awaited.
+                chat.state = { ...chat.state, currentRoomId: next };
+                (update.mock.calls[0][1] as Done)();
+                expect(composerKeyBuffer.awaiting).toBe(true);
+                expect(chat["notifyNewScreen"]).toHaveBeenCalledOnce();
+            });
+
+            it("stops keeping keys for a room it was going to when the user goes back before it is drawn", async () => {
+                const { chat, update } = showingRoom();
+                await view(chat, next);
+                await view(chat, shown);
+                // Back in the room still on screen, whose composer takes the keys as usual.
+                expect(composerKeyBuffer.awaiting).toBe(false);
+                expect(update).toHaveBeenLastCalledWith(
+                    expect.objectContaining({ currentRoomId: shown }),
+                    expect.any(Function),
+                );
+
+                // The superseded switch finishing changes nothing.
+                (update.mock.calls[0][1] as Done)();
+                expect(composerKeyBuffer.awaiting).toBe(false);
+            });
+
+            it("stops keeping keys once the switch ends somewhere without that room", async () => {
+                const { chat, update } = showingRoom();
+                await view(chat, next);
+                chat.state = { ...chat.state, page_type: PageType.HomePage, currentRoomId: null };
+                (update.mock.calls[0][1] as Done)();
+                expect(composerKeyBuffer.awaiting).toBe(false);
+            });
+
+            it("keeps no keys when opening a room from another page", async () => {
+                const { chat } = showingRoom();
+                chat.state = { ...chat.state, page_type: PageType.HomePage, currentRoomId: null };
+                await view(chat, next);
+                expect(composerKeyBuffer.awaiting).toBe(false);
+            });
         });
 
         it("restores a space's text channel when an older build saved a voice channel at startup", () => {

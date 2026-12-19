@@ -157,6 +157,9 @@ import { ModuleApi } from "../../modules/Api.ts";
 import { RoomUploadContextProvider } from "../../viewmodels/room/RoomUploadViewModel.tsx";
 import { EventPresentationContextProvider } from "../../utils/EventPresentationContextProvider";
 import { markRoomSwitch } from "../../performance/RoomSwitchPerformance";
+import { composerKeyBuffer } from "../../performance/ComposerKeyBuffer";
+import { slicesRoomComposer } from "../../performance/SlicedRoomSwitch";
+import { DeferredComposer } from "./DeferredComposer";
 import { myTimeoutEnd, RoleStore, RoleStoreEvent } from "../../roles/RoleStore";
 import { viewedAsPermissions, ViewAsRoleStore, ViewAsRoleStoreEvent } from "../../roles/ViewAsRoleStore";
 
@@ -446,6 +449,14 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
     private static e2eStatusCache = new Map<string, E2EStatus>();
 
     private readonly askToJoinEnabled: boolean;
+    /**
+     * Whether opening this room is split into shorter tasks: the composer is drawn a task after the messages. Read once,
+     * as each room gets a view of its own. Not with the rich text composer, which does not take the keys typed before
+     * it is drawn.
+     */
+    private readonly slicedSwitch = slicesRoomComposer();
+    /** Whether the last render drew the composer or its placeholder, so that keys are kept for it only while it may come. */
+    private composerShown = false;
     private dispatcherRef?: string;
     private settingWatchers: string[] = [];
     /** The watchers of the settings that can differ per room, and the room they watch; see {@link watchRoomSettings}. */
@@ -1187,6 +1198,9 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
         ];
 
         void this.onRoomViewStoreUpdate(true);
+        // The composer comes a task after the messages at the earliest: keys typed until then are kept for it.
+        const openedRoomId = this.roomViewStore.getRoomId();
+        if (this.slicedSwitch && openedRoomId) composerKeyBuffer.expect(openedRoomId);
 
         const call = this.getCallForRoom();
         const callState = call?.state;
@@ -1212,6 +1226,11 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
     }
 
     public componentDidUpdate(): void {
+        // Once it is known that this room shows no composer, such as for a room the user has not joined, nothing waits
+        // for one.
+        if (this.slicedSwitch && this.state.roomId && this.state.isRoomEncrypted !== null && !this.composerShown) {
+            composerKeyBuffer.stopExpecting(this.state.roomId);
+        }
         // Note: We check the ref here with a flag because componentDidMount, despite
         // documentation, does not define our messagePanel ref. It looks like our spinner
         // in render() prevents the ref from being set on first mount, so we try and
@@ -1231,6 +1250,8 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
         // (We could use isMounted, but facebook have deprecated that.)
         this.unmounted = true;
         this.cancelMemberPreparation?.();
+        const leftRoomId = this.state.roomId ?? this.roomViewStore.getRoomId();
+        if (this.slicedSwitch && leftRoomId) composerKeyBuffer.stopExpecting(leftRoomId);
 
         this.context.legacyCallHandler.removeListener(LegacyCallHandlerEvent.CallState, this.onCallState);
 
@@ -2477,6 +2498,7 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
     };
 
     public render(): ReactNode {
+        this.composerShown = false;
         if (!this.context.client) return null;
         const { isRoomEncrypted } = this.state;
         const isRoomEncryptionLoading = isRoomEncrypted === null;
@@ -2844,7 +2866,13 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
                     permalinkCreator={this.permalinkCreator}
                 />
             );
+            if (this.slicedSwitch) {
+                messageComposer = (
+                    <DeferredComposer roomId={this.state.room.roomId}>{messageComposer}</DeferredComposer>
+                );
+            }
         }
+        this.composerShown = !!messageComposer;
 
         // if we have search results, we keep the messagepanel (so that it preserves its
         // scroll state), but hide it.
