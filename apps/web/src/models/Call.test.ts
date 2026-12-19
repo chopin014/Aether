@@ -2220,6 +2220,23 @@ describe("ElementCall with the React component embedding", () => {
             }
         });
 
+        it("joins a desktop voice channel without its lobby when asked to, even when the user always previews video", () => {
+            vi.spyOn(room, "isCallRoom").mockReturnValue(true);
+            enabledSettings.add("feature_desktop_shell");
+            const getValue = vi.mocked(SettingsStore.getValue).getMockImplementation()!;
+            vi.mocked(SettingsStore.getValue).mockImplementation((name, ...args) =>
+                name === "desktopAlwaysPreviewVideo" ? (true as never) : getValue(name, ...args),
+            );
+            try {
+                // As Watch Stream does: the call starts asking to skip its lobby.
+                call.widgetGenerationParameters = { skipLobby: true };
+                expect(call.componentOptions.config).toMatchObject({ returnToLobby: true, skipLobby: true });
+            } finally {
+                vi.mocked(SettingsStore.getValue).mockImplementation(getValue);
+                enabledSettings.delete("feature_desktop_shell");
+            }
+        });
+
         it("detects DMs and voice calls like the widget URL does", () => {
             vi.spyOn(DMRoomMap.shared(), "getUserIdForRoomId").mockReturnValue("@bob:example.org");
             call.widgetGenerationParameters = { voiceOnly: true };

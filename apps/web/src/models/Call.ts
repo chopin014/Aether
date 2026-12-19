@@ -929,7 +929,7 @@ export class ElementCall extends Call {
     private static getRoomIntent(
         client: MatrixClient,
         roomId: string,
-        { voiceOnly }: WidgetGenerationParameters,
+        { voiceOnly, skipLobby: askedToSkipLobby }: WidgetGenerationParameters,
     ): { intent?: ElementCallIntent; returnToLobby?: boolean; skipLobby?: boolean } {
         const room = client.getRoom(roomId);
         if (!room) {
@@ -945,11 +945,12 @@ export class ElementCall extends Call {
                 // Video rooms should always return to lobby.
                 returnToLobby: true,
                 // Selecting a desktop voice channel is the explicit action to join it, unless the user asked to
-                // see their camera in the lobby first.
+                // see their camera in the lobby first. Joining to do something there, such as to watch someone's
+                // stream, still joins straight away.
                 skipLobby:
                     room.isCallRoom() &&
                     SettingsStore.getValue("feature_desktop_shell") &&
-                    !SettingsStore.getValue("desktopAlwaysPreviewVideo"),
+                    (askedToSkipLobby === true || !SettingsStore.getValue("desktopAlwaysPreviewVideo")),
             };
         }
 
