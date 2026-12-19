@@ -4786,3 +4786,98 @@ index 0000000..23ef72c
 +        });
 +    }
 +}
+diff --git a/src/rust-crypto/RoomEncryptor.ts b/src/rust-crypto/RoomEncryptor.ts
+index aa19be8..50fb43d 100644
+--- a/src/rust-crypto/RoomEncryptor.ts
++++ b/src/rust-crypto/RoomEncryptor.ts
+@@ -37,6 +37,7 @@ import { type OutgoingRequestsManager } from "./OutgoingRequestsManager.ts";
+ import { logDuration } from "../utils.ts";
+ import { KnownMembership } from "../@types/membership.ts";
+ import { type DeviceIsolationMode, DeviceIsolationModeKind } from "../crypto-api/index.ts";
++import { trackUsers } from "./tracked-users-batch.ts";
+ 
+ /**
+  * RoomEncryptor: responsible for encrypting messages to a given room
+@@ -77,9 +78,8 @@ export class RoomEncryptor {
+         // At this point just mark the known members as tracked, it might not be the full list of members
+         // because of lazy loading. This is fine, because we will get a member list update when sending a message for
+         // the first time, see `RoomEncryptor#ensureEncryptionSession`
+-        this.olmMachine
+-            .updateTrackedUsers(members.map((u) => new RustSdkCryptoJs.UserId(u.userId)))
+-            .catch((e) => this.prefixedLogger.error("Error initializing tracked users", e));
++        // Aether: handed over with the other rooms' members, in as few calls as possible.
++        trackUsers(this.olmMachine, members.map((u) => u.userId), this.prefixedLogger);
+     }
+ 
+     /**
+@@ -105,9 +105,8 @@ export class RoomEncryptor {
+             (member.membership == KnownMembership.Invite && this.room.shouldEncryptForInvitedMembers())
+         ) {
+             // make sure we are tracking the deviceList for this user
+-            this.olmMachine.updateTrackedUsers([new UserId(member.userId)]).catch((e) => {
+-                this.prefixedLogger.error("Unable to update tracked users", e);
+-            });
++            // Aether: batched, as a room's state reports its members one at a time.
++            trackUsers(this.olmMachine, [member.userId], this.prefixedLogger);
+         }
+ 
+         // TODO: handle leaves (including our own)
+diff --git a/src/rust-crypto/tracked-users-batch.ts b/src/rust-crypto/tracked-users-batch.ts
+new file mode 100644
+index 0000000..49175db
+--- /dev/null
++++ b/src/rust-crypto/tracked-users-batch.ts
+@@ -0,0 +1,53 @@
++import { type OlmMachine, UserId } from "@matrix-org/matrix-sdk-crypto-wasm";
++
++import { type Logger } from "../logger.ts";
++
++/** The users handed to one machine's `updateTrackedUsers` so far, and those waiting for the next call. */
++interface TrackedUsersBatch {
++    handed: Set<string>;
++    waiting: Set<string>;
++    scheduled: boolean;
++}
++
++const batches = new WeakMap<OlmMachine, TrackedUsersBatch>();
++
++/**
++ * Aether: make sure `olmMachine` tracks the devices of `userIds`, as `updateTrackedUsers` does, without a call per room
++ * or per member.
++ *
++ * Loading the rooms' state at start reports every member of every encrypted room, one at a time, and each report used
++ * to be a call of its own. Users asked for before the next microtask are now handed over in one call, and users
++ * already handed over to this machine are left out, since the machine keeps tracking a user once asked to. A call that
++ * fails is forgotten, so those users are handed over again when next reported.
++ *
++ * Nothing waits for the call, as before; code that needs the users tracked before going on, such as sharing a room
++ * key, calls `updateTrackedUsers` itself.
++ * @param olmMachine - The machine to update.
++ * @param userIds - The users whose devices it should track.
++ * @param logger - Where a failed call is reported.
++ */
++export function trackUsers(olmMachine: OlmMachine, userIds: Iterable<string>, logger: Logger): void {
++    let batch = batches.get(olmMachine);
++    if (!batch) {
++        batch = { handed: new Set(), waiting: new Set(), scheduled: false };
++        batches.set(olmMachine, batch);
++    }
++    for (const userId of userIds) {
++        if (!batch.handed.has(userId)) batch.waiting.add(userId);
++    }
++    if (batch.waiting.size === 0 || batch.scheduled) return;
++    batch.scheduled = true;
++    const scheduled = batch;
++    queueMicrotask(() => handOver(olmMachine, scheduled, logger));
++}
++
++function handOver(olmMachine: OlmMachine, batch: TrackedUsersBatch, logger: Logger): void {
++    batch.scheduled = false;
++    const users = [...batch.waiting];
++    batch.waiting.clear();
++    for (const userId of users) batch.handed.add(userId);
++    olmMachine.updateTrackedUsers(users.map((userId) => new UserId(userId))).catch((e) => {
++        for (const userId of users) batch.handed.delete(userId);
++        logger.error("Unable to update tracked users", e);
++    });
++}
