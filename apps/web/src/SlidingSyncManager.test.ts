@@ -50,6 +50,9 @@ import { CATALOG_STATE } from "./sliding-sync/roomStateProfiles";
 import { type RoomSubscriptionLeases } from "./sliding-sync/RoomSubscriptionLeases";
 import { DEMAND_LINGER_MS, RoomStateUnavailableError } from "./sliding-sync/RoomStateDemands";
 import { JitsiCallMemberEventType } from "./call-types";
+import { markStartup } from "./performance/StartupTimings";
+
+vi.mock("./performance/StartupTimings", () => ({ markStartup: vi.fn(), getStartupTimings: vi.fn(() => ({})) }));
 
 class MockSlidingSync extends EventEmitter {
     lists = {};
@@ -949,6 +952,18 @@ describe("SlidingSyncManager", () => {
             await waitFor(() => expect(slidingSync.getListData).toHaveBeenCalledTimes(5));
             // should not have needed to expand the range
             expect(slidingSync.setListRanges).not.toHaveBeenCalled();
+        });
+        it("marks the account current only once the lists cover every room", async () => {
+            vi.mocked(markStartup).mockClear();
+            vi.mocked(slidingSync.getListData).mockImplementation(() => ({ joinedCount: 15, roomIndexToRoomId: {} }));
+            await (manager as any).startSpidering(slidingSync, 10, 1);
+            slidingSync.emit(SlidingSyncEvent.Lifecycle, SlidingSyncState.Complete, null, undefined);
+            await waitFor(() => expect(slidingSync.setListRanges).toHaveBeenCalled());
+            expect(markStartup).not.toHaveBeenCalledWith("account_current");
+
+            // The next response brings the rest of the rooms: nothing is left to ask for.
+            slidingSync.emit(SlidingSyncEvent.Lifecycle, SlidingSyncState.Complete, null, undefined);
+            await waitFor(() => expect(markStartup).toHaveBeenCalledWith("account_current"));
         });
     });
     describe("checkSupport", () => {
