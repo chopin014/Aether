@@ -1,0 +1,69 @@
+# Synapse configuration for a homeserver used with Aether.
+#
+# Replace example.com, matrix.example.com, rtc.example.com and the file paths with your own. Every setting is
+# explained, with its source, in the "Synapse" page of the self-hosting guide. Settings that are not here keep
+# Synapse's defaults on purpose.
+
+server_name: "example.com"
+public_baseurl: "https://matrix.example.com/"
+report_stats: false
+
+# Secrets are read from files, so this file holds none.
+signing_key_path: "/etc/synapse/example.com.signing.key"
+macaroon_secret_key_path: "/etc/synapse/macaroon_secret_key"
+form_secret_path: "/etc/synapse/form_secret"
+media_store_path: "/var/lib/synapse/media_store"
+
+# Synapse's default key server, set explicitly as Synapse asks at startup.
+trusted_key_servers:
+    - server_name: "matrix.org"
+suppress_key_server_warning: true
+
+# One plain-HTTP listener on loopback. The reverse proxy terminates TLS in front of it and does the compression.
+listeners:
+    - port: 8008
+      type: http
+      tls: false
+      bind_addresses: ["127.0.0.1", "::1"]
+      x_forwarded: true
+      resources:
+          # `federation` also serves the OpenID user-info endpoint that lk-jwt-service checks call tokens against.
+          - names: [client, federation]
+            compress: false
+
+# PostgreSQL over its Unix socket with peer authentication, so no password is needed here.
+database:
+    name: psycopg2
+    args:
+        user: synapse
+        dbname: synapse
+        host: /run/postgresql
+        cp_min: 5
+        cp_max: 10
+
+# Delayed events (MSC4140). Calls schedule a "leave" for the member that fires if their client disappears.
+max_event_delay_duration: 24h
+
+# Values from Element Call's self-hosting guide; the defaults are lower.
+rc_message:
+    per_second: 0.5
+    burst_count: 30
+rc_delayed_event_mgmt:
+    per_second: 1
+    burst_count: 20
+
+experimental_features:
+    # MSC3266: room summary API.
+    msc3266_enabled: true
+    # MSC4143: lets clients find the call backend at /rtc/transports.
+    msc4143_enabled: true
+    # MSC4222: `state_after` in sync.
+    msc4222_enabled: true
+    # MSC4354: sticky events, which call memberships use.
+    msc4354_enabled: true
+
+# The call backend: lk-jwt-service behind the reverse proxy on rtc.example.com.
+matrix_rtc:
+    transports:
+        - type: livekit
+          livekit_service_url: "https://rtc.example.com/livekit/jwt"
