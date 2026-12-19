@@ -307,6 +307,14 @@ export abstract class Call extends TypedEventEmitter<CallEvent, CallEventHandler
         return NO_VOICE_STATES;
     }
 
+    /**
+     * Whether screen sharing is possible, whether we are sharing, and who else is, when the call can tell; it emits
+     * {@link CallEvent.ScreenShare} when that changes.
+     */
+    public get screenShare(): ScreenShareState {
+        return NO_SCREEN_SHARE;
+    }
+
     protected constructor(
         /**
          * The widget used to access this call.

@@ -15,7 +15,7 @@ export const VOICE_STATE_PUBLISH_DELAY_MS = 750;
 
 /**
  * Keeps this device's {@link VOICE_STATE_EVENT_TYPE} state in a voice channel current while it is in the call, and
- * clears it on leaving, so that people who have not joined can see who is muted or deafened.
+ * clears it on leaving, so that people who have not joined can see who is muted, deafened or sharing their screen.
  *
  * Existing channels do not let everyone send the event, so the first person who joins and can change the room's
  * permissions lets everyone send it, and nothing else.
@@ -32,6 +32,7 @@ export class VoiceStatePublisher {
         private readonly client: MatrixClient,
     ) {
         call.on(CallEvent.VoiceStates, this.schedule);
+        call.on(CallEvent.ScreenShare, this.schedule);
         call.on(CallEvent.ConnectionState, this.onConnectionState);
         room.on(RoomStateEvent.Events, this.onRoomState);
     }
@@ -40,6 +41,7 @@ export class VoiceStatePublisher {
         this.disposed = true;
         window.clearTimeout(this.timer);
         this.call.off(CallEvent.VoiceStates, this.schedule);
+        this.call.off(CallEvent.ScreenShare, this.schedule);
         this.call.off(CallEvent.ConnectionState, this.onConnectionState);
         this.room.off(RoomStateEvent.Events, this.onRoomState);
     }
@@ -70,7 +72,9 @@ export class VoiceStatePublisher {
     private desiredContent(): PublishedVoiceStateContent | Record<string, never> | undefined {
         if (this.call.connectionState !== ConnectionState.Connected) return {};
         const own = this.call.voiceStates.get(this.client.getSafeUserId());
-        return own ? { muted: own.muted, deafened: own.deafened } : undefined;
+        return own
+            ? { muted: own.muted, deafened: own.deafened, screensharing: this.call.screenShare.sharing }
+            : undefined;
     }
 
     private readonly publish = (): void => {
@@ -84,7 +88,14 @@ export class VoiceStatePublisher {
             this.lastSent ??
             this.room.currentState.getStateEvents(VOICE_STATE_EVENT_TYPE, stateKey)?.getContent() ??
             {};
-        if (current.muted === content.muted && current.deafened === content.deafened) return;
+        if (
+            current.muted === content.muted &&
+            current.deafened === content.deafened &&
+            // A state from before screen sharing was published leaves it out, which means not sharing.
+            (current.screensharing ?? false) === (content.screensharing ?? false)
+        ) {
+            return;
+        }
         if (!this.room.currentState.maySendStateEvent(VOICE_STATE_EVENT_TYPE, userId)) return;
 
         this.lastSent = content;

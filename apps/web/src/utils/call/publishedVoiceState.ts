@@ -1,9 +1,9 @@
 import { type Room } from "matrix-js-sdk/src/matrix";
 
 /**
- * The room state event in which each Aether device in a voice channel's call says whether it is muted or
- * deafened, so that people who have not joined can see it too. Its content is {@link PublishedVoiceStateContent},
- * or empty once the device has left.
+ * The room state event in which each Aether device in a voice channel's call says whether it is muted, deafened or
+ * sharing its screen, so that people who have not joined can see it too. Its content is
+ * {@link PublishedVoiceStateContent}, or empty once the device has left.
  */
 export const VOICE_STATE_EVENT_TYPE = "io.aether.call.voice_state";
 
@@ -11,6 +11,18 @@ export const VOICE_STATE_EVENT_TYPE = "io.aether.call.voice_state";
 export interface PublishedVoiceStateContent {
     muted: boolean;
     deafened: boolean;
+    /**
+     * Whether the device is sharing its screen. Devices that predate it leave it out, which reads as not sharing, and
+     * readers that predate it ignore it.
+     */
+    screensharing?: boolean;
+}
+
+/** What {@link getPublishedVoiceState} says about a person, from all of their devices together. */
+export interface PublishedVoiceState {
+    muted: boolean;
+    deafened: boolean;
+    screensharing: boolean;
 }
 
 /**
@@ -22,8 +34,9 @@ export function voiceStateKey(userId: string, deviceId: string): string {
 }
 
 /**
- * Whether someone is muted or deafened in a room's call, from what their devices in the call have published.
- * Like the call itself does, a person counts as muted or deafened only when all of their devices are.
+ * Whether someone is muted, deafened or sharing their screen in a room's call, from what their devices in the call
+ * have published. Like the call itself does, a person counts as muted or deafened only when all of their devices
+ * are, and as sharing their screen when any of them is.
  *
  * Anyone in the room may send this event type, so a device's state only counts when its owner sent it.
  *
@@ -36,8 +49,8 @@ export function getPublishedVoiceState(
     room: Room,
     userId: string,
     deviceIds: Iterable<string>,
-): PublishedVoiceStateContent | undefined {
-    let state: PublishedVoiceStateContent | undefined;
+): PublishedVoiceState | undefined {
+    let state: PublishedVoiceState | undefined;
     for (const deviceId of deviceIds) {
         const event = room.currentState.getStateEvents(VOICE_STATE_EVENT_TYPE, voiceStateKey(userId, deviceId));
         const content = event?.getSender() === userId ? event.getContent() : undefined;
@@ -45,6 +58,7 @@ export function getPublishedVoiceState(
         state = {
             muted: (state?.muted ?? true) && content.muted,
             deafened: (state?.deafened ?? true) && content.deafened,
+            screensharing: (state?.screensharing ?? false) || content.screensharing === true,
         };
     }
     return state;

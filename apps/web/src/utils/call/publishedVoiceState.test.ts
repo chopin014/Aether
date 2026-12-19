@@ -37,7 +37,38 @@ describe("getPublishedVoiceState", () => {
         room.currentState.setStateEvents([
             voiceState("@alice:server", "@alice:server", "ALICE", { muted: true, deafened: false }),
         ]);
-        expect(getPublishedVoiceState(room, "@alice:server", ["ALICE"])).toEqual({ muted: true, deafened: false });
+        expect(getPublishedVoiceState(room, "@alice:server", ["ALICE"])).toEqual({
+            muted: true,
+            deafened: false,
+            screensharing: false,
+        });
+    });
+
+    it("reads a screen share, and counts someone as sharing when any of their devices is", () => {
+        room.currentState.setStateEvents([
+            voiceState("@alice:server", "@alice:server", "PHONE", { muted: false, deafened: false }),
+            voiceState("@alice:server", "@alice:server", "LAPTOP", {
+                muted: false,
+                deafened: false,
+                screensharing: true,
+            }),
+        ]);
+        expect(getPublishedVoiceState(room, "@alice:server", ["PHONE", "LAPTOP"])).toMatchObject({
+            screensharing: true,
+        });
+        // The laptop has left the call, so its share no longer counts.
+        expect(getPublishedVoiceState(room, "@alice:server", ["PHONE"])).toMatchObject({ screensharing: false });
+    });
+
+    it("does not count a screen share someone else claimed for a person", () => {
+        room.currentState.setStateEvents([
+            voiceState("@mallory:server", "@alice:server", "ALICE", {
+                muted: false,
+                deafened: false,
+                screensharing: true,
+            }),
+        ]);
+        expect(getPublishedVoiceState(room, "@alice:server", ["ALICE"])).toBeUndefined();
     });
 
     it("counts someone as muted or deafened only when all of their devices are", () => {
@@ -48,6 +79,7 @@ describe("getPublishedVoiceState", () => {
         expect(getPublishedVoiceState(room, "@alice:server", ["PHONE", "LAPTOP"])).toEqual({
             muted: true,
             deafened: false,
+            screensharing: false,
         });
     });
 

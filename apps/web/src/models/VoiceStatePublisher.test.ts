@@ -10,10 +10,10 @@ import {
     Room,
     RoomStateEvent,
 } from "matrix-js-sdk/src/matrix";
-import { type VoiceState } from "@element-hq/element-call-component/api";
+import { type ScreenShareState, type VoiceState } from "@element-hq/element-call-component/api";
 import { createTestClient } from "test-utils";
 
-import { type Call, CallEvent, ConnectionState } from "./Call";
+import { type Call, CallEvent, ConnectionState, NO_SCREEN_SHARE } from "./Call";
 import { VOICE_STATE_PUBLISH_DELAY_MS, VoiceStatePublisher } from "./VoiceStatePublisher";
 import { VOICE_STATE_EVENT_TYPE, voiceStateKey } from "../utils/call/publishedVoiceState";
 
@@ -24,6 +24,7 @@ const KEY = voiceStateKey(ME, DEVICE);
 class FakeCall extends EventEmitter {
     public connectionState = ConnectionState.Disconnected;
     public voiceStates = new Map<string, VoiceState>();
+    public screenShare: ScreenShareState = NO_SCREEN_SHARE;
 
     public connect(): void {
         this.connectionState = ConnectionState.Connected;
@@ -38,6 +39,11 @@ class FakeCall extends EventEmitter {
     public report(muted: boolean, deafened: boolean): void {
         this.voiceStates = new Map([[ME, { userId: ME, muted, deafened }]]);
         this.emit(CallEvent.VoiceStates, this.voiceStates);
+    }
+
+    public share(sharing: boolean): void {
+        this.screenShare = { ...NO_SCREEN_SHARE, available: true, sharing };
+        this.emit(CallEvent.ScreenShare, this.screenShare);
     }
 }
 
@@ -129,7 +135,7 @@ describe("VoiceStatePublisher", () => {
         expect(sendStateEvent).toHaveBeenCalledWith(
             room.roomId,
             VOICE_STATE_EVENT_TYPE,
-            { muted: true, deafened: true },
+            { muted: true, deafened: true, screensharing: false },
             KEY,
         );
 
@@ -150,7 +156,7 @@ describe("VoiceStatePublisher", () => {
         call.emit(CallEvent.VoiceStates, call.voiceStates);
         vi.advanceTimersByTime(VOICE_STATE_PUBLISH_DELAY_MS);
         expect(sendStateEvent.mock.calls.map(([, , content]) => content)).toEqual([
-            { muted: true, deafened: false },
+            { muted: true, deafened: false, screensharing: false },
             {},
         ]);
     });
@@ -170,11 +176,45 @@ describe("VoiceStatePublisher", () => {
 
     it("does not resend what the room already says", () => {
         setPowerLevels(0, { [VOICE_STATE_EVENT_TYPE]: 0 });
+        // Published before screen sharing was, which reads as not sharing.
         setPublished({ muted: false, deafened: false });
         call.connect();
         call.report(false, false);
         vi.advanceTimersByTime(VOICE_STATE_PUBLISH_DELAY_MS);
         expect(sendStateEvent).not.toHaveBeenCalled();
+    });
+
+    it("publishes when we start and stop sharing our screen", () => {
+        setPowerLevels(0, { [VOICE_STATE_EVENT_TYPE]: 0 });
+        call.connect();
+        call.report(false, false);
+        call.share(true);
+        vi.advanceTimersByTime(VOICE_STATE_PUBLISH_DELAY_MS);
+        expect(sendStateEvent).toHaveBeenLastCalledWith(
+            room.roomId,
+            VOICE_STATE_EVENT_TYPE,
+            { muted: false, deafened: false, screensharing: true },
+            KEY,
+        );
+
+        call.share(false);
+        vi.advanceTimersByTime(VOICE_STATE_PUBLISH_DELAY_MS);
+        expect(sendStateEvent).toHaveBeenLastCalledWith(
+            room.roomId,
+            VOICE_STATE_EVENT_TYPE,
+            { muted: false, deafened: false, screensharing: false },
+            KEY,
+        );
+        expect(sendStateEvent).toHaveBeenCalledTimes(2);
+    });
+
+    it("clears a screen share on leaving, so nobody sees it after", () => {
+        setPowerLevels(0, { [VOICE_STATE_EVENT_TYPE]: 0 });
+        setPublished({ muted: false, deafened: false, screensharing: true });
+        call.connect();
+        call.share(true);
+        call.disconnect();
+        expect(sendStateEvent).toHaveBeenCalledWith(room.roomId, VOICE_STATE_EVENT_TYPE, {}, KEY);
     });
 
     it("waits for the call to report our state before publishing", () => {
@@ -235,7 +275,7 @@ describe("VoiceStatePublisher", () => {
         expect(sendStateEvent).toHaveBeenCalledWith(
             room.roomId,
             VOICE_STATE_EVENT_TYPE,
-            { muted: true, deafened: false },
+            { muted: true, deafened: false, screensharing: false },
             KEY,
         );
     });
@@ -243,6 +283,7 @@ describe("VoiceStatePublisher", () => {
     it("stops listening once disposed", () => {
         publisher.dispose();
         expect(call.listenerCount(CallEvent.VoiceStates)).toBe(0);
+        expect(call.listenerCount(CallEvent.ScreenShare)).toBe(0);
         expect(call.listenerCount(CallEvent.ConnectionState)).toBe(0);
     });
 });
