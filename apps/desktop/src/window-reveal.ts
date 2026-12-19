@@ -1,3 +1,5 @@
+import type { BrowserWindow } from "electron";
+
 /**
  * How long after the window's first paint it is shown even if the app has not said it is ready, so a page that never
  * says so (an error page, a crash, an app from before this signal) still shows.
@@ -73,5 +75,29 @@ export class WindowReveal {
     private clearTimer(): void {
         clearTimeout(this.fallbackTimer);
         this.fallbackTimer = undefined;
+    }
+}
+
+/**
+ * Shows the main window when startup reveals it, or keeps it hidden when the app was started hidden. Startup waits
+ * for the app before revealing, and someone may ask to see the window meanwhile, such as by opening the app again or
+ * from the tray: a window already showing was asked for, so it is never hidden here.
+ * @param window - The main window.
+ * @param startHidden - Whether the app was started hidden, such as when it starts with the computer.
+ * @param restoreState - Restores the window's saved size and place, which can show it.
+ */
+export function showAtStartup(
+    window: Pick<BrowserWindow, "isVisible" | "show" | "hide">,
+    startHidden: boolean,
+    restoreState: () => void,
+): void {
+    const alreadyShown = window.isVisible();
+    restoreState();
+    if (!startHidden) {
+        console.debug("Showing main window");
+        window.show();
+    } else if (!alreadyShown) {
+        // Restoring the window's state sometimes shows it.
+        window.hide();
     }
 }

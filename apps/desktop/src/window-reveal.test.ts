@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { WindowReveal } from "./window-reveal.js";
+import { showAtStartup, WindowReveal } from "./window-reveal.js";
 
 describe("WindowReveal", () => {
     beforeEach(() => {
@@ -83,5 +83,37 @@ describe("WindowReveal", () => {
         gate.showAnyway();
         vi.advanceTimersByTime(5000);
         expect(reveal).not.toHaveBeenCalled();
+    });
+});
+
+describe("showAtStartup", () => {
+    function makeWindow(visible: boolean): { isVisible: () => boolean; show: () => void; hide: () => void } {
+        const window = {
+            visible,
+            isVisible: (): boolean => window.visible,
+            show: vi.fn(() => (window.visible = true)),
+            hide: vi.fn(() => (window.visible = false)),
+        };
+        return window;
+    }
+
+    it("shows the window", () => {
+        const window = makeWindow(false);
+        showAtStartup(window, false, () => {});
+        expect(window.isVisible()).toBe(true);
+    });
+
+    it("keeps a window started hidden hidden, even when restoring its state shows it", () => {
+        const window = makeWindow(false);
+        showAtStartup(window, true, () => window.show());
+        expect(window.isVisible()).toBe(false);
+    });
+
+    it("keeps showing a window started hidden that someone asked to see while startup waited", () => {
+        // Started hidden, then opened again before the app drew its first screen.
+        const window = makeWindow(true);
+        showAtStartup(window, true, () => {});
+        expect(window.isVisible()).toBe(true);
+        expect(window.hide).not.toHaveBeenCalled();
     });
 });

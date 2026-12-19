@@ -62,7 +62,7 @@ import { setupHomeserverFetch } from "./homeserver-fetch.js";
 import { setupSiteView } from "./site-view.js";
 import { setupDirectShare } from "./direct-share.js";
 import { handleWindowClose, revealMainWindow } from "./window-close.js";
-import { WindowReveal } from "./window-reveal.js";
+import { showAtStartup, WindowReveal } from "./window-reveal.js";
 import { type RendererRecovery, setupRendererRecovery } from "./renderer-recovery.js";
 import { getBuildConfig } from "./build-config.js";
 import { getAsarPath } from "./asar.js";
@@ -403,8 +403,9 @@ app.on("ready", async () => {
     // The window is first shown with the app's first screen already drawn, such as the chats from the last session,
     // instead of an empty window and then a loading screen. See WindowReveal for when it is shown anyway.
     const windowReveal = new WindowReveal(() => {
-        if (!global.mainWindow) return;
-        mainWindowState.manage(global.mainWindow);
+        const mainWindow = global.mainWindow;
+        if (!mainWindow) return;
+        showAtStartup(mainWindow, !!args.hidden, () => mainWindowState.manage(mainWindow));
 
         // Registering for links waits on the desktop's settings tools, which can be slow on a busy computer: do it
         // once the window is up instead of while it loads.
@@ -424,14 +425,6 @@ app.on("ready", async () => {
             if (global.mainWindow) desktopUpdater.attachRenderer(global.mainWindow.webContents);
             void desktopUpdater.start(args.update);
         });
-
-        if (!args.hidden) {
-            console.debug("Showing main window");
-            global.mainWindow.show();
-        } else {
-            // hide here explicitly because window manage above sometimes shows it
-            global.mainWindow.hide();
-        }
     });
     const mainWebContents = global.mainWindow.webContents;
     const onAppContentShown = (event: IpcMainEvent): void => {
