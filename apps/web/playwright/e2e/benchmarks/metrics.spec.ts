@@ -4,9 +4,11 @@ import { expect, test } from "@playwright/test";
 import {
     add,
     blockingWithin,
+    compareRuns,
     longestOverlapping,
     overlapping,
     percentile,
+    pooledSamples,
     type Samples,
     summarise,
     withoutProbes,
@@ -78,5 +80,36 @@ test.describe("benchmark metrics", () => {
             { start: 400, duration: 80 },
         ]);
         expect(withoutProbes(tasks, [])).toEqual(tasks);
+    });
+
+    test("compares two runs metric by metric, relative to their mean", () => {
+        const steady = Array.from({ length: 20 }, (_, i) => 100 + i);
+        const rows = compareRuns(
+            { steady, noisy: [10, 10, 10, 10], idle: [0, 0], onlyFirst: [1] },
+            { steady: steady.map((value) => value + 2), noisy: [10, 10, 10, 20], idle: [0, 0] },
+        );
+        expect(rows.map((row) => row.metric)).toEqual(["steady", "noisy", "idle"]);
+        const [steadyRow, noisyRow, idleRow] = rows;
+        expect(steadyRow.p50).toEqual([109, 111]);
+        expect(steadyRow.p50Change).toBeCloseTo(2 / 110);
+        expect(steadyRow.stable).toBe(true);
+        // Same median, but the 95th percentile doubled.
+        expect(noisyRow.p50Change).toBe(0);
+        expect(noisyRow.p95Change).toBeCloseTo(10 / 15);
+        expect(noisyRow.stable).toBe(false);
+        expect(idleRow).toMatchObject({ p50Change: 0, p95Change: 0, stable: true });
+    });
+
+    test("pools the samples of results by benchmark, protocol and metric", () => {
+        const lines = [
+            JSON.stringify({ protocol: "sliding", samples: { switch: [1, 2] } }),
+            "",
+            JSON.stringify({ protocol: "sliding", samples: { switch: [3] } }),
+            JSON.stringify({ benchmark: "interaction", samples: { send: [4] } }),
+        ];
+        expect(pooledSamples(lines)).toEqual({
+            "navigation sliding: switch": [1, 2, 3],
+            "interaction: send": [4],
+        });
     });
 });
