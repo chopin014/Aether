@@ -58,6 +58,8 @@ import { RoomSettingsTab } from "../../components/views/dialogs/RoomSettingsDial
 import { prepareCallInBackground, prepareCallSoon } from "../../components/views/voip/prepareElementCall";
 import { type RoomViewStore } from "../../stores/RoomViewStore";
 import { VOICE_STATE_EVENT_TYPE } from "../../utils/call/publishedVoiceState";
+import { CallMemberResolver } from "../../utils/call/CallMemberResolver";
+import { SlidingSyncManager } from "../../SlidingSyncManager";
 import { VOICE_MOVE_EVENT_TYPE } from "../../utils/call/voiceMove";
 import { getServerVoiceMute, onServerVoiceMutesChanged } from "../../utils/call/serverVoiceMute";
 import { viewedAsPermissions, ViewAsRoleStore, ViewAsRoleStoreEvent } from "../../roles/ViewAsRoleStore";
@@ -482,6 +484,74 @@ describe("RoomListItemViewModel", () => {
         room.currentState.setStateEvents([published]);
         room.emit(RoomStateEvent.Events, published, room.currentState, null);
         expect(viewModel.getSnapshot().callParticipants?.[0]).toMatchObject({ isMuted: true, isDeafened: true });
+
+        // Once we join, published voice state still prevents mute/deafen icons from flashing off until live state arrives.
+        call.connected = true;
+        call.emit(CallEvent.ConnectionState, ConnectionState.Connected);
+        expect(viewModel.getSnapshot().callParticipants?.[0]).toMatchObject({ isMuted: true, isDeafened: true });
+
+        call.voiceStates.set("@alice:server", { userId: "@alice:server", muted: false, deafened: false });
+        call.emit(CallEvent.VoiceStates, call.voiceStates);
+        expect(viewModel.getSnapshot().callParticipants?.[0]).toMatchObject({ isMuted: false, isDeafened: false });
+    });
+
+    it("tracks stale and loading voice presence states until live sync and member resolution finish", () => {
+        const getValue = vi.mocked(SettingsStore.getValue).getMockImplementation()!;
+        vi.mocked(SettingsStore.getValue).mockImplementation((setting, ...args) =>
+            setting === "feature_desktop_shell" ? true : getValue(setting, ...args),
+        );
+        vi.spyOn(room, "isCallRoom").mockReturnValue(true);
+
+        let live = false;
+        let resolving = false;
+        let onArrival: (() => void) | undefined;
+        let onResolve: (() => void) | undefined;
+        vi.spyOn(SlidingSyncManager.instance, "isActiveFor").mockReturnValue(true);
+        vi.spyOn(SlidingSyncManager.instance, "hasLiveData").mockImplementation(() => live);
+        vi.spyOn(SlidingSyncManager.instance, "onArrivalChange").mockImplementation((listener) => {
+            onArrival = listener;
+            return () => {
+                onArrival = undefined;
+            };
+        });
+        vi.spyOn(CallMemberResolver.instance, "hasUnresolvedMembers").mockImplementation(() => resolving);
+        vi.spyOn(CallMemberResolver.instance, "onChange").mockImplementation((_roomId, listener) => {
+            onResolve = listener;
+            return () => {
+                onResolve = undefined;
+            };
+        });
+
+        const alice = new RoomMember(room.roomId, "@alice:server");
+        const call = Object.assign(new EventEmitter(), {
+            participants: new Map([[alice, new Set(["ALICE"])]]),
+            connected: false,
+            callType: CallType.Voice,
+            speakingUserIds: new Set<string>(),
+            soundboardUserIds: new Set<string>(),
+            voiceStates: new Map<string, VoiceState>(),
+        });
+        vi.mocked(CallStore.instance.getCall).mockReturnValue(call as unknown as Call);
+
+        // Cached participants before live data arrive are marked stale.
+        viewModel = new RoomListItemViewModel({ room, client: matrixClient, isServerChannel: true });
+        expect(viewModel.getSnapshot().callPresenceState).toBe("stale");
+
+        // Live sync confirms them unless member resolution is still pending.
+        live = true;
+        resolving = true;
+        onArrival?.();
+        expect(viewModel.getSnapshot().callPresenceState).toBe("loading");
+
+        resolving = false;
+        onResolve?.();
+        expect(viewModel.getSnapshot().callPresenceState).toBeUndefined();
+
+        // A cached empty voice channel without live data shows loading rather than confirmed empty.
+        live = false;
+        call.participants.clear();
+        call.emit(CallEvent.Participants, call.participants);
+        expect(viewModel.getSnapshot().callPresenceState).toBe("loading");
     });
 
     it("marks participants a moderator muted or deafened in the server, and follows changes", () => {

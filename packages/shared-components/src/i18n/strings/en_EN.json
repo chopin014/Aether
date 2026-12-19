@@ -1776,6 +1776,7 @@
             "average_ping": "Average ping",
             "camera_off": "Turn off camera",
             "camera_on": "Turn on camera",
+            "checking_call": "Checking who is in the call",
             "connected": "Voice Connected",
             "connecting": "Connecting…",
             "connection_bad": "Very poor connection",
@@ -1819,6 +1820,7 @@
             "server_muted": "Muted by a moderator",
             "start_screen_share": "Share your screen",
             "stop_screen_share": "Stop sharing your screen",
+            "unconfirmed_participants": "Showing cached participants while updating",
             "undeafen": "Undeafen",
             "unmute": "Unmute",
             "voice_settings": "Voice settings"

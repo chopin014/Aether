@@ -69,7 +69,12 @@ import { SDKContextClass } from "../../contexts/SDKContextClass";
 import { prepareCallInBackground, prepareCallSoon } from "../../components/views/voip/prepareElementCall";
 import { SlidingSyncManager } from "../../SlidingSyncManager";
 import { getCallSessionStart } from "../../utils/call/callSessionStart";
-import { getPublishedVoiceState, VOICE_STATE_EVENT_TYPE } from "../../utils/call/publishedVoiceState";
+import {
+    getCallDeviceJoinedAt,
+    getPublishedVoiceState,
+    VOICE_STATE_EVENT_TYPE,
+} from "../../utils/call/publishedVoiceState";
+import { CallMemberResolver } from "../../utils/call/CallMemberResolver";
 import { mayMoveVoiceMembers } from "../../utils/call/voiceMove";
 import { getServerVoiceMute, onServerVoiceMutesChanged } from "../../utils/call/serverVoiceMute";
 import { VoiceUserMenuViewModel } from "../desktop/VoiceUserMenuViewModel";
@@ -197,6 +202,16 @@ export class RoomListItemViewModel
         // Moderators mute people in the server's state, not the channel's.
         if (initialItem.channelKind === "voice") {
             this.disposables.track(onServerVoiceMutesChanged(props.client, this.onVoiceActivityChanged));
+            this.disposables.track(SlidingSyncManager.instance.onArrivalChange(this.onCallPresenceStateChanged));
+            this.disposables.track(
+                CallMemberResolver.instance.onChange(props.room.roomId, this.onCallPresenceStateChanged),
+            );
+            const session = props.client.matrixRTC?.getRoomSession(props.room);
+            if (session?.isCalculatingInitialMembership) {
+                void session.initialMembershipCalculated.then(() => {
+                    if (!this.isDisposed) this.onCallPresenceStateChanged();
+                });
+            }
         }
 
         // Rebuild the available sections when their order changes or when one is created/renamed/removed
@@ -312,6 +327,31 @@ export class RoomListItemViewModel
         });
     };
 
+    private readonly onCallPresenceStateChanged = (): void => {
+        if (this.snapshot.current.channelKind !== "voice") return;
+        const callPresenceState = RoomListItemViewModel.callPresenceStateOf(
+            this.props.room,
+            this.props.client,
+            this.snapshot.current.callParticipants?.length ?? 0,
+        );
+        this.snapshot.merge({ callPresenceState });
+    };
+
+    private static callPresenceStateOf(
+        room: Room,
+        client: MatrixClient,
+        participantCount: number,
+    ): RoomListItemViewSnapshot["callPresenceState"] {
+        const slidingSyncActive = SlidingSyncManager.instance.isActiveFor(client);
+        const hasLive = !slidingSyncActive || SlidingSyncManager.instance.hasLiveData(room.roomId);
+        const resolvingMembers = CallMemberResolver.instance.hasUnresolvedMembers(room.roomId);
+        const session = client.matrixRTC?.getRoomSession(room);
+        const calculatingSession = session?.isCalculatingInitialMembership === true;
+        if (!hasLive && participantCount > 0) return "stale";
+        if (!hasLive || resolvingMembers || calculatingSession) return "loading";
+        return undefined;
+    }
+
     /** The devices each person has in a call, by user ID. */
     private static participantDevices(call: Call | null | undefined): Map<string, ReadonlySet<string>> {
         return new Map([...(call?.participants ?? [])].map(([member, devices]) => [member.userId, devices]));
@@ -319,8 +359,8 @@ export class RoomListItemViewModel
 
     /**
      * Whether a call participant is talking, muted or deafened, and whether this user muted them for themselves.
-     * While we are in the call it says so itself; from outside it, mute and deafen come from what the participant's
-     * devices have published to the room.
+     * While we are in the call it says so itself once media reports in; until then (and from outside the call),
+     * mute and deafen fall back to what the participant's devices have published to the room so icons do not flip.
      */
     private static voiceActivityOf(
         client: MatrixClient,
@@ -337,9 +377,9 @@ export class RoomListItemViewModel
         isServerMuted: boolean;
         isServerDeafened: boolean;
     } {
-        const voiceState = call?.connected
-            ? call.voiceStates.get(userId)
-            : getPublishedVoiceState(room, userId, deviceIds);
+        const voiceState =
+            (call?.connected ? call.voiceStates.get(userId) : undefined) ??
+            getPublishedVoiceState(room, userId, deviceIds, getCallDeviceJoinedAt(client, room, userId));
         const serverMute = getServerVoiceMute(client, room.roomId, userId);
         return {
             isServerMuted: serverMute.muted,
@@ -702,6 +742,10 @@ export class RoomListItemViewModel
         const memberCount = desktopShell && !isServerChannel && !isDm ? room.getJoinedMemberCount() : undefined;
         const callParticipants =
             channelKind === "voice" ? RoomListItemViewModel.voiceParticipantsOf(room, client, call) : undefined;
+        const callPresenceState =
+            channelKind === "voice"
+                ? RoomListItemViewModel.callPresenceStateOf(room, client, callParticipants?.length ?? 0)
+                : undefined;
         // A channel's Matrix room avatar is its custom icon.
         const channelAvatarMxc = channelKind ? room.getMxcAvatarUrl() : null;
         const channelIconUrl = channelAvatarMxc
@@ -753,6 +797,7 @@ export class RoomListItemViewModel
             isPrivateChannel,
             mentionCount,
             callParticipants,
+            callPresenceState,
             canMoveCallParticipants,
             callStartedAt: callParticipants?.length
                 ? getCallSessionStart(room, client.matrixRTC.getRoomSession(room).memberships)

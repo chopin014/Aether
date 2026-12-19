@@ -8,6 +8,7 @@ import { Action } from "../../dispatcher/actions";
 import { SDKContextClass } from "../../contexts/SDKContextClass";
 import { waitForRoom } from "../../utils/room/waitForRoom";
 import { type ServerChannel } from "../../utils/servers/serverChannels";
+import { SlidingSyncManager } from "../../SlidingSyncManager";
 import { PreviewRoomAvatarData } from "./PreviewRoomAvatarData";
 import { UnjoinedChannelItemViewModel } from "./UnjoinedChannelItemViewModel";
 
@@ -166,5 +167,31 @@ describe("UnjoinedChannelItemViewModel", () => {
         }
         expect(dispatcher.dispatch).not.toHaveBeenCalled();
         expect(client.joinRoom).not.toHaveBeenCalled();
+    });
+
+    it("marks a voice channel as loading while sliding sync may still deliver it, then clears once settled", () => {
+        let arrivalListener: (() => void) | undefined;
+        let pending = true;
+        vi.spyOn(SlidingSyncManager.instance, "isActiveFor").mockReturnValue(true);
+        vi.spyOn(SlidingSyncManager.instance, "mayStillArrive").mockImplementation(() => pending);
+        vi.spyOn(SlidingSyncManager.instance, "onArrivalChange").mockImplementation((listener) => {
+            arrivalListener = listener;
+            return () => {
+                arrivalListener = undefined;
+            };
+        });
+
+        const textVm = new UnjoinedChannelItemViewModel({ client, channel: channel() });
+        expect(textVm.getSnapshot().callPresenceState).toBeUndefined();
+        textVm.dispose();
+
+        const voiceVm = new UnjoinedChannelItemViewModel({ client, channel: lounge });
+        expect(voiceVm.getSnapshot().callPresenceState).toBe("loading");
+
+        pending = false;
+        arrivalListener?.();
+        expect(voiceVm.getSnapshot().callPresenceState).toBeUndefined();
+        voiceVm.dispose();
+        expect(arrivalListener).toBeUndefined();
     });
 });

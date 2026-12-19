@@ -14,6 +14,7 @@ import { mediaFromMxc } from "../../customisations/Media";
 import { SDKContextClass } from "../../contexts/SDKContextClass";
 import { type ServerChannel } from "../../utils/servers/serverChannels";
 import { waitForRoom } from "../../utils/room/waitForRoom";
+import { SlidingSyncManager } from "../../SlidingSyncManager";
 import { PreviewRoomAvatarData } from "./PreviewRoomAvatarData";
 
 export interface UnjoinedChannelItemProps {
@@ -41,7 +42,10 @@ export class UnjoinedChannelItemViewModel
     private joining = false;
 
     public constructor(props: UnjoinedChannelItemProps) {
-        super(props, UnjoinedChannelItemViewModel.generateSnapshot(props.channel));
+        super(props, UnjoinedChannelItemViewModel.generateSnapshot(props.client, props.channel));
+        if (props.channel.kind === "voice") {
+            this.disposables.track(SlidingSyncManager.instance.onArrivalChange(this.onArrivalChange));
+        }
     }
 
     /** The id of the channel's room. */
@@ -49,7 +53,22 @@ export class UnjoinedChannelItemViewModel
         return this.props.channel.roomId;
     }
 
-    private static generateSnapshot(channel: ServerChannel): RoomListItemViewSnapshot {
+    private static callPresenceStateOf(
+        client: MatrixClient,
+        channel: ServerChannel,
+    ): RoomListItemViewSnapshot["callPresenceState"] {
+        if (channel.kind !== "voice") return undefined;
+        if (!SlidingSyncManager.instance.isActiveFor(client)) return undefined;
+        return SlidingSyncManager.instance.mayStillArrive(channel.roomId) ? "loading" : undefined;
+    }
+
+    private readonly onArrivalChange = (): void => {
+        this.snapshot.merge({
+            callPresenceState: UnjoinedChannelItemViewModel.callPresenceStateOf(this.props.client, this.props.channel),
+        });
+    };
+
+    private static generateSnapshot(client: MatrixClient, channel: ServerChannel): RoomListItemViewSnapshot {
         const { roomId, name, avatarUrl, roomType, kind } = channel;
         return {
             id: roomId,
@@ -76,6 +95,7 @@ export class UnjoinedChannelItemViewModel
             channelIconUrl: avatarUrl
                 ? (mediaFromMxc(avatarUrl).getThumbnailOfSourceHttp(40, 40, "crop") ?? undefined)
                 : undefined,
+            callPresenceState: UnjoinedChannelItemViewModel.callPresenceStateOf(client, channel),
             canInvite: false,
             canCopyRoomLink: false,
             canMarkAsRead: false,

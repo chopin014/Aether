@@ -163,6 +163,12 @@ export interface RoomListItemViewSnapshot {
     canMoveCallParticipants?: boolean;
     /** When people started gathering in an occupied voice channel, in milliseconds since the epoch. */
     callStartedAt?: number;
+    /**
+     * Confidence of the voice channel's participant list: `"loading"` while call membership or participant profiles
+     * are still being fetched, `"stale"` while cached last-known participants await live confirmation from sync,
+     * and `"confirmed"` (or omitted) once live data is in.
+     */
+    callPresenceState?: "confirmed" | "loading" | "stale";
     /** Can invite other users in the room */
     canInvite: boolean;
     /** Can copy the room link */
@@ -473,6 +479,23 @@ export const RoomListItemView = memo(function RoomListItemView({
             : item.name
         : getA11yLabel(item.name, item.notification);
 
+    const callStateDescription =
+        item.channelKind === "voice" && item.callPresenceState === "loading"
+            ? _t("desktop|voice|checking_call")
+            : item.channelKind === "voice" && item.callPresenceState === "stale"
+              ? _t("desktop|voice|unconfirmed_participants")
+              : undefined;
+    const descriptionParts = item.folder
+        ? [_t("desktop|server_folder|description")]
+        : [item.isPrivateChannel ? _t("desktop|channel_row|private") : undefined, callStateDescription].filter(
+              (part): part is string => !!part,
+          );
+    const ariaDescription = descriptionParts.length > 0 ? descriptionParts.join(". ") : undefined;
+    const callStateAttr =
+        item.channelKind === "voice" && (item.callPresenceState === "loading" || item.callPresenceState === "stale")
+            ? item.callPresenceState
+            : undefined;
+
     const roomItem = (
         <RoomListItemContextMenu vm={vm}>
             <Flex
@@ -496,14 +519,9 @@ export const RoomListItemView = memo(function RoomListItemView({
                 type="button"
                 aria-label={a11yLabel}
                 // Said after the name, so the room keeps the same name whether or not it is private.
-                aria-description={
-                    item.folder
-                        ? _t("desktop|server_folder|description")
-                        : item.isPrivateChannel
-                          ? _t("desktop|channel_row|private")
-                          : undefined
-                }
+                aria-description={ariaDescription}
                 aria-expanded={item.folder?.canExpand ? item.folder.expanded : undefined}
+                data-call-state={callStateAttr}
                 onClick={vm.onOpenRoom}
                 onPointerEnter={vm.onIntentToOpen}
                 onFocus={onItemFocus}
@@ -548,6 +566,8 @@ export const RoomListItemView = memo(function RoomListItemView({
                 className={styles.callParticipants}
                 role="group"
                 aria-label={_t("desktop|voice|participants", { roomName: item.name })}
+                data-unconfirmed={item.callPresenceState === "stale" ? "true" : undefined}
+                aria-busy={item.callPresenceState === "stale" ? true : undefined}
             >
                 {item.callParticipants.map((participant) => (
                     <CallParticipantButton

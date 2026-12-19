@@ -69,6 +69,12 @@
             var(--mx-desktop-room-margin, var(--cpd-space-3x)) + var(--cpd-space-2x) + var(--channel-symbol-size) +
                 var(--channel-column-gap) - var(--cpd-space-1x)
         );
+    transition: opacity 150ms ease-out;
+}
+
+/* Cached voice participants awaiting live confirmation from sync. */
+.callParticipants[data-unconfirmed] {
+    opacity: 0.55;
 }
 
 .callParticipant[data-connecting] {
@@ -446,6 +452,65 @@
 /* A voice channel with people in it. */
 .roomListItem .channelIcon.occupied {
     color: var(--cpd-color-icon-success-primary);
+}
+
+/* Cached call status awaiting live sync confirmation, or checking an unknown voice channel. */
+.staleCall,
+.roomListItem .channelIcon.loadingCall {
+    opacity: 0.55;
+}
+
+/* Subtle pending dots distinguishing a voice channel still checking call state from one confirmed empty. */
+.callLoadingIndicator {
+    display: inline-flex;
+    align-items: center;
+    gap: calc(var(--cpd-space-1x, 4px) / 2);
+    padding-inline: var(--cpd-space-1x, 4px);
+}
+
+.callLoadingIndicator > span {
+    width: var(--cpd-space-1x, 4px);
+    height: var(--cpd-space-1x, 4px);
+    border-radius: 50%;
+    background-color: var(--cpd-color-icon-tertiary, currentColor);
+    opacity: 0.35;
+    animation: callLoadingPulse 1.2s ease-in-out infinite;
+}
+
+.callLoadingIndicator > span:nth-child(2) {
+    animation-delay: 0.2s;
+}
+
+.callLoadingIndicator > span:nth-child(3) {
+    animation-delay: 0.4s;
+}
+
+@keyframes callLoadingPulse {
+    0%,
+    100% {
+        opacity: 0.25;
+    }
+
+    50% {
+        opacity: 0.85;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .callParticipants {
+        transition: none;
+    }
+
+    .callLoadingIndicator > span {
+        animation: none;
+        opacity: 0.6;
+    }
+}
+
+@media (forced-colors: active) {
+    .callLoadingIndicator > span {
+        background-color: CanvasText;
+    }
 }
 
 /* How long an occupied voice channel has had people in it. */

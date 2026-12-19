@@ -49,6 +49,8 @@ export const RoomListItemContent = memo(function RoomListItemContent({
     const isChannel = !!item.channelKind || !!item.folder;
     // An occupied voice channel stands out from empty ones, and shows how long it has been occupied.
     const occupied = item.channelKind === "voice" && !!item.callParticipants?.length;
+    const callLoading = item.channelKind === "voice" && item.callPresenceState === "loading";
+    const callStale = item.channelKind === "voice" && item.callPresenceState === "stale";
     // A channel shows what Discord shows: a mention count, an unsent message or a call. Plain unread activity is
     // the bold name and the marker at the row's edge, and a muted text channel is dimmed rather than marked with a
     // bell. Voice channels aren't dimmed: their notifications are about messages nobody sends there, so being muted
@@ -56,7 +58,8 @@ export const RoomListItemContent = memo(function RoomListItemContent({
     const notification = isChannel ? channelNotification(item.notification, occupied) : item.notification;
     const mentionCount = isChannel && item.notification.isMention ? (item.mentionCount ?? 1) : 0;
     const showsDuration = occupied && item.callStartedAt !== undefined;
-    const hasDecoration = mentionCount > 0 || notification.isUnsentMessage || !!notification.callType || showsDuration;
+    const hasDecoration =
+        mentionCount > 0 || notification.isUnsentMessage || !!notification.callType || showsDuration || callLoading;
 
     return (
         <Flex
@@ -87,12 +90,20 @@ export const RoomListItemContent = memo(function RoomListItemContent({
                     >
                         {occupied ? (
                             <VolumeOnSolidIcon
-                                className={classNames(styles.channelIcon, styles.occupied)}
+                                className={classNames(styles.channelIcon, styles.occupied, {
+                                    [styles.staleCall]: callStale,
+                                })}
                                 data-testid="channel-kind-voice"
                                 aria-hidden
                             />
                         ) : item.channelKind === "voice" ? (
-                            <VolumeOnIcon className={styles.channelIcon} data-testid="channel-kind-voice" aria-hidden />
+                            <VolumeOnIcon
+                                className={classNames(styles.channelIcon, {
+                                    [styles.loadingCall]: callLoading,
+                                })}
+                                data-testid="channel-kind-voice"
+                                aria-hidden
+                            />
                         ) : (
                             <TextChannelIcon
                                 className={styles.channelIcon}
@@ -145,8 +156,21 @@ export const RoomListItemContent = memo(function RoomListItemContent({
 
                 {/* aria-hidden because we summarise the unread count/notification status in a11yLabel */}
                 <div className={styles.notificationDecoration} aria-hidden={true}>
-                    {occupied && item.callStartedAt !== undefined && (
-                        <VoiceChannelDuration since={item.callStartedAt} />
+                    {occupied &&
+                        item.callStartedAt !== undefined &&
+                        (callStale ? (
+                            <span className={styles.staleCall}>
+                                <VoiceChannelDuration since={item.callStartedAt} />
+                            </span>
+                        ) : (
+                            <VoiceChannelDuration since={item.callStartedAt} />
+                        ))}
+                    {callLoading && !occupied && (
+                        <span className={styles.callLoadingIndicator} data-testid="voice-call-loading">
+                            <span />
+                            <span />
+                            <span />
+                        </span>
                     )}
                     <NotificationDecoration {...notification} />
                     {mentionCount > 0 && (

@@ -432,6 +432,38 @@ describe("<RoomListItemView />", () => {
         expect(screen.getByRole("button", { name: "Alice" })).not.toHaveAttribute("data-speaking");
     });
 
+    it("distinguishes a loading voice channel from a confirmed empty one", () => {
+        const { rerender } = render(<Default channelKind="voice" canInvite={false} callPresenceState="loading" />);
+        const row = screen.getByRole("option", { name: "Open room General" });
+        expect(row).toHaveAttribute("data-call-state", "loading");
+        expect(row).toHaveAttribute("aria-description", "Checking who is in the call");
+        expect(screen.getByTestId("voice-call-loading")).toBeVisible();
+
+        rerender(<Default channelKind="voice" canInvite={false} callPresenceState="confirmed" />);
+        expect(row).not.toHaveAttribute("data-call-state");
+        expect(row).not.toHaveAttribute("aria-description");
+        expect(screen.queryByTestId("voice-call-loading")).toBeNull();
+    });
+
+    it("marks cached voice participants as unconfirmed until live sync confirms them", () => {
+        const participants = [{ userId: "@alice:example.org", name: "Alice", isMuted: true }];
+        const { rerender } = render(
+            <Default channelKind="voice" callParticipants={participants} callPresenceState="stale" />,
+        );
+        const row = screen.getByRole("option", { name: "Open room General" });
+        expect(row).toHaveAttribute("data-call-state", "stale");
+        expect(row).toHaveAttribute("aria-description", "Showing cached participants while updating");
+        const group = screen.getByRole("group", { name: "People in General" });
+        expect(group).toHaveAttribute("data-unconfirmed", "true");
+        expect(group).toHaveAttribute("aria-busy", "true");
+        expect(screen.queryByTestId("voice-call-loading")).toBeNull();
+
+        rerender(<Default channelKind="voice" callParticipants={participants} callPresenceState="confirmed" />);
+        expect(row).not.toHaveAttribute("data-call-state");
+        expect(group).not.toHaveAttribute("data-unconfirmed");
+        expect(group).not.toHaveAttribute("aria-busy");
+    });
+
     it.each(["text", "voice"] as const)("renders a %s channel without a message preview or profile avatar", (kind) => {
         render(<Default channelKind={kind} renderAvatar={() => <span>Profile avatar</span>} />);
         expect(screen.getByRole("option", { name: "Open room General" })).toBeVisible();
