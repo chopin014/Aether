@@ -86,8 +86,8 @@ function isChannelOfJoinedServer(client: MatrixClient, roomId: string): boolean 
 /**
  * Start looking up what a room being joined holds, in case it is a server, so that its channels are known by the time
  * the join goes through rather than one round trip after it. Servers the user can see before joining, such as public
- * ones, answer; for the others the lookup fails and is made again once they are joined. Rooms the client already has,
- * and channels of the user's servers, are not looked up.
+ * ones, answer; for the others, and for servers that keep some channels to their members, the lookup is made again
+ * once they are joined. Rooms the client already has, and channels of the user's servers, are not looked up.
  * @param client - The client joining.
  * @param roomId - The room being joined.
  */
@@ -110,8 +110,9 @@ async function lookUpJoinedServer(client: MatrixClient, spaceId: string): Promis
     if (early?.client === client && Date.now() - early.startedAt <= LOOKUP_KEPT_MS) {
         try {
             const children = await early.lookUp;
-            // A server that hid itself from someone outside it says nothing yet: ask again now they are in it.
-            if (children.isServer !== undefined) return children;
+            // A server that hid itself, or some of its channels, from someone outside it is asked again now that
+            // they are in it.
+            if (children.isServer !== undefined && !children.unlisted) return children;
         } catch {
             // Looked up again below, now that the user can see the server.
         }

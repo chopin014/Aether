@@ -150,6 +150,19 @@ describe("server joining", () => {
         expect(listServerChildren).toHaveBeenCalledTimes(4);
     });
 
+    it("looks the server up again when it kept some channels from someone outside it", async () => {
+        vi.mocked(listServerChildren)
+            .mockResolvedValueOnce({ ...server([channel("!general")]), unlisted: 1 })
+            .mockResolvedValueOnce(server([channel("!general"), channel("!members-only")]));
+        lookUpWhileJoining(client, SPACE);
+        await onServerJoined(client, SPACE);
+        expect(listServerChildren).toHaveBeenCalledTimes(2);
+        expect(vi.mocked(joinChannelsUntilHeldBack).mock.calls[0][1].map((c) => c.roomId)).toEqual([
+            "!general",
+            "!members-only",
+        ]);
+    });
+
     it("looks nothing up while joining a room the client has or a channel of a joined server", () => {
         const known = { ...client, getRoom: () => ({}) } as unknown as MatrixClient;
         lookUpWhileJoining(known, SPACE);

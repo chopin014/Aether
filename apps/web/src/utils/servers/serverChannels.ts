@@ -63,6 +63,12 @@ export interface ServerChildren {
      * left the room itself out.
      */
     isServer?: boolean;
+    /**
+     * How many rooms the server lists that the homeserver left out of the answer. Someone outside a server is not
+     * shown the rooms only its members may see, so a lookup made before joining can miss channels. Unset when none
+     * were left out.
+     */
+    unlisted?: number;
 }
 
 /**
@@ -97,7 +103,11 @@ export async function listServerChildren(client: MatrixClient, spaceId: string):
 
     for (const child of children) {
         const entry = entries.get(child.state_key);
-        if (!entry || entry.room_id === spaceId || !isJoinable(entry, spaceId)) continue;
+        if (!entry) {
+            if (child.state_key !== spaceId) result.unlisted = (result.unlisted ?? 0) + 1;
+            continue;
+        }
+        if (entry.room_id === spaceId || !isJoinable(entry, spaceId)) continue;
         if (client.getRoom(entry.room_id)?.getMyMembership() === KnownMembership.Join) continue;
         const isServer = entry.room_type === RoomType.Space;
         const isVoice = entry.room_type === RoomType.UnstableCall || entry.room_type === RoomType.ElementVideo;

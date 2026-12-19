@@ -148,6 +148,30 @@ describe("listJoinableChannels", () => {
         await expect(listServerChildren(makeClient([{ rooms: [] }]), SPACE)).resolves.not.toHaveProperty("isServer");
     });
 
+    it("counts the rooms the server lists that the homeserver left out", async () => {
+        const client = makeClient([
+            {
+                rooms: [
+                    entry(SPACE, {
+                        room_type: RoomType.Space,
+                        children_state: [child("!general:x", "a"), child("!members-only:x", "b")],
+                    }),
+                    entry("!general:x"),
+                ],
+            },
+        ]);
+        await expect(listServerChildren(client, SPACE)).resolves.toMatchObject({ unlisted: 1 });
+        const complete = makeClient([
+            {
+                rooms: [
+                    entry(SPACE, { room_type: RoomType.Space, children_state: [child("!general:x", "a")] }),
+                    entry("!general:x"),
+                ],
+            },
+        ]);
+        await expect(listServerChildren(complete, SPACE)).resolves.not.toHaveProperty("unlisted");
+    });
+
     it("says whether the room looked up is a server", async () => {
         const server = makeClient([{ rooms: [entry(SPACE, { room_type: RoomType.Space })] }]);
         await expect(listServerChildren(server, SPACE)).resolves.toMatchObject({ isServer: true });
