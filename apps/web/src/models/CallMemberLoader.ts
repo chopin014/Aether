@@ -11,7 +11,11 @@ import { DEFAULT_EXPIRE_DURATION } from "matrix-js-sdk/src/matrixrtc";
 import { logger as rootLogger } from "matrix-js-sdk/src/logger";
 
 import { SlidingSyncManager } from "../SlidingSyncManager";
-import { MAX_SELECTORS_PER_DEMAND, RoomStateUnavailableError } from "../sliding-sync/RoomStateDemands";
+import {
+    DEMAND_LINGER_MS,
+    MAX_SELECTORS_PER_DEMAND,
+    RoomStateUnavailableError,
+} from "../sliding-sync/RoomStateDemands";
 
 const logger = rootLogger.getChild("CallMemberLoader");
 
@@ -23,6 +27,15 @@ const MEMBER_FETCH_TRIES = 3;
 
 /** How long to wait before asking again after the first, second, … failed fetch. */
 const RETRY_DELAYS_MS = [2_000, 8_000];
+
+/** How often to look again while other readers fill the room's state. */
+const CAPACITY_RETRY_MS = 2_000;
+
+/**
+ * How long to wait for other readers to let go of the room's state before giving up. Released state stays asked for
+ * a while, so this outlasts that.
+ */
+const CAPACITY_WAIT_LIMIT_MS = DEMAND_LINGER_MS + 5_000;
 
 /** How long after giving up on someone a change to the call may ask for them again. */
 export const RETRY_AFTER_GIVING_UP_MS = 60_000;
@@ -82,6 +95,8 @@ export class CallMemberLoader {
     /** People whose fetches gave up, with when they did, so they are asked for again only after a while. */
     private readonly gaveUp = new Map<string, number>();
     private retryTimer?: ReturnType<typeof setTimeout>;
+    /** How long the queued people have waited, so far, for other readers to make room. */
+    private capacityWaitedMs = 0;
     /** {@link loading} as last reported. */
     private reportedLoading = false;
     private disposed = false;
@@ -167,10 +182,18 @@ export class CallMemberLoader {
         if (this.queued.size === 0) return;
         const room = Math.min(MAX_SELECTORS_PER_DEMAND, manager.demandedSelectorsLeft(this.room.roomId));
         if (room <= 0) {
-            // Other readers of the room fill it: wait for their state to be let go, as after a failed fetch.
-            this.failed([...this.queued]);
+            // Other readers of the room fill it, often only with state kept for a while after it was let go. Waiting
+            // for it is not a failed fetch, so it does not use up anyone's tries, but it does not wait forever either.
+            if (this.capacityWaitedMs < CAPACITY_WAIT_LIMIT_MS) {
+                this.capacityWaitedMs += CAPACITY_RETRY_MS;
+                this.retryLater(CAPACITY_RETRY_MS);
+            } else {
+                this.capacityWaitedMs = 0;
+                this.giveUp([...this.queued]);
+            }
             return;
         }
+        this.capacityWaitedMs = 0;
         const batch = [...this.queued].slice(0, room);
         for (const userId of batch) {
             this.queued.delete(userId);
@@ -226,18 +249,25 @@ export class CallMemberLoader {
                 this.queued.add(userId);
             }
         }
-        if (givingUp.length > 0) {
-            logger.warn(`Gave up fetching ${givingUp.length} call members of ${this.room.roomId}`);
-            const now = Date.now();
-            for (const userId of givingUp) this.gaveUp.set(userId, now);
-            this.stopLoading(givingUp);
-        }
+        if (givingUp.length > 0) this.giveUp(givingUp);
         if (!userIds.some((userId) => this.queued.has(userId))) return;
-        const delay = RETRY_DELAYS_MS[Math.min(tries, RETRY_DELAYS_MS.length) - 1];
+        this.retryLater(RETRY_DELAYS_MS[Math.min(tries, RETRY_DELAYS_MS.length) - 1]);
+    }
+
+    /** Stop fetching some people for now; a later change to the call may ask for them again after a while. */
+    private giveUp(userIds: string[]): void {
+        logger.warn(`Gave up fetching ${userIds.length} call members of ${this.room.roomId}`);
+        const now = Date.now();
+        for (const userId of userIds) this.gaveUp.set(userId, now);
+        this.stopLoading(userIds);
+    }
+
+    /** Fetch the next batch after a pause. */
+    private retryLater(delayMs: number): void {
         this.retryTimer = setTimeout(() => {
             this.retryTimer = undefined;
             this.fetchNext();
-        }, delay);
+        }, delayMs);
     }
 
     /** Stop fetching some queued people, and say so if nobody is left to fetch. */

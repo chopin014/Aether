@@ -280,6 +280,48 @@ describe("CallMemberLoader", () => {
         loader.dispose();
     });
 
+    it("waits for state kept after other fetches to be let go without using up anyone's tries", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        vi.spyOn(Date, "now").mockReturnValue(NOW);
+        const userIds = Array.from({ length: 17 }, (_, i) => `@person${i}:server`);
+        const { loader, demands } = setup(userIds);
+        // Another reader holds half of the room's state, so only one batch fits at first.
+        const left = vi.mocked(SlidingSyncManager.instance.demandedSelectorsLeft).mockReturnValue(16);
+        loader.check();
+        expect(demands).toHaveLength(1);
+        expect(demands[0].userIds).toHaveLength(16);
+
+        // The answered batch stays asked for a while after it is let go, filling the room.
+        left.mockReturnValue(0);
+        demands[0].ready();
+        await vi.advanceTimersByTimeAsync(28_000);
+        expect(demands).toHaveLength(1);
+        expect(loader.loading).toBe(true);
+
+        // Once it is let go for good, the last person is asked for.
+        left.mockReturnValue(32);
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(demands).toHaveLength(2);
+        expect(demands[1].userIds).toEqual(["@person16:server"]);
+        demands[1].ready();
+        await vi.waitFor(() => expect(loader.loading).toBe(false));
+        loader.dispose();
+    });
+
+    it("stops loading when other readers never make room", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        vi.spyOn(Date, "now").mockReturnValue(NOW);
+        const { loader, demands } = setup();
+        vi.mocked(SlidingSyncManager.instance.demandedSelectorsLeft).mockReturnValue(0);
+        loader.check();
+        expect(loader.loading).toBe(true);
+
+        await vi.advanceTimersByTimeAsync(40_000);
+        expect(demands).toHaveLength(0);
+        expect(loader.loading).toBe(false);
+        loader.dispose();
+    });
+
     it("asks for the member of a sticky call membership that arrives later", async () => {
         vi.spyOn(Date, "now").mockReturnValue(NOW);
         const { room, loader, demands } = setup([]);
