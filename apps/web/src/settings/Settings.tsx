@@ -221,6 +221,7 @@ export interface Settings {
     "feature_retention": IFeature;
     "feature_new_timeline": IFeature;
     "feature_retained_room_timeline": IFeature;
+    "feature_sliced_room_switch": IFeature;
     "feature_ask_to_join": IFeature;
     "feature_notifications": IFeature;
     "feature_msc4362_encrypted_state_events": IFeature;
@@ -687,6 +688,18 @@ export const SETTINGS: Settings & { test_setting: IBaseSetting<string> } = {
         default: false,
         // The room view chooses how to draw its timeline as it mounts, so a change takes effect on reload. It works only
         // with the new timeline.
+        controller: [new ReloadOnChangeController(), new RequiresSettingsController(["feature_new_timeline"])],
+    },
+    "feature_sliced_room_switch": {
+        // A deployment's config.json wins over the choice saved on the device, so it can turn the experiment off.
+        supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS_WITH_CONFIG_PRIORITISED,
+        supportedLevelsAreOrdered: true,
+        labsGroup: LabGroup.Ui,
+        displayName: _td("labs|sliced_room_switch"),
+        description: _td("labs|sliced_room_switch_description"),
+        isFeature: true,
+        default: false,
+        // Read as a room opens, which spans several components: a reload keeps them in step.
         controller: [new ReloadOnChangeController(), new RequiresSettingsController(["feature_new_timeline"])],
     },
     // Covers every document viewer, not only PDFs. The key predates the Markdown viewer and is kept so
