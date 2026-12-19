@@ -15,6 +15,7 @@ import type {
 } from "../../components/views/voip/AetherCallPresentationTypes";
 import defaultDispatcher from "../../dispatcher/dispatcher";
 import { Action } from "../../dispatcher/actions";
+import { RemotePlayViewModel } from "./RemotePlayViewModel";
 
 const ROOM_ID = "!voice:server";
 const BOB = "@bob:server";
@@ -184,6 +185,43 @@ describe("StreamPipViewModel", () => {
         expect(engine.volume).toBe(1.5);
         expect(vm.getSnapshot()).toMatchObject({ volumePercent: 150, muted: false });
         vm.dispose();
+    });
+
+    it("shows a game the user plays straight from its host, and the call's picture once it stops coming that way", () => {
+        const bob = share(BOB, "Bob");
+        watching.setStreams(stage, [bob]);
+        watching.watch(`${BOB}:DEVICE`);
+        let picture: MediaStream | null = null;
+        const listeners = new Set<() => void>();
+        const remotePlay = {
+            directPictureOf: (identity: string) => (identity === `${BOB}:DEVICE` ? picture : null),
+            subscribe: (listener: () => void) => {
+                listeners.add(listener);
+                return () => listeners.delete(listener);
+            },
+        };
+        vi.spyOn(RemotePlayViewModel, "of").mockReturnValue(remotePlay as unknown as RemotePlayViewModel);
+        const vm = create();
+        expect(vm.getSnapshot().video).toBe(bob.video);
+
+        // The game's picture starts coming straight from its host, and the call stops sending its own copy.
+        picture = new MediaStream();
+        for (const listener of listeners) listener();
+        const element = document.createElement("video");
+        vm.getSnapshot().video?.attach(element);
+        expect(element.srcObject).toBe(picture);
+        vm.getSnapshot().video?.detach(element);
+        expect(element.srcObject).toBeNull();
+
+        // The direct connection closed: the call sends its own picture again.
+        picture = null;
+        const resumed = share(BOB, "Bob");
+        watching.setStreams(stage, [resumed]);
+        for (const listener of listeners) listener();
+        expect(vm.getSnapshot().video).toBe(resumed.video);
+
+        vm.dispose();
+        expect(listeners.size).toBe(0);
     });
 
     it("ignores sound controls for a stream without sound", () => {

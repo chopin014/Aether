@@ -6,7 +6,10 @@ import {
 } from "@element-hq/web-shared-components";
 import { type MatrixClient, RoomEvent } from "matrix-js-sdk/src/matrix";
 
-import type { AetherScreenShareMediaItem } from "../../components/views/voip/AetherCallPresentationTypes";
+import type {
+    AetherScreenShareMediaItem,
+    AetherVideoAttachmentHandle,
+} from "../../components/views/voip/AetherCallPresentationTypes";
 import { type ElementCall } from "../../models/Call";
 import { streamKey, StreamWatchingEvent } from "../../utils/call/StreamWatching";
 import { mediaFromMxc } from "../../customisations/Media";
@@ -15,6 +18,7 @@ import defaultDispatcher from "../../dispatcher/dispatcher";
 import { Action } from "../../dispatcher/actions";
 import { type ViewRoomPayload } from "../../dispatcher/payloads/ViewRoomPayload";
 import { MAX_USER_VOLUME } from "../../audio/desktop/VoiceUserPreferences";
+import { RemotePlayViewModel } from "./RemotePlayViewModel";
 
 /** The call whose watched stream floats, and the window it floats in. */
 export interface StreamPipViewModelProps {
@@ -28,6 +32,26 @@ export interface StreamPipViewModelProps {
 
 const clampPercent = (percent: number): number =>
     Number.isFinite(percent) ? Math.max(0, Math.min(MAX_USER_VOLUME * 100, Math.round(percent))) : 100;
+
+/** How each picture straight from a game's host is shown, kept so the window does not attach it again. */
+const directVideos = new WeakMap<MediaStream, AetherVideoAttachmentHandle>();
+
+/** Shows a picture straight from a game's host in a video element, without owning or stopping it. */
+function directVideo(picture: MediaStream): AetherVideoAttachmentHandle {
+    let video = directVideos.get(picture);
+    if (!video) {
+        video = {
+            attach: (element) => {
+                element.srcObject = picture;
+            },
+            detach: (element) => {
+                if (element.srcObject === picture) element.srcObject = null;
+            },
+        };
+        directVideos.set(picture, video);
+    }
+    return video;
+}
 
 /**
  * The stream the user watches in a call they are in but not looking at, floating over the app: the one they most
@@ -47,6 +71,9 @@ export class StreamPipViewModel
         this.disposables.trackListener(props.call.streamWatching, StreamWatchingEvent.Changed, this.onStreamsChanged);
         const room = props.client.getRoom(props.call.roomId);
         if (room) this.disposables.trackListener(room, RoomEvent.Name, this.onStreamsChanged);
+        // A game the user plays on can come straight from its host, which the window must show instead.
+        const remotePlay = RemotePlayViewModel.of(props.call);
+        if (remotePlay) this.disposables.track(remotePlay.subscribe(this.onStreamsChanged));
     }
 
     private static snapshotOf(
@@ -55,6 +82,9 @@ export class StreamPipViewModel
     ): StreamPipViewSnapshot {
         const name = stream?.displayName ?? "";
         const volume = stream?.streamAudioVolume ?? null;
+        // While the user plays a game shared in this stream, its picture comes straight from the host and the call
+        // stops sending its own: the window shows the picture that moves.
+        const direct = stream?.identity ? RemotePlayViewModel.of(call)?.directPictureOf(stream.identity) : null;
         return {
             streamerName: name,
             avatarUrl: stream?.avatarMxcUrl
@@ -62,7 +92,7 @@ export class StreamPipViewModel
                 : undefined,
             initialLetter: getInitialLetter(name || stream?.userId || "") || "?",
             channelName: client.getRoom(call.roomId)?.name ?? "",
-            video: stream?.videoEnabled ? stream.video : null,
+            video: direct ? directVideo(direct) : stream?.videoEnabled ? stream.video : null,
             hasVolumeControl: volume !== null,
             volumePercent: volume ? clampPercent(volume.volume * 100) : 100,
             muted: volume ? call.streamWatching.isMuted(volume) : false,
