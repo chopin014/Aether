@@ -2298,6 +2298,43 @@ describe("ElementCall with the React component embedding", () => {
             },
         );
 
+        it("does not restart the call it mounted when Watch Stream is asked for again while joining", async () => {
+            vi.spyOn(room, "isCallRoom").mockReturnValue(true);
+            enabledSettings.add("feature_desktop_shell");
+            const getValue = vi.mocked(SettingsStore.getValue).getMockImplementation()!;
+            vi.mocked(SettingsStore.getValue).mockImplementation((name, ...args) =>
+                name === "desktopAlwaysPreviewVideo" ? (true as never) : getValue(name, ...args),
+            );
+            const restarted = vi.fn();
+            call.on(CallEvent.ComponentRestart, restarted);
+            try {
+                // A lobby opened and left without joining.
+                const opened = call.start({});
+                call.setComponentHandle(lobbyHandle());
+                call.markReady();
+                await opened;
+                call.setComponentHandle(null);
+
+                // Watch Stream: with nothing mounted, the call that mounts next reads the new options.
+                const joined = call.start({ skipLobby: true });
+                call.setComponentHandle(lobbyHandle());
+                call.markReady();
+                await joined;
+
+                // Asked again before that call has joined: it is already joining, so it must not restart.
+                const again = call.start({ skipLobby: true });
+                call.markReady();
+                await again;
+                expect(restarted).not.toHaveBeenCalled();
+                expect(call.componentOptions.config.skipLobby).toBe(true);
+            } finally {
+                call.off(CallEvent.ComponentRestart, restarted);
+                call.setJoinRequested(false);
+                vi.mocked(SettingsStore.getValue).mockImplementation(getValue);
+                enabledSettings.delete("feature_desktop_shell");
+            }
+        });
+
         it("keeps the options of a call being joined from its lobby when asked to skip the lobby", async () => {
             vi.spyOn(room, "isCallRoom").mockReturnValue(true);
             enabledSettings.add("feature_desktop_shell");

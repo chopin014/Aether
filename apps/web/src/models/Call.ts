@@ -1473,6 +1473,10 @@ export class ElementCall extends Call {
                 this.frozenComponentOptions = null;
                 this._componentGeneration++;
                 this.emit(CallEvent.ComponentRestart);
+            } else if (this.componentNeedsRestart) {
+                // Nothing is mounted, so the component mounted next reads these options; restarting that one on a
+                // later start() would interrupt the join it is making.
+                this.componentNeedsRestart = false;
             }
             // No iframe, no widget messaging: the React component reports readiness via the host bridge.
             await this.waitForReactComponent();
