@@ -1194,6 +1194,17 @@ describe("RoomView", () => {
             expect(ask).toHaveBeenCalledTimes(1);
         });
 
+        it("mounts the timeline immediately when the room already has an encryption state event", async () => {
+            room.currentState.setStateEvents([encryptionEvent()]);
+            ask.mockReturnValue(new Promise(() => {}));
+            const ref = createRef<RoomView>();
+            const { container } = await mountRoomView(ref, { hideHeader: true, hideComposer: true });
+            expect(ref.current!.state.isRoomEncrypted).toBe(true);
+            expect(ref.current!.state.showUrlPreview).toBe(false);
+            expect(container.querySelector(".mx_RoomView_messagePanel")).not.toBeNull();
+            expect(ask).toHaveBeenCalledTimes(1);
+        });
+
         it("asks crypto again when the room is encrypted while a check waits", async () => {
             const before = Promise.withResolvers<boolean>();
             const after = Promise.withResolvers<boolean>();
