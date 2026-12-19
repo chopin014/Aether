@@ -37,11 +37,13 @@ sit behind a proxy or TLS. Its [deployment guide](https://docs.livekit.io/transp
 TURN needs "a separate TURN domain and SSL cert", and LiveKit's sample configuration says TURN/TLS "must be set to
 443" when no load balancer sits in front of it.
 
-TURN/TLS takes port 443 on every address of its machine: with the example configuration, LiveKit 1.13.8 listened on
-all addresses for TURN and for media over TCP, whatever its `bind_addresses` said (that setting covers signalling
-only). So TURN/TLS on 443 cannot share an address with a reverse proxy on 443. If you have only one machine, either
-give it a second public IP address for `turn.example.com`, or move TURN/TLS to LiveKit's default port 5349; the
-second still works for most networks, but not for those that allow only port 443.
+TURN/TLS has to be reachable on port 443: LiveKit 1.13.8 always tells clients to use
+`turns:turn.example.com:443`, whatever `turn.tls_port` says, so moving it to another port breaks TURN/TLS. It also
+cannot share an address with a reverse proxy on 443. By default LiveKit listens for TURN on every address of its
+machine; the top-level `bind_addresses` covers signalling only. If the call machine also runs the reverse proxy,
+give it a second public IP address for `turn.example.com`, list that address under `turn.bind_addresses` in
+`livekit.yaml`, and bind the reverse proxy's port 443 to the other address only (`listen 203.0.113.10:443` in nginx,
+`bind 203.0.113.10` in the Caddy site block).
 
 ## LiveKit
 

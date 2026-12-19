@@ -28,7 +28,8 @@ webhook:
         - http://10.0.0.2:8080/sfu_webhook
 
 # TURN for networks that only let HTTPS out. turn.example.com must point at an address of this server where
-# nothing else listens on port 443.
+# nothing else listens on port 443. Clients are always told port 443, so keep tls_port at 443. If a reverse proxy
+# on this machine also uses 443, add `bind_addresses: [<turn.example.com's address>]` here.
 turn:
     enabled: true
     domain: turn.example.com

@@ -58,8 +58,8 @@ Synapse only allows delayed events when
 is set; unset, "sending of delayed events is disallowed". The example uses `24h`, the value in Element Call's
 [self-hosting guide](https://github.com/element-hq/element-call/blob/main/docs/self_hosting.md) and in
 lk-jwt-service's deployment guide. Without it the client carries on without a scheduled leave, and someone whose app
-dies stays listed in the call until their membership expires, which is 4 hours with the SDK's defaults. This is what
-happens on matrix.org, which does not offer delayed events.
+dies stays listed in the call until their membership expires, which Aether sets to 5 minutes (the SDK's default is
+4 hours). This is what happens on matrix.org, which does not offer delayed events.
 
 The `experimental_features` in the example are the ones Aether's call tests run against
 (`apps/web/playwright/testcontainers/matrix-rtc.ts`):
