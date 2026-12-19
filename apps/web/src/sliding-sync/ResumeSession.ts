@@ -172,6 +172,11 @@ export class ResumeSession {
         void settled.finally(() => this.ownedWork.delete(settled));
     }
 
+    /** Resolves once the work tracked so far has settled, such as a start that is opening crypto. */
+    public ownedWorkSettled(): Promise<void> {
+        return Promise.all(this.ownedWork).then(() => undefined);
+    }
+
     /**
      * Give up ownership: in the calling task, retire the generation and stop waiting for the lock; release it once
      * the owned work has settled, including work tracked while waiting.

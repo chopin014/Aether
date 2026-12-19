@@ -155,11 +155,17 @@ export async function onSessionLockStolen(): Promise<void> {
     resume.retire();
     const stopping = SlidingSyncManager.instance.shutdown();
     const client = MatrixClientPeg.get();
+    // Startup already under way, such as opening crypto, stops at its next step once ownership is released below.
+    // The client is stopped only after that: crypto it set up meanwhile would otherwise stay open.
+    const startup = resume.ownedWorkSettled();
     const handingOver = (async (): Promise<void> => {
         // A refresh under way replaces the refresh token. The instance taking over must read the new one, so it is
         // stored before the session is handed over.
         await AccessTokenRenewal.settle(client);
-        await stopMatrixClientAndStores().catch((error) => logger.warn("Could not close the stopped client", error));
+        await startup;
+        await stopMatrixClientAndStores(true, client).catch((error) =>
+            logger.warn("Could not close the stopped client", error),
+        );
     })();
     // The window taking over gets the resume lock only once the last cache write, the token refresh and the closing
     // of the stores have finished, as well as startup work already under way, such as opening crypto.
@@ -1421,8 +1427,12 @@ export function stopMatrixClient(unsetClient = true): void {
 /**
  * {@link stopMatrixClient}, resolving once the stopped client's stores have been destroyed.
  * @param unsetClient - True (default) to abandon the client and destroy its stores.
+ * @param cli - The client to stop: the current one by default.
  */
-async function stopMatrixClientAndStores(unsetClient = true): Promise<void> {
+async function stopMatrixClientAndStores(
+    unsetClient = true,
+    cli: MatrixClient | null = MatrixClientPeg.get(),
+): Promise<void> {
     stopDesktopVoiceSound();
     SDKContextClass.instance.legacyCallHandler.stop();
     SDKContextClass.instance.notifier.stop();
@@ -1451,7 +1461,6 @@ async function stopMatrixClientAndStores(unsetClient = true): Promise<void> {
     DMRoomMap.shared()?.stop();
     NewChannelJoiner.instance.stop();
     EventIndexPeg.stop();
-    const cli = MatrixClientPeg.get();
     if (cli) {
         // Before stopping, so profile lookups finishing later cannot write this account's data back.
         RichProfileStore.endSession(cli);
@@ -1461,7 +1470,7 @@ async function stopMatrixClientAndStores(unsetClient = true): Promise<void> {
         cli.removeAllListeners();
 
         if (unsetClient) {
-            MatrixClientPeg.unset();
+            if (MatrixClientPeg.get() === cli) MatrixClientPeg.unset();
             void EventIndexPeg.unset();
             await cli.store.destroy();
         }

@@ -1115,6 +1115,53 @@ describe("Lifecycle", () => {
                 vi.unstubAllGlobals();
             }
         });
+
+        it("closes crypto that a start under way opens after the takeover before the next window owns resume", async () => {
+            vi.spyOn(MatrixClientPeg, "get").mockReturnValue(mockClient);
+            vi.spyOn(AccessTokenRenewal, "settle").mockResolvedValue(true);
+            vi.spyOn(SlidingSyncManager.instance, "shutdown").mockResolvedValue(undefined);
+            // Web Locks granted one holder at a time, as the browser does.
+            let lockQueue = Promise.resolve();
+            vi.stubGlobal("navigator", {
+                ...navigator,
+                locks: {
+                    request: (_name: string, _options: unknown, callback: () => Promise<void>) => {
+                        const held = lockQueue.then(callback);
+                        lockQueue = held.catch(() => undefined);
+                        return held;
+                    },
+                },
+            });
+            // The crypto backend the start installs once its store has opened; stopping the client closes it.
+            const backend = { closed: false };
+            let installed: typeof backend | undefined;
+            mockClient.stopClient.mockImplementation(() => {
+                if (installed) installed.closed = true;
+            });
+            const resume = ResumeSession.resetForTests();
+            await resume.acquire(() => true);
+            const cryptoOpened = Promise.withResolvers<void>();
+            const starting = (async (): Promise<void> => {
+                await cryptoOpened.promise;
+                installed = backend;
+                // The start notices the takeover only once crypto is set up.
+                if (resume.isReleased) throw new Error("stopped while starting");
+            })();
+            resume.trackOwnedWork(starting);
+            try {
+                const stopping = Lifecycle.onSessionLockStolen();
+                const next = new ResumeSession();
+                const closedWhenNextOwns = next.acquire(() => true).then(() => backend.closed);
+                await new Promise((resolve) => setTimeout(resolve, 20));
+                cryptoOpened.resolve();
+                await stopping;
+                await expect(closedWhenNextOwns).resolves.toBe(true);
+                void next.release();
+            } finally {
+                ResumeSession.resetForTests();
+                vi.unstubAllGlobals();
+            }
+        });
     });
 
     describe("overwritelogin", () => {
