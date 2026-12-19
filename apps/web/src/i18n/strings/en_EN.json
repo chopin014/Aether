@@ -1113,6 +1113,7 @@
                 "one": "Skipped %(count)s private or removed video.",
                 "other": "Skipped %(count)s private or removed videos."
             },
+            "playlist_video_only": "Added just this video. YouTube lists only the start of long playlists, and this video isn't in it.",
             "youtube_video": "YouTube video"
         }
     },

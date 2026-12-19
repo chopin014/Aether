@@ -431,10 +431,13 @@ export class WatchTogetherViewModel
             );
         }
         if (stale()) return false;
+        // Like opening the link on YouTube: the playlist plays from that video on. The embed lists only the start of
+        // a long playlist, so a video past that is added on its own rather than followed by the playlist's start.
+        let videoOnly = false;
         if (link.video) {
-            // Like opening the link on YouTube: the playlist plays from that video on.
-            const at = ids.indexOf(link.video.ref);
-            ids = at >= 0 ? ids.slice(at) : [link.video.ref, ...ids];
+            const at = this.playlistStart(ids, link.video.ref, link.index);
+            videoOnly = at < 0;
+            ids = videoOnly ? [link.video.ref] : ids.slice(at);
         }
 
         const state = this.session.state;
@@ -507,12 +510,30 @@ export class WatchTogetherViewModel
             return fail(full ? _t("desktop|watch_together|error_queue_full") : _t("desktop|watch_together|error_add"));
         }
 
+        if (videoOnly) {
+            this.snapshot.merge({ adding: false, addStatus: _t("desktop|watch_together|playlist_video_only") });
+            return true;
+        }
         const lines = [_t("desktop|watch_together|playlist_added", { count: fits })];
         if (skipped) lines.push(_t("desktop|watch_together|playlist_skipped", { count: skipped }));
         if (fits < accepted.length || checked < ids.length)
             lines.push(_t("desktop|watch_together|playlist_capped", { count: ids.length - fits - skipped }));
         this.snapshot.merge({ adding: false, addStatus: lines.join(" ") });
         return true;
+    }
+
+    /**
+     * Where in the listed videos a link into the playlist starts: at its `index=` when that is the linked video,
+     * since a video can be in a playlist more than once, otherwise at the video's first appearance. -1 when the
+     * listed videos do not include the one the link means.
+     */
+    private playlistStart(ids: readonly string[], ref: string, index?: number): number {
+        if (index !== undefined) {
+            if (ids[index - 1] === ref) return index - 1;
+            // Past the end of what the embed lists: any earlier appearance of the video is a different one.
+            if (index > ids.length) return -1;
+        }
+        return ids.indexOf(ref);
     }
 
     private newItemId(): string {

@@ -67,6 +67,11 @@ export interface PlaylistLink {
     /** The video the link opens at, for a link to a video inside a playlist. */
     readonly video?: PlayableLink;
     /**
+     * Where that video is in the playlist, counting from 1, from the link's `index=` parameter. It tells apart the
+     * places a video appears more than once.
+     */
+    readonly index?: number;
+    /**
      * An automatic mix such as "My Mix" or a song's radio. YouTube makes a different one for each viewer and keeps
      * adding to it, so it cannot be shared as a list.
      */
@@ -114,7 +119,10 @@ export function parsePlaylistLink(text: string): PlaylistLink | undefined {
         (url.searchParams.get("listType") ?? "playlist") === "playlist";
     if (url.pathname === "/playlist" || url.pathname === "/embed/videoseries" || embedPlaylist) return { list, mix };
     const video = parsePlayableLink(url.href);
-    if (video?.source === "youtube") return { list, video, mix };
+    if (video?.source === "youtube") {
+        const index = Number(url.searchParams.get("index"));
+        return { list, video, mix, ...(Number.isSafeInteger(index) && index > 0 ? { index } : {}) };
+    }
     if (url.pathname === "/watch" && !url.searchParams.has("v")) return { list, mix };
 }
 

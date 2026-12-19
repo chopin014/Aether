@@ -390,12 +390,45 @@ describe("WatchTogetherViewModel", () => {
             ]);
         });
 
-        it("puts the linked video first when the playlist does not list it", async () => {
+        it("adds just the linked video when the listed videos do not include it, and says so", async () => {
             youTube();
             resolvePlaylist.mockResolvedValue(ids(2));
             vm.setDraft(`https://www.youtube.com/watch?v=vid00000009&list=${LIST}`);
             await vm.submitDraft("play");
-            expect(lastState().items.map((item) => item.ref)).toEqual(["vid00000009", "vid00000000", "vid00000001"]);
+            expect(lastState().items.map((item) => item.ref)).toEqual(["vid00000009"]);
+            expect(vm.getSnapshot().addStatus).toMatch(/^Added just this video/);
+        });
+
+        it("starts at the occurrence of a repeated video that the link's index names", async () => {
+            youTube();
+            // The playlist has vid…01 twice, at positions 2 and 4.
+            resolvePlaylist.mockResolvedValue([
+                "vid00000000",
+                "vid00000001",
+                "vid00000002",
+                "vid00000001",
+                "vid00000003",
+            ]);
+            vm.setDraft(`https://www.youtube.com/watch?v=vid00000001&list=${LIST}&index=4`);
+            await vm.submitDraft("play");
+            expect(lastState().items.map((item) => item.ref)).toEqual(["vid00000001", "vid00000003"]);
+        });
+
+        it("adds just the video when its index is past what YouTube lists, even if it appears earlier", async () => {
+            youTube();
+            resolvePlaylist.mockResolvedValue(ids(200));
+            vm.setDraft(`https://www.youtube.com/watch?v=vid00000005&list=${LIST}&index=250`);
+            await vm.submitDraft("play");
+            expect(lastState().items.map((item) => item.ref)).toEqual(["vid00000005"]);
+            expect(vm.getSnapshot().addStatus).toMatch(/^Added just this video/);
+        });
+
+        it("falls back to the video's first appearance when the index no longer matches", async () => {
+            youTube();
+            resolvePlaylist.mockResolvedValue(ids(5));
+            vm.setDraft(`https://www.youtube.com/watch?v=vid00000003&list=${LIST}&index=2`);
+            await vm.submitDraft("play");
+            expect(lastState().items.map((item) => item.ref)).toEqual(["vid00000003", "vid00000004"]);
         });
 
         it("stops at what the queue holds and says how many were left out", async () => {

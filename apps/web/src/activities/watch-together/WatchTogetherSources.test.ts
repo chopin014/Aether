@@ -113,15 +113,17 @@ describe("parsePlaylistLink", () => {
     });
 
     it.each([
-        [`https://www.youtube.com/watch?v=aqz-KE-bpKQ&list=${list}&index=3`, undefined],
-        [`https://youtu.be/aqz-KE-bpKQ?list=${list}&t=90`, 90],
-        [`https://music.youtube.com/watch?v=aqz-KE-bpKQ&list=${list}`, undefined],
-        [`https://m.youtube.com/watch?v=aqz-KE-bpKQ&list=${list}`, undefined],
-    ])("reads a video inside a playlist from %s", (text, start) => {
+        [`https://www.youtube.com/watch?v=aqz-KE-bpKQ&list=${list}&index=3`, undefined, 3],
+        [`https://youtu.be/aqz-KE-bpKQ?list=${list}&t=90`, 90, undefined],
+        [`https://music.youtube.com/watch?v=aqz-KE-bpKQ&list=${list}`, undefined, undefined],
+        [`https://m.youtube.com/watch?v=aqz-KE-bpKQ&list=${list}&index=0`, undefined, undefined],
+        [`https://m.youtube.com/watch?v=aqz-KE-bpKQ&list=${list}&index=two`, undefined, undefined],
+    ])("reads a video inside a playlist from %s", (text, start, index) => {
         expect(parsePlaylistLink(text)).toEqual({
             list,
             mix: false,
             video: { source: "youtube", ref: "aqz-KE-bpKQ", ...(start ? { start } : {}) },
+            ...(index ? { index } : {}),
         });
     });
 
