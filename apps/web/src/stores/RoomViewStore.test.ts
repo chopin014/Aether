@@ -28,7 +28,7 @@ import {
 import { RoomViewStore } from "./RoomViewStore";
 import { Action } from "../dispatcher/actions";
 import SettingsStore from "../settings/SettingsStore";
-import { lookUpWhileJoining, onServerJoined } from "../utils/servers/joinServer";
+import { lookUpWhileJoining, onServerJoined, onServerJoinFailed } from "../utils/servers/joinServer";
 import { NewChannelJoiner } from "./spaces/NewChannelJoiner";
 import { afterNextPaint } from "../utils/afterNextPaint";
 import { SlidingSyncManager } from "../SlidingSyncManager";
@@ -74,6 +74,7 @@ vi.mock("../Modal");
 vi.mock("../utils/servers/joinServer", () => ({
     lookUpWhileJoining: vi.fn(),
     onServerJoined: vi.fn().mockResolvedValue(undefined),
+    onServerJoinFailed: vi.fn(),
 }));
 
 // mock out the injected classes
@@ -285,7 +286,25 @@ describe("RoomViewStore", function () {
             await untilDispatch(Action.JoinRoomReady, dis);
             await vi.waitFor(() => expect(onServerJoined).toHaveBeenCalledWith(mockClient, roomId));
             // The server's channels were looked up alongside the join.
-            expect(lookUpWhileJoining).toHaveBeenCalledWith(mockClient, roomId);
+            expect(lookUpWhileJoining).toHaveBeenCalledWith(mockClient, roomId, undefined);
+        } finally {
+            settings.mockRestore();
+        }
+    });
+
+    it("passes on what a server was shown as, and takes it back out of the rail when its join fails", async () => {
+        const original = SettingsStore.getValue.bind(SettingsStore);
+        const settings = vi
+            .spyOn(SettingsStore, "getValue")
+            .mockImplementation((name, ...args) => (name === "feature_desktop_shell" ? true : original(name, ...args)));
+        try {
+            vi.mocked(mockClient.joinRoom).mockRejectedValueOnce(new MatrixError({}, 404));
+            const oob = { name: "Garden", roomType: "m.space" };
+            dis.dispatch({ action: Action.ViewRoom, room_id: roomId, auto_join: true, oob_data: oob });
+            await untilDispatch(Action.JoinRoomError, dis);
+            await vi.waitFor(() => expect(onServerJoinFailed).toHaveBeenCalledWith(roomId));
+            expect(lookUpWhileJoining).toHaveBeenCalledWith(mockClient, roomId, oob);
+            expect(onServerJoined).not.toHaveBeenCalled();
         } finally {
             settings.mockRestore();
         }

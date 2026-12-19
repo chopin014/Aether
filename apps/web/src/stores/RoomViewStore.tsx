@@ -811,7 +811,9 @@ export class RoomViewStore extends EventEmitter {
             const cli = MatrixClientPeg.safeGet();
             if (roomId && serverJoining) {
                 // Looked up alongside the join, so a server's channels are known once it is joined.
-                void serverJoining.then(({ lookUpWhileJoining }) => lookUpWhileJoining(cli, roomId)).catch(() => {});
+                void serverJoining
+                    .then(({ lookUpWhileJoining }) => lookUpWhileJoining(cli, roomId, payload.oob_data))
+                    .catch(() => {});
             }
             const joinedRoom = await retry<Room, MatrixError>(
                 // Shares a join of the same room already under way, such as a server's channel joined in the
@@ -841,6 +843,10 @@ export class RoomViewStore extends EventEmitter {
             }
         } catch (err) {
             logger.error("Error thrown while handling joinRoom", err);
+            if (roomId && serverJoining) {
+                // A server shown as being joined leaves the rail again.
+                void serverJoining.then(({ onServerJoinFailed }) => onServerJoinFailed(roomId)).catch(() => {});
+            }
             this.dis.dispatch<JoinRoomErrorPayload>({
                 action: Action.JoinRoomError,
                 roomId,

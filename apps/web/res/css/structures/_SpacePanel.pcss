@@ -245,6 +245,29 @@ Please see LICENSE files in the repository root for full details.
         line-height: 0;
     }
 
+    /* A server being joined: its avatar dimmed, with a spinner over its corner until the server arrives. */
+    .mx_SpaceButton_pendingAvatar {
+        position: relative;
+        border-radius: inherit;
+
+        > .mx_BaseAvatar {
+            opacity: 0.6;
+        }
+    }
+
+    .mx_SpaceButton_pendingSpinner {
+        position: absolute;
+        inset: auto -4px -4px auto;
+        display: flex;
+        padding: var(--cpd-space-0-5x);
+        border-radius: 50%;
+        background-color: var(--cpd-color-bg-canvas-default);
+
+        .mx_InlineSpinner {
+            line-height: 0;
+        }
+    }
+
     .mx_SpacePanel_badgeContainer {
         /* Create a flexbox to make aligning dot badges easier */
         display: flex;

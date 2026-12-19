@@ -1,5 +1,5 @@
 import { logger } from "matrix-js-sdk/src/logger";
-import { EventType, KnownMembership, type MatrixClient } from "matrix-js-sdk/src/matrix";
+import { EventType, KnownMembership, type MatrixClient, type Room, RoomType } from "matrix-js-sdk/src/matrix";
 
 import defaultDispatcher from "../../dispatcher/dispatcher";
 import { Action } from "../../dispatcher/actions";
@@ -10,6 +10,8 @@ import { SDKContextClass } from "../../contexts/SDKContextClass";
 import { ChooseServerChannelsDialog } from "../../components/views/dialogs/ChooseServerChannelsDialog";
 import { waitForRoom } from "../room/waitForRoom";
 import { UnjoinedChannelsStore } from "../../stores/spaces/UnjoinedChannelsStore";
+import { PendingServersStore } from "../../stores/spaces/PendingServersStore";
+import { type IOOBData } from "../../stores/ThreepidInviteStore";
 import {
     joinChannels,
     joinChannelsUntilHeldBack,
@@ -85,24 +87,65 @@ function isChannelOfJoinedServer(client: MatrixClient, roomId: string): boolean 
         );
 }
 
+/** Whether the user is in a room the client has. */
+const isIn = (room: Room | null): boolean => room?.getMyMembership() === KnownMembership.Join;
+
+/** Whether a joined server has arrived from the homeserver, so the rail can list it. */
+const hasArrived = (room: Room): boolean =>
+    room.getMyMembership() === KnownMembership.Join && !!room.currentState.getStateEvents(EventType.RoomCreate, "");
+
 /**
  * Start looking up what a room being joined holds, in case it is a server, so that its channels are known by the time
  * the join goes through rather than one round trip after it. Servers the user can see before joining, such as public
  * ones, answer; for the others, and for servers that keep some channels to their members, the lookup is made again
- * once they are joined. Rooms the client already has, and channels of the user's servers, are not looked up.
+ * once they are joined. Rooms the user is already in, and channels of the user's servers, are not looked up.
+ *
+ * A room known to be a server, from where the user found it or from the lookup, is shown in the server rail as being
+ * joined until it arrives.
  * @param client - The client joining.
  * @param roomId - The room being joined.
+ * @param known - What the room was shown as where the user found it, if anything.
  */
-export function lookUpWhileJoining(client: MatrixClient, roomId: string): void {
+export function lookUpWhileJoining(client: MatrixClient, roomId: string, known?: IOOBData): void {
     const now = Date.now();
     for (const [id, entry] of lookUpsWhileJoining) {
         if (now - entry.startedAt > LOOKUP_KEPT_MS) lookUpsWhileJoining.delete(id);
     }
-    if (!roomId.startsWith("!") || client.getRoom(roomId) || isChannelOfJoinedServer(client, roomId)) return;
+    // A room the client has but the user is not in, such as a server they left or are invited to, is joined anew.
+    const cached = client.getRoom(roomId);
+    if (!roomId.startsWith("!") || isIn(cached) || isChannelOfJoinedServer(client, roomId)) return;
+    if (known?.roomType === RoomType.Space || cached?.isSpaceRoom()) {
+        PendingServersStore.instance.add({
+            roomId,
+            name: known?.name || cached?.name || roomId,
+            avatarUrl: known?.avatarUrl ?? cached?.getMxcAvatarUrl() ?? undefined,
+        });
+    }
     const lookUp = listServerChildren(client, roomId);
-    // A failure is seen, and answered with a new lookup, by the join that uses it.
-    lookUp.catch(() => {});
     lookUpsWhileJoining.set(roomId, { client, startedAt: now, lookUp });
+    lookUp.then(
+        (children) => {
+            // Only while the join is still waiting: once it went through or failed, the join flow has taken over.
+            if (!children.isServer || lookUpsWhileJoining.get(roomId)?.lookUp !== lookUp) return;
+            if (isIn(client.getRoom(roomId))) return;
+            PendingServersStore.instance.add({
+                roomId,
+                name: children.name || known?.name || roomId,
+                avatarUrl: children.avatarUrl ?? known?.avatarUrl,
+            });
+        },
+        // A failure is seen, and answered with a new lookup, by the join that uses it.
+        () => {},
+    );
+}
+
+/**
+ * Undo what started alongside a join that failed: the server leaves the rail again.
+ * @param roomId - The room whose join failed.
+ */
+export function onServerJoinFailed(roomId: string): void {
+    lookUpsWhileJoining.delete(roomId);
+    PendingServersStore.instance.remove(roomId);
 }
 
 /** What a server just joined holds: from the lookup started alongside the join if it answered, otherwise looked up now. */
@@ -144,6 +187,11 @@ function openJoinedChannel(spaceId: string, roomId: string): void {
  * the channels are joined as soon as the server is, and the first text channel opens the moment it is joined.
  */
 export async function onServerJoined(client: MatrixClient, spaceId: string): Promise<void> {
+    const pending = PendingServersStore.instance;
+    if (pending.has(spaceId)) {
+        // Shown in the rail as being joined until the server itself is there to show.
+        void waitForRoom(client, spaceId, hasArrived).finally(() => pending.remove(spaceId));
+    }
     let children: ServerChildren;
     try {
         children = await lookUpJoinedServer(client, spaceId);
@@ -151,7 +199,10 @@ export async function onServerJoined(client: MatrixClient, spaceId: string): Pro
         logger.warn("Could not list the channels of a joined server", error);
         return;
     }
-    if (!children.isServer) return;
+    if (!children.isServer) {
+        pending.remove(spaceId);
+        return;
+    }
     // The channel list shows these as soon as the server arrives, without looking them up again.
     UnjoinedChannelsStore.instance.remember(client, spaceId, children);
     const { channels } = children;
@@ -182,13 +233,7 @@ export async function onServerJoined(client: MatrixClient, spaceId: string): Pro
         return;
     }
     // The picker shows the server itself, so it waits for sync to bring it.
-    const space = await waitForRoom(
-        client,
-        spaceId,
-        (room) =>
-            room.getMyMembership() === KnownMembership.Join &&
-            !!room.currentState.getStateEvents(EventType.RoomCreate, ""),
-    );
+    const space = await waitForRoom(client, spaceId, hasArrived);
     if (!space?.isSpaceRoom()) return;
     Modal.createDialog(ChooseServerChannelsDialog, { client, space, channels });
 }
