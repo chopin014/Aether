@@ -1967,6 +1967,10 @@
             "play_for_everyone": "Play for everyone",
             "play_now": "Play now",
             "player_label": "Shared player: %(title)s",
+            "playlist_choice": "This link is part of a playlist",
+            "playlist_from_video": "Playlist from this video",
+            "playlist_hint": "Adds the videos in this playlist to the queue, in order. Private and removed videos are skipped.",
+            "playlist_just_video": "Just this video",
             "previous": "Previous",
             "queue": {
                 "one": "Queue (%(count)s item)",

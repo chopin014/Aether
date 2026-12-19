@@ -5,8 +5,12 @@ import {
     encodeMessage,
     isNewer,
     parseMessage,
+    parseState,
     WATCH_MAX_ITEMS,
     WATCH_MAX_PAYLOAD_BYTES,
+    WATCH_MAX_POSITION,
+    WATCH_MIN_POSITION,
+    WATCH_MAX_USER_ID,
     WATCH_RATES,
     WATCH_START_LEAD_SECONDS,
     WATCH_STATE,
@@ -14,6 +18,14 @@ import {
     type WatchItem,
     type WatchState,
 } from "./WatchTogetherProtocol";
+
+/**
+ * A playback position within the range everyone accepts. Positions move on by themselves while playing, so one that
+ * was valid when a state was made can pass the limit by the time it is sent; the others would then refuse the state.
+ */
+function sendablePosition(position: number): number {
+    return Math.min(WATCH_MAX_POSITION, Math.max(WATCH_MIN_POSITION, position));
+}
 
 /** The reliable, encrypted call data channel; senders are verified call participants. */
 export interface WatchTransport {
@@ -25,6 +37,13 @@ export interface WatchTransport {
 export class WatchQueueFullError extends Error {
     public constructor() {
         super("queue_full");
+    }
+}
+
+/** Thrown for a change the others in the call would refuse, such as a start time out of range. */
+export class WatchStateRejectedError extends Error {
+    public constructor() {
+        super("state_rejected");
     }
 }
 
@@ -43,6 +62,11 @@ type Events = {
 
 /** A joiner asks again at these delays, since people already in the call may not be listening to them yet. */
 const SYNC_RETRY_MS = [1000, 3000, 7000];
+/**
+ * Bytes kept free when filling the queue in one go, so later changes to the same queue, whose positions and
+ * revisions take more digits, still fit in a message.
+ */
+const PAYLOAD_HEADROOM_BYTES = 200;
 /** Going back within this many seconds of an item's start goes to the previous item instead of restarting it. */
 const PREVIOUS_RESTART_SECONDS = 3;
 
@@ -161,6 +185,43 @@ export class WatchTogetherSession extends TypedEventEmitter<WatchTogetherSession
         } else {
             this.commit({ items: queue });
         }
+    }
+
+    /**
+     * How many of `items`, taken in order, {@link enqueue} or {@link playNow} could add now: the queue holds at most
+     * {@link WATCH_MAX_ITEMS}, and the whole state has to fit in one message. Adding to an empty queue starts a new
+     * one, so all of the room is free. Whoever changes the queue next, such as pausing it, signs the state with their
+     * own user ID, so the size is worked out with the longest one possible.
+     */
+    public capacityFor(items: readonly WatchItem[]): number {
+        const state = this._state;
+        const existing = state?.items.length ? state.items : [];
+        const sizeWith = (count: number): number =>
+            encodeMessage({
+                type: WATCH_STATE,
+                state: {
+                    session: state?.session ?? randomId(),
+                    revision: Math.max(this.highestRevision, state?.revision ?? 0) + 1,
+                    author: "@".padEnd(Math.max(WATCH_MAX_USER_ID, this.userId.length), "x"),
+                    origin: this.origin,
+                    items: [...existing, ...items.slice(0, count)],
+                    index: Math.max(0, existing.length + count - 1),
+                    playing: true,
+                    position: this.position(),
+                    rate: state?.rate ?? 1,
+                    ended: false,
+                },
+            }).byteLength;
+        const budget = WATCH_MAX_PAYLOAD_BYTES - PAYLOAD_HEADROOM_BYTES;
+        let low = 0;
+        let high = Math.max(0, Math.min(items.length, WATCH_MAX_ITEMS - existing.length));
+        // The size grows with every item, so the largest count that fits is found by halving.
+        while (low < high) {
+            const mid = Math.ceil((low + high) / 2);
+            if (sizeWith(mid) <= budget) low = mid;
+            else high = mid - 1;
+        }
+        return low;
     }
 
     /** Plays items straight away, after the current one, keeping the rest of the queue to come after them. */
@@ -307,7 +368,7 @@ export class WatchTogetherSession extends TypedEventEmitter<WatchTogetherSession
             ended: false,
             ...base,
             ...patch,
-            position: patch.position ?? this.position(at),
+            position: sendablePosition(patch.position ?? this.position(at)),
             revision: Math.max(this.highestRevision, base?.revision ?? 0) + 1,
             author: this.userId,
             origin: this.origin,
@@ -315,6 +376,8 @@ export class WatchTogetherSession extends TypedEventEmitter<WatchTogetherSession
         if (encodeMessage({ type: WATCH_STATE, state: next }).byteLength > WATCH_MAX_PAYLOAD_BYTES) {
             throw new WatchQueueFullError();
         }
+        // The others check every state they receive; one they would refuse must not play here alone either.
+        if (!parseState(next)) throw new WatchStateRejectedError();
         this.highestRevision = next.revision;
         this.adopt(next, true, at);
         this.broadcast();
@@ -323,7 +386,7 @@ export class WatchTogetherSession extends TypedEventEmitter<WatchTogetherSession
     private broadcast(): void {
         const state = this._state;
         if (!state) return;
-        this.send({ type: WATCH_STATE, state: { ...state, position: this.position() } });
+        this.send({ type: WATCH_STATE, state: { ...state, position: sendablePosition(this.position()) } });
     }
 
     private send(message: Parameters<typeof encodeMessage>[0]): void {
