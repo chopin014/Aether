@@ -607,7 +607,13 @@ export class RoomViewStore extends EventEmitter {
                     viaServers: payload.via_servers,
                     wasContextSwitch: payload.context_switch,
                     viewingCall,
+                    // Set again below when this room is joined; a join of the room left is not this one's.
+                    joining: false,
                 });
+                // A room opened to be joined is joined straight away: the join needs nothing the subscription
+                // brings, and for a room the user is not in yet, the subscription usually only finds that the server
+                // has nothing to send. Waiting for it first would put a whole sync round trip before the join.
+                if (payload.auto_join) this.joinViewedRoom({ ...payload, room_id: payload.room_id });
                 // set this room as the room subscription. We need to await for it as this will fetch
                 // all room state for this room, which is required before we get the state below.
                 const visibility = await this.stores.slidingSyncManager.setRoomVisible(payload.room_id);
@@ -623,11 +629,17 @@ export class RoomViewStore extends EventEmitter {
                 // Re-fire the payload: we won't re-process it because the prev room ID == payload room ID now
                 this.dis.dispatch<ViewRoomPayload>({
                     ...payload,
+                    // Joined above already.
+                    auto_join: false,
                     sliding_sync_loaded: true,
                 });
                 return;
             }
 
+            // A join started while the room's subscription was set up is under way or over: the room view keeps
+            // showing it rather than a preview of the room.
+            const joinedMeanwhile =
+                payload.sliding_sync_loaded === true && this.state.roomId === payload.room_id && this.state.joining;
             const newState: Partial<State> = {
                 roomId: payload.room_id,
                 roomAlias: payload.room_alias ?? null,
@@ -637,9 +649,9 @@ export class RoomViewStore extends EventEmitter {
                 roomLoading: false,
                 roomLoadError: null,
                 // should peek by default
-                shouldPeek: payload.should_peek === undefined ? true : payload.should_peek,
+                shouldPeek: joinedMeanwhile ? false : payload.should_peek === undefined ? true : payload.should_peek,
                 // have we sent a join request for this room and are waiting for a response?
-                joining: payload.joining || false,
+                joining: payload.joining || joinedMeanwhile,
                 // Reset replyingToEvent because we don't want cross-room because bad UX
                 replyingToEvent: null,
                 viaServers: payload.via_servers ?? [],
@@ -659,23 +671,7 @@ export class RoomViewStore extends EventEmitter {
 
             this.setState(newState);
 
-            if (payload.auto_join) {
-                const joinPayload: JoinRoomPayload = {
-                    ...payload,
-                    action: Action.JoinRoom,
-                    roomId: payload.room_id,
-                    metricsTrigger: payload.metricsTrigger as JoinRoomPayload["metricsTrigger"],
-                    canAskToJoin: SettingsStore.getValue("feature_ask_to_join"),
-                };
-                // Explicitly pass viaServers in case state doesn't contain the same due to
-                // some race issues.
-                if (payload.via_servers) {
-                    joinPayload.opts = {
-                        viaServers: payload.via_servers,
-                    };
-                }
-                this.dis.dispatch<JoinRoomPayload>(joinPayload);
-            }
+            if (payload.auto_join) this.joinViewedRoom({ ...payload, room_id: payload.room_id });
 
             if (room) {
                 await setMarkedUnreadState(room, MatrixClientPeg.safeGet(), false);
@@ -753,6 +749,25 @@ export class RoomViewStore extends EventEmitter {
             roomLoading: false,
             roomLoadError: payload.err,
         });
+    }
+
+    /** Join the room a view request opened to be joined. */
+    private joinViewedRoom(payload: ViewRoomPayload & { room_id: string }): void {
+        const joinPayload: JoinRoomPayload = {
+            ...payload,
+            action: Action.JoinRoom,
+            roomId: payload.room_id,
+            metricsTrigger: payload.metricsTrigger as JoinRoomPayload["metricsTrigger"],
+            canAskToJoin: SettingsStore.getValue("feature_ask_to_join"),
+        };
+        // Explicitly pass viaServers in case state doesn't contain the same due to
+        // some race issues.
+        if (payload.via_servers) {
+            joinPayload.opts = {
+                viaServers: payload.via_servers,
+            };
+        }
+        this.dis.dispatch<JoinRoomPayload>(joinPayload);
     }
 
     private async joinRoom(payload: JoinRoomPayload): Promise<void> {

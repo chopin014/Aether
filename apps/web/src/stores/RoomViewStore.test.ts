@@ -1343,6 +1343,24 @@ describe("RoomViewStore", function () {
             expect(setRoomVisible).toHaveBeenCalledWith(room.roomId);
         });
 
+        it("joins a room opened to be joined without waiting for its subscription", async () => {
+            const visible = Promise.withResolvers<"known" | "absent" | "timeout" | "replaced">();
+            vi.spyOn(slidingSyncManager, "setRoomVisible").mockReturnValue(visible.promise);
+            // The join stays under way, so the room view must keep showing it once the subscription is set up.
+            vi.mocked(mockClient.joinRoom).mockReturnValueOnce(new Promise(() => {}));
+            dis.dispatch({ action: Action.ViewRoom, room_id: "!new:localhost", auto_join: true });
+            await vi.waitFor(() => expect(mockClient.joinRoom).toHaveBeenCalledTimes(1));
+            expect(mockClient.joinRoom).toHaveBeenCalledWith("!new:localhost", expect.anything());
+
+            visible.resolve("absent");
+            await vi.waitFor(() => expect(roomViewStore.isRoomLoading()).toBe(false));
+            expect(roomViewStore.getRoomId()).toBe("!new:localhost");
+            expect(roomViewStore.isJoining()).toBe(true);
+            expect(roomViewStore.shouldPeek()).toBe(false);
+            // Not joined a second time when the view request is fired again.
+            expect(mockClient.joinRoom).toHaveBeenCalledTimes(1);
+        });
+
         it("opens a room the server did not send, so the room view can offer to join it", async () => {
             vi.spyOn(slidingSyncManager, "setRoomVisible").mockResolvedValue("absent");
             dis.dispatch({ action: Action.ViewRoom, room_id: "!missing:localhost" });
