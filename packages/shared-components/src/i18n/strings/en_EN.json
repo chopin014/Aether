@@ -1229,6 +1229,7 @@
             "host_menu_label": "Players",
             "host_paused": "Input paused",
             "host_players": "Players %(count)s/%(seats)s",
+            "join_control_unverified": "Needs this device to be verified. Verify it in Settings, under Sessions.",
             "join_controller": "Play with a controller",
             "join_controller_missing": "Connect a controller first",
             "join_controller_ready": "Plays as %(type)s",

@@ -891,6 +891,19 @@ describe("keyboard and mouse control, for a guest", () => {
         expect(vm.requestToPlay).not.toHaveBeenCalled();
     });
 
+    it("says the keyboard and mouse need this device verified, rather than asking in vain", async () => {
+        const { vm } = renderGuest(offer({ controlNeedsVerifiedDevice: true }));
+        await userEvent.click(screen.getByRole("button", { name: "Join in" }));
+        const control = screen.getByRole("button", { name: "Use keyboard and mouse" });
+        expect(control).toBeDisabled();
+        expect(control).toHaveAccessibleDescription(
+            "Needs this device to be verified. Verify it in Settings, under Sessions.",
+        );
+        await userEvent.click(screen.getByRole("button", { name: "Play with a controller" }));
+        expect(vm.requestToPlay).toHaveBeenCalledWith(bob.userId);
+        expect(vm.requestControl).not.toHaveBeenCalled();
+    });
+
     it("does not offer control the sharer cannot give", async () => {
         const { vm } = renderGuest(offer({ control: false }));
         await userEvent.click(screen.getByRole("button", { name: "Join in" }));
