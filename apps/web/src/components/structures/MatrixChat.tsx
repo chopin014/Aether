@@ -101,6 +101,7 @@ import ErrorBoundary from "../views/elements/ErrorBoundary";
 import VerificationRequestToast from "../views/toasts/VerificationRequestToast";
 import PerformanceMonitor, { PerformanceEntryNames } from "../../performance";
 import { markStartup } from "../../performance/StartupTimings";
+import { serverConfigChecked } from "../../utils/ServerConfigCheck";
 import { prefetchAliasPreview } from "../../performance/AliasRoomSummary";
 import UIStore, { UI_EVENTS } from "../../stores/UIStore";
 import SoftLogout from "./auth/SoftLogout";
@@ -722,8 +723,10 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
                     abortSignal: this.loadSessionAbortController.signal,
                 });
             })
-            .then((loadedSession) => {
+            .then(async (loadedSession) => {
                 if (!loadedSession) {
+                    // Signing in or registering offers what the default server says it supports.
+                    await serverConfigChecked();
                     // fall back to showing the welcome screen... unless we have a 3pid invite pending
                     if (
                         ThreepidInviteStore.instance.pickBestInvite() &&
