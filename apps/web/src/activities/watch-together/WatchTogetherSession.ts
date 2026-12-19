@@ -8,6 +8,7 @@ import {
     parseState,
     WATCH_MAX_ITEMS,
     WATCH_MAX_PAYLOAD_BYTES,
+    WATCH_MAX_USER_ID,
     WATCH_RATES,
     WATCH_START_LEAD_SECONDS,
     WATCH_STATE,
@@ -179,7 +180,8 @@ export class WatchTogetherSession extends TypedEventEmitter<WatchTogetherSession
     /**
      * How many of `items`, taken in order, {@link enqueue} or {@link playNow} could add now: the queue holds at most
      * {@link WATCH_MAX_ITEMS}, and the whole state has to fit in one message. Adding to an empty queue starts a new
-     * one, so all of the room is free.
+     * one, so all of the room is free. Whoever changes the queue next, such as pausing it, signs the state with their
+     * own user ID, so the size is worked out with the longest one possible.
      */
     public capacityFor(items: readonly WatchItem[]): number {
         const state = this._state;
@@ -190,7 +192,7 @@ export class WatchTogetherSession extends TypedEventEmitter<WatchTogetherSession
                 state: {
                     session: state?.session ?? randomId(),
                     revision: Math.max(this.highestRevision, state?.revision ?? 0) + 1,
-                    author: this.userId,
+                    author: "@".padEnd(Math.max(WATCH_MAX_USER_ID, this.userId.length), "x"),
                     origin: this.origin,
                     items: [...existing, ...items.slice(0, count)],
                     index: Math.max(0, existing.length + count - 1),

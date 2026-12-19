@@ -354,8 +354,8 @@ describe("WatchTogetherSession", () => {
         const fits = alice.capacityFor(long);
         expect(fits).toBeGreaterThan(10);
         expect(fits).toBeLessThan(WATCH_MAX_ITEMS - 1);
-        // Two more items take more than the room kept free for later changes.
-        expect(() => alice.enqueue(long.slice(0, fits + 2))).toThrow(WatchQueueFullError);
+        // A few more items take more than the room kept free for later changes.
+        expect(() => alice.enqueue(long.slice(0, fits + 4))).toThrow(WatchQueueFullError);
 
         const before = call.sent.length;
         alice.enqueue(long.slice(0, fits));
@@ -369,7 +369,29 @@ describe("WatchTogetherSession", () => {
         alice.seek(1234.5678);
         alice.setPlaying(false);
         alice.setRate(1.75);
-        expect(alice.capacityFor([item("more")])).toBe(0);
+        expect(alice.capacityFor([item("more", { title: "t".repeat(120) })])).toBe(0);
+    });
+
+    it("leaves room for anyone in the call to change a queue filled to capacity", async () => {
+        const alice = join("alice");
+        // The longest user ID Matrix allows: "@" + name + ":example.org" is 255 characters.
+        const longName = "b".repeat(255 - "@:example.org".length);
+        const bob = join(longName);
+        const long = Array.from({ length: WATCH_MAX_ITEMS }, (_, i) =>
+            item(`p${i}`, { title: `${i} ${"t".repeat(110)}`, channel: "c".repeat(60) }),
+        );
+        alice.start(long.slice(0, alice.capacityFor(long)));
+        await vi.advanceTimersByTimeAsync(call.latency);
+        expect(bob.state?.items.length).toBe(alice.state?.items.length);
+
+        await vi.advanceTimersByTimeAsync(123_456);
+        bob.seek(1234.5678);
+        bob.setPlaying(false);
+        bob.setRate(1.75);
+        bob.setPlaying(true);
+        await vi.advanceTimersByTimeAsync(call.latency);
+        expect(alice.state?.author).toBe(`@${longName}:example.org`);
+        expect(alice.state?.rate).toBe(1.75);
     });
 
     it("forgets the activity locally on leaving, without telling anyone", async () => {
