@@ -118,6 +118,7 @@ describe("DesktopVoiceControlsViewModel", () => {
             return state;
         });
         call.setAudioOutputEnabled = vi.fn();
+        call.leftOnPurpose = vi.fn(() => false);
         call.disconnect = vi.fn(async () => {
             store.connectedCalls.clear();
             store.emit(CallStoreEvent.ConnectedCalls);
@@ -567,6 +568,32 @@ describe("DesktopVoiceControlsViewModel", () => {
             call.emit(CallEvent.Participants, present, new Map());
             vi.advanceTimersByTime(PARTICIPANT_LEAVE_GRACE_MS * 2);
             expect(playDesktopVoiceSound).not.toHaveBeenCalled();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+    it("sounds someone leaving at once when their device said it is leaving", async () => {
+        await connectMedia();
+        vi.mocked(playDesktopVoiceSound).mockClear();
+        const alice = { userId: "@alice:example.org" } as RoomMember;
+        const bob = { userId: "@bob:example.org" } as RoomMember;
+        vi.mocked(call.leftOnPurpose).mockImplementation((userId) => userId === alice.userId);
+        vi.useFakeTimers();
+        try {
+            // Bob drops out without saying so: his cue waits for the grace period, but goes with Alice's.
+            call.emit(
+                CallEvent.Participants,
+                new Map([[alice, new Set(["A"])]]),
+                new Map([
+                    [alice, new Set(["A"])],
+                    [bob, new Set(["B"])],
+                ]),
+            );
+            expect(playDesktopVoiceSound).not.toHaveBeenCalled();
+            call.emit(CallEvent.Participants, new Map(), new Map([[alice, new Set(["A"])]]));
+            expect(playDesktopVoiceSound).toHaveBeenCalledExactlyOnceWith("userLeft");
+            vi.advanceTimersByTime(PARTICIPANT_LEAVE_GRACE_MS * 2);
+            expect(playDesktopVoiceSound).toHaveBeenCalledOnce();
         } finally {
             vi.useRealTimers();
         }

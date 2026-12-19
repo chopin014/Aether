@@ -1299,6 +1299,15 @@ export class ElementCall extends Call {
     }
 
     /**
+     * Whether someone left this call on purpose a moment ago: a device of theirs said farewell as it left (Aether's
+     * call farewell). Others' memberships also disappear when their connection drops and comes back, which this
+     * tells apart. Clients that do not say farewell are never reported as leaving on purpose.
+     */
+    public leftOnPurpose(userId: string): boolean {
+        return this.session.aetherLeftOnPurpose(userId);
+    }
+
+    /**
      * Who has a membership but no media connection, and who has one, while this device's media connection is up; null
      * while it is not (see DmCallRinger.reportWaitingForMedia).
      */

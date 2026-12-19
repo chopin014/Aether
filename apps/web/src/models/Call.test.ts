@@ -1298,6 +1298,12 @@ describe("ElementCall with the React component embedding", () => {
         }
     });
 
+    it("tells someone who said farewell as they left apart from someone whose connection dropped", () => {
+        vi.spyOn(call.session, "aetherLeftOnPurpose").mockImplementation((userId) => userId === "@alice:example.org");
+        expect(call.leftOnPurpose("@alice:example.org")).toBe(true);
+        expect(call.leftOnPurpose("@bob:example.org")).toBe(false);
+    });
+
     it("leaves a call session joined early when the user leaves before Element Call took it over", async () => {
         enabledSettings.add("feature_desktop_shell");
         const session = client.matrixRTC.getRoomSession(room);
