@@ -2038,6 +2038,7 @@ export class SlidingSyncManager {
                     client,
                     anchors,
                     () => session.isOwner && session.isCurrent(adoption.generation) && this.slidingSync === slidingSync,
+                    (roomId) => this.markLeftWhileAway(client, cache, [roomId]),
                 ),
             };
         }

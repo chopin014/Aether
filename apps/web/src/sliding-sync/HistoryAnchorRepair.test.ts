@@ -6,6 +6,7 @@ import {
     EventTimelineSet,
     EventType,
     type MatrixClient,
+    MatrixError,
     MatrixEvent,
     Room,
     TimelineWindow,
@@ -43,9 +44,10 @@ describe("HistoryAnchorRepair", () => {
         const timeline = room.getLiveTimeline();
         timeline.setPaginationToken(null, EventTimeline.BACKWARDS);
         let current = true;
-        const repair = new HistoryAnchorRepair(client, new Map([[roomId, "$anchor"]]), () => current);
+        const onLeft = vi.fn();
+        const repair = new HistoryAnchorRepair(client, new Map([[roomId, "$anchor"]]), () => current, onLeft);
         const token = vi.spyOn(client, "getBackwardsTokenBefore").mockResolvedValue("found");
-        return { client, room, timeline, repair, token, stop: () => (current = false) };
+        return { client, room, timeline, repair, token, onLeft, stop: () => (current = false) };
     }
 
     it("repairs the restored main timeline that starts at its anchor", async () => {
@@ -150,6 +152,72 @@ describe("HistoryAnchorRepair", () => {
         expect(repair.canRepair(timeline)).toBe(true);
         await repair.repair(timeline);
         expect(timeline.getPaginationToken(EventTimeline.BACKWARDS)).toBe("found");
+    });
+
+    describe("when the server will not serve the anchor", () => {
+        const refused = (status: number): MatrixError =>
+            new MatrixError({ errcode: status === 404 ? "M_NOT_FOUND" : "M_FORBIDDEN" }, status);
+
+        it.each([404, 403])(
+            "rebuilds a still-joined room's live timeline once, never asking for the anchor again (%s)",
+            async (status) => {
+                const { client, room, repair, timeline, token, onLeft } = await setup();
+                token.mockRejectedValue(refused(status));
+                const joined = vi.spyOn(client, "getJoinedRooms").mockResolvedValue({ joined_rooms: [roomId] });
+                const rebuilt = Promise.withResolvers<void>();
+                const refresh = vi.spyOn(room, "refreshLiveTimeline").mockReturnValue(rebuilt.promise);
+
+                const repairing = repair.repair(timeline);
+                await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+                // Until the timeline is rebuilt, its history is unresolved rather than ending at the anchor.
+                expect(repair.canRepair(timeline)).toBe(true);
+                rebuilt.resolve();
+                await repairing;
+
+                expect(repair.canRepair(timeline)).toBe(false);
+                await repair.repair(timeline);
+                expect(token).toHaveBeenCalledOnce();
+                expect(joined).toHaveBeenCalledOnce();
+                expect(refresh).toHaveBeenCalledOnce();
+                expect(onLeft).not.toHaveBeenCalled();
+            },
+        );
+
+        it("drops a room the user is no longer in", async () => {
+            const { client, room, repair, timeline, token, onLeft } = await setup();
+            token.mockRejectedValue(refused(403));
+            vi.spyOn(client, "getJoinedRooms").mockResolvedValue({ joined_rooms: [] });
+            const refresh = vi.spyOn(room, "refreshLiveTimeline");
+            await repair.repair(timeline);
+            expect(onLeft).toHaveBeenCalledWith(roomId);
+            expect(refresh).not.toHaveBeenCalled();
+            expect(repair.canRepair(timeline)).toBe(false);
+        });
+
+        it("checks the membership again on a later back-page when it could not, without asking for the anchor", async () => {
+            const { client, room, repair, timeline, token } = await setup();
+            token.mockRejectedValue(refused(404));
+            const joined = vi.spyOn(client, "getJoinedRooms").mockRejectedValueOnce(new Error("offline"));
+            const refresh = vi.spyOn(room, "refreshLiveTimeline").mockResolvedValue();
+            await expect(repair.repair(timeline)).rejects.toThrow("offline");
+            expect(repair.canRepair(timeline)).toBe(true);
+
+            joined.mockResolvedValue({ joined_rooms: [roomId] });
+            await repair.repair(timeline);
+            expect(token).toHaveBeenCalledOnce();
+            expect(refresh).toHaveBeenCalledOnce();
+        });
+
+        it("does not try again when the timeline could not be rebuilt", async () => {
+            const { client, room, repair, timeline, token } = await setup();
+            token.mockRejectedValue(refused(404));
+            vi.spyOn(client, "getJoinedRooms").mockResolvedValue({ joined_rooms: [roomId] });
+            const refresh = vi.spyOn(room, "refreshLiveTimeline").mockRejectedValue(new Error("offline"));
+            await repair.repair(timeline);
+            await repair.repair(timeline);
+            expect(token).toHaveBeenCalledOnce();
+            expect(refresh).toHaveBeenCalledOnce();
+        });
     });
 
     it("lets a timeline window read history past the lost token", async () => {

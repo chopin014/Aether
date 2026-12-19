@@ -2976,9 +2976,15 @@ describe("SlidingSyncManager", () => {
                     const repair = manager.historyRepairFor(client) as unknown as {
                         anchors: Map<string, string>;
                         isCurrent(): boolean;
+                        onLeft(roomId: string): void;
                     };
                     expect(repair.anchors).toEqual(new Map([["!a", "$a"]]));
                     expect(manager.historyRepairFor(stubClient())).toBeUndefined();
+                    // A room whose anchor the server refuses, and that the user turns out to have left, is dropped.
+                    const forget = vi.spyOn(SlidingSyncCache.prototype, "forgetRooms");
+                    repair.onLeft("!a");
+                    expect(manager.wasLeftWhileAway("!a")).toBe(true);
+                    expect(forget).toHaveBeenCalledWith(["!a"]);
                     expect(repair.isCurrent()).toBe(true);
                     session.retire();
                     expect(repair.isCurrent()).toBe(false);
