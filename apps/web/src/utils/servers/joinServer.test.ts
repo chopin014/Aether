@@ -118,6 +118,32 @@ describe("server joining", () => {
         expect(pendingIds()).toEqual([SPACE]);
     });
 
+    it("shows a server the client has but the user left, or is invited to, in the rail while it is joined", async () => {
+        for (const membership of [KnownMembership.Leave, KnownMembership.Invite]) {
+            const cached = {
+                roomId: SPACE,
+                name: "Garden",
+                isSpaceRoom: () => true,
+                getMyMembership: () => membership,
+                getMxcAvatarUrl: () => "mxc://x/a",
+            };
+            const rejoining = { ...client, getRoom: () => cached } as unknown as MatrixClient;
+            const lookUp = Promise.withResolvers<ReturnType<typeof server>>();
+            vi.mocked(listServerChildren).mockReturnValueOnce(lookUp.promise);
+            lookUpWhileJoining(rejoining, SPACE);
+            expect(PendingServersStore.instance.servers).toEqual([
+                { roomId: SPACE, name: "Garden", avatarUrl: "mxc://x/a" },
+            ]);
+            expect(listServerChildren).toHaveBeenLastCalledWith(rejoining, SPACE);
+
+            // The lookup's answer still finds the user outside the server, so it stays shown.
+            lookUp.resolve(server([]));
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(pendingIds()).toEqual([SPACE]);
+            onServerJoinFailed(SPACE);
+        }
+    });
+
     it("leaves the rail alone when the join is over before the lookup answers", async () => {
         const lookUp = Promise.withResolvers<ReturnType<typeof server>>();
         vi.mocked(listServerChildren).mockReturnValueOnce(lookUp.promise);
@@ -286,8 +312,11 @@ describe("server joining", () => {
         ]);
     });
 
-    it("looks nothing up while joining a room the client has or a channel of a joined server", () => {
-        const known = { ...client, getRoom: () => ({}) } as unknown as MatrixClient;
+    it("looks nothing up while joining a room the user is in or a channel of a joined server", () => {
+        const known = {
+            ...client,
+            getRoom: () => ({ getMyMembership: () => KnownMembership.Join }),
+        } as unknown as MatrixClient;
         lookUpWhileJoining(known, SPACE);
         const parent = {
             isSpaceRoom: () => true,

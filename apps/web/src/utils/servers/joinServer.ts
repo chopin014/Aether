@@ -87,6 +87,9 @@ function isChannelOfJoinedServer(client: MatrixClient, roomId: string): boolean 
         );
 }
 
+/** Whether the user is in a room the client has. */
+const isIn = (room: Room | null): boolean => room?.getMyMembership() === KnownMembership.Join;
+
 /** Whether a joined server has arrived from the homeserver, so the rail can list it. */
 const hasArrived = (room: Room): boolean =>
     room.getMyMembership() === KnownMembership.Join && !!room.currentState.getStateEvents(EventType.RoomCreate, "");
@@ -95,7 +98,7 @@ const hasArrived = (room: Room): boolean =>
  * Start looking up what a room being joined holds, in case it is a server, so that its channels are known by the time
  * the join goes through rather than one round trip after it. Servers the user can see before joining, such as public
  * ones, answer; for the others, and for servers that keep some channels to their members, the lookup is made again
- * once they are joined. Rooms the client already has, and channels of the user's servers, are not looked up.
+ * once they are joined. Rooms the user is already in, and channels of the user's servers, are not looked up.
  *
  * A room known to be a server, from where the user found it or from the lookup, is shown in the server rail as being
  * joined until it arrives.
@@ -108,9 +111,15 @@ export function lookUpWhileJoining(client: MatrixClient, roomId: string, known?:
     for (const [id, entry] of lookUpsWhileJoining) {
         if (now - entry.startedAt > LOOKUP_KEPT_MS) lookUpsWhileJoining.delete(id);
     }
-    if (!roomId.startsWith("!") || client.getRoom(roomId) || isChannelOfJoinedServer(client, roomId)) return;
-    if (known?.roomType === RoomType.Space) {
-        PendingServersStore.instance.add({ roomId, name: known.name || roomId, avatarUrl: known.avatarUrl });
+    // A room the client has but the user is not in, such as a server they left or are invited to, is joined anew.
+    const cached = client.getRoom(roomId);
+    if (!roomId.startsWith("!") || isIn(cached) || isChannelOfJoinedServer(client, roomId)) return;
+    if (known?.roomType === RoomType.Space || cached?.isSpaceRoom()) {
+        PendingServersStore.instance.add({
+            roomId,
+            name: known?.name || cached?.name || roomId,
+            avatarUrl: known?.avatarUrl ?? cached?.getMxcAvatarUrl() ?? undefined,
+        });
     }
     const lookUp = listServerChildren(client, roomId);
     lookUpsWhileJoining.set(roomId, { client, startedAt: now, lookUp });
@@ -118,7 +127,7 @@ export function lookUpWhileJoining(client: MatrixClient, roomId: string, known?:
         (children) => {
             // Only while the join is still waiting: once it went through or failed, the join flow has taken over.
             if (!children.isServer || lookUpsWhileJoining.get(roomId)?.lookUp !== lookUp) return;
-            if (client.getRoom(roomId)) return;
+            if (isIn(client.getRoom(roomId))) return;
             PendingServersStore.instance.add({
                 roomId,
                 name: children.name || known?.name || roomId,
