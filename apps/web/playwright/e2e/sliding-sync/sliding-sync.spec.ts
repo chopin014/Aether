@@ -218,6 +218,45 @@ test.describe("Sliding Sync", () => {
         await expect(page.getByText("After the restart")).toBeVisible();
     });
 
+    for (const newTimeline of [false, true]) {
+        test.describe(newTimeline ? "on the new timeline" : "on the legacy timeline", () => {
+            test.use({
+                config: { features: { feature_simplified_sliding_sync: true, feature_new_timeline: newTimeline } },
+            });
+
+            test("reads a resumed room's history past the events saved on this device", async ({
+                page,
+                app,
+                testRoom,
+            }) => {
+                test.slow();
+                await page.evaluate(() => localStorage.setItem("mx_labs_feature_feature_sliding_sync_resume", "true"));
+                await page.reload();
+                await page.getByRole("option", { name: "Open room Test Room" }).click();
+                // More than the 30 events saved for each room, so the saved timeline loses its history token.
+                for (let i = 1; i <= 40; i++) {
+                    await app.client.sendMessage(testRoom.roomId, `Message ${i}`);
+                }
+                await expect(page.getByText("Message 40", { exact: true })).toBeVisible();
+                await page.waitForTimeout(3000);
+
+                const firstRequest = page.waitForRequest("**/org.matrix.simplified_msc3575/sync**");
+                // Paging back, which the timeline may start by itself to fill the screen, finds the token again from
+                // the oldest saved event, then reads on from it.
+                const context = page.waitForRequest("**/context/**");
+                await page.reload();
+                expect(new URL((await firstRequest).url()).searchParams.get("pos")).toBeTruthy();
+                await expect(page.getByText("Message 40", { exact: true })).toBeVisible();
+
+                await expect(async () => {
+                    await app.timeline.scrollToTop();
+                    await expect(page.getByText("Message 1", { exact: true })).toBeAttached({ timeout: 1000 });
+                }).toPass();
+                await context;
+            });
+        });
+    }
+
     test.describe("in the desktop shell", () => {
         test.use({ config: { features: { feature_simplified_sliding_sync: true, feature_desktop_shell: true } } });
 
