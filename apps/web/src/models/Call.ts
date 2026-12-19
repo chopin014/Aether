@@ -1298,12 +1298,22 @@ export class ElementCall extends Call {
         return this.ringer?.absent ?? ElementCall.NOBODY;
     }
 
+    /** Remote users whose tiles are still waiting for media, so placeholder voice states from Element Call are suppressed. */
+    private waitingForMediaUsers: ReadonlySet<string> = ElementCall.NOBODY;
+
     /**
      * Who has a membership but no media connection, and who has one, while this device's media connection is up; null
      * while it is not (see DmCallRinger.reportWaitingForMedia).
      */
     public reportWaitingForMedia(waiting: ReadonlySet<string> | null, withMedia?: ReadonlySet<string>): void {
         this.ringer?.reportWaitingForMedia(waiting, withMedia);
+        const next = waiting ?? ElementCall.NOBODY;
+        const changed =
+            next.size !== this.waitingForMediaUsers.size ||
+            [...next].some((userId) => !this.waitingForMediaUsers.has(userId));
+        if (!changed) return;
+        this.waitingForMediaUsers = new Set(next);
+        this.handleVoiceStates(this.reportedVoiceStates);
     }
 
     /** The ringing, or who is absent from the call, changed (see DmCallRinger). */
@@ -1711,6 +1721,7 @@ export class ElementCall extends Call {
         this.joinCuePending = false;
         this.leaveCuePlayed = false;
         this.mediaConnectedSinceJoin = false;
+        this.waitingForMediaUsers = ElementCall.NOBODY;
         this.setJoinRequested(false);
         this.setConnectionStats(emptyCallConnectionStats("disconnected"));
         super.setDisconnected();
@@ -1782,11 +1793,14 @@ export class ElementCall extends Call {
     public handleVoiceStates(reported: readonly VoiceState[]): void {
         this.reportedVoiceStates = reported;
         // Our own deafen reaches others through the call, which may not be able to announce it, so our own row
-        // follows this device directly.
+        // follows this device directly. Remote participants still waiting for media are omitted so consumers keep
+        // showing their published room voice state instead of Element Call's pre-media muted placeholder.
         const ownUserId = this.client.getUserId();
-        const states = this.localDeafened
-            ? reported.map((state) => (state.userId === ownUserId ? { ...state, muted: true, deafened: true } : state))
-            : reported;
+        const states = reported
+            .filter((state) => state.userId === ownUserId || !this.waitingForMediaUsers.has(state.userId))
+            .map((state) =>
+                this.localDeafened && state.userId === ownUserId ? { ...state, muted: true, deafened: true } : state,
+            );
         const previous = this._voiceStates;
         if (
             states.length === previous.size &&

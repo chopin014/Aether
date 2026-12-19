@@ -11,7 +11,14 @@ import {
     type DesktopCallStageViewSnapshot,
     WATCH_TOGETHER_TILE_ID,
 } from "@element-hq/web-shared-components";
-import { ClientEvent, KnownMembership, type MatrixClient, type RoomMember } from "matrix-js-sdk/src/matrix";
+import {
+    ClientEvent,
+    KnownMembership,
+    type MatrixClient,
+    type MatrixEvent,
+    type RoomMember,
+    RoomStateEvent,
+} from "matrix-js-sdk/src/matrix";
 import { isVideoRoom } from "../../utils/video-rooms";
 import { mediaFromMxc } from "../../customisations/Media";
 
@@ -49,6 +56,11 @@ import {
     VoiceUserPreferencesEvent,
 } from "../../audio/desktop/VoiceUserPreferences";
 import { getServerVoiceMute, onServerVoiceMutesChanged } from "../../utils/call/serverVoiceMute";
+import {
+    getCallDeviceJoinedAt,
+    getPublishedVoiceState,
+    VOICE_STATE_EVENT_TYPE,
+} from "../../utils/call/publishedVoiceState";
 import { DesktopCallRingtone } from "../../audio/DesktopCallRingtone";
 
 /** The existing call engine and Matrix client shown by the desktop stage. */
@@ -66,8 +78,38 @@ const SHARE_COMPUTER_WAIT_MS = 5_000;
 const clampVolumePercent = (percent: number): number =>
     Number.isFinite(percent) ? Math.max(0, Math.min(MAX_USER_VOLUME * 100, Math.round(percent))) : 100;
 
+/**
+ * Mute and deafen for a remote participant before LiveKit delivers their media, combining what their active call
+ * devices published in room state with any server-level moderator mute.
+ */
+const remotePublishedVoiceState = (
+    client: MatrixClient,
+    call: ElementCall,
+    userId: string,
+): { audioEnabled: boolean; deafened: boolean } | undefined => {
+    const room = client.getRoom(call.roomId);
+    const serverMute = getServerVoiceMute(client, call.roomId, userId);
+    let devices: Iterable<string> | undefined;
+    for (const [member, deviceSet] of call.participants) {
+        if (member.userId === userId) {
+            devices = deviceSet;
+            break;
+        }
+    }
+    const published =
+        room?.currentState && devices
+            ? getPublishedVoiceState(room, userId, devices, getCallDeviceJoinedAt(client, room, userId))
+            : undefined;
+    if (!published && !serverMute.muted && !serverMute.deafened) return undefined;
+    return {
+        audioEnabled: !(published?.muted || serverMute.muted),
+        deafened: Boolean(published?.deafened || serverMute.deafened),
+    };
+};
+
 const mapParticipantTile = (
     client: MatrixClient,
+    call: ElementCall,
     item: AetherParticipantMediaItem,
     soundboardUsers?: ReadonlySet<string>,
 ): DesktopCallStageParticipantTile => {
@@ -81,6 +123,10 @@ const mapParticipantTile = (
     // What this user chose for the person on this device: their volume, a mute and a hidden camera.
     const preference = item.local ? undefined : VoiceUserPreferences.instance.get(item.userId);
     const videoHidden = preference?.videoDisabled ?? false;
+    // Until a remote participant's media connects, Element Call reports placeholder muted/un-deafened flags;
+    // keep their published room voice state so icons do not flip when joining.
+    const preMediaVoice =
+        !item.local && item.waitingForMedia ? remotePublishedVoiceState(client, call, item.userId) : undefined;
     return {
         id: item.id,
         userId: item.userId,
@@ -91,9 +137,9 @@ const mapParticipantTile = (
         local: item.local,
         speaking: item.speaking,
         soundboardPlaying: soundboardUsers?.has(item.userId) || undefined,
-        audioEnabled: item.audioEnabled,
+        audioEnabled: preMediaVoice ? preMediaVoice.audioEnabled : item.audioEnabled,
         videoEnabled: item.videoEnabled && !videoHidden,
-        deafened: item.deafened,
+        deafened: preMediaVoice ? preMediaVoice.deafened : item.deafened,
         mirror: item.mirror,
         waitingForMedia: item.waitingForMedia,
         unencryptedWarning: item.unencryptedWarning,
@@ -177,6 +223,7 @@ const pendingParticipant = (
     person: { userId: string; name: string; mxc?: string | null },
     local: boolean,
     id = `pending:${person.userId}`,
+    voiceState?: { audioEnabled: boolean; deafened: boolean },
 ): AetherParticipantMediaItem => ({
     id,
     userId: person.userId,
@@ -184,9 +231,9 @@ const pendingParticipant = (
     avatarMxcUrl: person.mxc ?? undefined,
     local,
     speaking: false,
-    audioEnabled: local ? !SettingsStore.getValue("audioInputMuted") : true,
+    audioEnabled: local ? !SettingsStore.getValue("audioInputMuted") : (voiceState?.audioEnabled ?? true),
     videoEnabled: false,
-    deafened: local ? SettingsStore.getValue("desktopDeafened") : false,
+    deafened: local ? SettingsStore.getValue("desktopDeafened") : (voiceState?.deafened ?? false),
     mirror: false,
     waitingForMedia: true,
     unencryptedWarning: false,
@@ -196,6 +243,40 @@ const pendingParticipant = (
     video: null,
     microphoneVolume: null,
 });
+
+/**
+ * Adds stand-in tiles for remote MatrixRTC call participants not yet reported by Element Call, so existing
+ * participants do not vanish when moving from joining into the call before LiveKit delivers their media.
+ */
+const withKnownRemoteParticipants = (
+    client: MatrixClient,
+    call: ElementCall,
+    participants: readonly AetherParticipantMediaItem[],
+): readonly AetherParticipantMediaItem[] => {
+    const me = client.getUserId();
+    const absent = call.absentUsers;
+    let augmented: AetherParticipantMediaItem[] | undefined;
+    for (const member of call.participants.keys()) {
+        if (
+            member.userId === me ||
+            absent.has(member.userId) ||
+            (augmented ?? participants).some((participant) => participant.userId === member.userId)
+        ) {
+            continue;
+        }
+        augmented ??= [...participants];
+        augmented.push(
+            pendingParticipant(
+                client,
+                { userId: member.userId, name: member.name, mxc: member.getMxcAvatarUrl() },
+                false,
+                undefined,
+                remotePublishedVoiceState(client, call, member.userId),
+            ),
+        );
+    }
+    return augmented ?? participants;
+};
 
 /**
  * The participants with the user among them. Element Call reports nobody for a moment as it goes from joining to in
@@ -247,25 +328,21 @@ const presentedState = (
                 ? hostRing
                 : (state.ringing ??
                   (ringPending && isConversation && alone && state.phase === "in_call" ? "ringing" : null));
-        // In the call, Element Call reports nobody for a moment while it moves from joining to its media.
-        const participants =
+        // In the call, Element Call reports nobody for a moment while it moves from joining to its media, and
+        // remote tracks may arrive after the local tile; keep known call participants visible throughout.
+        const withLocal =
             joining || (state.phase === "in_call" && state.participants.length === 0)
                 ? withLocalUser(client, call, state.participants, localTileId)
                 : state.participants;
+        const participants =
+            joining || state.phase === "in_call" ? withKnownRemoteParticipants(client, call, withLocal) : withLocal;
         return { phase: joining ? "joining" : state.phase, participants, ringing };
     }
-    const me = client.getUserId();
-    const participants = [...withLocalUser(client, call, state.participants, localTileId)];
-    for (const member of call.participants.keys()) {
-        if (member.userId === me || participants.some((participant) => participant.userId === member.userId)) continue;
-        participants.push(
-            pendingParticipant(
-                client,
-                { userId: member.userId, name: member.name, mxc: member.getMxcAvatarUrl() },
-                false,
-            ),
-        );
-    }
+    const participants = withKnownRemoteParticipants(
+        client,
+        call,
+        withLocalUser(client, call, state.participants, localTileId),
+    );
     // A direct conversation nobody else is in rings the other person once joined; show them as called already.
     const ringsSomeone = isConversation && participants.every((p) => p.local);
     const ringing = hostRing !== undefined ? hostRing : (state.ringing ?? (ringsSomeone ? "ringing" : null));
@@ -351,7 +428,7 @@ export class DesktopCallStageViewModel
             audioOutputDevices: [],
             videoInputDevices: [],
             participants: presented.participants.map((p) =>
-                mapParticipantTile(props.client, p, props.call.soundboardUserIds),
+                mapParticipantTile(props.client, props.call, p, props.call.soundboardUserIds),
             ),
             screenShares: state.screenShares.map((s) => mapScreenShareTile(props.client, s)),
             lobbyPreviewVideo: state.lobbyPreviewVideo,
@@ -464,6 +541,9 @@ export class DesktopCallStageViewModel
         );
         // Someone a moderator muted is not played, whatever their own app does.
         this.disposables.track(onServerVoiceMutesChanged(props.client, this.onUserPreferencesChanged));
+        if (room && typeof room.on === "function") {
+            this.disposables.trackListener(room, RoomStateEvent.Events, this.onRoomStateEvent);
+        }
         this.disposables.trackListener(props.call, CallEvent.Participants, this.onCallParticipantsChanged);
         this.disposables.track(() => this.closeParticipantMenu());
 
@@ -618,7 +698,7 @@ export class DesktopCallStageViewModel
             layoutMode,
             spotlightTileId,
             participants: presented.participants.map((p) =>
-                mapParticipantTile(this.props.client, p, this.props.call.soundboardUserIds),
+                mapParticipantTile(this.props.client, this.props.call, p, this.props.call.soundboardUserIds),
             ),
             screenShares: state.screenShares.map((s) => mapScreenShareTile(this.props.client, s)),
             lobbyPreviewVideo: state.lobbyPreviewVideo,
@@ -691,7 +771,7 @@ export class DesktopCallStageViewModel
     /** The participant tiles for the current engine state, see {@link presentedState}. */
     private participantTiles(): DesktopCallStageParticipantTile[] {
         return this.present().participants.map((p) =>
-            mapParticipantTile(this.props.client, p, this.props.call.soundboardUserIds),
+            mapParticipantTile(this.props.client, this.props.call, p, this.props.call.soundboardUserIds),
         );
     }
 
@@ -1092,13 +1172,21 @@ export class DesktopCallStageViewModel
         this.snapshot.merge({ participants: this.participantTiles() });
     };
 
+    private readonly onRoomStateEvent = (...args: unknown[]): void => {
+        if (this.isDisposed) return;
+        const [event] = args as [MatrixEvent];
+        if (event.getType() !== VOICE_STATE_EVENT_TYPE) return;
+        this.snapshot.merge({ participants: this.participantTiles() });
+    };
+
     private readonly onCallParticipantsChanged = (): void => {
         if (this.isDisposed) return;
         this.snapshot.merge({
             lobbyParticipants: lobbyParticipants(this.props.client, this.props.call.participants.keys()),
         });
-        // While joining, the people the call already lists stand in for the tiles Element Call has not reported.
-        if (this.snapshot.current.phase === "joining") this.setBridge(this.bridge);
+        // While joining or in a call, known MatrixRTC participants stand in until Element Call reports their media.
+        const phase = this.snapshot.current.phase;
+        if (phase === "joining" || phase === "in_call") this.setBridge(this.bridge);
     };
 
     private participantMenu: VoiceUserMenuViewModel | null = null;

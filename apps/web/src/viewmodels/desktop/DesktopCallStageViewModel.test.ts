@@ -4,7 +4,7 @@
 // oxlint-disable-next-line no-restricted-imports
 import { EventEmitter } from "events";
 import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
-import type { MatrixClient } from "matrix-js-sdk/src/matrix";
+import { type MatrixClient, MatrixEvent, RoomStateEvent } from "matrix-js-sdk/src/matrix";
 import { WATCH_TOGETHER_TILE_ID, type DesktopCallStageQualityState } from "@element-hq/web-shared-components";
 
 import { DesktopCallStageViewModel } from "./DesktopCallStageViewModel";
@@ -29,6 +29,7 @@ import * as RoomInvite from "../../RoomInvite";
 import { VoiceUserPreferences, VoiceUserPreferencesEvent } from "../../audio/desktop/VoiceUserPreferences";
 import { VoiceUserMenuViewModel } from "./VoiceUserMenuViewModel";
 import { getServerVoiceMute, onServerVoiceMutesChanged } from "../../utils/call/serverVoiceMute";
+import { VOICE_STATE_EVENT_TYPE, voiceStateKey } from "../../utils/call/publishedVoiceState";
 
 vi.mock("../../utils/call/serverVoiceMute", async (importOriginal) => ({
     ...(await importOriginal<typeof import("../../utils/call/serverVoiceMute")>()),
@@ -997,6 +998,109 @@ describe("DesktopCallStageViewModel", () => {
             );
             expect(setRinging).toHaveBeenLastCalledWith(false);
             vm.dispose();
+        });
+
+        it("shows existing participants with published mute/deafen immediately and preserves them across joining -> in_call", () => {
+            const alice = { userId: "@alice:example.org", name: "Alice", getMxcAvatarUrl: () => undefined };
+            const voiceStateEvent = new MatrixEvent({
+                type: VOICE_STATE_EVENT_TYPE,
+                room_id: "!voice:example.org",
+                sender: alice.userId,
+                state_key: voiceStateKey(alice.userId, "ALICE_DEV"),
+                event_id: "$vs-alice",
+                origin_server_ts: 10_000,
+                content: { muted: true, deafened: true },
+            });
+            const roomEmitter = new EventEmitter();
+            const room = Object.assign(roomEmitter, {
+                isElementVideoRoom: () => false,
+                isCallRoom: () => true,
+                getMember: (id: string) => (id === me.userId ? me : alice),
+                currentState: {
+                    getStateEvents: (type: string, stateKey?: string) =>
+                        type === VOICE_STATE_EVENT_TYPE && stateKey === voiceStateKey(alice.userId, "ALICE_DEV")
+                            ? voiceStateEvent
+                            : null,
+                },
+            });
+            const call = Object.assign(mockCall, {
+                joinRequested: true,
+                participants: new Map([[alice, new Set(["ALICE_DEV"])]]),
+            });
+            const vm = new DesktopCallStageViewModel({
+                client: clientFor(room),
+                call: call as unknown as ElementCall,
+                bridge: createBridge({ phase: "joining", participants: [] }),
+            });
+
+            // Joining phase shows Me + Alice with Alice's published muted+deafened state right away.
+            expect(vm.getSnapshot().participants).toEqual([
+                expect.objectContaining({ userId: me.userId, local: true }),
+                expect.objectContaining({
+                    userId: alice.userId,
+                    local: false,
+                    audioEnabled: false,
+                    deafened: true,
+                    waitingForMedia: true,
+                }),
+            ]);
+
+            // Moving to in_call with only the local LiveKit tile must not flash Alice away.
+            const own = { id: "p-me", userId: me.userId, displayName: "Me", local: true, waitingForMedia: false };
+            vm.setBridge(createBridge({ phase: "in_call", participants: [own as AetherParticipantMediaItem] }));
+            expect(vm.getSnapshot().participants).toEqual([
+                expect.objectContaining({ id: "p-me", userId: me.userId, local: true }),
+                expect.objectContaining({
+                    userId: alice.userId,
+                    audioEnabled: false,
+                    deafened: true,
+                    waitingForMedia: true,
+                }),
+            ]);
+
+            // Element Call's pre-media tile reports placeholder audioEnabled:false, deafened:false; keep published deafened:true.
+            const aliceWaiting = {
+                id: "p-alice",
+                userId: alice.userId,
+                displayName: "Alice",
+                local: false,
+                audioEnabled: false,
+                videoEnabled: false,
+                deafened: false,
+                waitingForMedia: true,
+            };
+            vm.setBridge(
+                createBridge({
+                    phase: "in_call",
+                    participants: [own, aliceWaiting] as AetherParticipantMediaItem[],
+                }),
+            );
+            expect(vm.getSnapshot().participants.find((p) => p.userId === alice.userId)).toMatchObject({
+                id: "p-alice",
+                audioEnabled: false,
+                deafened: true,
+            });
+
+            // Once LiveKit media connects (waitingForMedia: false), live media flags take over.
+            vm.setBridge(
+                createBridge({
+                    phase: "in_call",
+                    participants: [
+                        own,
+                        { ...aliceWaiting, waitingForMedia: false, audioEnabled: true, deafened: false },
+                    ] as AetherParticipantMediaItem[],
+                }),
+            );
+            expect(vm.getSnapshot().participants.find((p) => p.userId === alice.userId)).toMatchObject({
+                id: "p-alice",
+                audioEnabled: true,
+                deafened: false,
+                waitingForMedia: false,
+            });
+            // Room voice state event updates are wired and cleaned up cleanly.
+            expect(roomEmitter.listenerCount(RoomStateEvent.Events)).toBe(1);
+            vm.dispose();
+            expect(roomEmitter.listenerCount(RoomStateEvent.Events)).toBe(0);
         });
     });
 

@@ -1764,6 +1764,20 @@ describe("ElementCall with the React component embedding", () => {
             else call.handleClose();
             expect(call.voiceStates.size).toBe(0);
         });
+
+        it("suppresses pre-media placeholder voice states for remote users waiting for media", () => {
+            const ownUserId = client.getUserId()!;
+            const own = { userId: ownUserId, muted: false, deafened: false };
+            const bob = { userId: "@bob:example.org", muted: true, deafened: false };
+            call.reportWaitingForMedia(new Set([bob.userId]), new Set());
+            call.handleVoiceStates([own, bob]);
+            // Local user stays reported; remote participant waiting for media is omitted until media connects.
+            expect(call.voiceStates.get(ownUserId)).toEqual(own);
+            expect(call.voiceStates.get(bob.userId)).toBeUndefined();
+
+            call.reportWaitingForMedia(new Set(), new Set([bob.userId]));
+            expect(call.voiceStates.get(bob.userId)).toEqual(bob);
+        });
     });
 
     it("times out if the component never reports ready", async () => {
