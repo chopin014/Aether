@@ -34,7 +34,7 @@ import {
 } from "matrix-js-sdk/src/sliding-sync";
 // These tests cover Aether's patch to the SDK's sliding sync, so they use the real implementation.
 // oxlint-disable-next-line no-restricted-imports
-import { SlidingSyncSdk } from "matrix-js-sdk/src/sliding-sync-sdk";
+import { SlidingSyncSdk, type SlidingSyncLoopOutcome } from "matrix-js-sdk/src/sliding-sync-sdk";
 import { MatrixRTCSession } from "matrix-js-sdk/src/matrixrtc";
 
 import { createClientWithCreds } from "../utils/createMatrixClient";
@@ -2480,5 +2480,163 @@ describe("sliding sync fetching push rules", () => {
         api.stop();
         await new Promise((resolve) => setTimeout(resolve, 1200));
         expect(getPushRules).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("a checkpointed loop started by the client", () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+    });
+
+    interface SyncRequest {
+        qps: QueryDict;
+        body: Record<string, unknown>;
+        reply: (response: Partial<MSC3575SlidingSyncResponse>) => void;
+        fail: (error: Error) => void;
+    }
+
+    function setup(options: {
+        resume?: Partial<SlidingSyncResume> | false;
+        snapshot?: () => Promise<SlidingSyncSnapshot | null>;
+        prepare?: (client: MatrixClient) => void;
+    }) {
+        const client = makeClient();
+        vi.spyOn(client, "getVersions").mockResolvedValue({ versions: ["v1.11"] } as never);
+        vi.spyOn(client, "doesServerSupportThread").mockResolvedValue({
+            threads: 0,
+            list: 0,
+            fwdPagination: 0,
+        } as never);
+        vi.spyOn(client, "getPushRules").mockResolvedValue({ global: {} } as never);
+        const crypto = {
+            processSyncChanges: vi.fn(async () => []),
+            markAllTrackedUsersAsDirty: vi.fn(async () => {}),
+            onSyncCompleted: vi.fn(),
+            stop: vi.fn(),
+        };
+        (client as unknown as { cryptoBackend: unknown }).cryptoBackend = crypto;
+        options.prepare?.(client);
+        const requests: SyncRequest[] = [];
+        vi.spyOn(client.http, "authedRequest").mockImplementation(((
+            _method: unknown,
+            path: string,
+            qps: QueryDict,
+            body: Record<string, unknown>,
+            opts: { abortSignal?: AbortSignal },
+        ) => {
+            // Only sync is answered: the client's other startup requests wait forever.
+            if (path !== "/sync") return new Promise(() => {});
+            const { promise, resolve, reject } = Promise.withResolvers<MSC3575SlidingSyncResponse>();
+            opts.abortSignal?.addEventListener("abort", () => {
+                const error = new Error("aborted");
+                error.name = "AbortError";
+                reject(error);
+            });
+            requests.push({
+                qps: { ...qps },
+                body: structuredClone(body),
+                reply: (response) => resolve({ pos: "next", lists: {}, rooms: {}, extensions: {}, ...response }),
+                fail: reject,
+            });
+            return promise;
+        }) as never);
+        const sync = new SlidingSync(
+            "https://example.org",
+            new Map([["all", { ranges: [[0, 9]], timeline_limit: 1 }]]),
+            {},
+            client,
+            20_000,
+        );
+        const checkpoint = vi.fn(async () => {});
+        const resume: SlidingSyncResume | undefined =
+            options.resume === false
+                ? undefined
+                : { pos: "saved", connId: "aether-resume-v1", shape: "v1", checkpoint, ...options.resume };
+        const ended = Promise.withResolvers<SlidingSyncLoopOutcome>();
+        const starting = client.startClient({
+            slidingSync: sync,
+            slidingSyncResume: resume,
+            slidingSyncSnapshot: options.snapshot,
+            onSlidingSyncLoopEnded: ended.resolve,
+        });
+        const nextRequest = async (count: number): Promise<SyncRequest> => {
+            await vi.waitFor(() => expect(requests.length).toBeGreaterThanOrEqual(count), { timeout: 3000 });
+            return requests[count - 1];
+        };
+        return { client, sync, requests, nextRequest, checkpoint, ended: ended.promise, starting, crypto };
+    }
+
+    const joined = (id: string): MSC3575RoomData => ({
+        name: id,
+        initial: true,
+        required_state: requiredState.map((event) => ({ ...event, room_id: id })),
+        timeline: [{ ...message(`$m-${id}`, 1), room_id: id }],
+    });
+
+    it("resumes from the saved position and acknowledges only after the checkpoint", async () => {
+        const run = setup({});
+        const first = await run.nextRequest(1);
+        expect(first.qps).toEqual({ pos: "saved" });
+        expect(first.body.conn_id).toBe("aether-resume-v1");
+        first.reply({ pos: "answer", rooms: { [roomId]: joined(roomId) } });
+        await vi.waitFor(() => expect(run.checkpoint).toHaveBeenCalledWith(expect.objectContaining({ pos: "answer" })));
+        expect((await run.nextRequest(2)).qps).toEqual({ pos: "answer", timeout: 20_000 });
+        run.client.stopClient();
+        await expect(run.ended).resolves.toEqual({ stopped: true });
+    });
+
+    it("starts a checkpointed connection without a position when none was saved", async () => {
+        const run = setup({ resume: { pos: undefined } });
+        const first = await run.nextRequest(1);
+        expect(first.qps.pos).toBeUndefined();
+        expect(first.body.conn_id).toBe("aether-resume-v1");
+        // A new connection has no device list deltas: every tracked user is marked out of date.
+        await vi.waitFor(() => expect(run.crypto.markAllTrackedUsersAsDirty).toHaveBeenCalled());
+        run.client.stopClient();
+        await run.ended;
+    });
+
+    it.each(["M_UNKNOWN_POS", "M_INVALID_PARAM"])(
+        "tells the owner the saved position was rejected (%s), without stopping the client",
+        async (errcode) => {
+            const run = setup({});
+            const error = new MatrixError({ errcode, error: "Rejected" }, 400);
+            (await run.nextRequest(1)).fail(error);
+            await expect(run.ended).resolves.toEqual({ stopped: false, rejected: error });
+            expect(run.requests).toHaveLength(1);
+            expect(run.checkpoint).not.toHaveBeenCalled();
+            run.client.stopClient();
+        },
+    );
+
+    it("tells the owner a later position was rejected", async () => {
+        const run = setup({});
+        (await run.nextRequest(1)).reply({ pos: "answer" });
+        const error = new MatrixError({ errcode: "M_UNKNOWN_POS", error: "Unknown" }, 400);
+        (await run.nextRequest(2)).fail(error);
+        await expect(run.ended).resolves.toEqual({ stopped: false, rejected: error });
+        expect(run.requests).toHaveLength(2);
+        run.client.stopClient();
+    });
+
+    it("tells the owner a failed checkpoint ended the loop, acknowledging nothing", async () => {
+        const failure = new Error("disk full");
+        const run = setup({ resume: { checkpoint: async () => Promise.reject(failure) } });
+        (await run.nextRequest(1)).reply({ pos: "answer" });
+        await expect(run.ended).resolves.toEqual({ stopped: false, error: failure });
+        expect(run.requests).toHaveLength(1);
+        run.client.stopClient();
+    });
+
+    it("runs an ordinary sliding sync loop as before, and says when it was stopped", async () => {
+        const run = setup({ resume: false });
+        const first = await run.nextRequest(1);
+        expect(first.body.conn_id).toBeUndefined();
+        first.reply({ pos: "answer" });
+        expect((await run.nextRequest(2)).qps.pos).toBe("answer");
+        run.client.stopClient();
+        await expect(run.ended).resolves.toEqual({ stopped: true });
+        expect(run.checkpoint).not.toHaveBeenCalled();
     });
 });
