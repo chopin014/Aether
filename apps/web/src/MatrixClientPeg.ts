@@ -30,6 +30,7 @@ import * as StorageManager from "./utils/StorageManager";
 import { AccessTokenRenewal } from "./utils/tokens/AccessTokenRenewal";
 import { SlidingSyncManager } from "./SlidingSyncManager";
 import { ResumeSession } from "./sliding-sync/ResumeSession";
+import { MissingSavedRoomsError } from "./sliding-sync/MissingSavedRoomsError";
 import { stopAfterFailedFence } from "./sliding-sync/stopAfterFailedFence";
 import { _t, UserFriendlyError } from "./languageHandler";
 import MatrixClientBackedController from "./settings/controllers/MatrixClientBackedController";
@@ -498,9 +499,9 @@ class MatrixClientPegClass implements IMatrixClientPeg {
 
     /**
      * Recover a resumed sliding sync connection that ended by itself. Whatever was saved to resume is fenced first,
-     * so the next start syncs afresh. A rejected position reloads into that fresh start; any other failure does so
-     * once per browser session, then shows the sync error instead of reloading again. Reloading hangs up on a call,
-     * so it waits for any call to end.
+     * so the next start syncs afresh. A rejected position, or a saved base missing rooms the user is in, reloads into
+     * that fresh start, which has neither; any other failure does so once per browser session, then shows the sync
+     * error instead of reloading again. Reloading hangs up on a call, so it waits for any call to end.
      */
     private async recoverResumedSync(client: MatrixClient, outcome: SlidingSyncLoopOutcome): Promise<void> {
         if (outcome.stopped) return;
@@ -511,6 +512,9 @@ class MatrixClientPegClass implements IMatrixClientPeg {
         if (outcome.rejected) {
             logger.warn("MatrixClientPeg: the saved sliding sync position was rejected; starting afresh");
             // The fence above already keeps the next start from resuming; this makes sure of it for that one start.
+            ResumeSession.instance.setFreshStartBypass(userId, deviceId);
+        } else if (outcome.error instanceof MissingSavedRoomsError) {
+            logger.warn("MatrixClientPeg: the saved sliding sync rooms miss rooms the user is in; starting afresh");
             ResumeSession.instance.setFreshStartBypass(userId, deviceId);
         } else if (ResumeSession.instance.takeRecoveryRetry(userId, deviceId)) {
             logger.warn("MatrixClientPeg: the resumed sliding sync failed; starting afresh", outcome.error);

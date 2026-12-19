@@ -20,6 +20,7 @@ import {
 import { type AnsweredLists, type CheckpointResponse, type ResumeContext, validLists } from "./ResumeCheckpoint";
 import { type SlidingSyncCache } from "./SlidingSyncCache";
 import { ResumeSession } from "./ResumeSession";
+import { MissingSavedRoomsError } from "./MissingSavedRoomsError";
 
 /** The ordinary lists a checkpoint saves. Search and any other list never count. */
 const CHECKPOINT_LISTS = ["recent", "spaces", "invites", "favourites", "dms", "untagged"];
@@ -148,6 +149,10 @@ export class CheckpointResponses {
     private joinedAnswer?: { joined: ReadonlySet<string>; counts: string };
     // Set until the first response of a resumed connection has joined every saved room's restore.
     private joinSavedRooms = false;
+    // Whether the connection continues from a saved position, so the rows kept are a base the server builds on.
+    private resumed = false;
+    // Joined rooms with no row when the lists last covered the account on a resumed connection.
+    private missingBase?: ReadonlySet<string>;
     private detached = false;
     // Resolved once the connection is let go, so nothing waits on its saved rooms any more.
     private readonly stopped = Promise.withResolvers<void>();
@@ -197,6 +202,8 @@ export class CheckpointResponses {
     public resume(pos: string | undefined): SlidingSyncResume {
         // A resumed position builds on the saved rows: the first response may leave out rooms still restoring.
         this.joinSavedRooms = pos !== undefined;
+        this.resumed = pos !== undefined;
+        this.missingBase = undefined;
         return { pos, connId: this.context.conn_id, shape: this.context.shape, checkpoint: this.checkpoint };
     }
 
@@ -380,6 +387,8 @@ export class CheckpointResponses {
      * @returns Whether membership is verified for the answered lists: every row is a joined room and, once the lists
      *     cover the account, every joined room has its row. While the lists grow, a joined room may wait beyond
      *     them: membership is only checked then on top of a base already committed.
+     * @throws {@link MissingSavedRoomsError} when a resumed connection's lists cover the account but a joined room has
+     *     had no row at two checks in a row. The server sends only what changed, so it may never send that room.
      */
     private reconcile(pending: PendingResponse, joined: ReadonlySet<string>): boolean {
         const gone = [...this.cache.roomIds].filter(
@@ -389,7 +398,15 @@ export class CheckpointResponses {
         if (gone.length > 0) this.membership.onGone(gone);
         const kept = this.cache.roomIds;
         if ([...kept].some((roomId) => !joined.has(roomId))) return false;
-        const complete = !validLists(pending.lists, true) || [...joined].every((roomId) => kept.has(roomId));
+        const missing = validLists(pending.lists, true) ? [...joined].filter((roomId) => !kept.has(roomId)) : [];
+        const missingBefore = this.missingBase;
+        this.missingBase = this.resumed && missing.length > 0 ? new Set(missing) : undefined;
+        // A room joined just before the server was asked may be missing once, until the next response sends it.
+        // Missing again, the server considers it unchanged since the saved position, and never sends it.
+        if (missingBefore && missing.some((roomId) => missingBefore.has(roomId))) {
+            throw new MissingSavedRoomsError(missing.filter((roomId) => missingBefore.has(roomId)));
+        }
+        const complete = missing.length === 0;
         if (complete) this.membership.onReconciled(joined);
         return complete;
     }

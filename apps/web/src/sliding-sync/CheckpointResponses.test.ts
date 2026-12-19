@@ -24,6 +24,7 @@ import {
 } from "./CheckpointResponses";
 import { type ResumeContext } from "./ResumeCheckpoint";
 import { ResumeSession } from "./ResumeSession";
+import { MissingSavedRoomsError } from "./MissingSavedRoomsError";
 import { SlidingSyncCache } from "./SlidingSyncCache";
 
 const userId = "@alice:example.org";
@@ -223,6 +224,9 @@ describe("CheckpointResponses", () => {
         joined = [general, random, "!missing:example.org"];
         await respond({ pos: "p1", rooms: { [general]: room(), [random]: room() } });
         expect(cache.checkpoint).toBeUndefined();
+        // A fresh connection has no saved base to drop: starting afresh again would not help.
+        await expect(respond({ pos: "p2" })).resolves.toBeDefined();
+        expect(cache.checkpoint).toBeUndefined();
     });
 
     it("drops saved rows of rooms the user left while away within the response, then saves the base", async () => {
@@ -350,7 +354,32 @@ describe("CheckpointResponses", () => {
     describe("resuming from a saved position", () => {
         beforeEach(() => {
             vi.spyOn(cache, "restoredRoomIds", "get").mockReturnValue(new Set([general, random]));
+            // The saved rows the connection builds on.
+            cache.observeRoomData(general, room());
+            cache.observeRoomData(random, room());
             responses.resume("saved");
+        });
+
+        it("starts afresh when the lists cover the account and a joined room has no saved row twice in a row", async () => {
+            const missing = "!missing:example.org";
+            joined = [general, random, missing];
+            // Missing once: it may have been joined just before the server was asked.
+            await expect(respond({ pos: "p2" })).resolves.toBeDefined();
+            expect(cache.checkpoint?.pos).not.toBe("p2");
+            // Missing again: the server considers it unchanged, so it never sends it.
+            const failed = respond({ pos: "p3" });
+            await expect(failed).rejects.toThrow(MissingSavedRoomsError);
+            await expect(failed).rejects.toMatchObject({ roomIds: [missing] });
+            expect(cache.checkpoint?.pos).not.toBe("p3");
+            expect(membership.onReconciled).not.toHaveBeenCalled();
+        });
+
+        it("goes on when a joined room missing once arrives with the next response", async () => {
+            const joinedNow = "!joined-now:example.org";
+            joined = [general, random, joinedNow];
+            await respond({ pos: "p2" });
+            await expect(respond({ pos: "p3", rooms: { [joinedNow]: room() } })).resolves.toBeDefined();
+            expect(cache.checkpoint).toMatchObject({ pos: "p3" });
         });
 
         it("acknowledges its first response only once every saved room is restored, and not when one fails", async () => {

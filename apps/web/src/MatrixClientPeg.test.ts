@@ -31,6 +31,7 @@ import { ACCESS_TOKEN_EXPIRY_STORAGE_KEY, AccessTokenRenewal } from "./utils/tok
 import * as StorageManager from "./utils/StorageManager";
 import { type ResumeAdoption, SlidingSyncManager } from "./SlidingSyncManager";
 import { ResumeSession } from "./sliding-sync/ResumeSession";
+import { MissingSavedRoomsError } from "./sliding-sync/MissingSavedRoomsError";
 import { type ResumeContext } from "./sliding-sync/ResumeCheckpoint";
 import { LegacyCryptoStoreError } from "./utils/LegacyCryptoStoreError.ts";
 import SettingsStore from "./settings/SettingsStore";
@@ -533,6 +534,28 @@ describe("MatrixClientPeg", () => {
                         await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
                         expect(order).toEqual(["fence", "reload"]);
                         const client = testPeg.safeGet();
+                        expect(
+                            ResumeSession.instance.consumeFreshStartBypass(client.getUserId()!, client.getDeviceId()!),
+                        ).toBe(true);
+                    });
+
+                    it("fences a saved base missing joined rooms and reloads into a fresh start, as for a rejection", async () => {
+                        const client = testPeg.safeGet();
+                        // This browser session's recovery from other failures is spent already.
+                        ResumeSession.instance.takeRecoveryRetry(client.getUserId()!, client.getDeviceId()!);
+                        const syncState = vi.fn();
+                        client.on(ClientEvent.Sync, syncState);
+                        (await start())({
+                            stopped: false,
+                            error: new MissingSavedRoomsError(["!missing:example.org"]),
+                        });
+                        await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+                        expect(order).toEqual(["fence", "reload"]);
+                        expect(syncState).not.toHaveBeenCalledWith(
+                            SyncState.Error,
+                            expect.anything(),
+                            expect.anything(),
+                        );
                         expect(
                             ResumeSession.instance.consumeFreshStartBypass(client.getUserId()!, client.getDeviceId()!),
                         ).toBe(true);
