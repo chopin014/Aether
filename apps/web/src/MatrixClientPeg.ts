@@ -22,6 +22,8 @@ import MatrixClientBackedSettingsHandler from "./settings/handlers/MatrixClientB
 import * as StorageManager from "./utils/StorageManager";
 import { AccessTokenRenewal } from "./utils/tokens/AccessTokenRenewal";
 import { SlidingSyncManager } from "./SlidingSyncManager";
+import { ResumeSession } from "./sliding-sync/ResumeSession";
+import { stopAfterFailedFence } from "./sliding-sync/stopAfterFailedFence";
 import { _t, UserFriendlyError } from "./languageHandler";
 import MatrixClientBackedController from "./settings/controllers/MatrixClientBackedController";
 import ErrorDialog from "./components/views/dialogs/ErrorDialog";
@@ -152,6 +154,8 @@ class MatrixClientPegClass implements IMatrixClientPeg {
 
     private matrixClient: MatrixClient | null = null;
     private justRegisteredUserId: string | null = null;
+    // The client whose Rust crypto last started with its IndexedDB store.
+    private persistentCryptoClient?: MatrixClient;
 
     public get(): MatrixClient | null {
         return this.matrixClient;
@@ -242,10 +246,22 @@ class MatrixClientPegClass implements IMatrixClientPeg {
     /**
      * Implementation of {@link IMatrixClientPeg.assign}.
      */
-    public async assign(assignOpts: MatrixClientPegAssignOpts = {}): Promise<IStartClientOpts> {
+    public assign(assignOpts: MatrixClientPegAssignOpts = {}): Promise<IStartClientOpts> {
+        return ownedStartup(this.assignClient(assignOpts));
+    }
+
+    /** Throw if the client being started was stopped, or this window gave its session up, meanwhile. */
+    private checkStillStarting(client: MatrixClient): void {
+        if (this.matrixClient !== client || ResumeSession.instance.isReleased) {
+            throw new Error("MatrixClientPeg: the client stopped while it was being started");
+        }
+    }
+
+    private async assignClient(assignOpts: MatrixClientPegAssignOpts): Promise<IStartClientOpts> {
         if (!this.matrixClient) {
             throw new Error("createClient must be called first");
         }
+        const startingClient = this.matrixClient;
 
         // An access token that has expired, or soon will, is renewed while the stores open. Requests made meanwhile,
         // such as for the push rules below, wait for it rather than fail with an unknown token first.
@@ -279,6 +295,7 @@ class MatrixClientPegClass implements IMatrixClientPeg {
         const [store, crypto] = await Promise.allSettled([storeReady, cryptoReady]);
         if (store.status === "rejected") throw store.reason;
         if (crypto.status === "rejected") throw crypto.reason;
+        this.checkStillStarting(startingClient);
 
         const opts = utils.deepCopy(this.opts);
         // Both sync protocols await the rules only before processing events, so stored data and the first request
@@ -336,15 +353,53 @@ class MatrixClientPegClass implements IMatrixClientPeg {
             );
             serverOffersSlidingSync = false;
         }
-        if (slidingSyncOn && serverOffersSlidingSync === false) {
+        const useSlidingSync = slidingSyncOn && serverOffersSlidingSync !== false;
+        // Decided once, before any sync request: a start that does not resume fences what was saved to resume.
+        const client = this.matrixClient;
+        const plan = await ResumeSession.instance.plan(
+            {
+                // Turned on by `feature_sliding_sync_resume` once a resumed connection can make its first request.
+                enabled: false,
+                userId: client.getUserId(),
+                deviceId: client.getDeviceId(),
+                isGuest: client.isGuest(),
+                serverOffersSlidingSync,
+                unusable: SlidingSyncManager.instance.isUnusable(client),
+                persistentCrypto: this.persistentCryptoClient === client,
+                lowBandwidth: !!SettingsStore.getValue("lowBandwidth"),
+                cacheStorage: typeof indexedDB !== "undefined",
+            },
+            useSlidingSync,
+            () =>
+                ResumeSession.instance.context(
+                    client.baseUrl,
+                    client.getSafeUserId(),
+                    client.getDeviceId()!,
+                    client.getCrypto(),
+                    ResumeSession.shape(
+                        { retention: SettingsStore.getValue("feature_retention") },
+                        opts.unstableMSC4429SyncUserProfileFields,
+                    ),
+                ),
+            SlidingSyncManager.instance.liveCache,
+        );
+        this.checkStillStarting(client);
+        if (slidingSyncOn && !useSlidingSync) {
             // The saved rooms read early are not needed.
             SlidingSyncManager.instance.discardPrefetchedSnapshot();
         }
-        if (slidingSyncOn && serverOffersSlidingSync !== false) {
+        if (useSlidingSync) {
+            // A lost owner or cache cancels the resume: the start goes on as an ordinary one.
+            const adoption =
+                plan.kind === "resume"
+                    ? await SlidingSyncManager.instance.adoptForResume(client, plan.context)
+                    : undefined;
+            this.checkStillStarting(client);
             opts.slidingSync = await SlidingSyncManager.instance.setup(
                 this.matrixClient,
                 this.getInitialRoomId(),
                 this.getHomePrefetch(),
+                adoption,
             );
             // Show the rooms this device saved last time while the first request is under way.
             opts.slidingSyncSnapshot = SlidingSyncManager.instance.snapshotLoader(this.matrixClient);
@@ -384,7 +439,11 @@ class MatrixClientPegClass implements IMatrixClientPeg {
                 return;
             }
             logger.warn("MatrixClientPeg: the server no longer offers sliding sync; reloading to use regular sync");
-            PlatformPeg.get()?.reload();
+            // A fence that fails stops syncing and tells the user instead.
+            void this.fenceResume(client).then(
+                () => PlatformPeg.get()?.reload(),
+                () => undefined,
+            );
         });
         return known;
     }
@@ -438,7 +497,24 @@ class MatrixClientPegClass implements IMatrixClientPeg {
         }
         if (!SlidingSyncManager.instance.isActiveFor(client)) return;
         logger.warn("MatrixClientPeg: sliding sync fails on this server; reloading to use regular sync");
+        await this.fenceResume(client);
         PlatformPeg.get()?.reload();
+    }
+
+    /**
+     * Fence the client's resume state before a reload that moves it to regular sync.
+     * @throws if it could not be fenced. Syncing has then stopped and the user has been told: nothing may reload.
+     */
+    private async fenceResume(client: MatrixClient): Promise<void> {
+        const userId = client.getUserId();
+        const deviceId = client.getDeviceId();
+        if (!userId || !deviceId) return;
+        try {
+            await ResumeSession.instance.invalidate(userId, deviceId, SlidingSyncManager.instance.liveCache);
+        } catch (error) {
+            await stopAfterFailedFence(client, error);
+            throw error;
+        }
     }
 
     /** Prioritize the destination before the UI can select a room from the first sync response. */
@@ -514,15 +590,22 @@ class MatrixClientPegClass implements IMatrixClientPeg {
             throw new LegacyCryptoStoreError();
         }
 
-        await this.matrixClient.initRustCrypto({
+        this.persistentCryptoClient = undefined;
+        const client = this.matrixClient;
+        await client.initRustCrypto({
+            // Explicit: only a crypto store that outlives the page lets a sliding sync position be resumed.
+            useIndexedDB: true,
             storageKey: opts.rustCryptoStoreKey,
             storagePassword: opts.rustCryptoStorePassword,
             caCertsPem: opts.x509?.userVerificationCaCertsPem,
             x509Signer: opts.x509?.signer,
             x509Validity: opts.x509?.validity,
         });
+        // A window taking the session over waits for this, then opens the same crypto store: nothing goes on here.
+        this.checkStillStarting(client);
 
         StorageManager.setCryptoInitialised(true);
+        this.persistentCryptoClient = this.matrixClient;
 
         setDeviceIsolationMode(this.matrixClient, SettingsStore.getValue("feature_exclude_insecure_devices"));
 
@@ -544,7 +627,11 @@ class MatrixClientPegClass implements IMatrixClientPeg {
     /**
      * Implementation of {@link IMatrixClientPeg.start}.
      */
-    public async start(assignOpts?: MatrixClientPegAssignOpts): Promise<void> {
+    public start(assignOpts?: MatrixClientPegAssignOpts): Promise<void> {
+        return ownedStartup(this.startSyncing(assignOpts));
+    }
+
+    private async startSyncing(assignOpts?: MatrixClientPegAssignOpts): Promise<void> {
         const opts = await this.assign(assignOpts);
 
         logger.log(`MatrixClientPeg: really starting MatrixClient`);
@@ -560,6 +647,15 @@ class MatrixClientPegClass implements IMatrixClientPeg {
         }
         logger.log(`MatrixClientPeg: MatrixClient started`);
     }
+}
+
+/**
+ * Keep the resume owner lock until a start settles: a window taking the session over waits for it, crypto included,
+ * before it opens the same stores.
+ */
+function ownedStartup<T>(starting: Promise<T>): Promise<T> {
+    ResumeSession.instance.trackOwnedWork(starting);
+    return starting;
 }
 
 /**

@@ -840,4 +840,117 @@ describe("checkpointed sliding sync", () => {
         expect(saved.unsigned?.["m.relations"]).toEqual({ "m.thread": thread });
         expect(saved.unsigned?.redacted_because?.event_id).toBe("$redaction");
     });
+
+    describe("reading early, then adopting once the session is known", () => {
+        it("reads the rows once, and adopts them with the position and profiles for a resume", async () => {
+            await (await seed()).dispose();
+            const cache = new SlidingSyncCache(userId, deviceId);
+            const reading = cache.read();
+            expect(cache.read()).toBe(reading);
+            await expect(cache.hasUsableRows()).resolves.toBe(true);
+            const snapshot = await cache.adopt(context);
+            expect(Object.keys(snapshot?.rooms ?? {}).sort()).toEqual([other, roomId].sort());
+            expect(cache.checkpoint?.pos).toBe("one");
+            expect(cache.restoredProfiles.get(peer)).toEqual({ name: "Bob" });
+            await cache.dispose();
+        });
+
+        it("shows the rows without a context, but never resumes from them", async () => {
+            await (await seed()).dispose();
+            const cache = new SlidingSyncCache(userId, deviceId);
+            await cache.read();
+            const snapshot = await cache.adopt(undefined);
+            expect(snapshot?.rooms[roomId]).toBeDefined();
+            expect(cache.checkpoint).toBeUndefined();
+            expect(cache.restoredProfiles.size).toBe(0);
+            await cache.dispose();
+        });
+
+        it("deletes rows that do not match the resuming session, showing none of them", async () => {
+            await (await seed()).dispose();
+            const cache = new SlidingSyncCache(userId, deviceId);
+            await expect(cache.hasUsableRows()).resolves.toBe(true);
+            await expect(cache.adopt({ ...context, deviceKeyFingerprint: "new key" })).resolves.toBeNull();
+            expect(cache.checkpoint).toBeUndefined();
+            await cache.dispose();
+            const next = new SlidingSyncCache(userId, deviceId);
+            await expect(next.hasUsableRows()).resolves.toBe(false);
+            await next.dispose();
+        });
+
+        it("is adopted once", async () => {
+            const cache = new SlidingSyncCache(userId, deviceId);
+            await cache.adopt(undefined);
+            await expect(cache.adopt(context)).rejects.toThrow("already adopted");
+            await cache.dispose();
+        });
+
+        it("adopts nothing once its position was fenced during the read", async () => {
+            await (await seed()).dispose();
+            const cache = new SlidingSyncCache(userId, deviceId);
+            const adopting = cache.adopt(context);
+            void cache.clearResume();
+            await expect(adopting).resolves.toBeNull();
+            expect(cache.checkpoint).toBeUndefined();
+            await cache.dispose();
+        });
+
+        it("counts rooms an ordinary session saved, even without a history token, as rows to show", async () => {
+            const ordinary = new SlidingSyncCache(userId, deviceId);
+            ordinary.observeRoomData(roomId, data({ timeline: [message("$a")] }));
+            await ordinary.dispose();
+            const cache = new SlidingSyncCache(userId, deviceId);
+            await expect(cache.hasUsableRows()).resolves.toBe(true);
+            await cache.dispose();
+        });
+
+        it("has no usable rows when nothing is saved", async () => {
+            const cache = new SlidingSyncCache(userId, deviceId);
+            await expect(cache.hasUsableRows()).resolves.toBe(false);
+            await cache.dispose();
+        });
+    });
+
+    describe("deleting one session's saved data", () => {
+        it("deletes that session's database only, stopping its caches open in this window", async () => {
+            const live = await seed();
+            const bob = new SlidingSyncCache("@bob:example.org", deviceId);
+            bob.observeRoomData(roomId, data({ initial: true, timeline: [message("$a")] }));
+            await bob.flush();
+            await SlidingSyncCache.deleteSession(userId, deviceId);
+            expect(live.isClosed).toBe(true);
+            expect(live.checkpoint).toBeUndefined();
+            expect(bob.isClosed).toBe(false);
+            expect(live.belongsTo(userId, deviceId)).toBe(true);
+            expect(bob.belongsTo(userId, deviceId)).toBe(false);
+            await bob.dispose();
+            expect((await read()).snapshot).toBeNull();
+            const bobAgain = new SlidingSyncCache("@bob:example.org", deviceId);
+            await expect(bobAgain.hasUsableRows()).resolves.toBe(true);
+            await bobAgain.dispose();
+        });
+
+        it("fails when another window keeps the database open", async () => {
+            await (await seed()).dispose();
+            // Another window's connection, which does not close when asked to.
+            const held = await new Promise<IDBDatabase>((resolve, reject) => {
+                const request = indexedDB.open(SlidingSyncCache.databaseName(userId, deviceId));
+                request.onerror = () => reject(request.error);
+                request.onsuccess = () => resolve(request.result);
+            });
+            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+            try {
+                const deleting = SlidingSyncCache.deleteSession(userId, deviceId).then(
+                    () => undefined,
+                    (error: Error) => error,
+                );
+                await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0));
+                await vi.advanceTimersByTimeAsync(5000);
+                expect((await deleting)?.message).toMatch("is blocked");
+            } finally {
+                vi.useRealTimers();
+                held.close();
+            }
+        });
+    });
 });
