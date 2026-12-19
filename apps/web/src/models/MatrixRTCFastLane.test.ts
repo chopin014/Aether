@@ -14,6 +14,8 @@ import { MatrixRTCSession, MatrixRTCSessionEvent } from "matrix-js-sdk/src/matri
 
 /* oxlint-disable no-restricted-imports -- Exercise the patched SDK fast lane, which has no public entry point. */
 import {
+    BYE_EVENT_TYPE,
+    BYE_REMEMBERED_MS,
     type CallCarrier,
     HELLO_EVENT_TYPE,
     participationOf,
@@ -588,7 +590,7 @@ describe("our key through the fast lane", () => {
     });
 });
 
-describe("a joiner's hello", () => {
+describe("a joiner's hello and a member's farewell", () => {
     const roomId = "!call:x";
     const me = "@bob:x";
     const alice = "@alice:x";
@@ -639,6 +641,42 @@ describe("a joiner's hello", () => {
                     ? null
                     : { sender, senderDevice, senderCurve25519KeyBase64: "curve", senderVerified: false },
         });
+    };
+    const bye = (
+        overrides: { content?: object; sender?: string; senderDevice?: string; encrypted?: boolean } = {},
+    ): void => {
+        const sender = overrides.sender ?? alice;
+        const senderDevice = overrides.senderDevice ?? "ALICE";
+        client.emit(ClientEvent.ReceivedToDeviceMessage, {
+            message: {
+                type: BYE_EVENT_TYPE,
+                sender,
+                content: { room_id: roomId, join_id: "join-1", ts: Date.now(), ...overrides.content },
+            },
+            encryptionInfo:
+                overrides.encrypted === false
+                    ? null
+                    : { sender, senderDevice, senderCurve25519KeyBase64: "curve", senderVerified: false },
+        });
+    };
+    /** Puts Alice's membership of a participation in room state. */
+    const aliceInState = async (joinId = "join-1"): Promise<void> => {
+        room.currentState.setStateEvents([
+            stateEvent(
+                EventType.GroupCallMemberPrefix,
+                `_${alice}_ALICE_m.call`,
+                membershipContent("ALICE", joinId),
+                alice,
+            ),
+        ]);
+        await session.ensureRecalculateSessionMembers();
+    };
+    /** Puts the leave of Alice's participation in room state. */
+    const aliceLeftInState = async (joinId = "join-1"): Promise<void> => {
+        const leave = stateEvent(EventType.GroupCallMemberPrefix, `_${alice}_ALICE_m.call`, {}, alice);
+        leave.event.unsigned = { prev_content: membershipContent("ALICE", joinId) };
+        room.currentState.setStateEvents([leave]);
+        await session.ensureRecalculateSessionMembers();
     };
     const members = (): string[] => session.memberships.map((m) => `${m.userId}|${m.deviceId}`).sort();
     const settle = async (): Promise<void> => {
@@ -944,5 +982,128 @@ describe("a joiner's hello", () => {
         await settle();
         expect(members()).toEqual([`${me}|BOB`]);
         expect(changed).toHaveBeenCalledOnce();
+    });
+    it("takes a member out of the call at once once Olm authenticated its farewell, before room state shows it", async () => {
+        await aliceInState();
+        expect(members()).toEqual([`${alice}|ALICE`, `${me}|BOB`]);
+        const changed = vi.fn();
+        session.on(MatrixRTCSessionEvent.MembershipsChanged, changed);
+        bye();
+        await settle();
+        expect(members()).toEqual([`${me}|BOB`]);
+        expect(changed).toHaveBeenCalledOnce();
+        expect(session.aetherLeftOnPurpose(alice)).toBe(true);
+        expect(session.aetherLeftOnPurpose(alice, "ALICE")).toBe(true);
+        expect(session.aetherLeftOnPurpose(alice, "OTHER")).toBe(false);
+        // Her leave reaching room state changes nothing more.
+        await aliceLeftInState();
+        await settle();
+        expect(members()).toEqual([`${me}|BOB`]);
+        expect(changed).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+        ["not Olm encrypted", { encrypted: false }],
+        ["for another room", { content: { room_id: "!other:x" } }],
+        ["from another of her devices", { senderDevice: "ALICE2" }],
+        ["from someone else", { sender: "@eve:x", senderDevice: "ALICE" }],
+        ["for an earlier participation of the device", { content: { join_id: "join-0" } }],
+        ["without a participation", { content: { join_id: undefined } }],
+        ["stale", { content: { ts: Date.now() - 60_000 } }],
+    ])("ignores a farewell %s", async (_, overrides) => {
+        await aliceInState();
+        bye(overrides);
+        await settle();
+        expect(members()).toEqual([`${alice}|ALICE`, `${me}|BOB`]);
+        expect(session.aetherLeftOnPurpose(alice)).toBe(false);
+    });
+
+    it("ignores a farewell of a member who has no participation, as other clients' memberships", async () => {
+        const { "io.aether.join_id": _joinId, ...withoutJoinId } = membershipContent("ALICE", "join-1");
+        room.currentState.setStateEvents([
+            stateEvent(EventType.GroupCallMemberPrefix, `_${alice}_ALICE_m.call`, withoutJoinId, alice),
+        ]);
+        await session.ensureRecalculateSessionMembers();
+        bye();
+        await settle();
+        expect(members()).toEqual([`${alice}|ALICE`, `${me}|BOB`]);
+    });
+
+    it("takes the farewell of a joiner known only from its hello", async () => {
+        hello();
+        await settle();
+        expect(members()).toEqual([`${alice}|ALICE`, `${me}|BOB`]);
+        bye();
+        await settle();
+        expect(members()).toEqual([`${me}|BOB`]);
+        // Her membership event arriving late does not bring her back.
+        await aliceInState();
+        await settle();
+        expect(members()).toEqual([`${me}|BOB`]);
+    });
+
+    it("lets the device's next participation in while room state still shows the one it left", async () => {
+        await aliceInState();
+        bye();
+        await settle();
+        hello({ content: { membership: membershipContent("ALICE", "join-2"), replaces: ["join-1"] } });
+        await settle();
+        expect(session.memberships.find((m) => m.userId === alice)?.aetherJoinId).toBe("join-2");
+        // A late copy of the farewell, as the homeserver delivers it, does not end her new participation.
+        bye();
+        await settle();
+        expect(session.memberships.find((m) => m.userId === alice)?.aetherJoinId).toBe("join-2");
+        await aliceInState("join-2");
+        await settle();
+        expect(members()).toEqual([`${alice}|ALICE`, `${me}|BOB`]);
+    });
+
+    it("forgets that someone left on purpose after a while", async () => {
+        await aliceInState();
+        bye();
+        await settle();
+        await aliceLeftInState();
+        await vi.advanceTimersByTimeAsync(BYE_REMEMBERED_MS);
+        expect(session.aetherLeftOnPurpose(alice)).toBe(false);
+    });
+
+    it("keeps a participation that said farewell out of the call for as long as room state shows it", async () => {
+        await aliceInState();
+        bye();
+        await settle();
+        await vi.advanceTimersByTimeAsync(BYE_REMEMBERED_MS);
+        await session.ensureRecalculateSessionMembers();
+        await settle();
+        expect(members()).toEqual([`${me}|BOB`]);
+    });
+
+    it("says farewell as it leaves, through the media room and the homeserver, before leaving the key exchange", async () => {
+        await aliceInState();
+        const lane = carrier([`${alice}|ALICE`]);
+        const c = crypto();
+        vi.spyOn(client, "getCrypto").mockReturnValue(c as never);
+        const sendToDevice = vi.spyOn(client, "encryptAndSendToDevice").mockResolvedValue(undefined);
+        const order: string[] = [];
+        sendToDevice.mockImplementation(async () => void order.push("homeserver"));
+        const internals = session as unknown as {
+            aetherCarrier?: CallCarrier;
+            encryptionManager: { leave: () => void };
+            membershipManager: { leave: () => Promise<boolean>; aetherCurrentJoinId: string };
+        };
+        internals.aetherCarrier = lane;
+        internals.encryptionManager = { leave: vi.fn(() => void order.push("keys")) };
+        internals.membershipManager = { leave: vi.fn(async () => true), aetherCurrentJoinId: "bob-join" };
+        await session.leave();
+        await settle();
+        // Sent while the key exchange, and the media room, are still up.
+        expect(order).toEqual(["homeserver", "keys"]);
+        const content = { room_id: roomId, join_id: "bob-join", ts: Date.now() };
+        expect(sendToDevice).toHaveBeenCalledWith(BYE_EVENT_TYPE, [{ userId: alice, deviceId: "ALICE" }], content);
+        expect(c.encryptToDeviceMessages).toHaveBeenCalledWith(
+            BYE_EVENT_TYPE,
+            [{ userId: alice, deviceId: "ALICE" }],
+            content,
+        );
+        expect(lane.sent.map(({ to }) => to)).toEqual([`${alice}|ALICE`]);
     });
 });
