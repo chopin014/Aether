@@ -813,4 +813,25 @@ describe("checkpointed sliding sync", () => {
         expect(room.timeline[1].content).toEqual({});
         expect(event.content.body).toBe("$a");
     });
+
+    it("keeps a redacted thread root's bundled thread summary", async () => {
+        const cache = create();
+        const seq = cache.beginResponse();
+        const thread = { count: 2, current_user_participated: true, latest_event: message("$reply") };
+        const root = { ...message("$root"), unsigned: { "m.relations": { "m.thread": thread } } };
+        cache.observeRoomData(roomId, data({ initial: true, timeline: [root] }));
+        await cache.commitResponse(seq, response("one"));
+        const next = cache.beginResponse();
+        cache.observeRoomData(
+            roomId,
+            data({
+                timeline: [{ ...message("$redaction"), type: EventType.RoomRedaction, content: { redacts: "$root" } }],
+            }),
+        );
+        await cache.commitResponse(next, response("two"));
+        const saved = (await read()).snapshot!.rooms[roomId].timeline.find((e) => e.event_id === "$root")!;
+        expect(saved.content).toEqual({});
+        expect(saved.unsigned?.["m.relations"]).toEqual({ "m.thread": thread });
+        expect(saved.unsigned?.redacted_because?.event_id).toBe("$redaction");
+    });
 });

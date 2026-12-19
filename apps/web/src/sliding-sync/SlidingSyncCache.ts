@@ -119,7 +119,8 @@ function applyRedactions(room: CachedRoom, events: RoomEventJson[]): void {
                 origin_server_ts: original.origin_server_ts,
                 ...("state_key" in original && { state_key: original.state_key }),
                 content: Object.fromEntries(Object.entries(original.content).filter(([key]) => keys.includes(key))),
-                unsigned: { redacted_because: { ...event, unsigned: event.unsigned ?? {} } },
+                // As the SDK does, the rest of unsigned stays, such as a thread root's bundled thread summary.
+                unsigned: { ...original.unsigned, redacted_because: { ...event, unsigned: event.unsigned ?? {} } },
             };
         };
         room.timeline = room.timeline.map(redact);
