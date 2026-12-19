@@ -842,7 +842,17 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
         // the RoomView instance
         if (initial) {
             newState.room = this.context.client!.getRoom(newState.roomId) || undefined;
-            newState.isRoomEncrypted = null;
+            if (newState.room?.hasEncryptionStateEvent()) {
+                // Encryption cannot be disabled once enabled, so an encryption state event is definitive.
+                // Setting this synchronously lets the timeline and composer mount on the first render
+                // instead of waiting behind the Rust crypto IndexedDB queue.
+                this.checkedEncryption = true;
+                newState.isRoomEncrypted = true;
+                newState.showUrlPreview = this.getPreviewUrlVisibility();
+                newState.e2eStatus = RoomView.e2eStatusCache.get(newState.room.roomId) ?? E2EStatus.Warning;
+            } else {
+                newState.isRoomEncrypted = null;
+            }
             if (newState.room) {
                 newState.showApps = this.shouldShowApps(newState.room);
                 this.onRoomLoaded(newState.room);
