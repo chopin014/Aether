@@ -12,6 +12,7 @@ import {
     encodeMessage,
     parseMessage,
     WATCH_MAX_ITEMS,
+    WATCH_MAX_POSITION,
     WATCH_START_LEAD_SECONDS,
     WATCH_STATE,
     WATCH_SYNC_REQUEST,
@@ -242,6 +243,25 @@ describe("WatchTogetherSession", () => {
         expect(call.sent.length).toBe(sent);
         await vi.advanceTimersByTimeAsync(call.latency);
         expect(bob.state).toEqual(alice.state);
+    });
+
+    it("never sends a position past the limit, even once playback has moved on", async () => {
+        const alice = join("alice");
+        const bob = join("bob");
+        alice.start([item("i1", { start: WATCH_MAX_POSITION })]);
+        await vi.advanceTimersByTimeAsync(call.latency);
+        expect(bob.state?.items.map((i) => i.id)).toEqual(["i1"]);
+        // Playback has moved past the limit by the time anyone pauses, seeks or asks to catch up.
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(() => alice.setPlaying(false)).not.toThrow();
+        expect(() => alice.seek(WATCH_MAX_POSITION + 60)).not.toThrow();
+        await vi.advanceTimersByTimeAsync(call.latency);
+        const positions = call.sent
+            .map(({ payload }) => parseMessage(payload))
+            .flatMap((message) => (message?.type === WATCH_STATE ? [message.state.position] : []));
+        expect(positions.length).toBeGreaterThan(0);
+        expect(Math.max(...positions)).toBeLessThanOrEqual(WATCH_MAX_POSITION);
+        expect(bob.state).toMatchObject({ playing: false, position: WATCH_MAX_POSITION });
     });
 
     it("replays a finished queue from the start of the last item", () => {

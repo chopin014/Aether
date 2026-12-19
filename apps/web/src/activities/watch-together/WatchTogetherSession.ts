@@ -8,6 +8,8 @@ import {
     parseState,
     WATCH_MAX_ITEMS,
     WATCH_MAX_PAYLOAD_BYTES,
+    WATCH_MAX_POSITION,
+    WATCH_MIN_POSITION,
     WATCH_MAX_USER_ID,
     WATCH_RATES,
     WATCH_START_LEAD_SECONDS,
@@ -16,6 +18,14 @@ import {
     type WatchItem,
     type WatchState,
 } from "./WatchTogetherProtocol";
+
+/**
+ * A playback position within the range everyone accepts. Positions move on by themselves while playing, so one that
+ * was valid when a state was made can pass the limit by the time it is sent; the others would then refuse the state.
+ */
+function sendablePosition(position: number): number {
+    return Math.min(WATCH_MAX_POSITION, Math.max(WATCH_MIN_POSITION, position));
+}
 
 /** The reliable, encrypted call data channel; senders are verified call participants. */
 export interface WatchTransport {
@@ -358,7 +368,7 @@ export class WatchTogetherSession extends TypedEventEmitter<WatchTogetherSession
             ended: false,
             ...base,
             ...patch,
-            position: patch.position ?? this.position(at),
+            position: sendablePosition(patch.position ?? this.position(at)),
             revision: Math.max(this.highestRevision, base?.revision ?? 0) + 1,
             author: this.userId,
             origin: this.origin,
@@ -376,7 +386,7 @@ export class WatchTogetherSession extends TypedEventEmitter<WatchTogetherSession
     private broadcast(): void {
         const state = this._state;
         if (!state) return;
-        this.send({ type: WATCH_STATE, state: { ...state, position: this.position() } });
+        this.send({ type: WATCH_STATE, state: { ...state, position: sendablePosition(this.position()) } });
     }
 
     private send(message: Parameters<typeof encodeMessage>[0]): void {

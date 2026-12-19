@@ -22,6 +22,8 @@ const MAX_ID = 64;
 export const WATCH_MAX_USER_ID = 255;
 /** The furthest playback position, and item start, anyone accepts: a week, in seconds. */
 export const WATCH_MAX_POSITION = 7 * 24 * 3600;
+/** The earliest playback position anyone accepts, in seconds: the countdown before a new item starts. */
+export const WATCH_MIN_POSITION = -10;
 
 /**
  * Where an item plays from: a YouTube video, an audio or video file any browser can play, or a video on any
@@ -127,7 +129,8 @@ export function parseState(value: unknown): WatchState | undefined {
     const items = state.items.map(parseItem);
     if (items.some((item) => !item) || new Set(items.map((item) => item!.id)).size !== items.length) return;
     if (typeof state.playing !== "boolean" || typeof state.ended !== "boolean") return;
-    if (!isFiniteNumber(state.position) || state.position < -10 || state.position > WATCH_MAX_POSITION) return;
+    if (!isFiniteNumber(state.position) || state.position < WATCH_MIN_POSITION || state.position > WATCH_MAX_POSITION)
+        return;
     if (!isFiniteNumber(state.rate) || !WATCH_RATES.includes(state.rate)) return;
     const index = state.index;
     if (!Number.isSafeInteger(index)) return;
