@@ -9,6 +9,7 @@ import {
 } from "matrix-js-sdk/src/matrix";
 
 import { getChildOrder } from "../../stores/spaces/childOrder";
+import { joinRoomOnce } from "../room/joinRoomOnce";
 
 /** A channel of a server that the user has not joined yet. */
 export interface ServerChannel {
@@ -174,7 +175,8 @@ export async function joinChannels(
         for (let channel = queue.shift(); channel; channel = queue.shift()) {
             await joinRateLimit.wait();
             try {
-                await client.joinRoom(channel.roomId, { viaServers: channel.via });
+                // Shares a join of the channel already under way, such as one opening it from the channel list.
+                await joinRoomOnce(client, channel.roomId, { viaServers: channel.via });
                 result.joined.push(channel.roomId);
             } catch (error) {
                 if (joinRateLimit.hold(error)) {

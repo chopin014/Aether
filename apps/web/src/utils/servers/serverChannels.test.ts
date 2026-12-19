@@ -13,6 +13,7 @@ import {
     listServerChildren,
     type ServerChannel,
 } from "./serverChannels";
+import { joinRoomOnce } from "../room/joinRoomOnce";
 
 const SPACE = "!space:x";
 
@@ -193,6 +194,20 @@ describe("joinChannels", () => {
         expect(calls).toEqual(["!a", "!b", "!b", "!c"]);
         expect(onRateLimited).toHaveBeenCalledTimes(1);
         expect(Date.now() - started).toBeGreaterThanOrEqual(25);
+    });
+
+    it("shares a join of the same channel that is already under way", async () => {
+        const client = makeClient([]);
+        const { promise: join, resolve: finishJoin } = Promise.withResolvers<Room>();
+        vi.mocked(client.joinRoom).mockReturnValue(join);
+
+        const fromChannelList = joinRoomOnce(client, "!a", { viaServers: ["x"] });
+        const joining = joinChannels(client, [channel("!a")]);
+        finishJoin({} as Room);
+
+        await expect(joining).resolves.toEqual({ joined: ["!a"], failed: [] });
+        await fromChannelList;
+        expect(client.joinRoom).toHaveBeenCalledTimes(1);
     });
 
     it("does nothing for no channels", async () => {

@@ -33,6 +33,7 @@ import { getCachedRoomIdForAlias, storeRoomAliasInCache } from "../RoomAliasCach
 import { prefetchAliasSummary, takeAliasLookup } from "../performance/AliasRoomSummary";
 import { Action } from "../dispatcher/actions";
 import { retry } from "../utils/promise";
+import { joinRoomOnce } from "../utils/room/joinRoomOnce";
 import { TimelineRenderingType } from "../contexts/RoomContext";
 import { type ViewRoomPayload } from "../dispatcher/payloads/ViewRoomPayload";
 import DMRoomMap from "../utils/DMRoomMap";
@@ -790,7 +791,9 @@ export class RoomViewStore extends EventEmitter {
         try {
             const cli = MatrixClientPeg.safeGet();
             const joinedRoom = await retry<Room, MatrixError>(
-                () => cli.joinRoom(address, joinOpts),
+                // Shares a join of the same room already under way, such as a server's channel joined in the
+                // background, rather than sending a second one.
+                () => joinRoomOnce(cli, address, joinOpts),
                 NUM_JOIN_RETRY,
                 (err) => {
                     // if we received a Gateway timeout or Cloudflare timeout then retry
