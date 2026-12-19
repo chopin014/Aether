@@ -39,7 +39,10 @@ type StickyEvent = NonNullable<CheckpointResponse["stickyEvents"]>[number];
 export interface MembershipHandlers {
     /** Saved rooms the user is no longer in: they are shown as left and their rows dropped, within this response. */
     onGone(roomIds: string[]): void;
-    /** The server confirmed the rooms the user is in, and the rows kept agree with it. */
+    /**
+     * The server confirmed the rooms the user is in, and the rows kept agree with it. Told only once the response is
+     * committed, while this window still owns resume and the connection still runs.
+     */
     onReconciled(joined: ReadonlySet<string>): void;
 }
 
@@ -350,7 +353,8 @@ export class CheckpointResponses {
         const session = ResumeSession.instance;
         const owned = (): boolean => session.isOwner && session.isCurrent(this.generation);
         if (!owned()) throw new Error("Sliding sync resume ownership lost");
-        const commit = (async (): Promise<void> => {
+        // Resolves to the rooms the response confirmed, if it did, to publish once the commit holds.
+        const commit = (async (): Promise<ReadonlySet<string> | undefined> => {
             if (this.joinSavedRooms) {
                 // The resumed position is acknowledged only once every saved room it builds on is in place: one the
                 // response leaves out may still be restoring in the background, and its failure must keep the
@@ -369,16 +373,21 @@ export class CheckpointResponses {
                 profiles: pending.profiles,
                 stickyEvents: pending.stickyEvents,
             });
+            return reconciled ? joined : undefined;
         })();
         // A window taking over waits for the commit before it can read or write the cache.
         session.trackOwnedWork(commit);
+        let confirmed: ReadonlySet<string> | undefined;
         try {
-            await commit;
+            confirmed = await commit;
         } finally {
             if (this.pending === pending) this.pending = undefined;
         }
         if (pending.profiles) this.profiles = pending.profiles;
         if (!owned()) throw new Error("Sliding sync resume ownership lost");
+        // Saved rooms are shown as live only once the response confirming them is saved, by the connection that
+        // still runs here.
+        if (confirmed && this.isCurrent) this.membership.onReconciled(confirmed);
     };
 
     /**
@@ -406,8 +415,6 @@ export class CheckpointResponses {
         if (missingBefore && missing.some((roomId) => missingBefore.has(roomId))) {
             throw new MissingSavedRoomsError(missing.filter((roomId) => missingBefore.has(roomId)));
         }
-        const complete = missing.length === 0;
-        if (complete) this.membership.onReconciled(joined);
-        return complete;
+        return missing.length === 0;
     }
 }

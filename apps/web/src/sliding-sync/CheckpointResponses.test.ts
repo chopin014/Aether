@@ -337,6 +337,43 @@ describe("CheckpointResponses", () => {
         await expect(respond({ pos: "p1", rooms: { [general]: room(), [random]: room() } })).rejects.toThrow("quota");
     });
 
+    describe("shows saved rooms as confirmed only once the response confirming them is saved", () => {
+        it("after the commit", async () => {
+            let savedWhenTold: string | undefined;
+            membership.onReconciled.mockImplementation(() => (savedWhenTold = cache.checkpoint?.pos));
+            await respond({ pos: "p1", rooms: { [general]: room(), [random]: room() } });
+            expect(membership.onReconciled).toHaveBeenCalledWith(new Set(joined));
+            expect(savedWhenTold).toBe("p1");
+        });
+
+        it("not when the commit fails", async () => {
+            vi.spyOn(cache, "commitResponse").mockRejectedValue(new Error("quota"));
+            await expect(respond({ pos: "p1", rooms: { [general]: room(), [random]: room() } })).rejects.toThrow();
+            expect(membership.onReconciled).not.toHaveBeenCalled();
+        });
+
+        it("not when this window stopped owning resume during the commit", async () => {
+            const commit = cache.commitResponse.bind(cache);
+            vi.spyOn(cache, "commitResponse").mockImplementation(async (...args) => {
+                await commit(...args);
+                session.retire();
+            });
+            await expect(respond({ pos: "p1", rooms: { [general]: room(), [random]: room() } })).rejects.toThrow();
+            expect(membership.onReconciled).not.toHaveBeenCalled();
+        });
+
+        it("not when the connection stopped during the commit", async () => {
+            const commit = cache.commitResponse.bind(cache);
+            vi.spyOn(cache, "commitResponse").mockImplementation(async (...args) => {
+                await commit(...args);
+                // Stopping a connection drops its lifecycle listeners.
+                sync.removeAllListeners(SlidingSyncEvent.Lifecycle);
+            });
+            await respond({ pos: "p1", rooms: { [general]: room(), [random]: room() } });
+            expect(membership.onReconciled).not.toHaveBeenCalled();
+        });
+    });
+
     it("never acknowledges a response it was not told about", async () => {
         await expect(responses.checkpoint({ pos: "p1" } as MSC3575SlidingSyncResponse)).rejects.toThrow("not begun");
         const begun = { pos: "p2", lists: counts(), rooms: {}, extensions: {} } as MSC3575SlidingSyncResponse;
