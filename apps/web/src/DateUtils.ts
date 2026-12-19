@@ -15,13 +15,34 @@ import { getUserTimezone } from "./TimezoneHandler";
 /** Date formatters made so far, by locale and options. */
 const dateTimeFormats = new Map<string, Intl.DateTimeFormat>();
 
+/** How long the system time zone is trusted before it is read again. */
+const SYSTEM_TIME_ZONE_TTL_MS = 1000;
+let systemTimeZone: string | undefined;
+let systemTimeZoneReadAt = -Infinity;
+
+/**
+ * The system time zone, read at most once a second. Reading it makes a formatter, which costs as much as the cache
+ * saves, but it can change while the app is open.
+ */
+function getSystemTimeZone(): string | undefined {
+    const now = Date.now();
+    // Also read it again if the clock went backwards, which a time zone or clock change can cause.
+    if (now < systemTimeZoneReadAt || now - systemTimeZoneReadAt >= SYSTEM_TIME_ZONE_TTL_MS) {
+        systemTimeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+        systemTimeZoneReadAt = now;
+    }
+    return systemTimeZone;
+}
+
 /**
  * A date formatter for a locale and options, made once and then reused. Making one is far slower than formatting a
  * date with it, and a timeline formats several dates for every message it draws.
  */
 function dateTimeFormat(locale: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
-    // Options come from the literals below, so the same options always give the same key.
-    const key = `${locale}|${JSON.stringify(options)}`;
+    // Options come from the literals below, so the same options always give the same key. A formatter without a time
+    // zone keeps the system zone it was made in, so that zone is part of the key.
+    const zone = options.timeZone ?? `system:${getSystemTimeZone()}`;
+    const key = `${locale}|${zone}|${JSON.stringify(options)}`;
     let format = dateTimeFormats.get(key);
     if (!format) {
         format = new Intl.DateTimeFormat(locale, options);

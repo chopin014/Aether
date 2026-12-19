@@ -149,17 +149,48 @@ describe("formatTime", () => {
 });
 
 describe("date formatters", () => {
+    // Taken before any test spies on it.
+    const RealDateTimeFormat = Intl.DateTimeFormat;
+
     it("are made once per locale and options, and reused", () => {
         const make = vi.spyOn(Intl, "DateTimeFormat");
+        // Reading the system time zone also makes a formatter, with no locale; count only the ones for a locale.
+        const made = (): number => make.mock.calls.filter(([locale]) => locale !== undefined).length;
         const date = new Date(REPEATABLE_DATE);
         const first = formatTime(date, false, "fr-CA");
         expect(formatTime(date, false, "fr-CA")).toBe(first);
-        expect(make).toHaveBeenCalledTimes(1);
+        expect(made()).toBe(1);
 
         formatTime(date, true, "fr-CA");
         formatTime(date, false, "de-AT");
-        expect(make).toHaveBeenCalledTimes(3);
+        expect(made()).toBe(3);
         make.mockRestore();
+    });
+
+    it("follow a change of the system time zone while the app is open", () => {
+        // A formatter made without a time zone keeps the system zone of the moment it was made, as in the browser.
+        // Changing TZ does not reach the test worker's Intl, so the system zone is simulated here.
+        let systemZone = "UTC";
+        const make = vi
+            .spyOn(Intl, "DateTimeFormat")
+            // A function, not an arrow, because the code under test calls it with `new`.
+            .mockImplementation(function (locale?: Intl.LocalesArgument, options?: Intl.DateTimeFormatOptions) {
+                return new RealDateTimeFormat(locale, { ...options, timeZone: options?.timeZone ?? systemZone });
+            });
+        const start = Date.now() + 10_000;
+        const now = vi.spyOn(Date, "now");
+        try {
+            const date = new Date(Date.UTC(2022, 0, 15, 12, 0));
+            now.mockReturnValue(start);
+            expect(formatTime(date, false, "en-GB")).toBe("12:00");
+
+            systemZone = "Asia/Tokyo";
+            now.mockReturnValue(start + 2000);
+            expect(formatTime(date, false, "en-GB")).toBe("21:00");
+        } finally {
+            now.mockRestore();
+            make.mockRestore();
+        }
     });
 });
 
