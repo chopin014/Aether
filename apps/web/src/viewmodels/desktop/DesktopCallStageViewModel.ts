@@ -1195,7 +1195,7 @@ export class DesktopCallStageViewModel
         const ctrl = this.screenShareVolumes.get(tileId);
         if (!ctrl) return;
         const clamped = clampVolumePercent(volumePercent);
-        ctrl.setVolume(clamped / 100);
+        this.props.call.streamWatching.setVolume(ctrl, clamped / 100);
         this.snapshot.merge({
             screenShares: this.snapshot.current.screenShares.map((s) =>
                 s.id === tileId ? { ...s, streamAudioVolumePercent: clamped, streamAudioMuted: clamped === 0 } : s,

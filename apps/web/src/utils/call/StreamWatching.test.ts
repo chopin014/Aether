@@ -11,25 +11,7 @@ import {
     WATCH_REQUEST_TIMEOUT_MS,
     streamKey,
 } from "./StreamWatching";
-
-/**
- * A stream's sound as the call engine keeps it: each controller it gives out holds the muted state from when it was
- * made, and a toggle flips the engine's state without changing that controller.
- */
-class EngineSound {
-    public muted = false;
-
-    public controller(): AetherMediaVolumeController {
-        return {
-            volume: 1,
-            muted: this.muted,
-            setVolume: vi.fn(),
-            toggleMuted: vi.fn(() => {
-                this.muted = !this.muted;
-            }),
-        };
-    }
-}
+import { EngineSound } from "./stream-sound-mocks";
 
 function share(
     userId: string,
@@ -264,6 +246,39 @@ describe("StreamWatching", () => {
             watching.toggleMuted(volume);
             expect(watching.isMuted(volume)).toBe(false);
             expect(engine.muted).toBe(false);
+        });
+
+        it("hears a muted stream again once its volume is turned up, as the engine does", () => {
+            const engine = new EngineSound();
+            const volume = engine.controller();
+            watching.toggleMuted(volume);
+            expect(engine.muted).toBe(true);
+
+            // Down to silence stays muted.
+            watching.setVolume(volume, 0);
+            expect(watching.isMuted(volume)).toBe(true);
+            expect(engine.muted).toBe(true);
+
+            watching.setVolume(volume, 1.5);
+            expect(engine.volume).toBe(1.5);
+            expect(watching.isMuted(volume)).toBe(false);
+
+            // Muting again after that mutes, rather than unmuting a stream thought to be muted still.
+            watching.toggleMuted(volume);
+            expect(engine.muted).toBe(true);
+            expect(watching.isMuted(volume)).toBe(true);
+        });
+
+        it("silences a stream turned up from mute once the user stops watching it", () => {
+            const engine = new EngineSound();
+            const volume = engine.controller();
+            watching.setStreams(stage, [share("@bob:server", { volume })]);
+            watching.watch("@bob:server:DEVICE");
+            watching.toggleMuted(volume);
+            watching.setVolume(volume, 0.8);
+
+            watching.stopWatching("@bob:server:DEVICE");
+            expect(engine.muted).toBe(true);
         });
 
         it("never touches the sound of a stream on fresh controllers more than once", () => {

@@ -30,6 +30,7 @@ import { VoiceUserPreferences, VoiceUserPreferencesEvent } from "../../audio/des
 import { VoiceUserMenuViewModel } from "./VoiceUserMenuViewModel";
 import { getServerVoiceMute, onServerVoiceMutesChanged } from "../../utils/call/serverVoiceMute";
 import { StreamWatching, streamKey } from "../../utils/call/StreamWatching";
+import { EngineSound } from "../../utils/call/stream-sound-mocks";
 
 vi.mock("../../utils/call/serverVoiceMute", async (importOriginal) => ({
     ...(await importOriginal<typeof import("../../utils/call/serverVoiceMute")>()),
@@ -1799,6 +1800,23 @@ describe("DesktopCallStageViewModel", () => {
             vm.stopWatchingStream(`s-${CAROL}`);
             expect(vm.getSnapshot()).toMatchObject({ layoutMode: "grid", spotlightTileId: null });
             expect(mockCall.disconnect).not.toHaveBeenCalled();
+            vm.dispose();
+        });
+
+        it("silences a stream turned up from mute once the user stops watching it", () => {
+            const engine = new EngineSound();
+            const vm = new DesktopCallStageViewModel({
+                client: mockClient,
+                call: mockCall,
+                bridge: createBridge({ screenShares: [remoteShare(BOB, engine.controller())] }),
+            });
+            vm.watchStream(`s-${BOB}`);
+            vm.toggleScreenShareAudioMuted(`s-${BOB}`);
+            vm.setScreenShareAudioVolume(`s-${BOB}`, 80);
+            expect(engine.volume).toBe(0.8);
+
+            vm.stopWatchingStream(`s-${BOB}`);
+            expect(engine.muted).toBe(true);
             vm.dispose();
         });
 

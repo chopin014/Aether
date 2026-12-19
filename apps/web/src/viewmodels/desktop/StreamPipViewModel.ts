@@ -94,12 +94,9 @@ export class StreamPipViewModel
         const volume = this.stream?.streamAudioVolume;
         if (!volume) return;
         const clamped = clampPercent(percent);
-        volume.setVolume(clamped / 100);
-        // Moving the slider up from silence is hearing the stream again.
-        if (clamped > 0 && this.props.call.streamWatching.isMuted(volume)) {
-            this.props.call.streamWatching.toggleMuted(volume);
-        }
-        this.snapshot.merge({ volumePercent: clamped, muted: clamped === 0 ? this.snapshot.current.muted : false });
+        // Moving the slider up from silence is hearing the stream again: the engine unmutes it by itself.
+        this.props.call.streamWatching.setVolume(volume, clamped / 100);
+        this.snapshot.merge({ volumePercent: clamped, muted: this.props.call.streamWatching.isMuted(volume) });
     };
 
     public toggleMuted = (): void => {

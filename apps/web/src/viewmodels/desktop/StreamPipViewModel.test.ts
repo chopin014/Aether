@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
 
-import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Room, RoomEvent, type MatrixClient } from "matrix-js-sdk/src/matrix";
 import { stubClient } from "test-utils";
 
 import { StreamPipViewModel } from "./StreamPipViewModel";
 import { StreamWatching } from "../../utils/call/StreamWatching";
+import { EngineSound } from "../../utils/call/stream-sound-mocks";
 import type { ElementCall } from "../../models/Call";
 import type {
     AetherMediaVolumeController,
@@ -19,9 +20,9 @@ const ROOM_ID = "!voice:server";
 const BOB = "@bob:server";
 const CAROL = "@carol:server";
 
-/** A stream's sound whose controller follows its toggles, as one the engine just rebuilt would. */
-function sound(volume = 1): AetherMediaVolumeController & { setVolume: Mock<(volume: number) => void> } {
-    return { volume, muted: false, setVolume: vi.fn<(volume: number) => void>(), toggleMuted: vi.fn() };
+/** A stream's sound, as a controller the engine just gave out. */
+function sound(volume = 1): AetherMediaVolumeController {
+    return new EngineSound(volume).controller();
 }
 
 function share(
@@ -146,27 +147,42 @@ describe("StreamPipViewModel", () => {
     });
 
     it("sets the stream's volume, up to twice as loud, and hears a muted stream again when turned up", () => {
-        const volume = sound();
+        const engine = new EngineSound();
+        const volume = engine.controller();
         watching.setStreams(stage, [share(BOB, "Bob", volume)]);
         watching.watch(`${BOB}:DEVICE`);
         const vm = create();
 
         vm.toggleMuted();
         expect(vm.getSnapshot().muted).toBe(true);
-        expect(watching.isMuted(volume)).toBe(true);
+        expect(engine.muted).toBe(true);
 
         // Down to silence keeps it muted.
         vm.setVolume(0);
-        expect(volume.setVolume).toHaveBeenLastCalledWith(0);
+        expect(engine.volume).toBe(0);
         expect(vm.getSnapshot()).toMatchObject({ volumePercent: 0, muted: true });
 
         vm.setVolume(250);
-        expect(volume.setVolume).toHaveBeenLastCalledWith(2);
+        expect(engine.volume).toBe(2);
         expect(vm.getSnapshot()).toMatchObject({ volumePercent: 200, muted: false });
         expect(watching.isMuted(volume)).toBe(false);
 
         vm.toggleMuted();
         expect(vm.getSnapshot().muted).toBe(true);
+        expect(engine.muted).toBe(true);
+        vm.dispose();
+    });
+
+    it("plays a muted stream at the volume it is turned up to", () => {
+        const engine = new EngineSound();
+        watching.setStreams(stage, [share(BOB, "Bob", engine.controller())]);
+        watching.watch(`${BOB}:DEVICE`);
+        const vm = create();
+
+        vm.toggleMuted();
+        vm.setVolume(150);
+        expect(engine.volume).toBe(1.5);
+        expect(vm.getSnapshot()).toMatchObject({ volumePercent: 150, muted: false });
         vm.dispose();
     });
 

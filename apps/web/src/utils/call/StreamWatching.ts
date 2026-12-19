@@ -54,10 +54,10 @@ export class StreamWatching extends TypedEventEmitter<StreamWatchingEvent, Strea
     /** Streams whose sound was muted here because the user does not watch them, by key. */
     private readonly silenced = new Set<string>();
     /**
-     * How often each volume controller was told to toggle its mute. The engine gives out a new controller with each
-     * change, so a controller's `muted` is what it was when the controller was made: each toggle since inverts it.
+     * Whether each volume controller's sound is muted, once it was told to change. The engine gives out a new
+     * controller with each change, so a controller's `muted` is only what it was when the controller was made.
      */
-    private readonly toggles = new WeakMap<AetherMediaVolumeController, number>();
+    private readonly mutedSince = new WeakMap<AetherMediaVolumeController, boolean>();
 
     /** Whether a call stage reports the call's streams, so that watching them works. */
     public get presented(): boolean {
@@ -168,15 +168,28 @@ export class StreamWatching extends TypedEventEmitter<StreamWatchingEvent, Strea
         this.emit(StreamWatchingEvent.Changed);
     }
 
-    /** Whether a stream's sound is muted now, counting the toggles its controller was given since it was made. */
+    /** Whether a stream's sound is muted now, counting what its controller was told since it was made. */
     public isMuted(volume: AetherMediaVolumeController): boolean {
-        return volume.muted !== ((this.toggles.get(volume) ?? 0) % 2 === 1);
+        return this.mutedSince.get(volume) ?? volume.muted;
     }
 
-    /** Mutes or unmutes a stream's sound, keeping count so that {@link isMuted} stays true to it. */
+    /** Mutes or unmutes a stream's sound, so that {@link isMuted} stays true to it. */
     public toggleMuted(volume: AetherMediaVolumeController): void {
+        const muted = this.isMuted(volume);
         volume.toggleMuted();
-        this.toggles.set(volume, (this.toggles.get(volume) ?? 0) + 1);
+        this.mutedSince.set(volume, !muted);
+    }
+
+    /**
+     * Sets how loud a stream's sound is, so that {@link isMuted} stays true to it: the engine counts a stream at no
+     * volume as muted, and any other volume as heard, so turning a muted stream up unmutes it.
+     *
+     * @param volume - The stream's sound.
+     * @param level - The new volume, as a scalar multiplier.
+     */
+    public setVolume(volume: AetherMediaVolumeController, level: number): void {
+        volume.setVolume(level);
+        this.mutedSince.set(volume, level <= 0);
     }
 
     /**
