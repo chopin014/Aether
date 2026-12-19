@@ -17,6 +17,7 @@ import { sameDevice, type Device, type PadSink, type SeatInfo } from "../../acti
 import { RemotePlaySound } from "../../activities/remote-play/RemotePlaySound";
 import { NO_STATS } from "../../activities/remote-play/RemotePlayStreamStats";
 import type { Routes } from "../../activities/remote-play/RemotePlayTransport";
+import SettingsStore from "../../settings/SettingsStore";
 
 const me = { userId: "@me:example.org", deviceId: "ME" };
 const alice = { userId: "@alice:example.org", deviceId: "ALICE" };
@@ -31,6 +32,8 @@ class FakeElementCall extends EventEmitter {
         remoteSharerIdentities: [] as string[],
     };
     public remotePlayTransport: FakeTransport | null = null;
+    /** The people in the call, by member. */
+    public participants = new Map<string, Set<string>>([[me.userId, new Set([me.deviceId])]]);
     public readonly session: {
         memberships: { userId: string; deviceId: string }[];
         aetherSendSealed: () => Promise<[]>;
@@ -64,6 +67,14 @@ class FakeElementCall extends EventEmitter {
     public sharingComputer = false;
     public setSharingComputer(sharing: boolean): void {
         this.sharingComputer = sharing;
+    }
+
+    /** Sets how many people are in the call. */
+    public setPeople(count: number): void {
+        this.participants = new Map(
+            Array.from({ length: count }, (_, index) => [`@person${index}:example.org`, new Set(["DEVICE"])]),
+        );
+        this.emit(CallEvent.Participants, this.participants, new Map());
     }
 
     public share(sharing: boolean): void {
@@ -128,6 +139,8 @@ describe("RemotePlayViewModel", () => {
     let release: () => void;
     let vm: RemotePlayViewModel;
     let gamepads: (FakeGamepad | null)[];
+    /** Whether the person chose to let others play in their shares; most tests start hosting themselves. */
+    let letOthersPlaySetting: boolean | null;
 
     function create(): void {
         const acquired = RemotePlayViewModel.acquire({
@@ -139,6 +152,17 @@ describe("RemotePlayViewModel", () => {
     }
 
     beforeEach(() => {
+        letOthersPlaySetting = false;
+        const getValue = SettingsStore.getValue.bind(SettingsStore);
+        vi.spyOn(SettingsStore, "getValue").mockImplementation(((name: string, ...rest: unknown[]) =>
+            name === "desktopLetOthersPlay"
+                ? letOthersPlaySetting
+                : (getValue as (...args: unknown[]) => unknown)(name, ...rest)) as typeof SettingsStore.getValue);
+        const setValue = SettingsStore.setValue.bind(SettingsStore);
+        vi.spyOn(SettingsStore, "setValue").mockImplementation(async (name, roomId, level, value) => {
+            if (name !== "desktopLetOthersPlay") return setValue(name, roomId, level, value);
+            letOthersPlaySetting = value as boolean | null;
+        });
         network = new FakeCall();
         call = new FakeElementCall(network);
         call.remotePlayTransport = network.join(me).transport;
@@ -182,13 +206,14 @@ describe("RemotePlayViewModel", () => {
     });
 
     describe("sharing the computer", () => {
-        it("lets others ask to join in once the screen share started for it comes on", async () => {
+        it("lets others ask to join in as soon as a share starts, in a small call", async () => {
+            letOthersPlaySetting = null;
+            call.setPeople(3);
             create();
+            expect(vm.getSnapshot().letOthersPlay).toBe(true);
             expect(vm.getSnapshot().shareComputer).toBe("off");
-            vm.hostWhenShared();
-            expect(vm.getSnapshot().shareComputer).toBe("starting");
-            expect(vm.getSnapshot().host).toBeNull();
             call.share(true);
+            expect(vm.getSnapshot().shareComputer).toBe("starting");
             await settle();
             expect(vm.getSnapshot().host?.kind).toBe("on");
             expect(vm.getSnapshot().shareComputer).toBe("on");
@@ -199,30 +224,72 @@ describe("RemotePlayViewModel", () => {
             expect(call.sharingComputer).toBe(false);
         });
 
-        it("does not turn a later screen share into a shared computer once it stopped waiting", async () => {
+        it("leaves a share in a big call for watching until the person lets others play", async () => {
+            letOthersPlaySetting = null;
+            call.setPeople(9);
             create();
-            const stopWaiting = vm.hostWhenShared();
-            stopWaiting();
-            expect(vm.getSnapshot().shareComputer).toBe("off");
+            expect(vm.getSnapshot().letOthersPlay).toBe(false);
             call.share(true);
             await settle();
             expect(vm.getSnapshot().host).toEqual({ kind: "off", unavailable: null, starting: false, driver: null });
             expect(pads.status).not.toHaveBeenCalled();
-        });
 
-        it("shares at once when the screen is already shared", async () => {
-            create();
-            call.share(true);
-            vm.hostWhenShared();
+            vm.setLetOthersPlay(true);
             await settle();
             expect(vm.getSnapshot().shareComputer).toBe("on");
+            expect(vm.getSnapshot().letOthersPlay).toBe(true);
+            // Remembered for every share from now on.
+            expect(SettingsStore.setValue).toHaveBeenCalledWith("desktopLetOthersPlay", null, "device", true);
+        });
+
+        it("follows the size of the call until the person chooses", () => {
+            letOthersPlaySetting = null;
+            call.setPeople(9);
+            create();
+            expect(vm.getSnapshot().letOthersPlay).toBe(false);
+            call.setPeople(8);
+            expect(vm.getSnapshot().letOthersPlay).toBe(true);
+            letOthersPlaySetting = false;
+            call.setPeople(2);
+            expect(vm.getSnapshot().letOthersPlay).toBe(false);
+        });
+
+        it("only shows the screen when the person chose so, however small the call", async () => {
+            letOthersPlaySetting = false;
+            call.setPeople(2);
+            create();
+            expect(vm.getSnapshot().letOthersPlay).toBe(false);
+            call.share(true);
+            await settle();
+            expect(vm.getSnapshot().shareComputer).toBe("off");
+            expect(pads.status).not.toHaveBeenCalled();
+        });
+
+        it("stops letting others play at once when the person turns it off during a share", async () => {
+            letOthersPlaySetting = null;
+            create();
+            call.share(true);
+            await settle();
+            expect(vm.getSnapshot().shareComputer).toBe("on");
+            vm.setLetOthersPlay(false);
+            expect(vm.getSnapshot().shareComputer).toBe("off");
+            expect(vm.getSnapshot().letOthersPlay).toBe(false);
+            // The share goes on, for watching.
+            expect(vm.getSnapshot().host).toEqual({ kind: "off", unavailable: null, starting: false, driver: null });
+        });
+
+        it("changes nothing for a share already on when the call's views open", async () => {
+            letOthersPlaySetting = null;
+            call.share(true);
+            create();
+            await settle();
+            expect(vm.getSnapshot().shareComputer).toBe("off");
         });
 
         it("goes on letting others play when the share starts again at once, as turning its sound on does", async () => {
             create();
             call.share(true);
-            vm.hostWhenShared();
-            await settle();
+            await vm.startHosting();
             expect(vm.getSnapshot().shareComputer).toBe("on");
             // The share stops and starts again with its sound.
             call.share(false);
@@ -237,16 +304,14 @@ describe("RemotePlayViewModel", () => {
             try {
                 create();
                 call.share(true);
-                vm.hostWhenShared();
-                await settle();
+                await vm.startHosting();
                 call.share(false);
                 vi.setSystemTime(Date.now() + 60_000);
                 call.share(true);
                 await settle();
                 expect(vm.getSnapshot().shareComputer).toBe("off");
 
-                vm.hostWhenShared();
-                await settle();
+                await vm.startHosting();
                 expect(vm.getSnapshot().shareComputer).toBe("on");
                 // Stopped on purpose: a share right after only shows the screen.
                 vm.stopHosting();

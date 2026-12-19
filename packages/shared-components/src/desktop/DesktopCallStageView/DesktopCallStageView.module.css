@@ -833,7 +833,7 @@
 /* Pressed media controls use the same accent as the voice panel's camera and screen share buttons. */
 .controlButton[data-active="true"] {
     background: var(--cpd-color-bg-accent-rest);
-    color: var(--cpd-color-icon-on-solid-primary);
+    color: var(--cpd-color-text-on-solid-primary);
 }
 .controlButton[data-active="true"]:hover:not(:disabled) {
     background: var(--cpd-color-bg-accent-hovered);
@@ -1043,7 +1043,7 @@
 
 .pillOption[aria-pressed="true"] {
     background: var(--cpd-color-bg-accent-rest);
-    color: var(--cpd-color-text-primary);
+    color: var(--cpd-color-text-on-solid-primary);
 }
 
 .pillOption:disabled {
@@ -1067,13 +1067,174 @@
     border: 0;
     border-radius: var(--cpd-space-2x);
     background: var(--cpd-color-bg-accent-rest);
-    color: var(--cpd-color-text-primary);
+    color: var(--cpd-color-text-on-solid-primary);
     font: var(--cpd-font-body-sm-semibold);
     cursor: pointer;
 }
 
 .primaryActionBtn:hover:not(:disabled) {
     background: var(--cpd-color-bg-accent-hovered);
+}
+
+.primaryActionBtn[data-danger] {
+    background: var(--cpd-color-bg-critical-primary);
+    color: var(--cpd-color-text-on-solid-primary);
+}
+
+.primaryActionBtn[data-danger]:hover:not(:disabled) {
+    background: var(--cpd-color-bg-critical-hovered);
+}
+
+/* The share options: switches first, then the folded quality section and the share button. */
+.shareOptions {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-2x);
+    width: 320px;
+    max-width: 100%;
+}
+
+.shareOptions .primaryActionBtn {
+    width: 100%;
+    margin-block-start: var(--cpd-space-1x);
+}
+
+.shareSwitch {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-3x);
+    padding: var(--cpd-space-2x);
+    border-radius: var(--cpd-space-2x);
+}
+
+/* The whole row turns the switch, through its label. */
+.shareSwitch .shareSwitchLabel::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    cursor: pointer;
+}
+
+.shareSwitch[data-disabled] .shareSwitchLabel::after {
+    cursor: not-allowed;
+}
+
+.shareSwitch:hover:not([data-disabled]) {
+    background: var(--cpd-color-bg-subtle-primary);
+}
+
+.shareSwitch[data-disabled] {
+    cursor: not-allowed;
+}
+
+.shareSwitchText {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1;
+    min-width: 0;
+}
+
+.shareSwitchLabel {
+    font: var(--cpd-font-body-sm-semibold);
+    color: var(--cpd-color-text-primary);
+}
+
+.shareSwitchDescription {
+    font: var(--cpd-font-body-xs-regular);
+    color: var(--cpd-color-text-secondary);
+}
+
+/* A plain checkbox drawn as a sliding switch. */
+.shareSwitchInput {
+    appearance: none;
+    flex: none;
+    position: relative;
+    width: 36px;
+    height: 20px;
+    margin: 0;
+    border-radius: 10px;
+    background: var(--cpd-color-bg-subtle-secondary);
+    box-shadow: inset 0 0 0 1px var(--cpd-color-border-interactive-secondary);
+    cursor: inherit;
+    transition: background 120ms ease;
+}
+
+.shareSwitchInput::after {
+    content: "";
+    position: absolute;
+    inset-block-start: 3px;
+    inset-inline-start: 3px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--cpd-color-icon-secondary);
+    transition: transform 120ms ease;
+}
+
+.shareSwitchInput:checked {
+    background: var(--cpd-color-bg-accent-rest);
+    box-shadow: none;
+}
+
+.shareSwitchInput:checked::after {
+    background: var(--cpd-color-icon-on-solid-primary);
+    transform: translateX(16px);
+}
+
+.shareSwitchInput:dir(rtl):checked::after {
+    transform: translateX(-16px);
+}
+
+.shareSwitchInput:focus-visible {
+    outline: 2px solid var(--cpd-color-border-focused);
+    outline-offset: 2px;
+}
+
+.shareSwitchInput:disabled {
+    opacity: 0.38;
+}
+
+.shareQualityToggle {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    grid-template-rows: auto auto;
+    align-items: center;
+    column-gap: var(--cpd-space-2x);
+    padding: var(--cpd-space-2x);
+    border: 0;
+    border-radius: var(--cpd-space-2x);
+    background: transparent;
+    text-align: start;
+    cursor: pointer;
+}
+
+.shareQualityToggle:hover {
+    background: var(--cpd-color-bg-subtle-primary);
+}
+
+.shareQualityToggle > svg {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    color: var(--cpd-color-icon-secondary);
+    transition: transform 120ms ease;
+}
+
+.shareQualityToggle > svg[data-open] {
+    transform: rotate(180deg);
+}
+
+.shareQualitySummary {
+    font: var(--cpd-font-body-xs-regular);
+    color: var(--cpd-color-text-secondary);
+}
+
+.shareQuality {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-1-5x);
+    padding-inline: var(--cpd-space-2x);
 }
 
 .errorCard {

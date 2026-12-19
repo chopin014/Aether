@@ -60,8 +60,6 @@ export interface DesktopCallStageViewModelProps {
 
 /** The frame rate of a share others play a game on. */
 const REMOTE_PLAY_FRAME_RATE = 60;
-/** How long a screen share started to share the computer may take to show as on, once the engine says it started. */
-const SHARE_COMPUTER_WAIT_MS = 5_000;
 
 const clampVolumePercent = (percent: number): number =>
     Number.isFinite(percent) ? Math.max(0, Math.min(MAX_USER_VOLUME * 100, Math.round(percent))) : 100;
@@ -407,7 +405,11 @@ export class DesktopCallStageViewModel
             }
         });
         this.remotePlay = remotePlay.vm;
-        this.snapshot.merge({ remotePlay: remotePlay.vm, shareComputer: remotePlay.vm.getSnapshot().shareComputer });
+        this.snapshot.merge({
+            remotePlay: remotePlay.vm,
+            shareComputer: remotePlay.vm.getSnapshot().shareComputer,
+            letOthersPlay: remotePlay.vm.getSnapshot().letOthersPlay,
+        });
         this.disposables.track(remotePlay.vm.subscribe(this.onRemotePlayChanged));
         this.syncGameSound();
         if (watchTogether.vm.getSnapshot().active) {
@@ -491,7 +493,10 @@ export class DesktopCallStageViewModel
      */
     private readonly onRemotePlayChanged = (): void => {
         // The call controls show whether the computer is shared or only its screen.
-        this.snapshot.merge({ shareComputer: this.remotePlay?.getSnapshot().shareComputer });
+        this.snapshot.merge({
+            shareComputer: this.remotePlay?.getSnapshot().shareComputer,
+            letOthersPlay: this.remotePlay?.getSnapshot().letOthersPlay,
+        });
         const hosting = this.remotePlay?.getSnapshot().host?.kind === "on";
         if (hosting === this.remotePlayHosting) return;
         this.remotePlayHosting = hosting;
@@ -889,48 +894,9 @@ export class DesktopCallStageViewModel
         void Promise.resolve(this.bridge.actions.startScreenShare(merged)).catch(this.reportActionError);
     };
 
-    public shareComputer = (): void => {
-        const remotePlay = this.remotePlay;
-        if (!remotePlay) return;
-        const stopWaiting = remotePlay.hostWhenShared();
-        // Players hear the game: sharing the computer turns the share's sound on, as the share menu would, so later
-        // quality changes keep it.
-        const { canShareSystemAudio, screenShareQuality } = this.snapshot.current;
-        if (this.snapshot.current.sharingScreen) {
-            if (canShareSystemAudio && !screenShareQuality.includeSystemAudio) {
-                void this.updateScreenShareQuality({ includeSystemAudio: true });
-            }
-            return;
-        }
-        const resolved = resolveScreenShareQuality(
-            { ...screenShareQuality, includeSystemAudio: true },
-            this.snapshot.current.screenSharePolicyLimits,
-        );
-        const quality = { ...resolved, includeSystemAudio: canShareSystemAudio };
-        this.saveScreenShareQuality(quality);
-        this.snapshot.merge({ screenShareQuality: quality });
-        void Promise.resolve(this.bridge.actions.startScreenShare(quality)).then(
-            () => {
-                // Started, or did nothing; a share that never comes must not start sharing the computer later.
-                setTimeout(stopWaiting, SHARE_COMPUTER_WAIT_MS);
-            },
-            (error: unknown) => {
-                stopWaiting();
-                if (!(error instanceof Error && error.name === "ScreenShareCancelledError"))
-                    this.reportActionError(error);
-            },
-        );
-    };
-
-    public stopSharingComputer = (): void => {
-        this.remotePlay?.stopHosting();
-        if (this.snapshot.current.sharingScreen) {
-            void Promise.resolve(this.bridge.actions.stopScreenShare()).catch(this.reportActionError);
-        }
-    };
-
-    public shareScreenOnly = (): void => {
-        this.remotePlay?.stopHosting();
+    /** Chooses whether screen shares let others play: a share that is on starts or stops taking players at once. */
+    public setLetOthersPlay = (on: boolean): void => {
+        this.remotePlay?.setLetOthersPlay(on);
     };
 
     public updateScreenShareQuality = (quality: Partial<DesktopCallStageQualityState>): Promise<void> => {

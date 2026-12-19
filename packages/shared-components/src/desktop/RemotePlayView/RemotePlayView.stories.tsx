@@ -203,8 +203,8 @@ export const DualShockControllerOffer: Story = {
     args: { guests: offer({}), padType: "dualshock4" },
 };
 
-export const HostOff: Story = {
-    args: { local: true, host: { kind: "off", unavailable: null, starting: false, driver: null } },
+export const HostStarting: Story = {
+    args: { local: true, host: { kind: "off", unavailable: null, starting: true, driver: null } },
 };
 
 export const HostUnavailable: Story = {
