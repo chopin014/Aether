@@ -30,6 +30,7 @@ import {
     type MSC3575RoomData,
     type MSC3575SlidingSyncResponse,
     type SlidingSyncSnapshot,
+    type SlidingSyncResume,
 } from "matrix-js-sdk/src/sliding-sync";
 // These tests cover Aether's patch to the SDK's sliding sync, so they use the real implementation.
 // oxlint-disable-next-line no-restricted-imports
@@ -274,9 +275,14 @@ describe("sliding sync requests", () => {
         at: number;
     }
 
-    function setup(extension?: Extension<object, object>, processingReady?: Promise<void>) {
+    function setup(
+        extension?: Extension<object, object>,
+        processingReady?: Promise<void>,
+        options?: { cryptoCallbacks: SyncCryptoCallbacks; resume: SlidingSyncResume },
+    ) {
         const client = makeClient();
         const requests: Request[] = [];
+        if (options) vi.spyOn(client, "getPushRules").mockResolvedValue({ global: {} } as never);
         vi.spyOn(client.http, "authedRequest").mockImplementation(((
             _method: unknown,
             _path: unknown,
@@ -312,9 +318,177 @@ describe("sliding sync requests", () => {
             20_000,
         );
         if (extension) sync.registerExtension(extension);
-        void sync.start(processingReady);
-        return { sync, requests, nextRequest };
+        const api =
+            options && new SlidingSyncSdk(sync, client, {}, { logger, cryptoCallbacks: options.cryptoCallbacks });
+        const syncing = api ? api.sync(options?.resume) : sync.start(processingReady);
+        return { sync, requests, nextRequest, syncing, stop: () => (api ? api.stop() : sync.stop()) };
     }
+
+    describe("acknowledging a checkpointed response", () => {
+        const stages = ["crypto", "devices", "room", "receipts", "checkpoint"] as const;
+        type Stage = (typeof stages)[number];
+
+        function checkpointed(block?: Stage, pos: string | undefined = "saved") {
+            const gate = Promise.withResolvers<void>();
+            const entered = Promise.withResolvers<void>();
+            const calls: Stage[] = [];
+            const stage = async (name: Stage): Promise<void> => {
+                calls.push(name);
+                if (block === name) {
+                    entered.resolve();
+                    await gate.promise;
+                }
+            };
+            const processSyncChanges = vi.fn(async () => {
+                await stage("crypto");
+                return [];
+            });
+            const cryptoCallbacks = {
+                processSyncChanges,
+                markAllTrackedUsersAsDirty: () => stage("devices"),
+                onSyncCompleted: vi.fn(),
+            } as unknown as SyncCryptoCallbacks;
+            const applied = vi.fn();
+            const lifecycle = vi.fn();
+            const checkpoint = vi.fn(() => stage("checkpoint"));
+            const { sync, nextRequest, requests, syncing, stop } = setup(
+                {
+                    name: () => "afterReceipts",
+                    when: () => ExtensionState.PostProcess,
+                    onRequest: async () => ({}),
+                    onResponse: () => stage("receipts"),
+                },
+                undefined,
+                {
+                    cryptoCallbacks,
+                    resume: { pos: pos || undefined, connId: "aether-resume-v1", shape: "v1", checkpoint },
+                },
+            );
+            sync.on(SlidingSyncEvent.RoomData, () => stage("room"));
+            sync.on(SlidingSyncEvent.Applied, applied);
+            sync.on(SlidingSyncEvent.Lifecycle, lifecycle);
+            return {
+                sync,
+                nextRequest,
+                requests,
+                syncing,
+                stop,
+                applied,
+                lifecycle,
+                checkpoint,
+                processSyncChanges,
+                calls,
+                gate,
+                entered,
+            };
+        }
+
+        const response = {
+            pos: "answer",
+            rooms: { [roomId]: { name: "Room", initial: true, required_state: requiredState, timeline: [] } },
+            extensions: {
+                e2ee: { device_lists: { changed: [userId], left: [] } },
+                to_device: { events: [], next_batch: "inbox" },
+                afterReceipts: {},
+            },
+        };
+
+        it.each(stages)("cannot acknowledge a response blocked or rejected at %s", async (name) => {
+            const run = checkpointed(name);
+            (await run.nextRequest(1)).reply(structuredClone(response));
+            await run.entered.promise;
+            expect(run.requests).toHaveLength(1);
+            expect(run.applied).toHaveBeenCalledTimes(name === "checkpoint" ? 1 : 0);
+            run.gate.reject(new Error("failed"));
+            await expect(run.syncing).rejects.toThrow("failed");
+            expect(run.requests).toHaveLength(1);
+            expect(run.calls).toEqual(stages.slice(0, stages.indexOf(name) + 1));
+            run.stop();
+        });
+
+        it.each(stages)("does not continue after a stop during %s", async (name) => {
+            const run = checkpointed(name);
+            (await run.nextRequest(1)).reply(structuredClone(response));
+            await run.entered.promise;
+            run.stop();
+            run.gate.resolve();
+            await run.syncing;
+            expect(run.requests).toHaveLength(1);
+            expect(run.applied).toHaveBeenCalledTimes(name === "checkpoint" ? 1 : 0);
+            expect(run.checkpoint).toHaveBeenCalledTimes(name === "checkpoint" ? 1 : 0);
+        });
+
+        it("acknowledges once after commit, including changes queued during apply", async () => {
+            const run = checkpointed("checkpoint");
+            const first = await run.nextRequest(1);
+            expect(first.qps).toEqual({ pos: "saved" });
+            expect(first.body.conn_id).toBe("aether-resume-v1");
+            expect(JSON.parse(JSON.stringify(first.body.extensions)).to_device).toEqual({ enabled: true, limit: 100 });
+            first.reply(structuredClone(response));
+            await run.entered.promise;
+            expect(run.calls).toEqual(stages);
+            expect(run.processSyncChanges).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    useMsc4186: true,
+                    deviceLists: response.extensions.e2ee.device_lists,
+                    oneTimeKeysCounts: undefined,
+                }),
+            );
+            expect(run.applied).toHaveBeenCalledWith(expect.objectContaining({ pos: "answer" }));
+            run.sync.setListRanges("all", [[0, 99]]);
+            expect(run.sync.getRequestForResponse(run.applied.mock.calls[0][0])).toMatchObject({
+                lists: { all: { ranges: [[0, 9]] } },
+                shape: "v1",
+            });
+            expect(run.requests).toHaveLength(1);
+            run.gate.resolve();
+            const second = await run.nextRequest(2);
+            expect(run.requests).toHaveLength(2);
+            expect(second.qps).toEqual({ pos: "answer" });
+            expect(second.body).toMatchObject({
+                conn_id: "aether-resume-v1",
+                extensions: { to_device: { since: "inbox" } },
+            });
+            second.reply({ extensions: { to_device: { events: [] } } });
+            expect((await run.nextRequest(3)).body.extensions).toMatchObject({ to_device: { since: "inbox" } });
+            run.stop();
+            await run.syncing;
+        });
+
+        it("does not acknowledge inbox events without a cursor", async () => {
+            const run = checkpointed();
+            (await run.nextRequest(1)).reply({ extensions: { to_device: { events: [{}] } } });
+            await expect(run.syncing).rejects.toThrow("Missing to-device cursor");
+            expect(run.applied).not.toHaveBeenCalled();
+            expect(run.requests).toHaveLength(1);
+            run.stop();
+        });
+
+        it("waits for fresh device invalidation even without extension changes", async () => {
+            const run = checkpointed("devices", "");
+            (await run.nextRequest(1)).reply({});
+            await run.entered.promise;
+            run.gate.reject(new Error("store"));
+            await expect(run.syncing).rejects.toThrow("store");
+            expect(run.applied).not.toHaveBeenCalled();
+            expect(run.requests).toHaveLength(1);
+            run.stop();
+        });
+
+        it.each(["M_UNKNOWN_POS", "M_INVALID_PARAM"])(
+            "hands a rejected resume back to the owner on %s",
+            async (errcode) => {
+                const run = checkpointed();
+                const error = new MatrixError({ errcode, error: "Rejected" }, 400);
+                (await run.nextRequest(1)).fail(error);
+                await run.syncing;
+                expect(run.lifecycle).toHaveBeenCalledWith(SlidingSyncState.ResumeRejected, null, error);
+                expect(run.requests).toHaveLength(1);
+                expect(run.applied).not.toHaveBeenCalled();
+                run.stop();
+            },
+        );
+    });
 
     it("asks for an immediate answer when the request changed, and long-polls otherwise", async () => {
         const { sync, nextRequest } = setup();
