@@ -1883,6 +1883,22 @@
 .stage[data-immersive] {
     background: #000;
 }
+/*
+ * Windowed, the game still takes the whole window rather than the call's place in it, as on the sharer's screen. The
+ * stage shows in the top layer as a popover, the way fullscreen does, so the frames the call sits in cannot hold it.
+ */
+.stage[data-immersive]:popover-open {
+    inset: 0;
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    color: inherit;
+}
 .stage[data-immersive] .header,
 .stage[data-immersive] .bottomBar,
 .stage[data-immersive] .banner,

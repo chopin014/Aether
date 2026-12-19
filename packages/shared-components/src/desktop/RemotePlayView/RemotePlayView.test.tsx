@@ -758,6 +758,10 @@ describe("keyboard and mouse control, for a guest", () => {
     const stage = (extra: Partial<RemotePlayStage> = {}): RemotePlayStage => ({
         fullscreen: false,
         toggleFullscreen: vi.fn(),
+        session: false,
+        openSession: vi.fn(),
+        showCall: vi.fn(),
+        closeSession: vi.fn(),
         volumePercent: 80,
         setVolume: vi.fn(),
         micMuted: false,
@@ -841,38 +845,37 @@ describe("keyboard and mouse control, for a guest", () => {
         expect(vm.requestControl).not.toHaveBeenCalled();
     });
 
-    it("goes fullscreen on joining, as the game is played", async () => {
-        const windowed = stage();
-        const { vm, unmount } = renderGuest(offer({ control: false }), windowed);
+    it("shows the game alone on joining, as it is played", async () => {
+        const controller = stage();
+        const { vm, unmount } = renderGuest(offer({ control: false }), controller);
         await userEvent.click(screen.getByRole("button", { name: "Join in" }));
-        expect(windowed.toggleFullscreen).toHaveBeenCalledOnce();
+        expect(controller.openSession).toHaveBeenCalledOnce();
         expect(vm.requestToPlay).toHaveBeenCalledWith(bob.userId);
         unmount();
 
-        // Already fullscreen: it stays so.
-        const fullscreen = stage({ fullscreen: true });
-        renderGuest(offer(), fullscreen);
+        const keyboard = stage();
+        renderGuest(offer(), keyboard);
         await userEvent.click(screen.getByRole("button", { name: "Join in" }));
         await userEvent.click(screen.getByRole("button", { name: "Use keyboard and mouse" }));
-        expect(fullscreen.toggleFullscreen).not.toHaveBeenCalled();
+        expect(keyboard.openSession).toHaveBeenCalledOnce();
     });
 
-    it("waits for the sharer in the middle of the fullscreen session, and goes back to the call on cancel", async () => {
-        const fullscreen = stage({ fullscreen: true });
-        const { vm } = renderGuest({ kind: "requesting", hostName: "Bob", control: false }, fullscreen);
+    it("waits for the sharer in the middle of the game session, and goes back to the call on cancel", async () => {
+        const session = stage({ session: true });
+        const { vm } = renderGuest({ kind: "requesting", hostName: "Bob", control: false }, session);
         expect(screen.getByRole("status")).toContainElement(screen.getByText("Waiting for Bob to let you in…"));
         await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
         expect(vm.cancelRequest).toHaveBeenCalledOnce();
-        expect(fullscreen.toggleFullscreen).toHaveBeenCalledOnce();
+        expect(session.closeSession).toHaveBeenCalledOnce();
     });
 
-    it("says how a fullscreen session ended, with the way back to the call", async () => {
-        const fullscreen = stage({ fullscreen: true });
-        const { vm } = renderGuest({ kind: "ended", hostName: "Bob", reason: "declined" }, fullscreen);
+    it("says how a game session ended, with the way back to the call", async () => {
+        const session = stage({ session: true });
+        const { vm } = renderGuest({ kind: "ended", hostName: "Bob", reason: "declined" }, session);
         expect(screen.getByText("Bob didn't let you in this time")).toBeInTheDocument();
         await userEvent.click(screen.getByRole("button", { name: "Back to the call" }));
         expect(vm.dismiss).toHaveBeenCalledWith(bob.userId);
-        expect(fullscreen.toggleFullscreen).toHaveBeenCalledOnce();
+        expect(session.closeSession).toHaveBeenCalledOnce();
     });
 
     it("joins in with the keyboard and mouse when no controller is connected", async () => {
@@ -1115,7 +1118,7 @@ describe("keyboard and mouse control, for a guest", () => {
             const keyboard = { lock: vi.fn(async () => {}), unlock: vi.fn() };
             Object.defineProperty(navigator, "keyboard", { configurable: true, value: keyboard });
             try {
-                const { vm } = renderGuest(playing(), stage({ fullscreen: true }));
+                const { vm } = renderGuest(playing(), stage({ fullscreen: true, session: true }));
                 await userEvent.click(screen.getByRole("button", { name: "Click to control Bob's computer" }));
                 await screen.findByText("Hold Esc to release");
                 expect(keyboard.lock).toHaveBeenCalled();
@@ -1140,11 +1143,27 @@ describe("keyboard and mouse control, for a guest", () => {
         });
     });
 
-    it("goes fullscreen from the bar", async () => {
+    it("goes back to the game from the call", async () => {
         const withStage = stage();
         renderGuest(playing(), withStage);
-        await userEvent.click(screen.getByRole("button", { name: "Play fullscreen" }));
-        expect(withStage.toggleFullscreen).toHaveBeenCalled();
+        expect(screen.queryByRole("button", { name: "Game controls" })).not.toBeInTheDocument();
+        await userEvent.click(screen.getByRole("button", { name: "Back to the game" }));
+        expect(withStage.openSession).toHaveBeenCalledOnce();
+    });
+
+    it("plays windowed as well as fullscreen, with the game's menu either way", async () => {
+        const windowed = stage({ session: true });
+        const permissions = { controller: true, keyboard: true, mouse: true, clipboard: false };
+        renderGuest(playing({ permissions }), windowed);
+        await userEvent.click(screen.getByRole("button", { name: "Game controls" }));
+        // Each granted input has its own row in the menu: no list of them on top.
+        expect(screen.queryByText("Controller · Keyboard · Mouse")).not.toBeInTheDocument();
+        const fullscreen = screen.getByRole("switch", { name: "Fullscreen" });
+        expect(fullscreen).not.toBeChecked();
+        await userEvent.click(fullscreen);
+        expect(windowed.toggleFullscreen).toHaveBeenCalledOnce();
+        await userEvent.click(screen.getByRole("button", { name: "Show the call" }));
+        expect(windowed.showCall).toHaveBeenCalledOnce();
     });
 
     it("shows the game straight from the host when it comes that way, with its figures", async () => {
@@ -1163,7 +1182,7 @@ describe("keyboard and mouse control, for a guest", () => {
                 share={bob.userId}
                 displayName="Bob"
                 local={false}
-                stage={stage({ fullscreen: true })}
+                stage={stage({ fullscreen: true, session: true })}
             />,
         );
         await userEvent.click(screen.getByRole("button", { name: "Game controls" }));
@@ -1171,7 +1190,7 @@ describe("keyboard and mouse control, for a guest", () => {
     });
 
     it("leaves the call's picture alone, and says so, while the game comes through the call", async () => {
-        const { vm } = renderGuest(playing(), stage({ fullscreen: true }));
+        const { vm } = renderGuest(playing(), stage({ fullscreen: true, session: true }));
         expect(screen.queryByTestId("remote-play-picture")).not.toBeInTheDocument();
         expect(vm.attachPicture).not.toHaveBeenCalled();
         await userEvent.click(screen.getByRole("button", { name: "Game controls" }));
@@ -1243,7 +1262,7 @@ describe("keyboard and mouse control, for a guest", () => {
     });
 
     it("in fullscreen, shows who talks and folds the controls into an applet", async () => {
-        const withStage = stage({ fullscreen: true });
+        const withStage = stage({ fullscreen: true, session: true });
         const { vm } = renderGuest(playing(), withStage);
         expect(screen.queryByRole("button", { name: "Stop playing" })).not.toBeInTheDocument();
         const voice = screen.getByRole("list", { name: "Voice" });
@@ -1266,7 +1285,8 @@ describe("keyboard and mouse control, for a guest", () => {
         expect(withStage.toggleDeafened).toHaveBeenCalled();
         fireEvent.change(within(panel).getByRole("slider", { name: "Game sound" }), { target: { value: "40" } });
         expect(withStage.setVolume).toHaveBeenCalledWith(40);
-        await userEvent.click(within(panel).getByRole("button", { name: "Exit fullscreen" }));
+        expect(within(panel).getByRole("switch", { name: "Fullscreen" })).toBeChecked();
+        await userEvent.click(within(panel).getByRole("switch", { name: "Fullscreen" }));
         expect(withStage.toggleFullscreen).toHaveBeenCalled();
 
         await userEvent.keyboard("{Escape}");
@@ -1274,11 +1294,10 @@ describe("keyboard and mouse control, for a guest", () => {
         expect(applet).toHaveFocus();
 
         await userEvent.click(applet);
-        vi.mocked(withStage.toggleFullscreen).mockClear();
         await userEvent.click(screen.getByRole("button", { name: "Stop playing" }));
         expect(vm.leaveGame).toHaveBeenCalled();
         // The session ends with the game.
-        expect(withStage.toggleFullscreen).toHaveBeenCalledOnce();
+        expect(withStage.closeSession).toHaveBeenCalledOnce();
     });
 
     it("hides the voice overlay when turned off", () => {
@@ -1289,7 +1308,7 @@ describe("keyboard and mouse control, for a guest", () => {
                 share={bob.userId}
                 displayName="Bob"
                 local={false}
-                stage={stage({ fullscreen: true })}
+                stage={stage({ fullscreen: true, session: true })}
             />,
         );
         expect(screen.queryByRole("list", { name: "Voice" })).not.toBeInTheDocument();

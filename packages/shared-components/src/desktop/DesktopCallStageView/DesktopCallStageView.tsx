@@ -557,6 +557,8 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
     const tileMenuTriggerRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
     const tileMenuAnchors = useRef<Map<string, RefObject<HTMLElement | null>>>(new Map());
     const [hoveredTileId, setHoveredTileId] = useState<string | null>(null);
+    /** Whether the person asked to see the call around the game they play, rather than the game alone. */
+    const [callShown, setCallShown] = useState(false);
     const [participantMenuPoint, setParticipantMenuPoint] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
     /** Opens a person's menu at a point: the pointer for a right click, or below the tile's options button. */
     /** Double-clicking a tile shows it alone, fullscreen, as in a video player; doing it again goes back. */
@@ -566,8 +568,24 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
     };
     /** What a game played on a screen share tile can do with the stage around it. */
     const remotePlayStage = (tile: DesktopCallStageScreenShareTile): RemotePlayStage => ({
-        fullscreen: snapshot.isFullscreen && snapshot.spotlightTileId === tile.id,
-        toggleFullscreen: () => focusFullscreen(tile.id),
+        fullscreen: snapshot.isFullscreen,
+        toggleFullscreen: () => {
+            vm.setSpotlightTileId(tile.id);
+            vm.toggleFullscreen(stageRef.current);
+        },
+        session: immersive && snapshot.spotlightTileId === tile.id,
+        openSession: () => {
+            setCallShown(false);
+            vm.setSpotlightTileId(tile.id);
+            if (!snapshot.isFullscreen) vm.toggleFullscreen(stageRef.current);
+        },
+        showCall: () => {
+            setCallShown(true);
+            if (snapshot.isFullscreen) vm.toggleFullscreen(stageRef.current);
+        },
+        closeSession: () => {
+            if (snapshot.isFullscreen) vm.toggleFullscreen(stageRef.current);
+        },
         volumePercent: tile.hasStreamAudioVolumeControl
             ? tile.streamAudioMuted
                 ? 0
@@ -1128,13 +1146,28 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
     const sessionShare = useSyncExternalStore(remotePlayVm?.subscribe ?? noSubscription, () =>
         remotePlayVm ? remotePlaySessionShare(remotePlayVm.getSnapshot()) : null,
     );
-    // A game played fullscreen is the whole window, as on the sharer's own screen: no call around it, and its own
-    // controls in the game's menu.
+    // Each new game session starts as the game alone.
+    useEffect(() => setCallShown(false), [sessionShare]);
+    // A game being played is the whole window, fullscreen or not, as on the sharer's own screen: no call around it, and
+    // its own controls in the game's menu, until the person asks to see the call.
     const immersive =
-        snapshot.isFullscreen &&
+        !callShown &&
         !!spotlightShare &&
         !spotlightShare.local &&
         (spotlightShare.sharerIdentity ?? spotlightShare.userId) === sessionShare;
+    // Windowed, the game fills the window from the top layer, above the app around the call, as fullscreen would.
+    const windowedSession = immersive && !snapshot.isFullscreen;
+    useEffect(() => {
+        const stageElement = stageRef.current;
+        if (!windowedSession || !stageElement || typeof stageElement.showPopover !== "function") return;
+        stageElement.popover = "manual";
+        stageElement.showPopover();
+        return () => {
+            // Going fullscreen takes the stage out of the popover by itself.
+            if (stageElement.matches(":popover-open")) stageElement.hidePopover();
+            stageElement.removeAttribute("popover");
+        };
+    }, [windowedSession]);
     const tilesShown = !snapshot.fatalError && snapshot.phase !== "ended" && snapshot.phase !== "lobby";
     // The remote shares whose tiles show their remote play overlay; a game on any other shows apart from its tile.
     const shownShares = tilesShown

@@ -242,7 +242,7 @@ export interface RemotePlayViewSnapshot {
     readonly requests: readonly RemotePlayRequestEntry[];
     /** This device's state with each screen share offering to let people play, by the sharer's media identity. */
     readonly guests: Readonly<Record<string, RemotePlayGuestState>>;
-    /** Which voice members show over a game played fullscreen. */
+    /** Which voice members show over a game session. */
     readonly voiceOverlay: RemotePlayVoiceOverlay;
     /** Whether a game played here shows its connection's figures over it. */
     readonly statsOverlay: boolean;
@@ -250,7 +250,7 @@ export interface RemotePlayViewSnapshot {
     readonly padType: RemotePlayPadType;
 }
 
-/** Who shows over a game played fullscreen: nobody, everyone in the call, or only people talking. */
+/** Who shows over a game session: nobody, everyone in the call, or only people talking. */
 export type RemotePlayVoiceOverlay = "off" | "always" | "speaking";
 
 export interface RemotePlayViewActions {
@@ -503,7 +503,7 @@ function freeSeat(host: Extract<RemotePlayHostState, { kind: "on" }>): number | 
     return null;
 }
 
-/** Someone in the call, as the voice overlay over a fullscreen game shows them. */
+/** Someone in the call, as the voice overlay over a game session shows them. */
 export interface RemotePlayVoiceMember extends RemotePlayPerson {
     readonly id: string;
     readonly speaking: boolean;
@@ -513,10 +513,21 @@ export interface RemotePlayVoiceMember extends RemotePlayPerson {
 
 /** What the call stage around a game's tile lets the game's controls show and do. */
 export interface RemotePlayStage {
-    /** Whether the stage is fullscreen with this tile in focus. */
+    /** Whether the call is fullscreen. */
     readonly fullscreen: boolean;
-    /** Puts this tile in focus fullscreen, or leaves fullscreen. */
+    /** Makes the call fullscreen with this tile in focus, or windowed again. */
     toggleFullscreen(): void;
+    /**
+     * Whether this tile is shown as a game session: the game alone, filling the window, with its own menu instead of the
+     * call around it. Fullscreen or windowed, as the person likes.
+     */
+    readonly session: boolean;
+    /** Shows this tile as a game session, fullscreen, as joining in does. */
+    openSession(): void;
+    /** Goes back to the call around the game, out of fullscreen, while still playing. */
+    showCall(): void;
+    /** Ends showing a game session: back to the call as it was, out of fullscreen. */
+    closeSession(): void;
     /** The game sound's volume in percent, or null when it has no sound of its own. */
     readonly volumePercent: number | null;
     setVolume(percent: number): void;
@@ -576,7 +587,7 @@ export interface RemotePlayTileOverlayProps {
     displayName: string;
     /** The tile is this device's own share. */
     local: boolean;
-    /** The call stage around the tile, for playing fullscreen. */
+    /** The call stage around the tile, for playing in a game session. */
     stage?: RemotePlayStage;
 }
 
@@ -1057,12 +1068,12 @@ function GuestStatus({ vm, share, displayName, stage }: RemotePlayTileOverlayPro
         case "requesting":
             return (
                 <div
-                    className={stage?.fullscreen ? styles.sessionCard : styles.guestBar}
+                    className={stage?.session ? styles.sessionCard : styles.guestBar}
                     role="status"
                     data-testid="remote-play-requesting"
                 >
                     <span className={styles.spinner} aria-hidden="true" />
-                    <Text size={stage?.fullscreen ? "md" : "sm"} weight={stage?.fullscreen ? "semibold" : undefined}>
+                    <Text size={stage?.session ? "md" : "sm"} weight={stage?.session ? "semibold" : undefined}>
                         {state.control
                             ? _t("desktop|remote_play|requesting_control", { name: displayName })
                             : _t("desktop|remote_play|requesting", { name: displayName })}
@@ -1072,8 +1083,8 @@ function GuestStatus({ vm, share, displayName, stage }: RemotePlayTileOverlayPro
                         className={styles.secondaryButton}
                         onClick={() => {
                             vm.cancelRequest();
-                            // Joining went fullscreen; not joining goes back to the call.
-                            if (stage?.fullscreen) stage.toggleFullscreen();
+                            // Joining showed the game alone; not joining goes back to the call.
+                            stage?.closeSession();
                         }}
                     >
                         {_t("desktop|remote_play|cancel")}
@@ -1083,7 +1094,7 @@ function GuestStatus({ vm, share, displayName, stage }: RemotePlayTileOverlayPro
         case "playing":
             return <RemotePlayGame vm={vm} state={state} hostName={displayName} stage={stage} />;
         case "ended":
-            if (stage?.fullscreen) {
+            if (stage?.session) {
                 return (
                     <div className={styles.sessionCard} role="status" data-testid="remote-play-ended">
                         <Text size="md" weight="semibold">
@@ -1094,7 +1105,7 @@ function GuestStatus({ vm, share, displayName, stage }: RemotePlayTileOverlayPro
                             className={styles.primaryButton}
                             onClick={() => {
                                 vm.dismiss(share);
-                                stage.toggleFullscreen();
+                                stage.closeSession();
                             }}
                         >
                             {_t("desktop|remote_play|back_to_call")}
@@ -1120,8 +1131,8 @@ function GuestStatus({ vm, share, displayName, stage }: RemotePlayTileOverlayPro
 
 /**
  * A sharer's invitation to join in on their computer. Nothing joins by accident: "Join in" opens a short choice, to play
- * with a controller or, where the sharer can give it, with this device's keyboard and mouse. Choosing goes fullscreen,
- * as playing does, while the sharer answers.
+ * with a controller or, where the sharer can give it, with this device's keyboard and mouse. Choosing shows the game
+ * alone, fullscreen, as playing does, while the sharer answers.
  */
 function Offer({
     vm,
@@ -1155,7 +1166,7 @@ function Offer({
     };
     const join = (control: boolean): void => {
         setOpen(false);
-        if (stage && !stage.fullscreen) stage.toggleFullscreen();
+        stage?.openSession();
         if (control) vm.requestControl(share);
         else vm.requestToPlay(share);
     };

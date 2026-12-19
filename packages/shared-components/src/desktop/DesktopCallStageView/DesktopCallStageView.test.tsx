@@ -1,6 +1,7 @@
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@test-utils";
+import userEvent from "@testing-library/user-event";
 
 import type { RemotePlayViewActions, RemotePlayViewSnapshot } from "../RemotePlayView";
 import type { SoundboardViewSnapshot } from "../SoundboardView";
@@ -330,9 +331,9 @@ describe("DesktopCallStageView", () => {
             expect(screen.getByRole("button", { name: "Stop Streaming" })).toHaveAttribute("aria-busy", "true");
         });
 
-        it("gives a game played fullscreen the whole window, without the call around it", () => {
+        it("gives a game being played the whole window, fullscreen or not, without the call around it", async () => {
             const bob = makeScreenShare({ id: "share-bob", sharerIdentity: "@bob:example.org:BOB" });
-            const fullscreenOn = (guests: RemotePlayViewSnapshot["guests"]): TestCallStageViewModel =>
+            const spotlightOn = (guests: RemotePlayViewSnapshot["guests"]): TestCallStageViewModel =>
                 new TestCallStageViewModel({
                     screenShares: [bob],
                     remotePlay: makeRemotePlay({ guests }),
@@ -340,10 +341,22 @@ describe("DesktopCallStageView", () => {
                     spotlightTileId: "share-bob",
                     layoutMode: "spotlight",
                 });
-            const joining = {
-                "@bob:example.org:BOB": { kind: "requesting", hostName: "Bob", control: false },
+            const playing = {
+                "@bob:example.org:BOB": {
+                    kind: "playing",
+                    hostName: "Bob",
+                    seat: 2,
+                    status: "applying",
+                    roundTripMs: 20,
+                    controllerConnected: true,
+                    stalled: false,
+                    reconnecting: false,
+                    control: false,
+                    captured: false,
+                    direct: null,
+                },
             } as const;
-            const vm = fullscreenOn(joining);
+            const vm = spotlightOn(playing);
             const { unmount } = render(<DesktopCallStageView vm={vm} />);
             const stage = screen.getByTestId("aether-call-stage");
             expect(stage).toHaveAttribute("data-immersive");
@@ -351,14 +364,25 @@ describe("DesktopCallStageView", () => {
             expect(screen.getByText("LIVE")).not.toBeVisible();
             // A click on the game is for the game, not for leaving the spotlight.
             expect(screen.queryByRole("button", { name: "Screen share from Bob" })).not.toBeInTheDocument();
-            // Leaving fullscreen brings the call back.
+            // Windowed, it is still the game alone, with its menu.
+            expect(stage.matches(":popover-open")).toBe(false);
             act(() => vm.updateSnapshot({ isFullscreen: false }));
+            expect(stage).toHaveAttribute("data-immersive");
+            // Above the app around the call, not only in the call's place.
+            expect(stage.matches(":popover-open")).toBe(true);
+            await userEvent.click(screen.getByRole("button", { name: "Game controls" }));
+            // Asking for the call brings it back around the game.
+            await userEvent.click(screen.getByRole("button", { name: "Show the call" }));
             expect(stage).not.toHaveAttribute("data-immersive");
+            expect(stage.matches(":popover-open")).toBe(false);
             expect(screen.getByRole("button", { name: "Disconnect" })).toBeVisible();
+            await userEvent.click(screen.getByRole("button", { name: "Back to the game" }));
+            expect(stage).toHaveAttribute("data-immersive");
+            expect(vm.toggleFullscreen).toHaveBeenCalledWith(stage);
             unmount();
 
-            // Only watching, fullscreen: the call's controls stay at hand.
-            render(<DesktopCallStageView vm={fullscreenOn({})} />);
+            // Only watching: the call's controls stay at hand.
+            render(<DesktopCallStageView vm={spotlightOn({})} />);
             expect(screen.getByTestId("aether-call-stage")).not.toHaveAttribute("data-immersive");
         });
 
