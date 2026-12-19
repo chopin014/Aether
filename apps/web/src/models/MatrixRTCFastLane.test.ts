@@ -1058,6 +1058,23 @@ describe("a joiner's hello and a member's farewell", () => {
         expect(members()).toEqual([`${alice}|ALICE`, `${me}|BOB`]);
     });
 
+    it("keeps every participation that said farewell out while room state still shows an earlier one", async () => {
+        await aliceInState();
+        bye();
+        await settle();
+        // She joins again and leaves again before room state has caught up with either.
+        hello({ content: { membership: membershipContent("ALICE", "join-2"), replaces: ["join-1"] } });
+        await settle();
+        expect(session.memberships.find((m) => m.userId === alice)?.aetherJoinId).toBe("join-2");
+        bye({ content: { join_id: "join-2" } });
+        await settle();
+        expect(members()).toEqual([`${me}|BOB`]);
+        // Room state still shows her first participation, which must not come back.
+        await session.ensureRecalculateSessionMembers();
+        await settle();
+        expect(members()).toEqual([`${me}|BOB`]);
+    });
+
     it("forgets that someone left on purpose after a while", async () => {
         await aliceInState();
         bye();

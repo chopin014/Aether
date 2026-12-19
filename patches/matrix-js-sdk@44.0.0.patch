@@ -3490,7 +3490,7 @@ diff --git a/src/models/room-state.ts b/src/models/room-state.ts
              try {
                  await matrixClient.decryptEventIfNeeded(event);
 diff --git a/src/matrixrtc/MatrixRTCSession.ts b/src/matrixrtc/MatrixRTCSession.ts
-index dde93b1..8bf0dbf 100644
+index dde93b1..996be59 100644
 --- a/src/matrixrtc/MatrixRTCSession.ts
 +++ b/src/matrixrtc/MatrixRTCSession.ts
 @@ -18,7 +18,7 @@ import { type Logger, logger as rootLogger } from "../logger.ts";
@@ -3511,7 +3511,7 @@ index dde93b1..8bf0dbf 100644
  import type {
      Statistics,
      RTCNotificationType,
-@@ -50,7 +50,21 @@ import {
+@@ -50,7 +50,22 @@ import {
  import { RTCEncryptionManager } from "./RTCEncryptionManager.ts";
  import { ToDeviceKeyTransport } from "./ToDeviceKeyTransport.ts";
  import { TypedReEmitter } from "../ReEmitter.ts";
@@ -3521,6 +3521,7 @@ index dde93b1..8bf0dbf 100644
 +import {
 +    BYE_EVENT_TYPE,
 +    BYE_REMEMBERED_MS,
++    BYES_KEPT_PER_DEVICE,
 +    type ByeContent,
 +    type CallCarrier,
 +    HELLO_EVENT_TYPE,
@@ -3534,7 +3535,7 @@ index dde93b1..8bf0dbf 100644
  import { RoomStickyEventsEvent, type RoomStickyEventsMap } from "../models/room-sticky-events.ts";
  import { computeSlotId, getSlotEventContent, isSlotClosed, isSlotOpen } from "./utils.ts";
  
-@@ -512,6 +526,7 @@ export class MatrixRTCSession extends TypedEventEmitter<
+@@ -512,6 +527,7 @@ export class MatrixRTCSession extends TypedEventEmitter<
              | "off"
              | "on"
              | "decryptEventIfNeeded"
@@ -3542,7 +3543,7 @@ index dde93b1..8bf0dbf 100644
          >,
          private roomSubset: Pick<
              Room,
-@@ -586,6 +601,18 @@ export class MatrixRTCSession extends TypedEventEmitter<
+@@ -586,6 +602,18 @@ export class MatrixRTCSession extends TypedEventEmitter<
              this.logger.info(`Already joined to session in room ${this.roomSubset.roomId}: ignoring join call`);
              return;
          } else {
@@ -3561,7 +3562,7 @@ index dde93b1..8bf0dbf 100644
              // Create MembershipManager and pass the RTCSession logger (with room id info)
              this.membershipManager = joinConfig?.unstableSendStickyEvents
                  ? new StickyEventMembershipManager(
-@@ -606,7 +633,10 @@ export class MatrixRTCSession extends TypedEventEmitter<
+@@ -606,7 +634,10 @@ export class MatrixRTCSession extends TypedEventEmitter<
              // Create Encryption manager
              const [room, client, statistics] = [this.roomSubset, this.client, this.statistics];
              const transport = new ToDeviceKeyTransport(ownMembershipIdentity, room.roomId, client, statistics);
@@ -3573,7 +3574,7 @@ index dde93b1..8bf0dbf 100644
                  ownMembershipIdentity,
                  () => this.memberships,
                  transport,
-@@ -616,6 +646,8 @@ export class MatrixRTCSession extends TypedEventEmitter<
+@@ -616,6 +647,8 @@ export class MatrixRTCSession extends TypedEventEmitter<
                      membership: CallMembershipIdentityParts,
                      backendIdentity: string,
                  ) => {
@@ -3582,7 +3583,7 @@ index dde93b1..8bf0dbf 100644
                      this.emit(
                          MatrixRTCSessionEvent.EncryptionKeyChanged,
                          keyBin,
-@@ -626,6 +658,10 @@ export class MatrixRTCSession extends TypedEventEmitter<
+@@ -626,6 +659,10 @@ export class MatrixRTCSession extends TypedEventEmitter<
                  },
                  this.logger,
              );
@@ -3593,7 +3594,7 @@ index dde93b1..8bf0dbf 100644
          }
  
          this.joinConfig = joinConfig;
-@@ -638,6 +674,9 @@ export class MatrixRTCSession extends TypedEventEmitter<
+@@ -638,6 +675,9 @@ export class MatrixRTCSession extends TypedEventEmitter<
              this.emit(MatrixRTCSessionEvent.JoinStateChanged, this.isJoined());
          });
          this.encryptionManager.join(joinConfig, publishedTransports);
@@ -3603,7 +3604,7 @@ index dde93b1..8bf0dbf 100644
  
          this.emit(MatrixRTCSessionEvent.JoinStateChanged, true);
      }
-@@ -658,7 +697,11 @@ export class MatrixRTCSession extends TypedEventEmitter<
+@@ -658,7 +698,11 @@ export class MatrixRTCSession extends TypedEventEmitter<
  
          this.logger.info(`Leaving call session in room ${this.roomSubset.roomId}`);
  
@@ -3615,7 +3616,7 @@ index dde93b1..8bf0dbf 100644
  
          const leavePromise = this.membershipManager!.leave(timeout);
          this.emit(MatrixRTCSessionEvent.JoinStateChanged, false);
-@@ -666,6 +709,413 @@ export class MatrixRTCSession extends TypedEventEmitter<
+@@ -666,6 +710,427 @@ export class MatrixRTCSession extends TypedEventEmitter<
          return await leavePromise;
      }
  
@@ -3644,8 +3645,11 @@ index dde93b1..8bf0dbf 100644
 +    private aetherReplacesJoinIds: string[] = [];
 +    /** Aether: the latest join ids each device's membership in room state had, by `user|device`. */
 +    private readonly aetherJoinIdsInState = new Map<string, string[]>();
-+    /** Aether: the participations whose device said farewell, by `user|device`, with when it was taken. */
-+    private readonly aetherByes = new Map<string, { joinId: string; at: number }>();
++    /**
++     * Aether: the participations whose device said farewell, by `user|device`, then by join id, with when it was
++     * taken. A device that joins again and leaves again before room state catches up has several.
++     */
++    private readonly aetherByes = new Map<string, Map<string, number>>();
 +
 +    /** Aether: the participation we last said farewell to, so that it is said once. */
 +    private aetherByeJoinId?: string;
@@ -3697,7 +3701,14 @@ index dde93b1..8bf0dbf 100644
 +        const counted = this.memberships.find((m) => m.userId === sender && m.deviceId === senderDevice);
 +        if (counted?.aetherJoinId !== joinId) return;
 +        const key = `${sender}|${senderDevice}`;
-+        this.aetherByes.set(key, { joinId, at: Date.now() });
++        const byes = this.aetherByes.get(key) ?? new Map<string, number>();
++        byes.set(joinId, Date.now());
++        // Only the participation room state shows for the device needs its farewell; a few recent ones are plenty.
++        for (const oldest of byes.keys()) {
++            if (byes.size <= BYES_KEPT_PER_DEVICE) break;
++            byes.delete(oldest);
++        }
++        this.aetherByes.set(key, byes);
 +        const provisional = this.aetherProvisional.get(key);
 +        if (provisional?.membership.aetherJoinId === joinId) {
 +            clearTimeout(provisional.timer);
@@ -3719,8 +3730,8 @@ index dde93b1..8bf0dbf 100644
 +     */
 +    public aetherLeftOnPurpose(userId: string, deviceId?: string): boolean {
 +        const now = Date.now();
-+        for (const [key, { at }] of this.aetherByes) {
-+            if (now - at >= BYE_REMEMBERED_MS) continue;
++        for (const [key, byes] of this.aetherByes) {
++            if (![...byes.values()].some((at) => now - at < BYE_REMEMBERED_MS)) continue;
 +            const separator = key.indexOf("|");
 +            if (key.slice(0, separator) !== userId) continue;
 +            if (deviceId === undefined || key.slice(separator + 1) === deviceId) return true;
@@ -3736,18 +3747,22 @@ index dde93b1..8bf0dbf 100644
 +    private aetherWithoutByes(fromState: CallMembership[]): CallMembership[] {
 +        if (this.aetherByes.size === 0) return fromState;
 +        const now = Date.now();
-+        const result = fromState.filter((m) => {
-+            const bye = this.aetherByes.get(`${m.userId}|${m.deviceId}`);
-+            return bye === undefined || bye.joinId !== m.aetherJoinId;
-+        });
-+        for (const [key, { joinId, at }] of this.aetherByes) {
-+            if (now - at < BYE_REMEMBERED_MS) continue;
++        const result = fromState.filter(
++            (m) =>
++                m.aetherJoinId === undefined || !this.aetherByes.get(`${m.userId}|${m.deviceId}`)?.has(m.aetherJoinId),
++        );
++        for (const [key, byes] of this.aetherByes) {
++            // User ids have no "|"; device ids might.
 +            const separator = key.indexOf("|");
 +            const [userId, deviceId] = [key.slice(0, separator), key.slice(separator + 1)];
-+            const stillInState = fromState.some(
-+                (m) => m.userId === userId && m.deviceId === deviceId && m.aetherJoinId === joinId,
-+            );
-+            if (!stillInState) this.aetherByes.delete(key);
++            for (const [joinId, at] of byes) {
++                if (now - at < BYE_REMEMBERED_MS) continue;
++                const stillInState = fromState.some(
++                    (m) => m.userId === userId && m.deviceId === deviceId && m.aetherJoinId === joinId,
++                );
++                if (!stillInState) byes.delete(joinId);
++            }
++            if (byes.size === 0) this.aetherByes.delete(key);
 +        }
 +        return result;
 +    }
@@ -4029,7 +4044,7 @@ index dde93b1..8bf0dbf 100644
      /**
       * Get the call intent for the current call, based on what members are advertising. If one or more
       * members disagree on the current call intent, or nobody specifies one then `undefined` is returned.
-@@ -883,10 +1333,12 @@ export class MatrixRTCSession extends TypedEventEmitter<
+@@ -883,10 +1348,12 @@ export class MatrixRTCSession extends TypedEventEmitter<
          // Needs to be computed before `this.memberships` is updated below, since it is derived from it.
          const wasKeyRotationSuppressed = this.isKeyRotationSuppressed;
  
@@ -4046,7 +4061,7 @@ index dde93b1..8bf0dbf 100644
          );
  
          const changed =
-@@ -920,9 +1372,8 @@ export class MatrixRTCSession extends TypedEventEmitter<
+@@ -920,9 +1387,8 @@ export class MatrixRTCSession extends TypedEventEmitter<
              // If anyone else joins the session it is no longer our responsibility to send the notification.
              // (If we were the joiner we already did sent the notification in the block above.)
              if (this.memberships.length > 0) this.pendingNotificationToSend = undefined;
@@ -4059,10 +4074,10 @@ index dde93b1..8bf0dbf 100644
          this.encryptionManager?.onMembershipsUpdate(oldMemberships);
 diff --git a/src/matrixrtc/AetherFastLane.ts b/src/matrixrtc/AetherFastLane.ts
 new file mode 100644
-index 0000000..eab8f47
+index 0000000..ffd3781
 --- /dev/null
 +++ b/src/matrixrtc/AetherFastLane.ts
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,143 @@
 +/**
 + * Aether: the call's fast lane.
 + *
@@ -4102,6 +4117,9 @@ index 0000000..eab8f47
 +
 +/** How long a member counts as having left on purpose after its farewell was taken. */
 +export const BYE_REMEMBERED_MS = 30_000;
++
++/** How many of a device's most recent farewells are kept while room state may still show their participations. */
++export const BYES_KEPT_PER_DEVICE = 8;
 +
 +/** The content of a {@link BYE_EVENT_TYPE} to-device event. */
 +export interface ByeContent {
