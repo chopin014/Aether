@@ -153,23 +153,22 @@
     margin: 0;
     overflow-wrap: anywhere;
 }
-.trustWarning {
+/* An unverified device is worth a word, not an alarm: most are people's own new devices. */
+.trustNote {
     display: flex;
     align-items: flex-start;
-    gap: var(--cpd-space-2x);
-    padding: var(--cpd-space-2x) var(--cpd-space-3x);
-    border-radius: var(--cpd-space-2x);
-    background: var(--cpd-color-bg-critical-subtle);
-    color: var(--cpd-color-text-critical-primary);
+    gap: var(--cpd-space-1-5x);
+    color: var(--cpd-color-text-secondary);
 }
-.trustWarning p,
+.trustNote p,
 .controlWarning p,
 .confirming p {
     margin: 0;
 }
-.trustWarning svg {
+.trustNote svg {
     flex: none;
-    margin-top: 2px;
+    margin-top: 1px;
+    color: var(--cpd-color-icon-secondary);
 }
 .requestActions {
     display: flex;
@@ -567,4 +566,115 @@
 .select:focus-visible {
     outline: 2px solid var(--cpd-color-border-focused);
     outline-offset: 1px;
+}
+
+/* "Join in" asks how to play in a card over the share, which the share's tile holds whatever its size. */
+.joinBackdrop {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    display: grid;
+    place-items: center;
+    padding: var(--cpd-space-2x);
+    background: rgb(0 0 0 / 45%);
+    overflow: auto;
+}
+.joinSheet {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--cpd-space-2x);
+    box-sizing: border-box;
+    width: min(340px, 100%);
+    padding: var(--cpd-space-4x);
+    border-radius: var(--cpd-space-4x);
+    background: var(--cpd-color-bg-canvas-default);
+    box-shadow:
+        0 0 0 var(--cpd-border-width-1) var(--cpd-color-border-interactive-secondary),
+        0 16px 40px rgb(0 0 0 / 40%);
+    color: var(--cpd-color-text-primary);
+    text-align: start;
+    animation: sheetIn 160ms ease-out;
+}
+@keyframes sheetIn {
+    from {
+        opacity: 0;
+        transform: translateY(6px);
+    }
+}
+.joinSheet > p {
+    margin: 0 0 var(--cpd-space-1x);
+}
+.joinOption {
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-3x);
+    padding: var(--cpd-space-3x);
+    border: 0;
+    border-radius: var(--cpd-space-3x);
+    background: var(--cpd-color-bg-subtle-secondary);
+    color: var(--cpd-color-text-primary);
+    text-align: start;
+    cursor: pointer;
+}
+.joinOption > svg {
+    flex: none;
+    color: var(--cpd-color-icon-accent-primary);
+}
+.joinOption:hover:not(:disabled) {
+    background: var(--cpd-color-bg-subtle-primary);
+}
+.joinOption:focus-visible {
+    outline: 2px solid var(--cpd-color-border-focused);
+    outline-offset: 2px;
+}
+.joinOption:disabled {
+    cursor: default;
+    opacity: 0.6;
+}
+.joinOption:disabled > svg {
+    color: var(--cpd-color-icon-secondary);
+}
+.joinOptionText {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+.joinPadType {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--cpd-space-2x);
+    padding-inline: var(--cpd-space-1x);
+}
+
+/* Waiting to be let in, or the game's end, in the middle of a fullscreen session. */
+.sessionCard {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    z-index: 4;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--cpd-space-4x);
+    box-sizing: border-box;
+    width: min(380px, calc(100% - 2 * var(--cpd-space-4x)));
+    padding: var(--cpd-space-6x);
+    border-radius: var(--cpd-space-4x);
+    background: color-mix(in srgb, var(--cpd-color-bg-canvas-default) 88%, transparent);
+    backdrop-filter: blur(12px);
+    box-shadow: 0 16px 40px rgb(0 0 0 / 45%);
+    color: var(--cpd-color-text-primary);
+    text-align: center;
+    transform: translate(-50%, -50%);
+}
+.sessionCard p {
+    margin: 0;
+}
+.sessionCard .spinner {
+    width: 28px;
+    height: 28px;
+    border-width: 3px;
 }

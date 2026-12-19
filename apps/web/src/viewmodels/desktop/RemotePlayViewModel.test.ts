@@ -458,11 +458,10 @@ describe("RemotePlayViewModel", () => {
         expect(vm.getSnapshot().host).toMatchObject({ kind: "off" });
     });
 
-    it("shows a sharer's offer and asks them on a button press", async () => {
+    it("shows a sharer's offer and asks them only from its button", async () => {
         const host = network.join(alice);
         create();
         call.remoteShare(alice, true);
-        vm.showShares([aliceShare]);
         await host.transport.sendOffer(encodeOffer({ session: "aliceSession1", open: true, seats: 4, players: [] }));
         await settle();
         expect(vm.getSnapshot().guests).toEqual({
@@ -471,7 +470,6 @@ describe("RemotePlayViewModel", () => {
                 open: true,
                 full: false,
                 hasController: false,
-                pressToJoin: false,
                 busy: false,
                 control: false,
             },
@@ -480,9 +478,15 @@ describe("RemotePlayViewModel", () => {
         const pad = new FakeGamepad();
         gamepads = [pad];
         window.dispatchEvent(new Event("gamepadconnected"));
-        // The only game on offer: a press on the new controller asks to join it.
-        expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ hasController: true, pressToJoin: true });
+        expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ hasController: true });
+        // A press on the controller is for whatever the person is doing: it never asks to join.
+        queueToDevice.mockClear();
         pad.press(0);
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        expect(queueToDevice).not.toHaveBeenCalled();
+        expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ kind: "offer" });
+
+        vm.requestToPlay(aliceShare);
         await vi.waitFor(() =>
             expect(vm.getSnapshot().guests[aliceShare]).toEqual({
                 kind: "requesting",
@@ -505,6 +509,38 @@ describe("RemotePlayViewModel", () => {
         expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ kind: "offer" });
     });
 
+    it("asks to play as the kind of controller in hand, unless the person chose one", async () => {
+        const host = network.join(alice);
+        create();
+        call.remoteShare(alice, true);
+        await host.transport.sendOffer(encodeOffer({ session: "aliceSession1", open: true, seats: 4, players: [] }));
+        await settle();
+        const pad = Object.assign(new FakeGamepad(), { id: "Sony DualSense Wireless Controller (Vendor: 054c)" });
+        gamepads = [pad];
+        window.dispatchEvent(new Event("gamepadconnected"));
+        expect(vm.getSnapshot().padType).toBe("dualshock4");
+        const requested = (): unknown =>
+            expect(queueToDevice).toHaveBeenLastCalledWith(
+                expect.objectContaining({
+                    batch: [
+                        expect.objectContaining({
+                            payload: expect.objectContaining({ op: "request", pad_type: "dualshock4" }),
+                        }),
+                    ],
+                }),
+            );
+        vm.requestToPlay(aliceShare);
+        await vi.waitFor(requested);
+        vm.cancelRequest();
+
+        // A choice the person made wins over what the controller looks like.
+        vm.setPadType("xbox360");
+        expect(vm.getSnapshot().padType).toBe("xbox360");
+        gamepads = [Object.assign(new FakeGamepad(), { id: "Wireless Controller (Vendor: 054c Product: 09cc)" })];
+        window.dispatchEvent(new Event("gamepadconnected"));
+        expect(vm.getSnapshot().padType).toBe("xbox360");
+    });
+
     it("tells the other side it is going before closing its messages", () => {
         create();
         const parts = vm as unknown as {
@@ -524,17 +560,6 @@ describe("RemotePlayViewModel", () => {
         await host.transport.sendOffer(encodeOffer({ session: "aliceSession1", open: true, seats: 4, players: [] }));
         await settle();
         expect(vm.getSnapshot().guests).toEqual({});
-        // Nor does a controller press ask to play a game nobody can see.
-        const pad = new FakeGamepad();
-        gamepads = [pad];
-        await new Promise((resolve) => setTimeout(resolve, 80));
-        pad.press(0);
-        await new Promise((resolve) => setTimeout(resolve, 120));
-        expect(queueToDevice).not.toHaveBeenCalledWith(
-            expect.objectContaining({
-                batch: [expect.objectContaining({ payload: expect.objectContaining({ op: "request" }) })],
-            }),
-        );
         call.remoteShare(alice, true);
         expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ kind: "offer" });
     });
@@ -546,23 +571,12 @@ describe("RemotePlayViewModel", () => {
         create();
         call.remoteShare(alice, true);
         call.remoteShare(alicePhone, true);
-        vm.showShares([aliceShare, FakeCall.identityOf(alicePhone)]);
         await host.transport.sendOffer(encodeOffer({ session: "aliceSession1", open: true, seats: 4, players: [] }));
         await phone.transport.sendOffer(encodeOffer({ session: "phoneSession1", open: true, seats: 4, players: [] }));
         await settle();
-        const pad = new FakeGamepad();
-        gamepads = [pad];
-        await new Promise((resolve) => setTimeout(resolve, 80));
-        pad.press(0);
-        await new Promise((resolve) => setTimeout(resolve, 120));
+        // Each share has its own state and button: asking on the phone's share asks the phone.
         expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ kind: "offer" });
-        // Each share has its own state and button: asking on the phone's share asks the phone. Neither promises
-        // that a button press joins.
-        expect(vm.getSnapshot().guests[FakeCall.identityOf(alicePhone)]).toMatchObject({
-            kind: "offer",
-            pressToJoin: false,
-        });
-        expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ pressToJoin: false });
+        expect(vm.getSnapshot().guests[FakeCall.identityOf(alicePhone)]).toMatchObject({ kind: "offer" });
         queueToDevice.mockClear();
         vm.requestToPlay(FakeCall.identityOf(alicePhone));
         await vi.waitFor(() =>
@@ -574,48 +588,6 @@ describe("RemotePlayViewModel", () => {
                 }),
             ),
         );
-    });
-
-    it("does not join a game on a button press while its share is not on the stage", async () => {
-        const host = network.join(alice);
-        create();
-        call.remoteShare(alice, true);
-        await host.transport.sendOffer(encodeOffer({ session: "aliceSession1", open: true, seats: 4, players: [] }));
-        await settle();
-        const pad = new FakeGamepad();
-        gamepads = [pad];
-        window.dispatchEvent(new Event("gamepadconnected"));
-        // Someone else is in the spotlight: the offer's tile is not shown, so a press asks nobody.
-        expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ kind: "offer", pressToJoin: false });
-        queueToDevice.mockClear();
-        await new Promise((resolve) => setTimeout(resolve, 80));
-        pad.press(0);
-        await new Promise((resolve) => setTimeout(resolve, 120));
-        expect(queueToDevice).not.toHaveBeenCalled();
-        pad.press(0, false);
-        await new Promise((resolve) => setTimeout(resolve, 80));
-        // Once it is shown, the press joins.
-        vm.showShares([aliceShare]);
-        expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ pressToJoin: true });
-        await new Promise((resolve) => setTimeout(resolve, 80));
-        pad.press(0);
-        await vi.waitFor(() => expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ kind: "requesting" }));
-    });
-
-    it("keeps a game joinable by button press while any stage still shows it", async () => {
-        const host = network.join(alice);
-        create();
-        call.remoteShare(alice, true);
-        await host.transport.sendOffer(encodeOffer({ session: "aliceSession1", open: true, seats: 4, players: [] }));
-        await settle();
-        gamepads = [new FakeGamepad()];
-        window.dispatchEvent(new Event("gamepadconnected"));
-        const hideInRoom = vm.showShares([aliceShare]);
-        const hideInPopout = vm.showShares([aliceShare]);
-        hideInRoom();
-        expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ pressToJoin: true });
-        hideInPopout();
-        expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ pressToJoin: false });
     });
 
     it("lets go of the controller at once when the call's only window loses focus", () => {
@@ -703,7 +675,6 @@ describe("RemotePlayViewModel", () => {
         create();
         call.remoteShare(alice, true);
         call.remoteShare(bobDevice, true);
-        vm.showShares([aliceShare, bobShare]);
         await host.transport.sendOffer(encodeOffer({ session: "aliceSession1", open: true, seats: 4, players: [] }));
         await bob.transport.sendOffer(encodeOffer({ session: "bobSession1", open: true, seats: 4, players: [] }));
         await settle();
@@ -929,7 +900,6 @@ describe("RemotePlayViewModel", () => {
             const host = network.join(alice);
             create();
             call.remoteShare(alice, true);
-            vm.showShares([aliceShare]);
             await host.transport.sendOffer(
                 encodeOffer({ session: "aliceSession1", open: true, seats: 4, players: [], control: true }),
             );
@@ -991,7 +961,6 @@ describe("RemotePlayViewModel", () => {
             network.join(alice);
             create();
             call.remoteShare(alice, true);
-            vm.showShares([aliceShare]);
         });
 
         it("shows its picture, and its figures, while it comes that way", () => {
