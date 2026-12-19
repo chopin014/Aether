@@ -1,0 +1,38 @@
+# LiveKit SFU configuration for Aether's calls, for LiveKit 1.13.
+# Start it with: livekit-server --config /etc/livekit/livekit.yaml --key-file /etc/livekit/keys.yaml
+# keys.yaml holds one `name: secret` line, readable by LiveKit's user only (make one with
+# `livekit-server generate-keys`). lk-jwt-service reads the same file.
+# The "Calls" page of the self-hosting guide explains each setting and where it comes from.
+
+# Signalling (HTTP and WebSocket). The reverse proxy terminates TLS in front of it.
+port: 7880
+
+rtc:
+    # ICE over TCP, for networks that block UDP. Cannot sit behind a proxy or TLS.
+    tcp_port: 7881
+    # All UDP media goes through these ports. LiveKit recommends at least as many ports as the machine has vCPUs.
+    udp_port: 7882-7889
+    # Finds the server's public address over STUN. On a host whose public address is not on an interface, set
+    # use_external_ip: false and node_ip instead.
+    use_external_ip: true
+
+# lk-jwt-service decides who may start a call; LiveKit must not create rooms on its own.
+room:
+    auto_create: false
+
+# Tells lk-jwt-service (on this server, see lk-jwt-service.env) when a participant drops off, so it can send
+# their leave event. Signed with the key below.
+webhook:
+    api_key: aether
+    urls:
+        - http://10.0.0.2:8080/sfu_webhook
+
+# TURN for networks that only let HTTPS out. turn.example.com must point at an address of this server where
+# nothing else listens on port 443.
+turn:
+    enabled: true
+    domain: turn.example.com
+    tls_port: 443
+    udp_port: 3478
+    cert_file: /etc/livekit/turn.example.com/fullchain.pem
+    key_file: /etc/livekit/turn.example.com/privkey.pem
