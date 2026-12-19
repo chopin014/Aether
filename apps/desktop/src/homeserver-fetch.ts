@@ -1,6 +1,8 @@
 import { ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, type Session } from "electron";
 import type { HomeserverFetchRequest, HomeserverFetchResponse } from "shared-types";
 
+import { type HomeserverOriginStore, rememberHomeserverOrigin } from "./homeserver-preconnect.js";
+
 export const HOMESERVER_FETCH = "aether:homeserver-fetch";
 export const HOMESERVER_FETCH_ABORT = "aether:homeserver-fetch-abort";
 
@@ -155,7 +157,7 @@ function listHeader(headers: Headers, name: string): Set<string> {
  * and only to HTTPS servers or this machine. The renderer can therefore read nothing it could not read anyway; it only
  * stops paying for asking again.
  */
-export function setupHomeserverFetch(): void {
+export function setupHomeserverFetch(store: HomeserverOriginStore): void {
     const inFlight = new Map<string, AbortController>();
     const policies = new Map<string, OriginPolicy>();
 
@@ -219,6 +221,12 @@ export function setupHomeserverFetch(): void {
                 .filter(
                     ([name]) => !FORBIDDEN_HEADERS.has(name) && !name.startsWith("proxy-") && !name.startsWith("sec-"),
                 );
+
+            rememberHomeserverOrigin(
+                store,
+                url,
+                headers.map(([name]) => name),
+            );
 
             const key = `${event.sender.id} ${request.id}`;
             const controller = new AbortController();
