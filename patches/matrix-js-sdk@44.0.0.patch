@@ -3101,7 +3101,7 @@ diff --git a/src/models/room-state.ts b/src/models/room-state.ts
              try {
                  await matrixClient.decryptEventIfNeeded(event);
 diff --git a/src/matrixrtc/MatrixRTCSession.ts b/src/matrixrtc/MatrixRTCSession.ts
-index dde93b1..2babca5 100644
+index dde93b1c791db932535df2bd7a7199b178e90b2b..17857129aa3ac1933fce5dd4f74ad97e5511f367 100644
 --- a/src/matrixrtc/MatrixRTCSession.ts
 +++ b/src/matrixrtc/MatrixRTCSession.ts
 @@ -18,7 +18,7 @@ import { type Logger, logger as rootLogger } from "../logger.ts";
@@ -3142,7 +3142,68 @@ index dde93b1..2babca5 100644
  import { RoomStickyEventsEvent, type RoomStickyEventsMap } from "../models/room-sticky-events.ts";
  import { computeSlotId, getSlotEventContent, isSlotClosed, isSlotOpen } from "./utils.ts";
  
-@@ -512,6 +523,7 @@ export class MatrixRTCSession extends TypedEventEmitter<
+@@ -294,6 +305,16 @@ export class MatrixRTCSession extends TypedEventEmitter<
+      * Resolves when the session has calculated the initial membership of the session.
+      */
+     public readonly initialMembershipCalculated: Promise<void>;
++    /**
++     * Aether: true while the initial membership calculation is still running asynchronously.
++     */
++    private calculatingInitialMembership = false;
++    /**
++     * Aether: whether the initial membership calculation is still pending asynchronously.
++     */
++    public get isCalculatingInitialMembership(): boolean {
++        return this.calculatingInitialMembership;
++    }
+     /**
+      * Does membership need to be recalculated? This is set to false upon
+      * recalculation.
+@@ -454,6 +475,43 @@ export class MatrixRTCSession extends TypedEventEmitter<
+         return callMemberships;
+     }
+ 
++    /**
++     * Aether: returns all call memberships synchronously when no event requires async
++     * identity hashing. Returns `null` if any event must be parsed asynchronously.
++     */
++    private static sessionMembershipsForSlotSync(
++        room: Pick<Room, "getLiveTimeline" | "roomId" | "hasMembershipState" | "_unstable_getStickyEvents">,
++        slotDescription: SlotDescription,
++        options: SessionMembershipsForSlotOpts = DEFAULT_SESSION_MEMBERSHIPS_FOR_SLOT_OPTS,
++    ): CallMembership[] | null {
++        const logger = rootLogger.getChild(
++            `[MatrixRTCSession ${room.roomId} ${slotDescription.application}#${slotDescription.id}]`,
++        );
++        const callMemberEvents = collectMembersEvents(room, slotDescription, options, logger);
++        const callMemberships: CallMembership[] = [];
++
++        for (const memberEvent of callMemberEvents) {
++            const content = memberEvent.getContent();
++            if (!quickFilterNonRelevantContents(content)) {
++                continue;
++            }
++            try {
++                const membership = CallMembership.parseFromEventSync(memberEvent);
++                if (membership === null) {
++                    return null;
++                }
++                if (isValidMembership(membership, room, slotDescription, logger)) {
++                    callMemberships.push(membership);
++                }
++            } catch (e) {
++                logger.warn("Couldn't construct call membership: ", e);
++            }
++        }
++
++        callMemberships.sort((a, b) => a.createdTs() - b.createdTs());
++        return callMemberships;
++    }
++
+     /**
+      * Return the MatrixRTC session for the room.
+      * This returned session can be used to find out if there are active sessions
+@@ -512,6 +570,7 @@ export class MatrixRTCSession extends TypedEventEmitter<
              | "off"
              | "on"
              | "decryptEventIfNeeded"
@@ -3150,7 +3211,32 @@ index dde93b1..2babca5 100644
          >,
          private roomSubset: Pick<
              Room,
-@@ -586,6 +598,18 @@ export class MatrixRTCSession extends TypedEventEmitter<
+@@ -536,7 +595,23 @@ export class MatrixRTCSession extends TypedEventEmitter<
+         this.roomSubset.on(RoomStateEvent.Events, this.onRoomStateEvent);
+         this.roomSubset.on(RoomStickyEventsEvent.Update, this.onStickyEventUpdate);
+ 
+-        this.initialMembershipCalculated = this.ensureRecalculateSessionMembers();
++        // Aether: calculate initial memberships synchronously when possible so callers reading
++        // `session.memberships` immediately after construction never flash an empty participant list.
++        const syncMemberships = MatrixRTCSession.sessionMembershipsForSlotSync(
++            this.room,
++            this.slotDescription,
++            this.calculateMembershipsOpts,
++        );
++        if (syncMemberships !== null) {
++            this.memberships = syncMemberships;
++            this.calculatingInitialMembership = false;
++            this.initialMembershipCalculated = Promise.resolve();
++        } else {
++            this.calculatingInitialMembership = true;
++            this.initialMembershipCalculated = this.ensureRecalculateSessionMembers().finally(() => {
++                this.calculatingInitialMembership = false;
++            });
++        }
+         this.setExpiryTimer();
+     }
+ 
+@@ -586,6 +661,18 @@ export class MatrixRTCSession extends TypedEventEmitter<
              this.logger.info(`Already joined to session in room ${this.roomSubset.roomId}: ignoring join call`);
              return;
          } else {
@@ -3169,7 +3255,7 @@ index dde93b1..2babca5 100644
              // Create MembershipManager and pass the RTCSession logger (with room id info)
              this.membershipManager = joinConfig?.unstableSendStickyEvents
                  ? new StickyEventMembershipManager(
-@@ -606,7 +630,10 @@ export class MatrixRTCSession extends TypedEventEmitter<
+@@ -606,7 +693,10 @@ export class MatrixRTCSession extends TypedEventEmitter<
              // Create Encryption manager
              const [room, client, statistics] = [this.roomSubset, this.client, this.statistics];
              const transport = new ToDeviceKeyTransport(ownMembershipIdentity, room.roomId, client, statistics);
@@ -3181,7 +3267,7 @@ index dde93b1..2babca5 100644
                  ownMembershipIdentity,
                  () => this.memberships,
                  transport,
-@@ -616,6 +643,8 @@ export class MatrixRTCSession extends TypedEventEmitter<
+@@ -616,6 +706,8 @@ export class MatrixRTCSession extends TypedEventEmitter<
                      membership: CallMembershipIdentityParts,
                      backendIdentity: string,
                  ) => {
@@ -3190,7 +3276,7 @@ index dde93b1..2babca5 100644
                      this.emit(
                          MatrixRTCSessionEvent.EncryptionKeyChanged,
                          keyBin,
-@@ -626,6 +655,10 @@ export class MatrixRTCSession extends TypedEventEmitter<
+@@ -626,6 +718,10 @@ export class MatrixRTCSession extends TypedEventEmitter<
                  },
                  this.logger,
              );
@@ -3201,7 +3287,7 @@ index dde93b1..2babca5 100644
          }
  
          this.joinConfig = joinConfig;
-@@ -638,6 +671,9 @@ export class MatrixRTCSession extends TypedEventEmitter<
+@@ -638,6 +734,9 @@ export class MatrixRTCSession extends TypedEventEmitter<
              this.emit(MatrixRTCSessionEvent.JoinStateChanged, this.isJoined());
          });
          this.encryptionManager.join(joinConfig, publishedTransports);
@@ -3211,7 +3297,7 @@ index dde93b1..2babca5 100644
  
          this.emit(MatrixRTCSessionEvent.JoinStateChanged, true);
      }
-@@ -659,6 +695,8 @@ export class MatrixRTCSession extends TypedEventEmitter<
+@@ -659,6 +758,8 @@ export class MatrixRTCSession extends TypedEventEmitter<
          this.logger.info(`Leaving call session in room ${this.roomSubset.roomId}`);
  
          this.encryptionManager!.leave();
@@ -3220,7 +3306,7 @@ index dde93b1..2babca5 100644
  
          const leavePromise = this.membershipManager!.leave(timeout);
          this.emit(MatrixRTCSessionEvent.JoinStateChanged, false);
-@@ -666,6 +704,298 @@ export class MatrixRTCSession extends TypedEventEmitter<
+@@ -666,6 +767,298 @@ export class MatrixRTCSession extends TypedEventEmitter<
          return await leavePromise;
      }
  
@@ -3519,7 +3605,7 @@ index dde93b1..2babca5 100644
      /**
       * Get the call intent for the current call, based on what members are advertising. If one or more
       * members disagree on the current call intent, or nobody specifies one then `undefined` is returned.
-@@ -883,10 +1213,12 @@ export class MatrixRTCSession extends TypedEventEmitter<
+@@ -883,10 +1276,12 @@ export class MatrixRTCSession extends TypedEventEmitter<
          // Needs to be computed before `this.memberships` is updated below, since it is derived from it.
          const wasKeyRotationSuppressed = this.isKeyRotationSuppressed;
  
@@ -3536,7 +3622,7 @@ index dde93b1..2babca5 100644
          );
  
          const changed =
-@@ -920,9 +1252,8 @@ export class MatrixRTCSession extends TypedEventEmitter<
+@@ -920,9 +1315,8 @@ export class MatrixRTCSession extends TypedEventEmitter<
              // If anyone else joins the session it is no longer our responsibility to send the notification.
              // (If we were the joiner we already did sent the notification in the block above.)
              if (this.memberships.length > 0) this.pendingNotificationToSend = undefined;
@@ -3667,10 +3753,40 @@ index 0000000..1989adf
 +    return hash;
 +}
 diff --git a/src/matrixrtc/CallMembership.ts b/src/matrixrtc/CallMembership.ts
-index 2b2b89a..c3af7db 100644
+index 2b2b89a4a36c8e8eb6fcbdc7ba2779541cd83c4e..eee931e9996ecdaba71b2d0dde6556c6137e8b14 100644
 --- a/src/matrixrtc/CallMembership.ts
 +++ b/src/matrixrtc/CallMembership.ts
-@@ -212,6 +212,15 @@ export class CallMembership {
+@@ -135,6 +135,29 @@ export class CallMembership {
+         }
+     }
+ 
++    /**
++     * Aether: parse the contents of a MatrixEvent synchronously when no transport requires
++     * async identity hashing (`crypto.subtle.digest`). Returns `null` if async parsing is needed.
++     * @param matrixEvent The Matrix event to read.
++     */
++    public static parseFromEventSync(matrixEvent: LimitedEvent): CallMembership | null {
++        const sender = matrixEvent.getSender();
++        if (sender === undefined) throw new Error("matrixEvent is missing sender field");
++        const membershipData: MembershipData = this.membershipDataFromMatrixEvent(matrixEvent);
++        const livekitTransports = getTransports(membershipData).filter(isUnstableLivekitTransport);
++        if (livekitTransports.some((t) => "url" in t)) {
++            return null;
++        }
++        const legacyIdentity = `${sender}:${getDeviceId(membershipData)}`;
++        const backendIdentities: string[] = [];
++        if (livekitTransports.some((t) => "livekit_service_url" in t)) {
++            backendIdentities.push(legacyIdentity);
++        }
++
++        // rtcBackendIdentity is deprecated, so it's fine to always set it to the legacy identity.
++        return new CallMembership(matrixEvent, membershipData, backendIdentities, legacyIdentity);
++    }
++
+     /**
+      * Parse the contents of a MatrixEvent and create a CallMembership instance.
+      * @param matrixEvent The Matrix event to read.
+@@ -212,6 +235,15 @@ export class CallMembership {
          return this.matrixEventData.eventId;
      }
  
@@ -4094,3 +4210,35 @@ index 9f60401..6c1800b 100644
                  opts.progressHandler?.({
                      loaded: ev.loaded,
                      total: ev.total,
+diff --git a/src/matrixrtc/MatrixRTCSessionManager.ts b/src/matrixrtc/MatrixRTCSessionManager.ts
+index 8125e14ce5b5ed7d85160325ac9b95879459abe6..efed696b6a0f0e33a215135b384c0603e1526432 100644
+--- a/src/matrixrtc/MatrixRTCSessionManager.ts
++++ b/src/matrixrtc/MatrixRTCSessionManager.ts
+@@ -18,6 +18,7 @@ import { type Logger } from "../logger.ts";
+ import { type MatrixClient, ClientEvent } from "../client.ts";
+ import { TypedEventEmitter } from "../models/typed-event-emitter.ts";
+ import { type Room } from "../models/room.ts";
++import { EventTimeline } from "../models/event-timeline.ts";
+ import { RoomStateEvent } from "../models/room-state.ts";
+ import { type MatrixEvent } from "../models/event.ts";
+ import { MatrixRTCSession } from "./MatrixRTCSession.ts";
+@@ -68,9 +69,16 @@ export class MatrixRTCSessionManager extends TypedEventEmitter<MatrixRTCSessionM
+         // We shouldn't need to null-check here, but matrix-client.spec.ts mocks getRooms
+         // returning nothing, and breaks tests if you change it to return an empty array :'(
+         for (const room of this.client.getRooms() ?? []) {
+-            const session = MatrixRTCSession.sessionForSlot(this.client, room, this.slotDescription);
+-            if (session.memberships.length > 0) {
+-                this.roomSessions.set(room.roomId, session);
++            // Aether: only create sessions for rooms with RTC membership events and go through
++            // refreshRoom so async memberships register and emit SessionStarted without leaking
++            // orphan sessions on rooms that have no call.
++            const state = room.getLiveTimeline?.()?.getState(EventTimeline.FORWARDS);
++            const hasStateMembers = (state?.getStateEvents(EventType.GroupCallMemberPrefix)?.length ?? 0) > 0;
++            const hasStickyMembers = [...(room._unstable_getStickyEvents?.() ?? [])].some(
++                (e) => e.getType() === EventType.RTCMembership,
++            );
++            if (hasStateMembers || hasStickyMembers) {
++                void this.refreshRoom(room);
+             }
+         }
+ 
