@@ -8,6 +8,7 @@ Please see LICENSE files in the repository root for full details.
 
 import {
     type MatrixEvent,
+    type RoomState,
     RoomStateEvent,
     MatrixError,
     type User,
@@ -206,10 +207,27 @@ export class OwnProfileStore extends AsyncStoreWithClient<IState> {
         await this.updateState({ userStatus });
     };
 
-    private onStateEvents = async (ev: MatrixEvent): Promise<void> => {
+    private onStateEvents = async (
+        ev: MatrixEvent,
+        _state: RoomState,
+        prevEvent: MatrixEvent | null,
+    ): Promise<void> => {
         const myUserId = MatrixClientPeg.safeGet().getUserId();
-        if (ev.getType() === EventType.RoomMember && ev.getSender() === myUserId && ev.getStateKey() === myUserId) {
-            await this.onProfileUpdate();
+        if (ev.getType() !== EventType.RoomMember || ev.getSender() !== myUserId || ev.getStateKey() !== myUserId) {
+            return;
         }
+        // Each room's state is loaded at every start, with our own member event among it. That says nothing new
+        // about the profile (it is fetched once when the client is ready), and fetching it again for every room
+        // made dozens of requests per start. Only a member event that changes our name or avatar in a room we
+        // already knew can mean the profile was changed elsewhere.
+        if (!prevEvent || !nameOrAvatarChanged(prevEvent, ev)) return;
+        await this.onProfileUpdate();
     };
+}
+
+/** Whether a member event changes the display name or avatar that the previous one in its room gave. */
+function nameOrAvatarChanged(prevEvent: MatrixEvent, ev: MatrixEvent): boolean {
+    const before = prevEvent.getContent();
+    const after = ev.getContent();
+    return before.displayname !== after.displayname || before.avatar_url !== after.avatar_url;
 }
