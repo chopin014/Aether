@@ -26,6 +26,7 @@ import {
     Room,
     RoomEvent,
     RoomStateEvent,
+    RoomType,
 } from "matrix-js-sdk/src/matrix";
 import { logger } from "matrix-js-sdk/src/logger";
 import { KnownMembership } from "matrix-js-sdk/src/types";
@@ -927,11 +928,11 @@ describe("SlidingSyncManager", () => {
             ];
 
             for (let i = 1; i < wantWindows.length; ++i) {
-                // each time we emit, it should expand the range of all 5 lists by 10 until
-                // they all include all the rooms (64), which is 6 emits.
+                // each time we emit, it should expand the range of all 6 spidered lists by 10 until
+                // they all include all the rooms (64). `calls` starts at [0, 29] so finishes after 4 emits.
                 slidingSync.emit(SlidingSyncEvent.Lifecycle, SlidingSyncState.Complete, null, undefined);
-                await waitFor(() => expect(slidingSync.getListData).toHaveBeenCalledTimes(i * 5));
-                expect(slidingSync.setListRanges).toHaveBeenCalledTimes(i * 5);
+                await waitFor(() => expect(slidingSync.getListData).toHaveBeenCalledTimes(i * 6));
+                expect(slidingSync.setListRanges).toHaveBeenCalledTimes(i * 5 + Math.min(i, 4));
                 expect(slidingSync.setListRanges).toHaveBeenCalledWith("spaces", [wantWindows[i]]);
             }
         });
@@ -946,9 +947,24 @@ describe("SlidingSyncManager", () => {
             });
             await (manager as any).startSpidering(slidingSync, batchSize, gapMs);
             slidingSync.emit(SlidingSyncEvent.Lifecycle, SlidingSyncState.Complete, null, undefined);
-            await waitFor(() => expect(slidingSync.getListData).toHaveBeenCalledTimes(5));
+            await waitFor(() => expect(slidingSync.getListData).toHaveBeenCalledTimes(6));
             // should not have needed to expand the range
             expect(slidingSync.setListRanges).not.toHaveBeenCalled();
+        });
+
+        it("registers the voice-channel calls list synchronously when Applied fires after bootstrap", async () => {
+            const sync = (await manager.setup(client, "!dest:example.org"))!;
+            expect(sync.getListParams("calls")).toBeNull();
+            const response: MSC3575SlidingSyncResponse = { pos: "1", lists: {}, rooms: {}, extensions: {} };
+            sync.emit(SlidingSyncEvent.Lifecycle, SlidingSyncState.Complete, response);
+            sync.emit(SlidingSyncEvent.Applied, response);
+            // Applied runs synchronously before the next sync request so no empty poll is sent in between.
+            const callsList = sync.getListParams("calls");
+            expect(callsList?.ranges).toEqual([[0, 29]]);
+            expect(callsList?.filters).toEqual({
+                is_invite: false,
+                room_types: [RoomType.UnstableCall, RoomType.ElementVideo],
+            });
         });
     });
     describe("checkSupport", () => {
@@ -2580,6 +2596,121 @@ describe("SlidingSyncManager", () => {
                 rooms: {},
                 priorityRoomIds: ["!room", "!space"],
             });
+        });
+
+        it("prioritises the initial Space's voice channels and other active voice channels in the warm-start snapshot", async () => {
+            const now = Date.now();
+            await manager.setup(client, "!alpha-text:example.org");
+            const cache = (manager as unknown as { cache: { load(): Promise<unknown> } }).cache;
+            vi.spyOn(cache, "load").mockResolvedValue({
+                rooms: {
+                    "!alpha-space:example.org": {
+                        required_state: [
+                            { type: EventType.RoomCreate, state_key: "", content: { type: RoomType.Space } },
+                            {
+                                type: EventType.SpaceChild,
+                                state_key: "!alpha-text:example.org",
+                                content: { via: ["example.org"] },
+                            },
+                            {
+                                type: EventType.SpaceChild,
+                                state_key: "!alpha-voice:example.org",
+                                content: { via: ["example.org"] },
+                            },
+                        ],
+                    },
+                    "!alpha-text:example.org": {
+                        required_state: [{ type: EventType.RoomCreate, state_key: "", content: {} }],
+                    },
+                    "!alpha-voice:example.org": {
+                        required_state: [
+                            { type: EventType.RoomCreate, state_key: "", content: { type: RoomType.UnstableCall } },
+                        ],
+                    },
+                    "!beta-voice-active:example.org": {
+                        required_state: [
+                            { type: EventType.RoomCreate, state_key: "", content: { type: RoomType.UnstableCall } },
+                            {
+                                type: EventType.GroupCallMemberPrefix,
+                                state_key: "_@alice:example.org_DEV_m.call",
+                                origin_server_ts: now - 5_000,
+                                content: {
+                                    application: "m.call",
+                                    call_id: "",
+                                    device_id: "DEV",
+                                    expires: 600_000,
+                                },
+                            },
+                        ],
+                    },
+                    "!beta-voice-expired:example.org": {
+                        required_state: [
+                            { type: EventType.RoomCreate, state_key: "", content: { type: RoomType.UnstableCall } },
+                            {
+                                type: EventType.GroupCallMemberPrefix,
+                                state_key: "_@bob:example.org_DEV_m.call",
+                                origin_server_ts: now - 1_200_000,
+                                content: {
+                                    application: "m.call",
+                                    call_id: "",
+                                    device_id: "DEV",
+                                    expires: 300_000,
+                                },
+                            },
+                        ],
+                    },
+                    "!beta-voice-empty:example.org": {
+                        required_state: [
+                            { type: EventType.RoomCreate, state_key: "", content: { type: RoomType.UnstableCall } },
+                        ],
+                    },
+                },
+            });
+            const snapshot = await manager.snapshotLoader(client)!();
+            expect(snapshot?.priorityRoomIds).toEqual([
+                "!alpha-text:example.org",
+                "!alpha-voice:example.org",
+                "!beta-voice-active:example.org",
+            ]);
+
+            // Switching to another Space restores its remaining saved voice channels eagerly, not in the background.
+            const sync = (manager as unknown as { slidingSync: SlidingSync }).slidingSync;
+            const betaSpace = new Room("!beta-space:example.org", client, client.getUserId()!);
+            betaSpace.currentState.setStateEvents([
+                new MatrixEvent({
+                    type: EventType.RoomCreate,
+                    room_id: "!beta-space:example.org",
+                    state_key: "",
+                    sender: client.getUserId()!,
+                    event_id: "$c",
+                    content: { type: RoomType.Space },
+                }),
+                new MatrixEvent({
+                    type: EventType.SpaceChild,
+                    room_id: "!beta-space:example.org",
+                    state_key: "!beta-voice-empty:example.org",
+                    sender: client.getUserId()!,
+                    event_id: "$ch1",
+                    content: { via: ["example.org"] },
+                }),
+                new MatrixEvent({
+                    type: EventType.SpaceChild,
+                    room_id: "!beta-space:example.org",
+                    state_key: "!beta-text:example.org",
+                    sender: client.getUserId()!,
+                    event_id: "$ch2",
+                    content: { via: ["example.org"] },
+                }),
+            ]);
+            vi.mocked(client.getRoom).mockImplementation((id) => (id === "!beta-space:example.org" ? betaSpace : null));
+            const restore = vi.fn(async () => {});
+            sync.setSavedRooms({
+                has: (roomId) => roomId === "!beta-voice-empty:example.org" || roomId === "!beta-text:example.org",
+                restore,
+            });
+            manager.setActiveSpace("!beta-space:example.org");
+            expect(restore).toHaveBeenCalledWith(["!beta-voice-empty:example.org"], false);
+            expect(restore).toHaveBeenCalledWith(["!beta-text:example.org"], true);
         });
 
         it("starts reading the saved rooms before set-up, and uses that cache and read once", async () => {

@@ -44,6 +44,7 @@ import {
     type Room,
     RoomEvent,
     RoomStateEvent,
+    RoomType,
     SyncState,
 } from "matrix-js-sdk/src/matrix";
 import { KnownMembership } from "matrix-js-sdk/src/types";
@@ -146,6 +147,34 @@ export type RoomVisibility =
     /** The client or connection was replaced while waiting. */
     | "replaced";
 
+// Room types representing voice/video channels, prioritised for early listing and warm-start restore.
+const VOICE_ROOM_TYPES: ReadonlySet<string> = new Set([RoomType.UnstableCall, RoomType.ElementVideo]);
+// Maximum number of active voice channels outside the initial Space to restore upfront on warm start.
+const MAX_PRIORITY_ACTIVE_VOICE_ROOMS = 20;
+// Fallback call membership lifetime when an event omits `expires`, matching matrix-js-sdk's DEFAULT_EXPIRE_DURATION (4h).
+const DEFAULT_CALL_MEMBERSHIP_EXPIRY_MS = 4 * 60 * 60 * 1000;
+// LocalStorage key persisted by SpaceStore for the last selected Space.
+const ACTIVE_SPACE_LS_KEY = "mx_active_space";
+
+/** Read the room type from a cached sliding sync room snapshot. */
+function snapshotRoomType(data: MSC3575RoomData | undefined): string | undefined {
+    const create = data?.required_state?.find((event) => event.type === EventType.RoomCreate && event.state_key === "");
+    return typeof create?.content?.type === "string" ? create.content.type : undefined;
+}
+
+/** Whether a cached room snapshot holds a non-empty, non-expired legacy call membership event. */
+function hasActiveSnapshotCallMember(data: MSC3575RoomData | undefined, now: number): boolean {
+    for (const event of data?.required_state ?? []) {
+        if (event.type !== EventType.GroupCallMemberPrefix) continue;
+        const content = event.content as Record<string, unknown> | undefined;
+        if (!content || content.application !== "m.call" || Object.keys(content).length <= 1) continue;
+        const created = typeof content.created_ts === "number" ? content.created_ts : (event.origin_server_ts ?? 0);
+        const expires = typeof content.expires === "number" ? content.expires : DEFAULT_CALL_MEMBERSHIP_EXPIRY_MS;
+        if (created > 0 && created + expires > now) return true;
+    }
+    return false;
+}
+
 // the complete set of lists made in SSS. The manager will spider all of these lists depending
 // on the count for each one, except for the recent list which stays at its first page.
 // None asks for include_old_rooms: simplified sliding sync (MSC4186) has no such option and Synapse ignores it. An
@@ -158,6 +187,15 @@ const sssLists: Record<string, MSC3575List> = {
         filters: {
             is_invite: false,
             not_room_types: ["m.space"],
+        },
+    },
+    calls: {
+        ranges: [[0, 29]],
+        timeline_limit: LIST_TIMELINE_LIMIT,
+        required_state: CATALOG_STATE,
+        filters: {
+            is_invite: false,
+            room_types: [RoomType.UnstableCall, RoomType.ElementVideo],
         },
     },
     spaces: {
@@ -363,6 +401,10 @@ export class SlidingSyncManager {
     private readonly unsuppliedRooms = new Set<string>();
     // Saved channels already asked to be applied in the background, so each is asked for once.
     private readonly savedChannelsAsked = new Set<string>();
+    // Voice channels present in the loaded warm-start snapshot, so switching Spaces restores them eagerly.
+    private readonly savedVoiceRooms = new Set<string>();
+    // Detaches the active startSpidering listeners when the connection stops or is replaced.
+    private stopSpidering?: () => void;
     // Rooms the server has sent data for on this connection, and saved rooms it turned out the user had left while
     // this device was away.
     private readonly liveRooms = new Set<string>();
@@ -410,6 +452,8 @@ export class SlidingSyncManager {
     private configure(client: MatrixClient, proxyUrl: string, initialRoomId?: string): SlidingSync {
         this.detachCache?.();
         this.detachCache = undefined;
+        this.stopSpidering?.();
+        this.stopSpidering = undefined;
         this.cancelInitialPreparations?.();
         this.initialTimelines.clear();
         for (const settle of this.roomWaiters) settle();
@@ -447,6 +491,7 @@ export class SlidingSyncManager {
         this.discoveries.clear();
         this.unsuppliedRooms.clear();
         this.savedChannelsAsked.clear();
+        this.savedVoiceRooms.clear();
         this.liveRooms.clear();
         this.arrivingLiveRooms.clear();
         this.answeredConnection = false;
@@ -495,6 +540,8 @@ export class SlidingSyncManager {
         const stop = ownedSync.stop.bind(ownedSync);
         ownedSync.stop = (): void => {
             if (this.slidingSync === ownedSync) {
+                this.stopSpidering?.();
+                this.stopSpidering = undefined;
                 this.cancelInitialPreparations?.();
                 for (const settle of this.roomWaiters) settle();
                 this.stopFollowingSpaceTree();
@@ -1472,9 +1519,18 @@ export class SlidingSyncManager {
      * @param candidates - The Space's channels, in its order.
      */
     private channelInterests(candidates: Iterable<string>): Set<string> {
+        // Put known voice channels ahead of text channels so active call presence stays subscribed even in large Spaces.
+        const orderedCandidates: string[] = [];
+        const nonVoiceCandidates: string[] = [];
+        for (const roomId of candidates) {
+            if (this.client?.getRoom(roomId)?.isCallRoom()) orderedCandidates.push(roomId);
+            else nonVoiceCandidates.push(roomId);
+        }
+        orderedCandidates.push(...nonVoiceCandidates);
+
         const interests = new Set<string>();
         let discovering = 0;
-        for (const roomId of candidates) {
+        for (const roomId of orderedCandidates) {
             if (interests.size >= MAX_CHANNEL_INTERESTS) break;
             const room = this.client?.getRoom(roomId);
             if (room) {
@@ -1595,15 +1651,18 @@ export class SlidingSyncManager {
             }
         }
         this.spaceTree = tree;
-        // Channels this device saved, but has not applied yet, are applied while the page is idle, so the Space's
-        // channel list fills without waiting for the server.
+        // Saved voice channels restore immediately so call participants appear without waiting for idle ticks;
+        // other saved channels continue restoring in the background so Space switching stays responsive.
         const slidingSync = this.slidingSync;
         const saved = [...channels].filter(
             (roomId) =>
                 !this.savedChannelsAsked.has(roomId) && !client?.getRoom(roomId) && slidingSync?.hasSavedRoom(roomId),
         );
         for (const roomId of saved) this.savedChannelsAsked.add(roomId);
-        if (saved.length > 0) void slidingSync!.restoreSavedRooms(saved, true);
+        const savedVoice = saved.filter((roomId) => this.savedVoiceRooms.has(roomId));
+        const savedOther = saved.filter((roomId) => !this.savedVoiceRooms.has(roomId));
+        if (savedVoice.length > 0) void slidingSync!.restoreSavedRooms(savedVoice, false);
+        if (savedOther.length > 0) void slidingSync!.restoreSavedRooms(savedOther, true);
         // Only the Spaces in the tree keep their order, so visiting many Spaces does not grow it.
         for (const spaceId of this.sortedChildren.keys()) {
             if (!walked.has(spaceId)) this.sortedChildren.delete(spaceId);
@@ -1657,20 +1716,21 @@ export class SlidingSyncManager {
         );
         logger.debug("startSpidering:", listToUpperBound);
 
-        // listen for a response from the server. ANY 200 OK will do here, as we assume that it is ACKing
-        // the request change we have sent out. TODO: this may not be true if you concurrently subscribe to a room :/
-        // but in that case, for spidering at least, it isn't the end of the world as request N+1 includes all indexes
-        // from request N.
-        const lifecycle = async (
-            state: SlidingSyncState,
-            _: MSC3575SlidingSyncResponse | null,
-            err?: Error,
-        ): Promise<void> => {
-            if (state !== SlidingSyncState.Complete || err) return;
-            // Complete precedes account-data extensions. Yield before expanding the background lists.
-            await sleep(gapBetweenRequestsMs);
+        // listen for a response from the server. Real SlidingSync emits Applied synchronously after post-extensions
+        // and right before the next HTTP request, so advancing there avoids sending and aborting a wasted poll.
+        // Lifecycle Complete remains as a fallback for synthetic/mocked sync cycles that do not emit Applied.
+        const handledResponses = new WeakSet<MSC3575SlidingSyncResponse>();
+        const detach = (): void => {
+            slidingSync.off(SlidingSyncEvent.Lifecycle, lifecycle);
+            slidingSync.off(SlidingSyncEvent.Applied, onApplied);
+            if (this.stopSpidering === detach) this.stopSpidering = undefined;
+        };
+        this.stopSpidering?.();
+        this.stopSpidering = detach;
+
+        const advance = (): void => {
             if (this.slidingSync !== slidingSync) {
-                slidingSync.off(SlidingSyncEvent.Lifecycle, lifecycle);
+                detach();
                 return;
             }
 
@@ -1717,7 +1777,7 @@ export class SlidingSyncManager {
             });
             if (!hasSetRanges && this.bootstrapRooms.size === 0) {
                 // finish spidering
-                slidingSync.off(SlidingSyncEvent.Lifecycle, lifecycle);
+                detach();
                 // The open Space's channels the lists now cover need no subscription of their own.
                 this.listsCoverAccount = true;
                 // Every room is known: history may now be fetched to make their counts exact.
@@ -1726,6 +1786,24 @@ export class SlidingSyncManager {
                 if (this.activeSpaceId) this.refreshSpaceChannels();
             }
         };
+
+        const onApplied = (response: MSC3575SlidingSyncResponse): void => {
+            handledResponses.add(response);
+            advance();
+        };
+
+        const lifecycle = async (
+            state: SlidingSyncState,
+            response: MSC3575SlidingSyncResponse | null,
+            err?: Error,
+        ): Promise<void> => {
+            if (state !== SlidingSyncState.Complete || err) return;
+            // Complete precedes account-data extensions. Yield before expanding the background lists.
+            await sleep(gapBetweenRequestsMs);
+            if (response && handledResponses.has(response)) return;
+            advance();
+        };
+        slidingSync.on(SlidingSyncEvent.Applied, onApplied);
         slidingSync.on(SlidingSyncEvent.Lifecycle, lifecycle);
     }
 
@@ -1824,10 +1902,83 @@ export class SlidingSyncManager {
             const snapshot = cache.isClosed ? null : read;
             // Restored rooms show the counts they had, worked out from what was saved with them.
             if (snapshot && this.client === client) this.countEngine?.useSaved(cache.restoredCounts);
-            // The room and Space the app opens at start are shown before the rest.
-            if (snapshot) snapshot.priorityRoomIds = [...this.roomsShownFirst];
+            // The room, Space, and voice channels shown at start are restored before the rest.
+            if (snapshot) snapshot.priorityRoomIds = this.prioritySnapshotRooms(snapshot);
             return snapshot;
         };
+    }
+
+    /**
+     * Pick which cached rooms restore in the synchronous warm-start batch: the destination room and Space,
+     * every saved voice channel in the initial Space (and its subspaces), and any other saved voice channel
+     * with an active non-expired call membership so sidebar call presence paints without flashing empty.
+     */
+    private prioritySnapshotRooms(snapshot: SlidingSyncSnapshot): string[] {
+        this.savedVoiceRooms.clear();
+        const priority = new Set<string>(this.roomsShownFirst);
+        const spaceChildren = new Map<string, string[]>();
+        const parentSpaces = new Map<string, string[]>();
+        const activeVoiceRooms: string[] = [];
+        const now = Date.now();
+
+        for (const [roomId, data] of Object.entries(snapshot.rooms)) {
+            const type = snapshotRoomType(data);
+            if (type && VOICE_ROOM_TYPES.has(type)) {
+                this.savedVoiceRooms.add(roomId);
+                if (hasActiveSnapshotCallMember(data, now)) activeVoiceRooms.push(roomId);
+            } else if (type === RoomType.Space) {
+                const children: string[] = [];
+                for (const event of data.required_state ?? []) {
+                    if (event.type !== EventType.SpaceChild) continue;
+                    const childId = event.state_key;
+                    const via = (event.content as { via?: unknown } | undefined)?.via;
+                    if (!childId?.startsWith("!") || !Array.isArray(via) || via.length === 0) continue;
+                    children.push(childId);
+                    const parents = parentSpaces.get(childId);
+                    if (parents) parents.push(roomId);
+                    else parentSpaces.set(childId, [roomId]);
+                }
+                spaceChildren.set(roomId, children);
+            }
+        }
+
+        const queue: string[] = [];
+        const visitedSpaces = new Set<string>();
+        const enqueueSpace = (spaceId: string | null | undefined): void => {
+            if (!spaceId || visitedSpaces.has(spaceId) || !spaceChildren.has(spaceId)) return;
+            visitedSpaces.add(spaceId);
+            queue.push(spaceId);
+        };
+
+        for (const roomId of this.roomsShownFirst) {
+            enqueueSpace(roomId);
+            for (const parentId of parentSpaces.get(roomId) ?? []) enqueueSpace(parentId);
+        }
+        enqueueSpace(this.activeSpaceId);
+        enqueueSpace(this.pendingActiveSpace);
+        try {
+            enqueueSpace(localStorage.getItem(ACTIVE_SPACE_LS_KEY));
+        } catch {
+            // Storage may be unavailable in restricted contexts.
+        }
+
+        while (queue.length > 0) {
+            const spaceId = queue.shift()!;
+            for (const childId of spaceChildren.get(spaceId) ?? []) {
+                if (this.savedVoiceRooms.has(childId)) priority.add(childId);
+                enqueueSpace(childId);
+            }
+        }
+
+        let extraActive = 0;
+        for (const roomId of activeVoiceRooms) {
+            if (priority.has(roomId)) continue;
+            if (extraActive >= MAX_PRIORITY_ACTIVE_VOICE_ROOMS) break;
+            priority.add(roomId);
+            extraActive++;
+        }
+
+        return [...priority];
     }
 
     /**
