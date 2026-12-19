@@ -1283,7 +1283,7 @@ describe("NotificationCountEngine", () => {
         // Out of time at once: it stays waiting, keeping its last saved record.
         engine.finishPending(-1);
         expect(engine.save(roomId)).toBe("pending");
-        engine.finishPending();
+        await engine.drainPending();
         expect(counts().total).toBe(0);
         expect(engine.save(roomId)).not.toBe("pending");
 
@@ -1298,6 +1298,7 @@ describe("NotificationCountEngine", () => {
         });
         engine.stop();
         expect(engine.save(roomId)).toBe("unfinished");
+        await expect(engine.drainPending()).rejects.toThrow("unfinished");
     });
 
     it("gives a room's ledger to save only as it was when its counts were published", async () => {

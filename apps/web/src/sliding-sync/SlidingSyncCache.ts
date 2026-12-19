@@ -1,8 +1,16 @@
-import { EventType, type IMinimalEvent, type MatrixEvent } from "matrix-js-sdk/src/matrix";
+import { EventType, type IMinimalEvent, type MatrixEvent, type SyncUserProfile } from "matrix-js-sdk/src/matrix";
 import { type MSC3575RoomData, type SlidingSyncSnapshot } from "matrix-js-sdk/src/sliding-sync";
 
 import { logger } from "matrix-js-sdk/src/logger";
 
+import {
+    RESUME_SHAPE_VERSION,
+    type CheckpointResponse,
+    type ResumeContext,
+    type ResumeCheckpoint,
+    validCheckpoint,
+    validLists,
+} from "./ResumeCheckpoint";
 import { type SavedLedger, trimSavedLedger } from "./notification-counts/RoomCountLedger";
 
 type RoomEventJson = NonNullable<MSC3575RoomData["timeline"]>[number];
@@ -29,10 +37,12 @@ interface CachedRoom {
     timeline: RoomEventJson[];
     /** The token for history before `timeline`, when `timeline` starts where a server response started. */
     prevBatch: string | null;
+    /** Oldest retained event when its backwards token needs repair. */
+    anchor?: string;
     /** Room account data, by type. */
     accountData: Record<string, IMinimalEvent>;
-    /** The user's own receipts: receipt type and thread, then the event and timestamp. */
-    receipts: Record<string, { eventId: string; type: string; threadId?: string; ts: number }>;
+    /** Receipts by reader, type and thread. Legacy rows have only the current user's receipts. */
+    receipts: Record<string, { reader?: string; eventId: string; type: string; threadId?: string; ts: number }>;
     /** What the room's notification counts were worked out from, when they are worked out on this device. */
     counts?: SavedLedger;
 }
@@ -44,7 +54,7 @@ interface CachedRoom {
  */
 export type CountsSource = (roomId: string) => SavedLedger | undefined | "pending" | "unfinished";
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 const DATABASE_PREFIX = "aether-sliding-sync:";
 const ROOMS = "rooms";
 const META = "meta";
@@ -64,6 +74,59 @@ function stateKeyOf(event: RoomEventJson): string | undefined {
         : undefined;
 }
 
+function validRoom(room: CachedRoom): boolean {
+    return (
+        typeof room.roomId === "string" &&
+        !!room.state &&
+        !!room.accountData &&
+        !!room.receipts &&
+        Array.isArray(room.timeline) &&
+        room.timeline.every((event) => typeof event?.event_id === "string") &&
+        (room.prevBatch !== null ? typeof room.prevBatch === "string" : room.anchor === room.timeline[0]?.event_id)
+    );
+}
+
+function updateBoundary(room: CachedRoom): void {
+    room.anchor = room.prevBatch ? undefined : room.timeline[0]?.event_id;
+    const kept = new Set(room.timeline.map((event) => event.event_id));
+    for (const [key, receipt] of Object.entries(room.receipts)) {
+        if (receipt.reader && !kept.has(receipt.eventId)) delete room.receipts[key];
+    }
+}
+
+const redactionFields = new Map<string, string[]>([
+    [EventType.RoomMember, ["membership"]],
+    [EventType.RoomJoinRules, ["join_rule"]],
+    [
+        EventType.RoomPowerLevels,
+        ["ban", "events", "events_default", "kick", "redact", "state_default", "users", "users_default"],
+    ],
+]);
+
+/** Match the SDK's retained state fields without mutating the live event or storing decrypted content. */
+function applyRedactions(room: CachedRoom, events: RoomEventJson[]): void {
+    for (const event of events) {
+        if (event.type !== EventType.RoomRedaction) continue;
+        const target = ("redacts" in event && event.redacts) || event.content.redacts;
+        if (typeof target !== "string") continue;
+        const redact = (original: RoomEventJson): RoomEventJson => {
+            if (original.event_id !== target) return original;
+            const keys = redactionFields.get(original.type) ?? [];
+            return {
+                type: original.type,
+                event_id: original.event_id,
+                sender: original.sender,
+                origin_server_ts: original.origin_server_ts,
+                ...("state_key" in original && { state_key: original.state_key }),
+                content: Object.fromEntries(Object.entries(original.content).filter(([key]) => keys.includes(key))),
+                unsigned: { redacted_because: { ...event, unsigned: event.unsigned ?? {} } },
+            };
+        };
+        room.timeline = room.timeline.map(redact);
+        for (const [key, state] of Object.entries(room.state)) room.state[key] = redact(state);
+    }
+}
+
 function requestToPromise<T>(request: IDBRequest<T>): Promise<T> {
     return new Promise((resolve, reject) => {
         request.onsuccess = (): void => resolve(request.result);
@@ -74,8 +137,8 @@ function requestToPromise<T>(request: IDBRequest<T>): Promise<T> {
 function transactionDone(transaction: IDBTransaction): Promise<void> {
     return new Promise((resolve, reject) => {
         transaction.oncomplete = (): void => resolve();
-        transaction.onabort = (): void => reject(transaction.error);
-        transaction.onerror = (): void => reject(transaction.error);
+        transaction.onabort = (): void =>
+            reject(transaction.error ?? new DOMException("Transaction aborted", "AbortError"));
     });
 }
 
@@ -104,6 +167,20 @@ export class SlidingSyncCache {
      */
     private readonly heldRooms = new Set<string>();
     private inResponse = false;
+    private responseNumber = 0;
+    private responseGeneration = 0;
+    private committing = false;
+    private resume?: ResumeCheckpoint;
+    private profiles = new Map<string, SyncUserProfile>();
+    private readonly verified = new Set<string>();
+    private readonly stripped = new Set<string>();
+    private stickyUntil = 0;
+    private generation = 0;
+    private failed = false;
+    private drainCounts?: () => Promise<void>;
+    // A later local publication during a transaction must remain dirty even in the same response.
+    private readonly revisions = new Map<string, { response: number }>();
+    private accountRevision = 0;
     private countsSource?: CountsSource;
     private loadedCounts: ReadonlyMap<string, SavedLedger> = new Map();
     private accountDataDirty = false;
@@ -124,10 +201,12 @@ export class SlidingSyncCache {
     /**
      * @param userId - Whose session this is.
      * @param deviceId - The session's device.
+     * @param context - Only supplied by the exclusive session owner when checkpointing.
      */
     public constructor(
         private readonly userId: string,
         private readonly deviceId: string,
+        private readonly context?: ResumeContext,
     ) {
         SlidingSyncCache.live.add(this);
         this.deletionUnderWay = SlidingSyncCache.deletion;
@@ -146,10 +225,12 @@ export class SlidingSyncCache {
     public static deleteAll(): Promise<void> {
         // The caches in use stop at once, so none writes again. Deletions follow one another, and caches created
         // from now on wait for this one before opening their database.
-        const stopping = Promise.all([...SlidingSyncCache.live].map((cache) => cache.invalidate()));
+        const live = [...SlidingSyncCache.live];
+        const names = new Set(live.map((cache) => SlidingSyncCache.databaseName(cache.userId, cache.deviceId)));
+        const stopping = Promise.all(live.map((cache) => cache.invalidate()));
         const deletion = (SlidingSyncCache.deletion ?? Promise.resolve()).then(async () => {
             await stopping;
-            await SlidingSyncCache.deleteDatabases();
+            await SlidingSyncCache.deleteDatabases(names);
         });
         const finished = deletion.catch(() => undefined);
         SlidingSyncCache.deletion = finished;
@@ -159,14 +240,12 @@ export class SlidingSyncCache {
         return deletion;
     }
 
-    private static async deleteDatabases(): Promise<void> {
-        if (typeof indexedDB === "undefined" || typeof indexedDB.databases !== "function") return;
-        const databases = await indexedDB.databases();
-        await Promise.all(
-            databases
-                .filter((database) => database.name?.startsWith(DATABASE_PREFIX))
-                .map((database) => requestToPromise(indexedDB.deleteDatabase(database.name!)).catch(() => undefined)),
-        );
+    private static async deleteDatabases(names: Set<string>): Promise<void> {
+        if (typeof indexedDB === "undefined") return;
+        for (const { name } of (await indexedDB.databases?.()) ?? []) {
+            if (name?.startsWith(DATABASE_PREFIX)) names.add(name);
+        }
+        await Promise.all([...names].map((name) => requestToPromise(indexedDB.deleteDatabase(name))));
     }
 
     /**
@@ -174,14 +253,45 @@ export class SlidingSyncCache {
      * @returns The saved rooms and account data, or null when nothing usable is saved.
      */
     public async load(): Promise<SlidingSyncSnapshot | null> {
+        const generation = this.generation;
         const database = await this.open();
         if (!database || this.disposed) return null;
         try {
             const transaction = database.transaction([ROOMS, META], "readonly");
-            const [rooms, meta] = await Promise.all([
+            const [rooms, meta, resume, profiles] = await Promise.all([
                 requestToPromise(transaction.objectStore(ROOMS).getAll() as IDBRequest<CachedRoom[]>),
                 requestToPromise(transaction.objectStore(META).get("accountData") as IDBRequest<IMinimalEvent[]>),
+                this.context &&
+                    requestToPromise(
+                        transaction.objectStore(META).get("resume") as IDBRequest<ResumeCheckpoint | undefined>,
+                    ),
+                this.context &&
+                    requestToPromise(
+                        transaction.objectStore(META).get("profiles") as IDBRequest<Map<string, SyncUserProfile>>,
+                    ),
             ]);
+            if (this.disposed || generation !== this.generation) return null;
+            if (this.context && resume !== undefined) {
+                const ids = new Set(rooms.map((room) => room.roomId));
+                if (
+                    validCheckpoint(resume, this.context, this.userId, this.deviceId, ids) &&
+                    Array.isArray(meta) &&
+                    profiles instanceof Map &&
+                    rooms.every(validRoom)
+                ) {
+                    this.resume = resume;
+                    this.profiles = profiles;
+                    for (const id of ids) this.verified.add(id);
+                } else {
+                    // Do not expose mismatched rows as a presentation cache on a later attempt.
+                    this.resume = undefined;
+                    const discard = database.transaction([ROOMS, META], "readwrite");
+                    discard.objectStore(ROOMS).clear();
+                    discard.objectStore(META).clear();
+                    await transactionDone(discard);
+                    return null;
+                }
+            }
             for (const room of rooms) if (!this.rooms.has(room.roomId)) this.rooms.set(room.roomId, room);
             for (const event of meta ?? [])
                 if (!this.accountData.has(event.type)) this.accountData.set(event.type, event);
@@ -189,10 +299,12 @@ export class SlidingSyncCache {
             this.loadedCounts = new Map(
                 rooms.filter((room) => room.counts).map((room) => [room.roomId, room.counts!] as const),
             );
-            if (rooms.length === 0) return null;
-            this.loadedSnapshot = this.snapshot(rooms);
-            return this.loadedSnapshot;
+            if (rooms.length > 0 || this.resume) this.loadedSnapshot = this.snapshot(rooms);
+            // The first response on a fresh connection supplies the global account data for the new base.
+            if (this.context && !this.resume) this.accountData.clear();
+            return this.loadedSnapshot ?? null;
         } catch (error) {
+            if (this.context) await this.clearResume();
             logger.warn("SlidingSyncCache: could not read saved rooms", error);
             return null;
         }
@@ -214,7 +326,8 @@ export class SlidingSyncCache {
     }
 
     /** Where to read each room's notification count ledger from when saving it. */
-    public setCountsSource(source: CountsSource | undefined): void {
+    public setCountsSource(source: CountsSource | undefined, drain?: () => Promise<void>): void {
+        this.drainCounts = drain;
         this.countsSource = source;
     }
 
@@ -227,13 +340,17 @@ export class SlidingSyncCache {
         this.markRoom(roomId);
     }
 
-    /** A sync response is being applied: the rooms it changes wait for {@link endResponse}. */
-    public beginResponse(): void {
+    /** Hold writes until endResponse, or commitResponse with the returned sequence in checkpoint mode. */
+    public beginResponse(): number {
+        if (this.context && this.inResponse) throw new Error("Previous response has not committed");
+        this.responseGeneration = this.generation;
         this.inResponse = true;
+        return ++this.responseNumber;
     }
 
     /** The sync response is applied, receipts included: the rooms it changed can be written. */
     public endResponse(): void {
+        if (this.context) throw new Error("Use commitResponse for checkpointed sync");
         this.inResponse = false;
         if (this.heldRooms.size === 0) return;
         this.heldRooms.clear();
@@ -247,6 +364,12 @@ export class SlidingSyncCache {
      */
     public observeRoomData(roomId: string, data: MSC3575RoomData): void {
         if (this.disposed) return;
+        if (this.context && data.initial) {
+            // A presentation row from an older connection cannot supply missing state for the new base.
+            this.rooms.delete(roomId);
+            this.verified.add(roomId);
+            this.stripped.delete(roomId);
+        }
         const room: CachedRoom = this.rooms.get(roomId) ?? {
             roomId,
             summary: {},
@@ -268,25 +391,41 @@ export class SlidingSyncCache {
         ] as const) {
             if (data[key] !== undefined) (room.summary as Record<string, unknown>)[key] = data[key];
         }
-        const timeline = data.timeline ?? [];
-        if (data.invite_state) {
+        let timeline = data.timeline ?? [];
+        if (this.context) {
+            const seen = new Set<string>();
+            timeline = timeline.filter(({ event_id: id }) => !seen.has(id) && seen.add(id));
+            timeline = timeline.map((event) => this.withoutSticky(event));
+        }
+        if (data.invite_state || (this.context && "knock_state" in data)) {
             // Invites are not kept: the server sends them at once, and one declined elsewhere must not linger.
             this.forgetRooms([roomId]);
+            if (this.context) this.stripped.add(roomId);
             return;
         }
-        for (const event of [...(data.required_state ?? []), ...timeline]) {
+        const state = data.required_state ?? [];
+        // Replayed timeline state can predate the required state already held for the same event range.
+        const fresh = data.limited || data.initial || data.expanded_timeline || data.unstable_expanded_timeline;
+        const known =
+            timeline.length && (this.context || !fresh)
+                ? new Set(room.timeline.map((event) => event.event_id))
+                : undefined;
+        const additions = known ? timeline.filter((event) => !known.has(event.event_id)) : timeline;
+        const events = this.context
+            ? [...additions, ...state.map((event) => this.withoutSticky(event))]
+            : [...state, ...timeline];
+        for (const event of events) {
             const key = stateKeyOf(event);
             if (key) room.state[key] = event;
         }
 
-        if (timeline.length > 0) {
-            if (data.limited || data.initial || data.expanded_timeline || data.unstable_expanded_timeline) {
+        if (timeline.length > 0 || (this.context && data.limited)) {
+            if (fresh) {
                 // A fresh view of the room's newest events: it replaces what was kept.
                 room.timeline = timeline.slice(-TIMELINE_LIMIT);
                 room.prevBatch = timeline.length <= TIMELINE_LIMIT ? (data.prev_batch ?? null) : null;
             } else {
-                const known = new Set(room.timeline.map((event) => event.event_id));
-                room.timeline.push(...timeline.filter((event) => !known.has(event.event_id)));
+                room.timeline.push(...additions);
                 if (room.timeline.length > TIMELINE_LIMIT) {
                     // History before the kept events is no longer where the token points.
                     room.timeline = room.timeline.slice(-TIMELINE_LIMIT);
@@ -295,6 +434,16 @@ export class SlidingSyncCache {
             }
         }
 
+        if (this.context) {
+            applyRedactions(room, timeline);
+            updateBoundary(room);
+            const membership = room.state[`${EventType.RoomMember}\u0000${this.userId}`]?.content.membership;
+            if (membership === "invite" || membership === "knock") {
+                this.forgetRooms([roomId]);
+                this.stripped.add(roomId);
+                return;
+            }
+        }
         if (this.hasLeft(room)) {
             this.forgetRooms([roomId]);
             return;
@@ -311,6 +460,7 @@ export class SlidingSyncCache {
         if (this.disposed) return;
         this.accountData.set(event.getType(), { type: event.getType(), content: event.getContent() });
         this.accountDataDirty = true;
+        this.accountRevision++;
         this.scheduleWrite();
     }
 
@@ -327,7 +477,7 @@ export class SlidingSyncCache {
     }
 
     /**
-     * Keep the user's own receipts from a receipt event, so restored rooms show the right unread state.
+     * Keep own receipts and, for resume, other readers' markers on retained events.
      * @param roomId - The room.
      * @param event - An `m.receipt` event.
      */
@@ -339,13 +489,26 @@ export class SlidingSyncCache {
             event.getContent<Record<string, Record<string, Record<string, { ts?: number; thread_id?: string }>>>>();
         for (const [eventId, byType] of Object.entries(content)) {
             for (const [type, byUser] of Object.entries(byType ?? {})) {
-                const mine = byUser?.[this.userId];
-                if (!mine) continue;
-                const key = `${type}\u0000${mine.thread_id ?? ""}`;
-                const ts = mine.ts ?? 0;
-                if ((room.receipts[key]?.ts ?? -1) > ts) continue;
-                room.receipts[key] = { eventId, type, threadId: mine.thread_id, ts };
-                changed = true;
+                for (const [reader, receipt] of Object.entries(byUser ?? {})) {
+                    if (!receipt || (!this.context && reader !== this.userId)) continue;
+                    const key =
+                        `${type}\u0000${receipt.thread_id ?? ""}` + (reader === this.userId ? "" : `\u0000${reader}`);
+                    const ts = receipt.ts ?? 0;
+                    if ((room.receipts[key]?.ts ?? -1) > ts) continue;
+                    if (reader !== this.userId && !room.timeline.some((event) => event.event_id === eventId)) {
+                        if (!room.receipts[key]) continue;
+                        delete room.receipts[key];
+                    } else {
+                        room.receipts[key] = {
+                            eventId,
+                            type,
+                            threadId: receipt.thread_id,
+                            ts,
+                            ...(reader !== this.userId && { reader }),
+                        };
+                    }
+                    changed = true;
+                }
             }
         }
         if (changed) this.markRoom(roomId);
@@ -358,6 +521,9 @@ export class SlidingSyncCache {
     public forgetRooms(roomIds: Iterable<string>): void {
         for (const roomId of roomIds) {
             this.rooms.delete(roomId);
+            this.verified.delete(roomId);
+            this.stripped.delete(roomId);
+            if (this.context) this.revisions.set(roomId, { response: this.responseNumber });
             this.dirtyRooms.delete(roomId);
             this.heldRooms.delete(roomId);
             this.removedRooms.add(roomId);
@@ -366,10 +532,208 @@ export class SlidingSyncCache {
         this.scheduleWrite();
     }
 
+    /** The position validated with the loaded rows, or the last successfully committed position. */
+    public get checkpoint(): ResumeCheckpoint | undefined {
+        return this.resume;
+    }
+
+    /** Profiles restored from the same transaction as the rooms and position. */
+    public get restoredProfiles(): ReadonlyMap<string, SyncUserProfile> {
+        return this.profiles;
+    }
+
+    /** Event for which the first back-page needs a new history token. */
+    public historyAnchor(roomId: string): string | undefined {
+        return this.rooms.get(roomId)?.anchor;
+    }
+
+    /** Fence a rejected or incompatible session immediately, then remove its position after any active writer. */
+    public clearResume(): Promise<void> {
+        this.resume = undefined;
+        this.generation++;
+        this.verified.clear();
+        this.accountData.clear();
+        this.profiles = new Map();
+        const clearing = this.writing.then(() => this.deletePosition());
+        this.writing = clearing.catch(() => undefined);
+        return clearing;
+    }
+
+    private async deletePosition(): Promise<void> {
+        const database = await this.open();
+        if (!database) throw new Error("Cannot invalidate sliding sync position");
+        const transaction = database.transaction(META, "readwrite");
+        transaction.objectStore(META).delete("resume");
+        await transactionDone(transaction);
+    }
+
+    private noteSticky(ttl: number | undefined): void {
+        const expiry = typeof ttl === "number" && Number.isFinite(ttl) ? Date.now() + Math.max(0, ttl) : Infinity;
+        this.stickyUntil = Math.max(this.stickyUntil, expiry);
+    }
+
+    private withoutSticky(event: RoomEventJson): RoomEventJson {
+        if (!("msc4354_sticky" in event)) return event;
+        this.noteSticky(event.unsigned?.msc4354_sticky_duration_ttl_ms);
+        // A restored timeline must never restart a sticky event's lifetime.
+        const copy: RoomEventJson = { ...event };
+        Reflect.deleteProperty(copy, "msc4354_sticky");
+        return copy;
+    }
+
+    /** Finish the numbered response after Applied. The next poll must await this promise. */
+    public async commitResponse(number: number, response: CheckpointResponse): Promise<void> {
+        if (
+            !this.context ||
+            this.disposed ||
+            this.failed ||
+            !this.inResponse ||
+            this.committing ||
+            this.generation !== this.responseGeneration ||
+            number !== this.responseNumber
+        )
+            throw new Error("Unexpected sliding sync response");
+        this.committing = true;
+        try {
+            for (const event of response.stickyEvents ?? [])
+                this.noteSticky(event.unsigned?.msc4354_sticky_duration_ttl_ms);
+            if (response.profiles) this.profiles = response.profiles;
+            const eligible =
+                response.reconciled &&
+                validLists(response.lists, !this.resume) &&
+                this.stripped.size === 0 &&
+                this.stickyUntil <= Date.now() &&
+                this.verified.size === this.rooms.size;
+            if (eligible) {
+                await this.enqueueWrite(response);
+            } else {
+                // Before full coverage, continue with ordinary delayed presentation writes only.
+                if (this.resume || number === 1) {
+                    this.resume = undefined;
+                    await this.writing;
+                    await this.deletePosition();
+                }
+                if (this.hasPendingWrites()) this.scheduleWrite();
+            }
+        } finally {
+            this.heldRooms.clear();
+            this.inResponse = false;
+            this.committing = false;
+        }
+    }
+
+    private enqueueWrite(response?: CheckpointResponse): Promise<void> {
+        const generation = this.generation;
+        const sequence = this.responseNumber;
+        const write = this.writing.then(async () => {
+            if (!response && (this.inResponse || sequence !== this.responseNumber)) return;
+            try {
+                await this.writeCheckpoint(generation, sequence, response);
+            } catch (error) {
+                this.failed = true;
+                this.resume = undefined;
+                if (!this.disposed) await this.deletePosition();
+                throw error;
+            }
+        });
+        this.writing = write.catch(() => undefined);
+        return write;
+    }
+
+    private async writeCheckpoint(generation: number, sequence: number, response?: CheckpointResponse): Promise<void> {
+        const context = this.context;
+        const database = await this.open();
+        if (!context || !database || this.failed) throw new Error("Sliding sync storage unavailable");
+        if (!response && (this.inResponse || sequence !== this.responseNumber)) return;
+        const replace = !!response && !this.resume;
+        if (replace) {
+            for (const id of this.rooms.keys()) this.markRoom(id);
+        }
+        this.trimQuietRooms();
+        // The SDK waits for this response, so no later position can pass a room still waiting for counts.
+        for (;;) {
+            if (!response && (this.inResponse || sequence !== this.responseNumber)) return;
+            if (this.disposed || generation !== this.generation) throw new Error("Checkpoint cancelled");
+            let pending = false;
+            for (const id of this.dirtyRooms) {
+                const saved = this.countsSource?.(id);
+                if (saved === "unfinished") throw new Error("Unfinished notification counts");
+                if (saved === "pending") {
+                    pending = true;
+                    break;
+                }
+                if (saved) this.rooms.get(id)!.counts = saved;
+            }
+            if (!pending) break;
+            if (this.drainCounts) await this.drainCounts();
+            else await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+
+        const changes = new Map(this.revisions);
+        const accountRevision = this.accountRevision;
+        const checkpoint = response && {
+            baseUrl: context.baseUrl,
+            sessionNonce: context.sessionNonce,
+            deviceKeyFingerprint: context.deviceKeyFingerprint,
+            shape: context.shape,
+            conn_id: context.conn_id,
+            userId: this.userId,
+            deviceId: this.deviceId,
+            version: RESUME_SHAPE_VERSION,
+            lists: response.lists,
+            pos: response.pos,
+            savedAt: Date.now(),
+            roomIds: [...this.rooms.keys()],
+        };
+        if (checkpoint && !validCheckpoint(checkpoint, context, this.userId, this.deviceId, this.verified)) {
+            throw new Error("Invalid checkpoint");
+        }
+        const transaction = database.transaction([ROOMS, META], "readwrite", { durability: "strict" });
+        const done = transactionDone(transaction);
+        try {
+            const rooms = transaction.objectStore(ROOMS);
+            const meta = transaction.objectStore(META);
+            if (replace) rooms.clear();
+            for (const [id, revision] of changes) {
+                if (revision.response > sequence) throw new Error("Room from a later response");
+                const room = this.rooms.get(id);
+                if (room) rooms.put(room);
+                else rooms.delete(id);
+            }
+            if (replace || this.accountDataDirty) meta.put([...this.accountData.values()], "accountData");
+            if (checkpoint) {
+                if (replace || response?.profiles) meta.put(this.profiles, "profiles");
+                meta.put(checkpoint, "resume");
+            } else if (!this.resume) {
+                meta.delete("resume");
+            }
+        } catch (error) {
+            // A synchronous clone/serialization error does not abort earlier puts by itself.
+            transaction.abort();
+            await done.catch(() => undefined);
+            throw error;
+        }
+        await done;
+        if (this.disposed || generation !== this.generation) throw new Error("Checkpoint cancelled");
+        if (checkpoint) this.resume = checkpoint;
+        for (const [id, revision] of changes) {
+            if (this.revisions.get(id) !== revision) continue;
+            this.revisions.delete(id);
+            this.dirtyRooms.delete(id);
+            this.removedRooms.delete(id);
+        }
+        if (this.accountRevision === accountRevision) this.accountDataDirty = false;
+        if (this.hasPendingWrites()) this.scheduleWrite();
+    }
+
     /** Write pending changes now. */
     public async flush(): Promise<void> {
         if (this.writeTimer !== undefined) clearTimeout(this.writeTimer);
         this.writeTimer = undefined;
+        if (this.context) {
+            if (this.inResponse || this.disposed || this.failed || !this.hasPendingWrites()) return this.writing;
+            return this.enqueueWrite();
+        }
         this.writing = this.writing.then(() => this.write());
         return this.writing;
     }
@@ -377,11 +741,14 @@ export class SlidingSyncCache {
     /** Write pending changes, then stop accepting more. */
     public async dispose(): Promise<void> {
         if (this.disposed) return;
-        await this.flush();
-        this.disposed = true;
-        SlidingSyncCache.live.delete(this);
-        const database = await this.database;
-        database?.close();
+        try {
+            await this.flush();
+        } finally {
+            this.disposed = true;
+            SlidingSyncCache.live.delete(this);
+            const database = await this.database;
+            database?.close();
+        }
     }
 
     /**
@@ -389,6 +756,8 @@ export class SlidingSyncCache {
      * a write already under way is waited for, so it cannot land after the deletion.
      */
     private async invalidate(): Promise<void> {
+        this.resume = undefined;
+        this.generation++;
         this.disposed = true;
         SlidingSyncCache.live.delete(this);
         if (this.writeTimer !== undefined) clearTimeout(this.writeTimer);
@@ -427,8 +796,9 @@ export class SlidingSyncCache {
             const receipts = Object.values(room.receipts);
             if (receipts.length > 0) {
                 const content: Record<string, Record<string, Record<string, { ts: number; thread_id?: string }>>> = {};
-                for (const { eventId, type, threadId, ts } of receipts) {
-                    ((content[eventId] ??= {})[type] ??= {})[this.userId] = {
+                for (const { eventId, type, threadId, ts, reader } of receipts) {
+                    if (reader && !this.context) continue;
+                    ((content[eventId] ??= {})[type] ??= {})[reader ?? this.userId] = {
                         ts,
                         ...(threadId ? { thread_id: threadId } : {}),
                     };
@@ -445,6 +815,7 @@ export class SlidingSyncCache {
     }
 
     private markRoom(roomId: string): void {
+        if (this.context) this.revisions.set(roomId, { response: this.responseNumber });
         this.removedRooms.delete(roomId);
         this.dirtyRooms.add(roomId);
         if (this.inResponse) this.heldRooms.add(roomId);
@@ -455,7 +826,7 @@ export class SlidingSyncCache {
         if (this.disposed || this.writeTimer !== undefined) return;
         this.writeTimer = setTimeout(() => {
             this.writeTimer = undefined;
-            void this.flush();
+            void this.flush().catch((error) => logger.warn("SlidingSyncCache: background write failed", error));
         }, WRITE_DELAY_MS);
     }
 
@@ -466,11 +837,14 @@ export class SlidingSyncCache {
             (a, b) => (b.summary.bump_stamp ?? 0) - (a.summary.bump_stamp ?? 0),
         );
         for (const room of byActivity.slice(ROOMS_WITH_HISTORY)) {
-            if (room.counts) room.counts = trimSavedLedger(room.counts, QUIET_ROOM_COUNT_EVENTS);
+            if (!this.context && room.counts) room.counts = trimSavedLedger(room.counts, QUIET_ROOM_COUNT_EVENTS);
             if (room.timeline.length <= 1) continue;
             room.timeline = room.timeline.slice(-1);
             room.prevBatch = null;
-            if (!this.dirtyRooms.has(room.roomId)) {
+            if (this.context) {
+                updateBoundary(room);
+                this.markRoom(room.roomId);
+            } else if (!this.dirtyRooms.has(room.roomId)) {
                 this.dirtyRooms.add(room.roomId);
                 this.scheduleWrite();
             }
@@ -482,6 +856,10 @@ export class SlidingSyncCache {
      * another task has run, may never happen. Before the database is open, this is {@link flush}.
      */
     public flushNow(): void {
+        if (this.context) {
+            void this.flush().catch((error) => logger.warn("SlidingSyncCache: closing write failed", error));
+            return;
+        }
         if (this.writeTimer !== undefined) clearTimeout(this.writeTimer);
         this.writeTimer = undefined;
         const database = this.openDatabase;
@@ -517,6 +895,8 @@ export class SlidingSyncCache {
         try {
             const transaction = database.transaction([ROOMS, META], "readwrite");
             const rooms = transaction.objectStore(ROOMS);
+            // An ordinary sync write cannot preserve a checkpoint from a previous session.
+            transaction.objectStore(META).delete("resume");
             for (const roomId of dirty) {
                 const room = this.rooms.get(roomId);
                 if (room) rooms.put(room);
@@ -593,7 +973,8 @@ export class SlidingSyncCache {
             }
             request.onupgradeneeded = (): void => {
                 const database = request.result;
-                for (const name of Array.from(database.objectStoreNames)) database.deleteObjectStore(name);
+                // Schema 2 only adds optional fields and metadata. Keep the previous presentation cache.
+                if (database.objectStoreNames.contains(ROOMS)) return;
                 database.createObjectStore(ROOMS, { keyPath: "roomId" });
                 database.createObjectStore(META);
             };
