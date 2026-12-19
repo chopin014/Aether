@@ -580,7 +580,7 @@ describe("DesktopVoiceControlsViewModel", () => {
         vi.mocked(call.leftOnPurpose).mockImplementation((userId) => userId === alice.userId);
         vi.useFakeTimers();
         try {
-            // Bob drops out without saying so: his cue waits for the grace period, but goes with Alice's.
+            // Bob drops out without saying so: his cue waits for the grace period.
             call.emit(
                 CallEvent.Participants,
                 new Map([[alice, new Set(["A"])]]),
@@ -592,6 +592,33 @@ describe("DesktopVoiceControlsViewModel", () => {
             expect(playDesktopVoiceSound).not.toHaveBeenCalled();
             call.emit(CallEvent.Participants, new Map(), new Map([[alice, new Set(["A"])]]));
             expect(playDesktopVoiceSound).toHaveBeenCalledExactlyOnceWith("userLeft");
+            // Bob is still gone once his grace period ends.
+            vi.advanceTimersByTime(PARTICIPANT_LEAVE_GRACE_MS * 2);
+            expect(playDesktopVoiceSound).toHaveBeenCalledTimes(2);
+            expect(playDesktopVoiceSound).toHaveBeenLastCalledWith("userLeft");
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+    it("keeps the grace period of someone who dropped out when another person leaves on purpose", async () => {
+        await connectMedia();
+        vi.mocked(playDesktopVoiceSound).mockClear();
+        const alice = { userId: "@alice:example.org" } as RoomMember;
+        const bob = { userId: "@bob:example.org" } as RoomMember;
+        vi.mocked(call.leftOnPurpose).mockImplementation((userId) => userId === alice.userId);
+        const both = new Map([
+            [alice, new Set(["A"])],
+            [bob, new Set(["B"])],
+        ]);
+        vi.useFakeTimers();
+        try {
+            call.emit(CallEvent.Participants, new Map([[alice, new Set(["A"])]]), both);
+            vi.advanceTimersByTime(1000);
+            call.emit(CallEvent.Participants, new Map(), new Map([[alice, new Set(["A"])]]));
+            expect(playDesktopVoiceSound).toHaveBeenCalledExactlyOnceWith("userLeft");
+            // Bob's connection comes back within his grace period: neither a join nor a second leave.
+            vi.advanceTimersByTime(1000);
+            call.emit(CallEvent.Participants, new Map([[bob, new Set(["B"])]]), new Map());
             vi.advanceTimersByTime(PARTICIPANT_LEAVE_GRACE_MS * 2);
             expect(playDesktopVoiceSound).toHaveBeenCalledOnce();
         } finally {

@@ -498,7 +498,8 @@ export class DesktopVoiceControlsViewModel
             );
         }
         if (joined) void playDesktopVoiceSound("userJoined");
-        if (leftOnPurpose) this.playLeaveCue();
+        // Others still within their grace period may yet come back, so their cue is not folded into this one.
+        if (leftOnPurpose) void playDesktopVoiceSound("userLeft");
     };
 
     /** Plays the leave cue for somebody who is still gone once the grace period ends. */
