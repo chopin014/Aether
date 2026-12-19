@@ -55,6 +55,7 @@ import { type ActionPayload } from "../../../dispatcher/payloads";
 import { decorateStartSendingTime, sendRoundTripMetric } from "../../../sendTimePerformanceMetrics";
 import RoomContext, { TimelineRenderingType } from "../../../contexts/RoomContext";
 import { markRoomSwitch } from "../../../performance/RoomSwitchPerformance";
+import { composerKeyBuffer } from "../../../performance/ComposerKeyBuffer";
 import DocumentPosition from "../../../editor/position";
 import { ComposerType } from "../../../dispatcher/payloads/ComposerInsertPayload";
 import { getSlashCommand, isSlashCommand, runSlashCommand, shouldSendAnyway } from "../../../editor/commands";
@@ -194,8 +195,20 @@ export class SendMessageComposer extends React.Component<ISendMessageComposerPro
         // The editor inside has mounted and taken focus by now. Only the room's own composer is part of opening a room:
         // not a thread's, nor the composer that edits a message.
         if (this.context.timelineRenderingType === TimelineRenderingType.Room) {
+            this.insertKeysTypedBeforeMount();
             markRoomSwitch("composer", this.props.room.roomId);
         }
+    }
+
+    /** Add what was typed for this room while its composer was still to be drawn, after the draft, caret at the end. */
+    private insertKeysTypedBeforeMount(): void {
+        const typed = composerKeyBuffer.take(this.props.room.roomId);
+        if (!typed) return;
+        const model = this.model;
+        void model.transform(() => {
+            model.insert(model.partCreator.plainWithEmoji(typed), model.getPositionAtEnd());
+            return model.getPositionAtEnd();
+        });
     }
 
     public componentDidUpdate(prevProps: ISendMessageComposerProps): void {

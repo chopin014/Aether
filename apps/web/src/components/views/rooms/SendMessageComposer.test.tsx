@@ -36,6 +36,7 @@ import { SDKContext } from "../../../contexts/SDKContext.ts";
 import { UrlPreviewApi } from "../../../modules/UrlPreviewApi.ts";
 import { attachUrlPreviews } from "../../../utils/messages";
 import { ROOM_SWITCH_MARK_PREFIX, type RoomSwitchMarksWindow } from "../../../performance/RoomSwitchPerformance";
+import { composerKeyBuffer } from "../../../performance/ComposerKeyBuffer";
 
 vi.mock("../../../utils/local-room", () => ({
     doMaybeLocalRoomAction: vi.fn(),
@@ -241,6 +242,64 @@ describe("<SendMessageComposer/>", () => {
                 delete (window as RoomSwitchMarksWindow).aetherRoomSwitchMarks;
                 performance.clearMarks();
             }
+        });
+
+        describe("keys typed before the room's composer was drawn", () => {
+            const otherRoom = mkStubRoom("otherroom", "otherroom", mockClient) as any;
+            const typeFor = (roomId: string, text: string): void => {
+                composerKeyBuffer.expect(roomId);
+                for (const key of text) expect(composerKeyBuffer.capture(key)).toBe(true);
+                composerKeyBuffer.stopExpecting(roomId);
+            };
+
+            beforeEach(() => composerKeyBuffer.reset());
+
+            it("adds them after the room's draft, once", () => {
+                localStorage.setItem(
+                    "mx_cider_state_myfakeroom",
+                    JSON.stringify({ parts: [{ type: "plain", text: "Draft " }] }),
+                );
+                typeFor("myfakeroom", "hi");
+
+                const first = getComponent();
+                expect(first.container.textContent).toBe("Draft hi");
+                first.unmount();
+
+                // The next composer for the room has the draft with them, and does not add them again.
+                expect(getComponent().container.textContent).toBe("Draft hi");
+            });
+
+            it("gives each room only its own keys through rapid switches from one room to another and back", () => {
+                // A is opened and a key typed before its composer appears, then B, then A again.
+                composerKeyBuffer.expect("myfakeroom");
+                composerKeyBuffer.capture("a");
+                composerKeyBuffer.stopExpecting("myfakeroom");
+                composerKeyBuffer.expect("otherroom");
+                composerKeyBuffer.capture("b");
+                composerKeyBuffer.stopExpecting("otherroom");
+                composerKeyBuffer.expect("myfakeroom");
+                composerKeyBuffer.capture("c");
+                composerKeyBuffer.stopExpecting("myfakeroom");
+
+                const a = getComponent();
+                expect(a.container.textContent).toBe("ac");
+                a.unmount();
+                const b = getComponent({ room: otherRoom });
+                expect(b.container.textContent).toBe("b");
+                b.unmount();
+                expect(getComponent().container.textContent).toBe("ac");
+            });
+
+            it("leaves them for the room's own composer, not a thread's", () => {
+                typeFor("myfakeroom", "x");
+                const thread = getComponent(
+                    {},
+                    { ...defaultRoomContext, timelineRenderingType: TimelineRenderingType.Thread },
+                );
+                expect(thread.container.textContent).toBe("");
+                thread.unmount();
+                expect(getComponent().container.textContent).toBe("x");
+            });
         });
 
         it("renders text and placeholder correctly", () => {

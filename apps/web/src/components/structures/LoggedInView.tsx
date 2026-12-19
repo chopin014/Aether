@@ -90,6 +90,7 @@ import { PageTypeContext } from "../../contexts/PageTypeContext";
 import { promptForDirectoryServer } from "../views/directory/NetworkDropdown";
 import { DesktopDiscoverPreviewDialog } from "../views/desktop/DesktopDiscoverPreviewDialog";
 import { ViewAsRoleBar } from "../views/rooms/ViewAsRoleBar";
+import { composerKeyBuffer } from "../../performance/ComposerKeyBuffer";
 
 // We need to fetch each pinned message individually (if we don't already have it)
 // so each pinned message may trigger a request. Limit the number per room for sanity.
@@ -685,6 +686,13 @@ class LoggedInView extends React.Component<IProps, IState> {
             // redirect it to the composer for them.
             if (!isClickShortcut && isPrintable && !getInputableElement(ev.target as HTMLElement)) {
                 const inThread = !!document.activeElement?.closest(".mx_ThreadView");
+                // The room's composer is still to be drawn: keep the character for it instead of losing it. Keys an
+                // input method interprets arrive as "Process", which is not kept.
+                if (!inThread && composerKeyBuffer.capture(ev.key)) {
+                    ev.stopPropagation();
+                    ev.preventDefault();
+                    return;
+                }
                 // synchronous dispatch so we focus before key generates input
                 dis.dispatch(
                     {

@@ -43,6 +43,7 @@ import LoggedInView from "./LoggedInView";
 import PageType from "../../PageTypes";
 import { prepareElementCall } from "../views/voip/prepareElementCall";
 import { currentRoomEntryVisit, notifyRoomEntryReady } from "../../performance/RoomEntryReady";
+import { composerKeyBuffer } from "../../performance/ComposerKeyBuffer";
 
 import { SDKContext } from "../../contexts/SDKContext";
 import { StandardActions } from "../../notifications/StandardActions";
@@ -862,5 +863,43 @@ describe("<LoggedInView />", () => {
         vi.spyOn(mockSdkContext.rightPanelStore, "togglePanel");
         fireEvent.keyDown(document.body, { key: ".", code: "Period", ctrlKey: true, keyCode: 190 });
         expect(mockSdkContext.rightPanelStore.togglePanel).toHaveBeenCalledWith(null);
+    });
+
+    describe("printable keys while a room's composer is still to be drawn", () => {
+        beforeEach(() => composerKeyBuffer.reset());
+        afterEach(() => composerKeyBuffer.reset());
+
+        it("keeps them for that room instead of moving focus to a composer that is not there", () => {
+            getComponent();
+            const dispatched = vi.spyOn(defaultDispatcher, "dispatch");
+            composerKeyBuffer.expect("!a:server");
+
+            const typed = ["h", "i", "!"].map((key) => fireEvent.keyDown(document.body, { key }));
+
+            // Each default action is prevented, so a key is not typed a second time where focus is.
+            expect(typed).toEqual([false, false, false]);
+            expect(dispatched).not.toHaveBeenCalledWith(
+                expect.objectContaining({ action: Action.FocusSendMessageComposer }),
+                true,
+            );
+            expect(composerKeyBuffer.take("!a:server")).toBe("hi!");
+        });
+
+        it("moves focus to the composer as before once none is awaited, and leaves other keys alone", () => {
+            getComponent();
+            const dispatched = vi.spyOn(defaultDispatcher, "dispatch");
+            composerKeyBuffer.expect("!a:server");
+            // A dead key cannot be kept as a character.
+            fireEvent.keyDown(document.body, { key: "Dead" });
+            composerKeyBuffer.stopExpecting("!a:server");
+            expect(fireEvent.keyDown(document.body, { key: "x" })).toBe(true);
+
+            expect(dispatched).toHaveBeenCalledTimes(2);
+            expect(dispatched).toHaveBeenLastCalledWith(
+                expect.objectContaining({ action: Action.FocusSendMessageComposer }),
+                true,
+            );
+            expect(composerKeyBuffer.take("!a:server")).toBe("");
+        });
     });
 });
