@@ -3,12 +3,21 @@ import { DEFAULT_EXPIRE_DURATION } from "matrix-js-sdk/src/matrixrtc";
 import { logger as rootLogger } from "matrix-js-sdk/src/logger";
 
 import { SlidingSyncManager } from "../SlidingSyncManager";
-import { MAX_SELECTORS_PER_DEMAND } from "../sliding-sync/RoomStateDemands";
+import { MAX_SELECTORS_PER_DEMAND, RoomStateUnavailableError } from "../sliding-sync/RoomStateDemands";
 
 const logger = rootLogger.getChild("CallMemberLoader");
 
 /** How long to wait for the server to send the members asked for. */
 const MEMBER_FETCH_TIMEOUT_MS = 10_000;
+
+/** How many times a person's membership is asked for before the call stops waiting for it. */
+const MEMBER_FETCH_TRIES = 3;
+
+/** How long to wait before asking again after the first, second, … failed fetch. */
+const RETRY_DELAYS_MS = [2_000, 8_000];
+
+/** How long after giving up on someone a change to the call may ask for them again. */
+export const RETRY_AFTER_GIVING_UP_MS = 60_000;
 
 /**
  * The people with a live call membership in a room whose membership of the room itself is not loaded here.
@@ -46,16 +55,25 @@ export function callMembersWithoutRoomMembership(room: Room, now = Date.now()): 
 /**
  * Fetches the room membership of the people in a room's call whose membership the client has not loaded, see
  * {@link callMembersWithoutRoomMembership}, so that everyone in the call is shown, not only those who spoke last.
- * Each person is asked for once. It looks again whenever the room's call memberships change; call {@link check} once
- * to start.
+ * It looks again whenever the room's call memberships change; call {@link check} once to start.
+ *
+ * Someone whose membership the server sent, or who it confirmed is not in the room, is not asked for again. A fetch
+ * that failed, such as one that timed out or was cut short by a new connection, is tried again a few times, while the
+ * call stays loading. Once those tries give up, the call stops loading and shows who is known; the people still
+ * missing are asked for again when the call's memberships next change, at most once a minute.
  */
 export class CallMemberLoader {
     /** People still to fetch, in the order they were found. */
     private readonly queued = new Set<string>();
     /** People in the batch being fetched. */
     private readonly fetching = new Set<string>();
-    /** People whose membership was asked for, so that someone who turns out not to be in the room is not asked again. */
-    private readonly asked = new Set<string>();
+    /** Failed fetches of each person still to fetch, since they were last queued. */
+    private readonly failures = new Map<string, number>();
+    /** People whose membership the server sent, or who it confirmed are not in the room: never asked for again. */
+    private readonly fetched = new Set<string>();
+    /** People whose fetches gave up, with when they did, so they are asked for again only after a while. */
+    private readonly gaveUp = new Map<string, number>();
+    private retryTimer?: ReturnType<typeof setTimeout>;
     /** {@link loading} as last reported. */
     private reportedLoading = false;
     private disposed = false;
@@ -76,13 +94,18 @@ export class CallMemberLoader {
         room.on(RoomStateEvent.Events, this.onRoomState);
     }
 
-    /** Whether members of the call are being fetched: until then, some people in it may be missing. */
+    /**
+     * Whether members of the call are being fetched, or will be tried again: until then, some people in it may be
+     * missing. It turns false once every fetch succeeded or gave up.
+     */
     public get loading(): boolean {
         return this.queued.size > 0 || this.fetching.size > 0;
     }
 
     public dispose(): void {
         this.disposed = true;
+        if (this.retryTimer !== undefined) clearTimeout(this.retryTimer);
+        this.retryTimer = undefined;
         this.room.off(RoomStateEvent.Events, this.onRoomState);
     }
 
@@ -95,9 +118,12 @@ export class CallMemberLoader {
         if (this.disposed) return;
         // Without sliding sync, members are loaded by the room as it is used: there is nothing to ask for here.
         if (!SlidingSyncManager.instance.isActiveFor(this.client)) return;
-        for (const userId of callMembersWithoutRoomMembership(this.room)) {
-            if (this.asked.has(userId)) continue;
-            this.asked.add(userId);
+        const now = Date.now();
+        for (const userId of callMembersWithoutRoomMembership(this.room, now)) {
+            if (this.fetched.has(userId) || this.queued.has(userId) || this.fetching.has(userId)) continue;
+            const gaveUpAt = this.gaveUp.get(userId);
+            if (gaveUpAt !== undefined && now - gaveUpAt < RETRY_AFTER_GIVING_UP_MS) continue;
+            this.gaveUp.delete(userId);
             this.queued.add(userId);
         }
         this.reportLoading();
@@ -109,7 +135,7 @@ export class CallMemberLoader {
      * and the room may only have so many selectors asked for at once.
      */
     private fetchNext(): void {
-        if (this.disposed || this.fetching.size > 0) return;
+        if (this.disposed || this.fetching.size > 0 || this.retryTimer !== undefined) return;
         const manager = SlidingSyncManager.instance;
         if (!manager.isActiveFor(this.client)) {
             this.stopLoading([...this.queued]);
@@ -122,8 +148,8 @@ export class CallMemberLoader {
         if (this.queued.size === 0) return;
         const room = Math.min(MAX_SELECTORS_PER_DEMAND, manager.demandedSelectorsLeft(this.room.roomId));
         if (room <= 0) {
-            // Other readers of the room fill it: shown as they are, as after a failed fetch.
-            this.stopLoading([...this.queued]);
+            // Other readers of the room fill it: wait for their state to be let go, as after a failed fetch.
+            this.failed([...this.queued]);
             return;
         }
         const batch = [...this.queued].slice(0, room);
@@ -140,25 +166,67 @@ export class CallMemberLoader {
             userIds.map((userId) => ({ type: EventType.RoomMember, stateKey: userId })),
             "read",
         );
+        let answered = true;
         try {
             await demand.whenReady(MEMBER_FETCH_TIMEOUT_MS);
         } catch (error) {
-            // Shown as they are: the call still lists everyone whose membership is known.
-            logger.debug(`Could not fetch call members of ${this.room.roomId}`, error);
+            // A server that does not serve the room has no members to send: that is an answer too.
+            answered = error instanceof RoomStateUnavailableError && error.reason === "absent";
+            if (!answered) logger.debug(`Could not fetch call members of ${this.room.roomId}`, error);
         } finally {
             demand.release();
         }
         if (this.disposed) return;
-        await this.settle().catch((error) => logger.warn("Could not read the call's members", error));
-        if (this.disposed) return;
-        for (const userId of userIds) this.fetching.delete(userId);
+        if (answered) {
+            await this.settle().catch((error) => logger.warn("Could not read the call's members", error));
+            if (this.disposed) return;
+            for (const userId of userIds) {
+                this.fetching.delete(userId);
+                this.fetched.add(userId);
+                this.failures.delete(userId);
+            }
+        } else {
+            for (const userId of userIds) this.fetching.delete(userId);
+            this.failed(userIds);
+        }
         this.reportLoading();
         this.fetchNext();
     }
 
+    /** Queue people whose fetch failed to be tried again after a pause, or give up on them after enough tries. */
+    private failed(userIds: string[]): void {
+        let tries = 0;
+        const givingUp: string[] = [];
+        for (const userId of userIds) {
+            const failures = (this.failures.get(userId) ?? 0) + 1;
+            tries = Math.max(tries, failures);
+            if (failures >= MEMBER_FETCH_TRIES) {
+                givingUp.push(userId);
+            } else {
+                this.failures.set(userId, failures);
+                this.queued.add(userId);
+            }
+        }
+        if (givingUp.length > 0) {
+            logger.warn(`Gave up fetching ${givingUp.length} call members of ${this.room.roomId}`);
+            const now = Date.now();
+            for (const userId of givingUp) this.gaveUp.set(userId, now);
+            this.stopLoading(givingUp);
+        }
+        if (!userIds.some((userId) => this.queued.has(userId))) return;
+        const delay = RETRY_DELAYS_MS[Math.min(tries, RETRY_DELAYS_MS.length) - 1];
+        this.retryTimer = setTimeout(() => {
+            this.retryTimer = undefined;
+            this.fetchNext();
+        }, delay);
+    }
+
     /** Stop fetching some queued people, and say so if nobody is left to fetch. */
     private stopLoading(userIds: string[]): void {
-        for (const userId of userIds) this.queued.delete(userId);
+        for (const userId of userIds) {
+            this.queued.delete(userId);
+            this.failures.delete(userId);
+        }
         this.reportLoading();
     }
 

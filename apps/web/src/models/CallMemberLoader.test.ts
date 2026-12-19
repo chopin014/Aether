@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, type Mock, vi } from "vitest";
 import { EventType, MatrixEvent, Room, RoomStateEvent } from "matrix-js-sdk/src/matrix";
 import { createTestClient } from "test-utils";
 
-import { CallMemberLoader, callMembersWithoutRoomMembership } from "./CallMemberLoader";
+import { CallMemberLoader, callMembersWithoutRoomMembership, RETRY_AFTER_GIVING_UP_MS } from "./CallMemberLoader";
 import { SlidingSyncManager } from "../SlidingSyncManager";
 import { type RoomStateDemand, RoomStateUnavailableError } from "../sliding-sync/RoomStateDemands";
 
@@ -175,6 +175,78 @@ describe("CallMemberLoader", () => {
         loader.dispose();
     });
 
+    it("keeps loading after a fetch fails, and asks again until the server answers", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        vi.spyOn(Date, "now").mockReturnValue(NOW);
+        const { loader, demands, settle, onLoadingChange } = setup();
+        loader.check();
+
+        // The wait timed out: the people are still missing, so the call still says it is finding out who is in it.
+        demands[0].fail("timeout");
+        await vi.advanceTimersByTimeAsync(0);
+        expect(loader.loading).toBe(true);
+        expect(onLoadingChange).toHaveBeenCalledTimes(1);
+
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(demands).toHaveLength(2);
+        expect(demands[1].userIds).toEqual(["@alice:server", "@bob:server"]);
+        demands[1].ready();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(loader.loading).toBe(false);
+        expect(settle).toHaveBeenCalledTimes(1);
+        loader.dispose();
+    });
+
+    it("stops loading once its tries give up, and asks again on a later change after a while", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const now = vi.spyOn(Date, "now").mockReturnValue(NOW);
+        const { room, loader, demands, settle, onLoadingChange } = setup();
+        loader.check();
+
+        // A wait that timed out, a request cut short by a new connection, one without room for the room's state.
+        demands[0].fail("timeout");
+        await vi.advanceTimersByTimeAsync(2_000);
+        demands[1].fail("released");
+        await vi.advanceTimersByTimeAsync(8_000);
+        expect(loader.loading).toBe(true);
+        demands[2].fail("capacity");
+        await vi.advanceTimersByTimeAsync(0);
+        // Who is known is shown rather than waiting for ever.
+        expect(loader.loading).toBe(false);
+        expect(onLoadingChange).toHaveBeenCalledTimes(2);
+        expect(settle).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(demands).toHaveLength(3);
+
+        const update = callMember("@alice:server", { age: 0 });
+        room.currentState.setStateEvents([update]);
+        room.emit(RoomStateEvent.Events, update, room.currentState, null);
+        expect(demands).toHaveLength(3);
+
+        // A while later, the call changes again: the people still missing are asked for again.
+        now.mockReturnValue(NOW + RETRY_AFTER_GIVING_UP_MS);
+        room.emit(RoomStateEvent.Events, update, room.currentState, null);
+        expect(demands).toHaveLength(4);
+        expect(demands[3].userIds).toEqual(["@alice:server", "@bob:server"]);
+        expect(loader.loading).toBe(true);
+        loader.dispose();
+    });
+
+    it("takes a server that does not serve the room as an answer", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        vi.spyOn(Date, "now").mockReturnValue(NOW);
+        const { loader, demands } = setup();
+        loader.check();
+
+        demands[0].fail("absent");
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(loader.loading).toBe(false);
+        expect(demands).toHaveLength(1);
+        loader.check();
+        expect(demands).toHaveLength(1);
+        loader.dispose();
+    });
+
     it("never asks for more of the room's state at once than the room may have", async () => {
         vi.spyOn(Date, "now").mockReturnValue(NOW);
         const userIds = Array.from({ length: 40 }, (_, i) => `@person${i}:server`);
@@ -189,6 +261,22 @@ describe("CallMemberLoader", () => {
         expect(loader.loading).toBe(false);
         expect(demands.flatMap((demand) => demand.userIds).sort()).toEqual([...userIds].sort());
         expect(peakSelectors()).toBeLessThanOrEqual(ROOM_LIMIT);
+        loader.dispose();
+    });
+
+    it("waits for room while other readers fill the room's state", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        vi.spyOn(Date, "now").mockReturnValue(NOW);
+        const { loader, demands } = setup();
+        const left = vi.mocked(SlidingSyncManager.instance.demandedSelectorsLeft).mockReturnValue(0);
+        loader.check();
+        expect(demands).toHaveLength(0);
+        expect(loader.loading).toBe(true);
+
+        left.mockReturnValue(ROOM_LIMIT);
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(demands).toHaveLength(1);
+        expect(demands[0].userIds).toEqual(["@alice:server", "@bob:server"]);
         loader.dispose();
     });
 

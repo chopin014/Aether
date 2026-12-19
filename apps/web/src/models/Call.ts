@@ -235,6 +235,7 @@ export abstract class Call extends TypedEventEmitter<CallEvent, CallEventHandler
     /**
      * Whether {@link participants} lists everyone this client can learn of from the room as it is: false while
      * some of them are still being worked out or fetched, when an empty call may still turn out to have people in it.
+     * A fetch that failed is tried again meanwhile; once its tries give up, this turns true and lists who is known.
      */
     public get participantsKnown(): boolean {
         return true;
