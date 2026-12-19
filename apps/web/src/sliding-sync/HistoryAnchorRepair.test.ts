@@ -208,15 +208,41 @@ describe("HistoryAnchorRepair", () => {
             expect(refresh).toHaveBeenCalledOnce();
         });
 
-        it("does not try again when the timeline could not be rebuilt", async () => {
+        it("keeps history unresolved when the rebuild fails, and rebuilds on a later back-page after a wait", async () => {
+            vi.useFakeTimers({ toFake: ["Date"] });
             const { client, room, repair, timeline, token } = await setup();
             token.mockRejectedValue(refused(404));
             vi.spyOn(client, "getJoinedRooms").mockResolvedValue({ joined_rooms: [roomId] });
-            const refresh = vi.spyOn(room, "refreshLiveTimeline").mockRejectedValue(new Error("offline"));
-            await repair.repair(timeline);
-            await repair.repair(timeline);
+            // The real rebuild: it empties the live timeline first, then asks for the latest event's context.
+            const context = vi.spyOn(client, "getEventTimeline").mockRejectedValue(new Error("offline"));
+            const latest = vi.spyOn(client, "getLatestTimeline");
+            const window = new TimelineWindow(client as MatrixClient, room.getUnfilteredTimelineSet());
+            (client as unknown as { clientOpts: object }).clientOpts = { timelineHistoryRepair: repair };
+
+            await expect(repair.repair(timeline)).rejects.toThrow("offline");
+            expect(context).toHaveBeenCalledOnce();
+            const emptied = room.getLiveTimeline();
+            expect(emptied).not.toBe(timeline);
+            expect(emptied.getEvents()).toHaveLength(0);
+            // The emptied timeline's history is unresolved, not the start of the room.
+            await window.load(undefined, 10);
+            expect(window.canPaginate(EventTimeline.BACKWARDS)).toBe(true);
+
+            // Too soon: no request.
+            await expect(repair.repair(emptied)).rejects.toThrow("tried again");
+            expect(latest).not.toHaveBeenCalled();
+
+            vi.setSystemTime(Date.now() + 5_000);
+            const rebuilt = new EventTimeline(room.getUnfilteredTimelineSet());
+            rebuilt.addEvent(event("$later"), { toStartOfTimeline: false, addToState: false });
+            rebuilt.setPaginationToken("older", EventTimeline.BACKWARDS);
+            latest.mockResolvedValue(rebuilt);
+            await repair.repair(emptied);
+            expect(latest).toHaveBeenCalledOnce();
+            expect(room.getLiveTimeline()).toBe(rebuilt);
+            expect(repair.canRepair(rebuilt)).toBe(false);
             expect(token).toHaveBeenCalledOnce();
-            expect(refresh).toHaveBeenCalledOnce();
+            vi.useRealTimers();
         });
     });
 

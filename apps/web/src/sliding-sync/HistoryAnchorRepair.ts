@@ -8,6 +8,10 @@ import {
 import { KnownMembership } from "matrix-js-sdk/src/types";
 import { logger } from "matrix-js-sdk/src/logger";
 
+/** How long a failed rebuild of a room's timeline waits before a back-page may try it again, at first and at most. */
+const REBUILD_RETRY_MS = 5_000;
+const REBUILD_RETRY_MAX_MS = 60_000;
+
 /** Whether `/context` failed for good, such as for an event that is gone or a room the user can no longer see. */
 function isPermanent(error: unknown): boolean {
     const status = (error as { httpStatus?: number } | null)?.httpStatus;
@@ -31,6 +35,9 @@ export class HistoryAnchorRepair implements TimelineHistoryRepair {
     private readonly repairing = new Map<EventTimeline, Promise<void>>();
     // Rooms whose anchor the server refused for good: their membership is checked rather than asking again.
     private readonly refused = new Set<string>();
+    // Still-joined rooms whose live timeline could not be built afresh. Building it starts by emptying the live
+    // timeline, so until a rebuild succeeds that empty timeline's history is unresolved, not ended.
+    private readonly unrebuilt = new Map<string, { failures: number; notBefore: number }>();
 
     /**
      * @param client - The client whose restored timelines are repaired.
@@ -49,12 +56,21 @@ export class HistoryAnchorRepair implements TimelineHistoryRepair {
 
     public canRepair(timeline: EventTimeline): boolean {
         const roomId = timeline.getRoomId();
-        const anchor = roomId ? this.anchors.get(roomId) : undefined;
-        if (!roomId || !anchor || !this.isCurrent()) return false;
+        if (!roomId || !this.isCurrent()) return false;
         const room = this.client.getRoom(roomId);
         // Only the room's main timeline: threads and other timeline sets keep their own history.
         if (!room || timeline.getTimelineSet() !== room.getUnfilteredTimelineSet()) return false;
         if (room.getMyMembership() !== KnownMembership.Join) return false;
+        if (this.unrebuilt.has(roomId)) {
+            // The live timeline a failed rebuild left behind, until something gives it history of its own.
+            return (
+                timeline === room.getLiveTimeline() &&
+                !timeline.getPaginationToken(Direction.Backward) &&
+                !timeline.getNeighbouringTimeline(EventTimeline.BACKWARDS)
+            );
+        }
+        const anchor = this.anchors.get(roomId);
+        if (!anchor) return false;
         const bound = this.bound.get(roomId);
         if (bound && bound !== timeline) return false;
         if (timeline.getPaginationToken(Direction.Backward)) return false;
@@ -77,6 +93,7 @@ export class HistoryAnchorRepair implements TimelineHistoryRepair {
     private async find(timeline: EventTimeline): Promise<void> {
         if (!this.canRepair(timeline)) return;
         const roomId = timeline.getRoomId()!;
+        if (this.unrebuilt.has(roomId)) return this.refresh(roomId);
         const anchor = this.anchors.get(roomId)!;
         if (!this.refused.has(roomId)) {
             let token: string;
@@ -100,24 +117,44 @@ export class HistoryAnchorRepair implements TimelineHistoryRepair {
 
     /**
      * The server will not serve a room's anchor. A room the user left is dropped. A room still joined has its live
-     * timeline built afresh, once: until that is done, its history stays unresolved rather than ending at the anchor.
+     * timeline built afresh: until that is done, its history stays unresolved rather than ending at the anchor.
      */
     private async rebuild(roomId: string, timeline: EventTimeline): Promise<void> {
         // Rejects when it cannot be asked, so a later back-page checks again, without asking `/context` again.
         const { joined_rooms: joined } = await this.client.getJoinedRooms();
         if (!this.canRepair(timeline)) return;
-        try {
-            if (!joined.includes(roomId)) {
+        // The anchor is never asked for again, whatever happens next.
+        this.forget(roomId);
+        if (!joined.includes(roomId)) {
+            try {
                 this.onLeft(roomId);
-                return;
+            } catch (error) {
+                logger.warn("HistoryAnchorRepair: could not drop the room", roomId, error);
             }
+            return;
+        }
+        this.unrebuilt.set(roomId, { failures: 0, notBefore: 0 });
+        return this.refresh(roomId);
+    }
+
+    /**
+     * Builds a still-joined room's live timeline afresh. The SDK empties the live timeline before it asks the server, so
+     * a failure leaves an empty timeline behind: it rejects, keeping that timeline's history unresolved, and a later
+     * back-page tries again once a growing wait has passed. Asked again, the SDK fetches the room's latest events.
+     */
+    private async refresh(roomId: string): Promise<void> {
+        const state = this.unrebuilt.get(roomId)!;
+        const wait = state.notBefore - Date.now();
+        if (wait > 0) throw new Error(`Rebuilding the timeline of ${roomId} is tried again in ${wait} ms`);
+        try {
             await this.client.getRoom(roomId)?.refreshLiveTimeline();
         } catch (error) {
+            state.failures++;
+            state.notBefore = Date.now() + Math.min(REBUILD_RETRY_MAX_MS, REBUILD_RETRY_MS * 2 ** (state.failures - 1));
             logger.warn("HistoryAnchorRepair: could not rebuild the timeline of", roomId, error);
-        } finally {
-            // Never tried again: the room's live timeline is no longer the restored one.
-            this.forget(roomId);
+            throw error;
         }
+        this.unrebuilt.delete(roomId);
     }
 
     private forget(roomId: string): void {
