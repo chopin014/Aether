@@ -1,4 +1,4 @@
-import { type Room } from "matrix-js-sdk/src/matrix";
+import { type MatrixEvent, type Room } from "matrix-js-sdk/src/matrix";
 
 /**
  * The room state event in which each Aether device in a voice channel's call says whether it is muted, deafened or
@@ -38,23 +38,28 @@ export function voiceStateKey(userId: string, deviceId: string): string {
  * have published. Like the call itself does, a person counts as muted or deafened only when all of their devices
  * are, and as sharing their screen when any of them is.
  *
- * Anyone in the room may send this event type, so a device's state only counts when its owner sent it.
+ * Anyone in the room may send this event type, so a device's state only counts when its owner sent it. A state sent
+ * before the device's current membership began is left out too: it is from an earlier visit, perhaps one that
+ * crashed, and a client that does not publish its state would otherwise show it again when it rejoins.
  *
  * @param room - The room the call is in.
  * @param userId - Whose state to read.
  * @param deviceIds - The devices they have in the call. Older states of devices that have left are ignored.
+ * @param deviceJoinedAt - When each device's current membership began, as a server timestamp, if known.
  * @returns Their state, or undefined when none of their devices has published one.
  */
 export function getPublishedVoiceState(
     room: Room,
     userId: string,
     deviceIds: Iterable<string>,
+    deviceJoinedAt: (deviceId: string) => number | undefined = () => undefined,
 ): PublishedVoiceState | undefined {
     let state: PublishedVoiceState | undefined;
     for (const deviceId of deviceIds) {
         const event = room.currentState.getStateEvents(VOICE_STATE_EVENT_TYPE, voiceStateKey(userId, deviceId));
-        const content = event?.getSender() === userId ? event.getContent() : undefined;
-        if (typeof content?.muted !== "boolean" || typeof content.deafened !== "boolean") continue;
+        if (!event || !isCurrentVoiceState(event, userId, deviceJoinedAt(deviceId))) continue;
+        const content = event.getContent();
+        if (typeof content.muted !== "boolean" || typeof content.deafened !== "boolean") continue;
         state = {
             muted: (state?.muted ?? true) && content.muted,
             deafened: (state?.deafened ?? true) && content.deafened,
@@ -62,4 +67,16 @@ export function getPublishedVoiceState(
         };
     }
     return state;
+}
+
+/**
+ * Whether a device's voice state event can be believed for its current visit to the call: its owner sent it, and
+ * not before the device's current membership began.
+ *
+ * @param event - The device's {@link VOICE_STATE_EVENT_TYPE} event.
+ * @param userId - Whose device it is.
+ * @param joinedAt - When the device's current membership began, as a server timestamp, or undefined if not known.
+ */
+export function isCurrentVoiceState(event: MatrixEvent, userId: string, joinedAt: number | undefined): boolean {
+    return event.getSender() === userId && (joinedAt === undefined || event.getTs() >= joinedAt);
 }

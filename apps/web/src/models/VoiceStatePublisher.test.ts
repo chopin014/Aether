@@ -35,6 +35,18 @@ class FakeCall extends EventEmitter {
     public connectionState = ConnectionState.Disconnected;
     public voiceStates = new Map<string, VoiceState>();
     public screenShare: ScreenShareState = NO_SCREEN_SHARE;
+    /** When this device's current membership began, once the call knows it. */
+    public joinedAt?: number;
+
+    public deviceJoinedAt(userId: string, deviceId: string): number | undefined {
+        return userId === ME && deviceId === DEVICE ? this.joinedAt : undefined;
+    }
+
+    /** This device's membership is now known to have begun at `joinedAt`. */
+    public joined(joinedAt: number): void {
+        this.joinedAt = joinedAt;
+        this.emit(CallEvent.Participants, new Map(), new Map());
+    }
 
     public connect(): void {
         this.connectionState = ConnectionState.Connected;
@@ -88,7 +100,7 @@ describe("VoiceStatePublisher", () => {
         ]);
     }
 
-    function setPublished(content: object): void {
+    function setPublished(content: object, ts = 1_000): void {
         room.currentState.setStateEvents([
             new MatrixEvent({
                 type: VOICE_STATE_EVENT_TYPE,
@@ -96,6 +108,7 @@ describe("VoiceStatePublisher", () => {
                 sender: ME,
                 room_id: room.roomId,
                 event_id: `$voice-${Math.random()}`,
+                origin_server_ts: ts,
                 content,
             }),
         ]);
@@ -264,6 +277,58 @@ describe("VoiceStatePublisher", () => {
         expect(sendStateEvent).not.toHaveBeenCalled();
     });
 
+    it("does not resend what the room already says for this visit to the call", () => {
+        setPowerLevels(0, { [VOICE_STATE_EVENT_TYPE]: 0 });
+        call.joinedAt = 5_000;
+        setPublished({ muted: true, deafened: false, screensharing: false }, 6_000);
+        call.connect();
+        call.report(true, false);
+        vi.advanceTimersByTime(VOICE_STATE_PUBLISH_DELAY_MS);
+        expect(sendStateEvent).not.toHaveBeenCalled();
+    });
+
+    it("sends its state on rejoining even when one left from an earlier visit says the same", () => {
+        setPowerLevels(0, { [VOICE_STATE_EVENT_TYPE]: 0 });
+        // Left behind by a crash; readers ignore it now that the device has a newer membership.
+        setPublished({ muted: true, deafened: false, screensharing: false }, 1_000);
+        call.joinedAt = 5_000;
+        call.connect();
+        call.report(true, false);
+        vi.advanceTimersByTime(VOICE_STATE_PUBLISH_DELAY_MS);
+        expect(sendStateEvent).toHaveBeenCalledWith(
+            room.roomId,
+            VOICE_STATE_EVENT_TYPE,
+            { muted: true, deafened: false, screensharing: false },
+            KEY,
+        );
+    });
+
+    it("sends its state again when its membership turns out to have begun after the state landed", async () => {
+        setPowerLevels(0, { [VOICE_STATE_EVENT_TYPE]: 0 });
+        call.connect();
+        call.report(false, false);
+        call.share(true);
+        await vi.advanceTimersByTimeAsync(VOICE_STATE_PUBLISH_DELAY_MS);
+        expect(sendStateEvent).toHaveBeenCalledTimes(1);
+        setPublished({ muted: false, deafened: false, screensharing: true }, 1_000);
+
+        call.joined(2_000);
+        await vi.advanceTimersByTimeAsync(VOICE_STATE_PUBLISH_DELAY_MS);
+        expect(sendStateEvent).toHaveBeenCalledTimes(2);
+        expect(sendStateEvent).toHaveBeenLastCalledWith(
+            room.roomId,
+            VOICE_STATE_EVENT_TYPE,
+            { muted: false, deafened: false, screensharing: true },
+            KEY,
+        );
+
+        // Once the room has it for this visit, nothing more is sent.
+        setPublished({ muted: false, deafened: false, screensharing: true }, 2_500);
+        call.joined(2_000);
+        await vi.advanceTimersByTimeAsync(VOICE_STATE_PUBLISH_DELAY_MS);
+        expect(sendStateEvent).toHaveBeenCalledTimes(2);
+    });
+
     it("publishes when we start and stop sharing our screen", async () => {
         setPowerLevels(0, { [VOICE_STATE_EVENT_TYPE]: 0 });
         call.connect();
@@ -364,6 +429,7 @@ describe("VoiceStatePublisher", () => {
         publisher.dispose();
         expect(call.listenerCount(CallEvent.VoiceStates)).toBe(0);
         expect(call.listenerCount(CallEvent.ScreenShare)).toBe(0);
+        expect(call.listenerCount(CallEvent.Participants)).toBe(0);
         expect(call.listenerCount(CallEvent.ConnectionState)).toBe(0);
     });
 });

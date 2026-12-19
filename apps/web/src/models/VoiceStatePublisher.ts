@@ -3,6 +3,7 @@ import { logger as rootLogger } from "matrix-js-sdk/src/logger";
 
 import { type Call, CallEvent, ConnectionState } from "./Call";
 import {
+    isCurrentVoiceState,
     type PublishedVoiceStateContent,
     VOICE_STATE_EVENT_TYPE,
     voiceStateKey,
@@ -30,8 +31,11 @@ export class VoiceStatePublisher {
     private retryTimer?: number;
     private retryDelayMs = VOICE_STATE_RETRY_MIN_MS;
     private disposed = false;
-    /** What we last sent, which the room's state only shows once it comes back through sync. */
-    private lastSent?: Partial<PublishedVoiceStateContent>;
+    /**
+     * What we last sent, which the room's state only shows once it comes back through sync, and when this device's
+     * membership began at the time, if known.
+     */
+    private lastSent?: { content: Partial<PublishedVoiceStateContent>; joinedAt: number | undefined };
     /**
      * Whether a send is on its way. Only one is sent at a time, so an earlier state can never land after a later one;
      * a change meanwhile is sent once it is done.
@@ -46,6 +50,8 @@ export class VoiceStatePublisher {
     ) {
         call.on(CallEvent.VoiceStates, this.schedule);
         call.on(CallEvent.ScreenShare, this.schedule);
+        // Readers ignore a state sent before this device's membership began, so look again when it changes.
+        call.on(CallEvent.Participants, this.schedule);
         call.on(CallEvent.ConnectionState, this.onConnectionState);
         room.on(RoomStateEvent.Events, this.onRoomState);
     }
@@ -56,6 +62,7 @@ export class VoiceStatePublisher {
         window.clearTimeout(this.retryTimer);
         this.call.off(CallEvent.VoiceStates, this.schedule);
         this.call.off(CallEvent.ScreenShare, this.schedule);
+        this.call.off(CallEvent.Participants, this.schedule);
         this.call.off(CallEvent.ConnectionState, this.onConnectionState);
         this.room.off(RoomStateEvent.Events, this.onRoomState);
     }
@@ -105,10 +112,7 @@ export class VoiceStatePublisher {
         if (!deviceId || !content) return;
 
         const stateKey = voiceStateKey(userId, deviceId);
-        const current =
-            this.lastSent ??
-            this.room.currentState.getStateEvents(VOICE_STATE_EVENT_TYPE, stateKey)?.getContent() ??
-            {};
+        const current = this.currentContent(userId, deviceId, stateKey);
         if (
             current.muted === content.muted &&
             current.deafened === content.deafened &&
@@ -121,7 +125,7 @@ export class VoiceStatePublisher {
 
         this.sending = true;
         this.sendWhenDone = false;
-        this.lastSent = content;
+        this.lastSent = { content, joinedAt: this.call.deviceJoinedAt(userId, deviceId) };
         this.client.sendStateEvent(this.room.roomId, VOICE_STATE_EVENT_TYPE, content, stateKey).then(
             () => {
                 this.sending = false;
@@ -138,6 +142,19 @@ export class VoiceStatePublisher {
             },
         );
     };
+
+    /**
+     * What the room says, or will once our last send comes back through sync, about this device during its current
+     * visit to the call. A state from before this device's membership began does not count, as readers ignore it too.
+     */
+    private currentContent(userId: string, deviceId: string, stateKey: string): Partial<PublishedVoiceStateContent> {
+        const joinedAt = this.call.deviceJoinedAt(userId, deviceId);
+        // Our last send was for this visit, unless the membership it was sent under has since been replaced, or
+        // only appeared after it.
+        if (this.lastSent && this.lastSent.joinedAt === joinedAt) return this.lastSent.content;
+        const event = this.room.currentState.getStateEvents(VOICE_STATE_EVENT_TYPE, stateKey);
+        return event && isCurrentVoiceState(event, userId, joinedAt) ? event.getContent() : {};
+    }
 
     /**
      * Sends the current state again after a failed send, waiting longer after each failure in a row. Nothing else may

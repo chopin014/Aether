@@ -315,6 +315,18 @@ export abstract class Call extends TypedEventEmitter<CallEvent, CallEventHandler
         return NO_SCREEN_SHARE;
     }
 
+    /**
+     * When a device's current membership in the call began, as a server timestamp, when the call can tell. Anything
+     * the device said about itself before then belongs to an earlier visit, or to a client that crashed.
+     *
+     * @param userId - Whose device it is.
+     * @param deviceId - The device.
+     * @returns The timestamp, or undefined when the device is not in the call or the call cannot tell.
+     */
+    public deviceJoinedAt(_userId: string, _deviceId: string): number | undefined {
+        return undefined;
+    }
+
     protected constructor(
         /**
          * The widget used to access this call.
@@ -1814,6 +1826,10 @@ export class ElementCall extends Call {
     /** Whether screen sharing is possible, whether we are sharing, and who else is. */
     public get screenShare(): ScreenShareState {
         return this._screenShare;
+    }
+
+    public deviceJoinedAt(userId: string, deviceId: string): number | undefined {
+        return this.session.memberships.find((m) => m.sender === userId && m.deviceId === deviceId)?.createdTs();
     }
 
     /**

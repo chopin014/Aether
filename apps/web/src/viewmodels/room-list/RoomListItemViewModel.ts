@@ -338,7 +338,9 @@ export class RoomListItemViewModel
         isServerDeafened: boolean;
         isScreenSharing: boolean;
     } {
-        const published = call?.connected ? undefined : getPublishedVoiceState(room, userId, deviceIds);
+        const published = call?.connected
+            ? undefined
+            : getPublishedVoiceState(room, userId, deviceIds, (deviceId) => call?.deviceJoinedAt(userId, deviceId));
         const voiceState = call?.connected ? call.voiceStates.get(userId) : published;
         const isScreenSharing = call?.connected
             ? userId === client.getUserId()
