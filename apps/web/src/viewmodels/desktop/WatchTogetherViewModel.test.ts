@@ -576,6 +576,15 @@ describe("WatchTogetherViewModel", () => {
                 expect(vm.getSnapshot().active).toBe(false);
             });
 
+            it("keeps a link typed into the field while the playlist was added", async () => {
+                const done = vm.submitDraft("queue");
+                vm.setDraft("https://youtu.be/aqz-KE-bpKQ?t=10");
+                await finishListing();
+                await done;
+                expect(lastState().items).toHaveLength(4);
+                expect(vm.getSnapshot().draft).toBe("https://youtu.be/aqz-KE-bpKQ?t=10");
+            });
+
             it("still finishes when nobody stops it", async () => {
                 const done = vm.submitDraft("queue");
                 await finishListing();

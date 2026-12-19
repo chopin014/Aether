@@ -202,9 +202,15 @@ export class WatchTogetherViewModel
 
     public submitDraft = async (mode: "play" | "queue"): Promise<void> => {
         const { draft, draftPlaylist } = this.snapshot.current;
+        // The field stays editable while a link is looked up; something typed meanwhile is kept.
+        const clearDraft = (added: boolean): void => {
+            if (added && this.snapshot.current.draft === draft) {
+                this.snapshot.merge({ draft: "", draftPlaylist: undefined });
+            }
+        };
         const playlist = parsePlaylistLink(draft);
         if (playlist && (!playlist.video || (!playlist.mix && draftPlaylist?.whole !== false))) {
-            if (await this.addPlaylist(playlist, mode)) this.snapshot.merge({ draft: "", draftPlaylist: undefined });
+            clearDraft(await this.addPlaylist(playlist, mode));
             return;
         }
         const link = parsePlayableLink(draft, { sites: this.canOpenSites });
@@ -212,7 +218,7 @@ export class WatchTogetherViewModel
             this.snapshot.merge({ addError: _t("desktop|watch_together|error_not_a_link") });
             return;
         }
-        if (await this.add(link, mode)) this.snapshot.merge({ draft: "", draftPlaylist: undefined });
+        clearDraft(await this.add(link, mode));
     };
 
     public addLink = (text: string): "added" | "review" | false => {
