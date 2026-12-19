@@ -323,6 +323,40 @@ describe("WatchTogetherSession", () => {
         expect(Math.max(...sizes)).toBeLessThanOrEqual(8000);
     });
 
+    it("works out how many items fit, and sends a batch as one message everyone accepts", async () => {
+        const alice = join("alice");
+        const bob = join("bob");
+        const batch = (count: number, title?: string): WatchItem[] =>
+            Array.from({ length: count }, (_, i) => item(`p${i}`, title ? { title } : {}));
+
+        // Short items: only the item limit applies, and an empty queue has all of it free.
+        expect(alice.capacityFor(batch(80))).toBe(WATCH_MAX_ITEMS);
+        alice.start([item("first")]);
+        expect(alice.capacityFor(batch(80))).toBe(WATCH_MAX_ITEMS - 1);
+
+        // Long titles: the message size runs out first.
+        const long = batch(WATCH_MAX_ITEMS - 1, "t".repeat(120));
+        const fits = alice.capacityFor(long);
+        expect(fits).toBeGreaterThan(10);
+        expect(fits).toBeLessThan(WATCH_MAX_ITEMS - 1);
+        // Two more items take more than the room kept free for later changes.
+        expect(() => alice.enqueue(long.slice(0, fits + 2))).toThrow(WatchQueueFullError);
+
+        const before = call.sent.length;
+        alice.enqueue(long.slice(0, fits));
+        expect(call.sent.length).toBe(before + 1);
+        expect(call.sent.at(-1)!.payload.byteLength).toBeLessThanOrEqual(8000);
+        await vi.advanceTimersByTimeAsync(call.latency);
+        expect(bob.state?.items).toHaveLength(fits + 1);
+
+        // The full queue still has room for ordinary changes.
+        await vi.advanceTimersByTimeAsync(123_456);
+        alice.seek(1234.5678);
+        alice.setPlaying(false);
+        alice.setRate(1.75);
+        expect(alice.capacityFor([item("more")])).toBe(0);
+    });
+
     it("forgets the activity locally on leaving, without telling anyone", async () => {
         const alice = join("alice");
         const bob = join("bob");

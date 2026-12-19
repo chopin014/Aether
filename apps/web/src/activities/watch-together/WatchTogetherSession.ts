@@ -43,6 +43,11 @@ type Events = {
 
 /** A joiner asks again at these delays, since people already in the call may not be listening to them yet. */
 const SYNC_RETRY_MS = [1000, 3000, 7000];
+/**
+ * Bytes kept free when filling the queue in one go, so later changes to the same queue, whose positions and
+ * revisions take more digits, still fit in a message.
+ */
+const PAYLOAD_HEADROOM_BYTES = 200;
 /** Going back within this many seconds of an item's start goes to the previous item instead of restarting it. */
 const PREVIOUS_RESTART_SECONDS = 3;
 
@@ -161,6 +166,42 @@ export class WatchTogetherSession extends TypedEventEmitter<WatchTogetherSession
         } else {
             this.commit({ items: queue });
         }
+    }
+
+    /**
+     * How many of `items`, taken in order, {@link enqueue} or {@link playNow} could add now: the queue holds at most
+     * {@link WATCH_MAX_ITEMS}, and the whole state has to fit in one message. Adding to an empty queue starts a new
+     * one, so all of the room is free.
+     */
+    public capacityFor(items: readonly WatchItem[]): number {
+        const state = this._state;
+        const existing = state?.items.length ? state.items : [];
+        const sizeWith = (count: number): number =>
+            encodeMessage({
+                type: WATCH_STATE,
+                state: {
+                    session: state?.session ?? randomId(),
+                    revision: Math.max(this.highestRevision, state?.revision ?? 0) + 1,
+                    author: this.userId,
+                    origin: this.origin,
+                    items: [...existing, ...items.slice(0, count)],
+                    index: Math.max(0, existing.length + count - 1),
+                    playing: true,
+                    position: this.position(),
+                    rate: state?.rate ?? 1,
+                    ended: false,
+                },
+            }).byteLength;
+        const budget = WATCH_MAX_PAYLOAD_BYTES - PAYLOAD_HEADROOM_BYTES;
+        let low = 0;
+        let high = Math.max(0, Math.min(items.length, WATCH_MAX_ITEMS - existing.length));
+        // The size grows with every item, so the largest count that fits is found by halving.
+        while (low < high) {
+            const mid = Math.ceil((low + high) / 2);
+            if (sizeWith(mid) <= budget) low = mid;
+            else high = mid - 1;
+        }
+        return low;
     }
 
     /** Plays items straight away, after the current one, keeping the rest of the queue to come after them. */
