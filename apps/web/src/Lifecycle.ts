@@ -24,6 +24,8 @@ import { logger } from "matrix-js-sdk/src/logger";
 import { MatrixClientPeg, type MatrixClientPegAssignOpts } from "./MatrixClientPeg";
 import EventIndexPeg from "./indexing/EventIndexPeg";
 import { SlidingSyncCache } from "./sliding-sync/SlidingSyncCache";
+import { ResumeSession } from "./sliding-sync/ResumeSession";
+import { SlidingSyncManager } from "./SlidingSyncManager";
 import { createMatrixClient, createClientWithCreds, type IMatrixClientCreds } from "./utils/createMatrixClient";
 import UserActivity from "./UserActivity";
 import Presence from "./Presence";
@@ -146,10 +148,24 @@ export function setSessionLockNotStolen(): void {
  */
 export async function onSessionLockStolen(): Promise<void> {
     sessionLockStolen = true;
+    // Nothing started for this window's resumable sync goes on: not the loop, a cache write or a wait for the lock.
+    // Its last complete checkpoint is kept for the window taking over.
+    const resume = ResumeSession.instance;
+    const stopping = SlidingSyncManager.instance.shutdown();
+    // The window taking over gets the resume lock only once the last cache write has finished.
+    resume.trackOwnedWork(stopping);
+    const releasing = resume.release();
     // A refresh under way replaces the refresh token. The instance taking over must read the new one, so it is
     // stored before the session is handed over.
     await AccessTokenRenewal.settle(MatrixClientPeg.get());
     stopMatrixClient();
+    await stopping;
+    await releasing;
+}
+
+/** Whether another instance has taken this one's session lock. */
+export function isSessionLockStolen(): boolean {
+    return sessionLockStolen;
 }
 
 /**

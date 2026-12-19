@@ -37,6 +37,8 @@ import type BasePlatform from "./BasePlatform.ts";
 import * as createMatrixClientModule from "./utils/createMatrixClient";
 import { RichProfileStore } from "./profile/RichProfileStore";
 import { AccessTokenRenewal, ownsStoredSession } from "./utils/tokens/AccessTokenRenewal";
+import { ResumeSession } from "./sliding-sync/ResumeSession";
+import { SlidingSyncManager } from "./SlidingSyncManager";
 
 const { logout, restoreSessionFromStorage, setLoggedIn } = Lifecycle;
 
@@ -985,6 +987,38 @@ describe("Lifecycle", () => {
             settled.resolve(true);
             await stopping;
             expect(mockClient.stopClient).toHaveBeenCalled();
+        });
+
+        it("stops resumable sync at once, and releases ownership only after the last cache write", async () => {
+            vi.spyOn(MatrixClientPeg, "get").mockReturnValue(mockClient);
+            vi.spyOn(AccessTokenRenewal, "settle").mockResolvedValue(true);
+            // This window owns resume.
+            vi.stubGlobal("navigator", {
+                ...navigator,
+                locks: { request: (_name: string, _options: unknown, callback: () => Promise<void>) => callback() },
+            });
+            const resume = ResumeSession.resetForTests();
+            await resume.acquire(() => true);
+            const generation = resume.generation;
+            const written = Promise.withResolvers<void>();
+            const shutdown = vi.spyOn(SlidingSyncManager.instance, "shutdown").mockReturnValue(written.promise);
+            try {
+                const stopping = Lifecycle.onSessionLockStolen();
+                // In the calling task: nothing of this window's resumable sync goes on.
+                expect(shutdown).toHaveBeenCalled();
+                expect(resume.isCurrent(generation)).toBe(false);
+                expect(Lifecycle.isSessionLockStolen()).toBe(true);
+                await new Promise((resolve) => setTimeout(resolve, 20));
+                expect(mockClient.stopClient).toHaveBeenCalled();
+                // The cache is still writing: the window taking over must wait.
+                expect(resume.isOwner).toBe(true);
+                written.resolve();
+                await stopping;
+                expect(resume.isOwner).toBe(false);
+            } finally {
+                ResumeSession.resetForTests();
+                vi.unstubAllGlobals();
+            }
         });
     });
 
