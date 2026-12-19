@@ -2779,6 +2779,32 @@ describe("SlidingSyncManager", () => {
                 expect(adopt).toHaveBeenLastCalledWith(undefined);
             });
 
+            it.each([
+                ["before the early read", false],
+                ["by this start's fence, after the early read", true],
+            ])(
+                "neither shows nor keeps the rows of a fenced session that could not delete them, marked %s",
+                async (_, afterRead) => {
+                    const orphanKey = `aether_sliding_sync_orphaned:${client.getUserId()}|${client.getDeviceId()}`;
+                    vi.spyOn(session, "invalidate").mockResolvedValue(undefined);
+                    vi.spyOn(SlidingSyncCache.prototype, "read").mockResolvedValue(null);
+                    const adopt = vi
+                        .spyOn(SlidingSyncCache.prototype, "adopt")
+                        .mockResolvedValue({ rooms: { "!fenced": {} as never } });
+                    if (!afterRead) localStorage.setItem(orphanKey, "1");
+                    manager.prefetchSnapshot(client);
+                    if (afterRead) localStorage.setItem(orphanKey, "1");
+                    // An ordinary start, as after a fence whose deletion failed.
+                    await manager.setup(client);
+                    const loader = manager.snapshotLoader(client);
+                    await expect(loader ? loader() : Promise.resolve(null)).resolves.toBeNull();
+                    expect(adopt).not.toHaveBeenCalled();
+                    // Nothing is written to them either.
+                    expect(manager.liveCache).toBeUndefined();
+                    await expect(manager.adoptForResume(client, context)).resolves.toBeUndefined();
+                },
+            );
+
             it("shows nothing of a fenced session whose rows could not be deleted, and deletes them again", async () => {
                 localStorage.setItem(`aether_sliding_sync_orphaned:${client.getUserId()}|${client.getDeviceId()}`, "1");
                 const read = vi.spyOn(SlidingSyncCache.prototype, "read");

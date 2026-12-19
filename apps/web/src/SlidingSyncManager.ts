@@ -1847,6 +1847,12 @@ export class SlidingSyncManager {
         return async () => {
             if (consumed) throw new Error("The saved snapshot was already consumed");
             consumed = true;
+            // Fenced since set-up, and its rows could not be deleted: they are not shown.
+            const [userId, deviceId] = [client.getUserId(), client.getDeviceId()];
+            if (userId && deviceId && ResumeSession.instance.isOrphaned(userId, deviceId)) {
+                if (adoption?.checkpoint) throw new Error("The rows of the saved position are gone");
+                return null;
+            }
             const read = adoption ? adoption.snapshot : await cache.adopt(undefined);
             // Deleted meanwhile, such as by a logout in another window: nothing saved is shown.
             const snapshot = cache.isClosed ? null : read;
@@ -1877,7 +1883,7 @@ export class SlidingSyncManager {
         const generation = session.generation;
         const userId = client.getUserId();
         const deviceId = client.getDeviceId();
-        if (!userId || !deviceId) return undefined;
+        if (!userId || !deviceId || session.isOrphaned(userId, deviceId)) return undefined;
         let cache = this.prefetched?.client === client ? this.prefetched.cache : undefined;
         if (!cache || cache.isClosed) {
             if (this.prefetched) void this.prefetched.cache.dispose();
@@ -1950,7 +1956,16 @@ export class SlidingSyncManager {
             this.prefetched = undefined;
         }
         if (previous !== prefetched) void previous?.dispose();
-        this.cache = prefetched ?? (userId && deviceId ? new SlidingSyncCache(userId, deviceId) : undefined);
+        // Rows a fenced session could not delete are neither shown nor written to until deleting them succeeds.
+        const orphaned = !!userId && !!deviceId && ResumeSession.instance.isOrphaned(userId, deviceId);
+        if (orphaned) {
+            void prefetched?.dispose();
+            if (this.prefetched?.cache === prefetched) this.prefetched = undefined;
+            prefetched = undefined;
+        }
+        this.cache = orphaned
+            ? undefined
+            : (prefetched ?? (userId && deviceId ? new SlidingSyncCache(userId, deviceId) : undefined));
         const cache = this.cache;
         if (!cache) return;
 
