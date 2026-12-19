@@ -6,13 +6,14 @@ import { createTestClient } from "test-utils";
 
 import { getPublishedVoiceState, VOICE_STATE_EVENT_TYPE, voiceStateKey } from "./publishedVoiceState";
 
-function voiceState(sender: string, userId: string, deviceId: string, content: object): MatrixEvent {
+function voiceState(sender: string, userId: string, deviceId: string, content: object, ts?: number): MatrixEvent {
     return new MatrixEvent({
         type: VOICE_STATE_EVENT_TYPE,
         state_key: voiceStateKey(userId, deviceId),
         sender,
         room_id: "!room:server",
         event_id: `$${sender}-${userId}-${deviceId}`,
+        origin_server_ts: ts,
         content,
     });
 }
@@ -61,5 +62,28 @@ describe("getPublishedVoiceState", () => {
     it("ignores a cleared state", () => {
         room.currentState.setStateEvents([voiceState("@alice:server", "@alice:server", "ALICE", {})]);
         expect(getPublishedVoiceState(room, "@alice:server", ["ALICE"])).toBeUndefined();
+    });
+
+    it("ignores stale voice state left behind before a device's current call join", () => {
+        const joinedAt = 1_000_000;
+        room.currentState.setStateEvents([
+            voiceState("@alice:server", "@alice:server", "STALE", { muted: true, deafened: true }, joinedAt - 120_000),
+            voiceState(
+                "@alice:server",
+                "@alice:server",
+                "FRESH",
+                { muted: false, deafened: false, extraField: true },
+                joinedAt - 10_000,
+            ),
+        ]);
+        const joinTimes = new Map([
+            ["STALE", joinedAt],
+            ["FRESH", joinedAt],
+        ]);
+        expect(getPublishedVoiceState(room, "@alice:server", ["STALE"], joinTimes)).toBeUndefined();
+        expect(getPublishedVoiceState(room, "@alice:server", ["STALE", "FRESH"], joinTimes)).toEqual({
+            muted: false,
+            deafened: false,
+        });
     });
 });
