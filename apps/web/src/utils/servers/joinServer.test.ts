@@ -1,17 +1,19 @@
 // @vitest-environment happy-dom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { KnownMembership, type MatrixClient, type Room } from "matrix-js-sdk/src/matrix";
+import { KnownMembership, type MatrixClient, type Room, RoomType } from "matrix-js-sdk/src/matrix";
 
 import {
     defaultChannelSelection,
     JOIN_ALL_LIMIT,
     lookUpWhileJoining,
     onServerJoined,
+    onServerJoinFailed,
     openFirstChannel,
 } from "./joinServer";
 import { joinChannels, joinChannelsUntilHeldBack, listServerChildren, type ServerChannel } from "./serverChannels";
 import { UnjoinedChannelsStore } from "../../stores/spaces/UnjoinedChannelsStore";
+import { PendingServersStore } from "../../stores/spaces/PendingServersStore";
 import { waitForRoom } from "../room/waitForRoom";
 import Modal from "../../Modal";
 import SettingsStore from "../../settings/SettingsStore";
@@ -90,6 +92,66 @@ describe("server joining", () => {
         vi.restoreAllMocks();
         vi.mocked(listServerChildren).mockReset();
         vi.mocked(waitForRoom).mockReset();
+        for (const { roomId } of PendingServersStore.instance.servers) PendingServersStore.instance.remove(roomId);
+    });
+
+    const pendingIds = (): string[] => PendingServersStore.instance.servers.map((s) => s.roomId);
+
+    it("shows a server found where it says it is one in the rail as soon as its join starts", () => {
+        vi.mocked(listServerChildren).mockReturnValue(new Promise(() => {}));
+        lookUpWhileJoining(client, SPACE, { name: "Garden", avatarUrl: "mxc://x/a", roomType: RoomType.Space });
+        expect(PendingServersStore.instance.servers).toEqual([
+            { roomId: SPACE, name: "Garden", avatarUrl: "mxc://x/a" },
+        ]);
+    });
+
+    it("shows a server in the rail once the lookup made alongside its join says it is one", async () => {
+        vi.mocked(listServerChildren).mockResolvedValueOnce({ ...server([]), name: "Garden" });
+        lookUpWhileJoining(client, SPACE);
+        await vi.waitFor(() =>
+            expect(PendingServersStore.instance.servers).toEqual([{ roomId: SPACE, name: "Garden" }]),
+        );
+
+        vi.mocked(listServerChildren).mockResolvedValueOnce({ channels: [], subservers: [], isServer: false });
+        lookUpWhileJoining(client, "!plain:x");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(pendingIds()).toEqual([SPACE]);
+    });
+
+    it("leaves the rail alone when the join is over before the lookup answers", async () => {
+        const lookUp = Promise.withResolvers<ReturnType<typeof server>>();
+        vi.mocked(listServerChildren).mockReturnValueOnce(lookUp.promise);
+        lookUpWhileJoining(client, SPACE);
+        onServerJoinFailed(SPACE);
+        lookUp.resolve(server([]));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(pendingIds()).toEqual([]);
+    });
+
+    it("takes a server out of the rail again when its join fails", () => {
+        vi.mocked(listServerChildren).mockReturnValue(new Promise(() => {}));
+        lookUpWhileJoining(client, SPACE, { name: "Garden", roomType: RoomType.Space });
+        onServerJoinFailed(SPACE);
+        expect(pendingIds()).toEqual([]);
+    });
+
+    it("keeps a joined server in the rail as being joined until it arrives", async () => {
+        const arrived = Promise.withResolvers<Room | null>();
+        vi.mocked(waitForRoom).mockReturnValueOnce(arrived.promise);
+        vi.mocked(listServerChildren).mockResolvedValue(server([channel("!general")]));
+        PendingServersStore.instance.add({ roomId: SPACE, name: "Garden" });
+        await onServerJoined(client, SPACE);
+        expect(pendingIds()).toEqual([SPACE]);
+        arrived.resolve(space);
+        await vi.waitFor(() => expect(pendingIds()).toEqual([]));
+    });
+
+    it("takes a joined room out of the rail when it turns out not to be a server", async () => {
+        vi.mocked(waitForRoom).mockReturnValueOnce(new Promise(() => {}));
+        vi.mocked(listServerChildren).mockResolvedValue({ channels: [], subservers: [], isServer: false });
+        PendingServersStore.instance.add({ roomId: SPACE, name: "Garden" });
+        await onServerJoined(client, SPACE);
+        expect(pendingIds()).toEqual([]);
     });
 
     it("joins every channel of a small server and opens the first text channel, without waiting for sync", async () => {

@@ -69,6 +69,10 @@ export interface ServerChildren {
      * were left out.
      */
     unlisted?: number;
+    /** The server's own name, when the homeserver included the server. */
+    name?: string;
+    /** The server's own avatar, when the homeserver included the server and it has one. */
+    avatarUrl?: string;
 }
 
 /**
@@ -97,6 +101,8 @@ export async function listServerChildren(client: MatrixClient, spaceId: string):
     const root = entries.get(spaceId);
     if (!root) return result;
     result.isServer = root.room_type === RoomType.Space;
+    result.name = root.name || root.canonical_alias || undefined;
+    result.avatarUrl = root.avatar_url;
     const children = sortBy(root.children_state, (event) =>
         getChildOrder(event.content.order, event.origin_server_ts, event.state_key),
     );
