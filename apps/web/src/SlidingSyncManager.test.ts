@@ -48,6 +48,7 @@ import {
 import SettingsStore from "./settings/SettingsStore";
 import { SlidingSyncCache } from "./sliding-sync/SlidingSyncCache";
 import { ResumeSession } from "./sliding-sync/ResumeSession";
+import { CheckpointResponses, type MembershipHandlers } from "./sliding-sync/CheckpointResponses";
 import { type ResumeCheckpoint, type ResumeContext } from "./sliding-sync/ResumeCheckpoint";
 import { CATALOG_STATE } from "./sliding-sync/roomStateProfiles";
 import { type RoomSubscriptionLeases } from "./sliding-sync/RoomSubscriptionLeases";
@@ -2900,6 +2901,61 @@ describe("SlidingSyncManager", () => {
                         sync.emit(SlidingSyncEvent.Lifecycle, SlidingSyncState.Complete, response);
                         expect(absent.mock.calls).toEqual([[unsaved]]);
                         expect([...internals.unsuppliedRooms]).toEqual([unsaved]);
+                    });
+
+                    it("takes a saved room the user has left to be absent like any other", async () => {
+                        const resume = vi.spyOn(CheckpointResponses.prototype, "resume");
+                        const current = await setUpResumed();
+                        const membership = (resume.mock.contexts[0] as unknown as { membership: MembershipHandlers })
+                            .membership;
+                        membership.onGone([saved]);
+                        expect(manager.wasLeftWhileAway(saved)).toBe(true);
+                        const internals = manager as unknown as {
+                            discoveries: Set<string>;
+                            unsuppliedRooms: Set<string>;
+                        };
+                        internals.discoveries.add(saved);
+                        const response = empty("p1");
+                        answering(current, response, [saved]);
+                        current.emit(SlidingSyncEvent.Lifecycle, SlidingSyncState.Complete, response);
+                        expect(internals.unsuppliedRooms.has(saved)).toBe(true);
+                    });
+
+                    it("publishes saved rooms as live once restored and the server confirms the user is in them", async () => {
+                        const resume = vi.spyOn(CheckpointResponses.prototype, "resume");
+                        await setUpResumed();
+                        const membership = (resume.mock.contexts[0] as unknown as { membership: MembershipHandlers })
+                            .membership;
+                        const restored = new Set([saved]);
+                        vi.mocked(client.getRoom).mockImplementation((roomId) =>
+                            restored.has(roomId!) ? mkStubRoom(roomId!, "", client) : null,
+                        );
+                        const changes = vi.fn();
+                        manager.onArrivalChange(changes);
+                        membership.onReconciled(new Set([saved, savedHint, unsaved]));
+                        expect(manager.hasLiveData(saved)).toBe(true);
+                        // Not restored yet, or not one of the saved rooms.
+                        expect(manager.hasLiveData(savedHint)).toBe(false);
+                        expect(manager.hasLiveData(unsaved)).toBe(false);
+                        expect(changes).toHaveBeenCalledOnce();
+
+                        // Restored since, but not confirmed by this answer: nothing changes.
+                        restored.add(savedHint);
+                        membership.onReconciled(new Set([saved]));
+                        expect(manager.hasLiveData(savedHint)).toBe(false);
+                        expect(changes).toHaveBeenCalledOnce();
+                    });
+
+                    it("leaves the check for rooms left while away to each response", async () => {
+                        const drop = vi.spyOn(
+                            SlidingSyncManager.prototype as unknown as {
+                                dropRoomsLeftWhileAway(): Promise<Set<string>>;
+                            },
+                            "dropRoomsLeftWhileAway",
+                        );
+                        const sync = await setUpResumed();
+                        sync.emit(SlidingSyncEvent.Lifecycle, SlidingSyncState.Complete, empty("p1"));
+                        expect(drop).not.toHaveBeenCalled();
                     });
                 });
 

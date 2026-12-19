@@ -2011,7 +2011,10 @@ export class SlidingSyncManager {
         const cache = this.cache;
         if (!cache) return;
         const responses = adoption
-            ? new CheckpointResponses(client, slidingSync, cache, adoption.context, adoption.generation)
+            ? new CheckpointResponses(client, slidingSync, cache, adoption.context, adoption.generation, {
+                  onGone: (roomIds) => this.markLeftWhileAway(client, cache, roomIds),
+                  onReconciled: (joined) => this.publishConfirmedRooms(slidingSync, joined),
+              })
             : undefined;
         if (responses) {
             this.resumeStart = { client, slidingSync, resume: responses.resume(adoption?.checkpoint?.pos) };
@@ -2062,7 +2065,8 @@ export class SlidingSyncManager {
             });
         };
         slidingSync.on(SlidingSyncEvent.RoomData, onRoomData);
-        slidingSync.on(SlidingSyncEvent.Lifecycle, onComplete);
+        // A checkpointing connection checks which rooms the user left within each response, before committing it.
+        if (!responses) slidingSync.on(SlidingSyncEvent.Lifecycle, onComplete);
         // A checkpointing connection saves only what the server sent, read from each response: never what the client
         // announces, such as restored, local or implied events.
         if (!responses) client.on(ClientEvent.Sync, onSync);
@@ -2174,18 +2178,37 @@ export class SlidingSyncManager {
             if (reported.has(roomId)) recheck.add(roomId);
             else gone.push(roomId);
         }
-        if (gone.length > 0) {
-            logger.info(`SlidingSync: ${gone.length} saved rooms are no longer joined`);
-            for (const roomId of gone) {
-                this.leftWhileAway.add(roomId);
-                const room = client.getRoom(roomId);
-                if (room && room.getMyMembership() !== KnownMembership.Leave)
-                    room.updateMyMembership(KnownMembership.Leave);
-            }
-            cache.forgetRooms(gone);
-            this.notifyArrivals();
-        }
+        this.markLeftWhileAway(client, cache, gone);
         return recheck;
+    }
+
+    /** Show saved rooms the user is no longer in as left, as regular sync shows them, and stop saving them. */
+    private markLeftWhileAway(client: MatrixClient, cache: SlidingSyncCache, gone: readonly string[]): void {
+        if (gone.length === 0) return;
+        logger.info(`SlidingSync: ${gone.length} saved rooms are no longer joined`);
+        for (const roomId of gone) {
+            this.leftWhileAway.add(roomId);
+            const room = client.getRoom(roomId);
+            if (room && room.getMyMembership() !== KnownMembership.Leave)
+                room.updateMyMembership(KnownMembership.Leave);
+        }
+        cache.forgetRooms(gone);
+        this.notifyArrivals();
+    }
+
+    /**
+     * A resumed connection's saved rooms the server confirmed the user is in are as live as the rooms it sent: it
+     * sends only what changed.
+     */
+    private publishConfirmedRooms(slidingSync: SlidingSync, joined: ReadonlySet<string>): void {
+        if (this.slidingSync !== slidingSync) return;
+        let published = false;
+        for (const roomId of this.savedBase) {
+            if (!joined.has(roomId) || this.liveRooms.has(roomId) || !this.client?.getRoom(roomId)) continue;
+            this.liveRooms.add(roomId);
+            published = true;
+        }
+        if (published) this.notifyArrivals();
     }
 
     /**

@@ -15,7 +15,13 @@ import {
     SlidingSyncState,
 } from "matrix-js-sdk/src/sliding-sync";
 
-import { answeredLists, CheckpointResponses, mergeProfiles, RESTORE_STALL_MS } from "./CheckpointResponses";
+import {
+    answeredLists,
+    CheckpointResponses,
+    type MembershipHandlers,
+    mergeProfiles,
+    RESTORE_STALL_MS,
+} from "./CheckpointResponses";
 import { type ResumeContext } from "./ResumeCheckpoint";
 import { ResumeSession } from "./ResumeSession";
 import { SlidingSyncCache } from "./SlidingSyncCache";
@@ -81,6 +87,8 @@ describe("CheckpointResponses", () => {
     let joined: string[];
     let session: ResumeSession;
     let responses: CheckpointResponses;
+    let membership: { onGone: ReturnType<typeof vi.fn>; onReconciled: ReturnType<typeof vi.fn> };
+    let invited: Set<string>;
 
     /** Apply a response as the connection would, then commit it. */
     async function respond(
@@ -107,13 +115,23 @@ describe("CheckpointResponses", () => {
         vi.spyOn(session, "isOwner", "get").mockReturnValue(true);
         sync = new FakeSlidingSync();
         joined = [general, random];
+        invited = new Set();
         client = {
             getSafeUserId: () => userId,
             getJoinedRooms: vi.fn(async () => ({ joined_rooms: [...joined] })),
+            getRoom: (roomId: string) => ({ getMyMembership: () => (invited.has(roomId) ? "invite" : "join") }),
         } as unknown as MatrixClient;
+        membership = { onGone: vi.fn((roomIds: string[]) => cache.forgetRooms(roomIds)), onReconciled: vi.fn() };
         cache = new SlidingSyncCache(userId, deviceId);
         await cache.adopt(context);
-        responses = new CheckpointResponses(client, sync as unknown as SlidingSync, cache, context, session.generation);
+        responses = new CheckpointResponses(
+            client,
+            sync as unknown as SlidingSync,
+            cache,
+            context,
+            session.generation,
+            membership as unknown as MembershipHandlers,
+        );
     });
 
     afterEach(async () => {
@@ -205,6 +223,43 @@ describe("CheckpointResponses", () => {
         joined = [general, random, "!missing:example.org"];
         await respond({ pos: "p1", rooms: { [general]: room(), [random]: room() } });
         expect(cache.checkpoint).toBeUndefined();
+    });
+
+    it("drops saved rows of rooms the user left while away within the response, then saves the base", async () => {
+        const left = "!left:example.org";
+        await respond({ pos: "p1", rooms: { [general]: room(), [random]: room(), [left]: room() } });
+        expect(membership.onGone).toHaveBeenCalledWith([left]);
+        expect(cache.checkpoint).toMatchObject({ pos: "p1" });
+        expect([...cache.checkpoint!.roomIds].sort()).toEqual([general, random].sort());
+        expect(membership.onReconciled).toHaveBeenLastCalledWith(new Set(joined));
+    });
+
+    it("leaves an invite for the server to report", async () => {
+        const invite = "!invite:example.org";
+        invited.add(invite);
+        cache.observeRoomData(invite, room());
+        await respond({ pos: "p1", rooms: { [general]: room(), [random]: room() } });
+        expect(membership.onGone).not.toHaveBeenCalled();
+        expect(cache.checkpoint).toBeUndefined();
+    });
+
+    it("lets joined rooms wait beyond growing lists only on top of a committed base", async () => {
+        joined = [general, random, "!beyond:example.org"];
+        // Growing lists, before any base: nothing to build on, so membership is not checked.
+        await respond({ pos: "p1", rooms: { [general]: room(), [random]: room() } }, { lists: coveringLists(0) });
+        expect(cache.checkpoint).toBeUndefined();
+        expect(membership.onReconciled).not.toHaveBeenCalled();
+
+        // A base committed while the account was smaller...
+        joined = [general, random];
+        await respond({ pos: "p2" });
+        expect(cache.checkpoint?.pos).toBe("p2");
+        // ...then a room joined beyond the lists, which are growing towards it.
+        joined = [general, random, "!beyond:example.org"];
+        const grown = { ...counts(), untagged: { count: 3 } } as MSC3575SlidingSyncResponse["lists"];
+        await respond({ pos: "p3", lists: grown }, { lists: coveringLists(1) });
+        expect(cache.checkpoint).toMatchObject({ pos: "p3" });
+        expect(cache.checkpoint?.lists.untagged).toEqual({ ranges: [[0, 1]], count: 3 });
     });
 
     it("does not save a position when the user's rooms could not be checked", async () => {
@@ -423,6 +478,7 @@ describe("CheckpointResponses", () => {
                     cache,
                     context,
                     session.generation,
+                    membership as unknown as MembershipHandlers,
                 );
                 responses.resume("saved");
                 sync.restoreSavedRooms.mockReturnValue(new Promise<void>(() => {}));

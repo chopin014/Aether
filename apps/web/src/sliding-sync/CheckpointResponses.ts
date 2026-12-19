@@ -6,6 +6,7 @@ import {
     MatrixEvent,
     type SyncUserProfile,
 } from "matrix-js-sdk/src/matrix";
+import { KnownMembership } from "matrix-js-sdk/src/types";
 import {
     type MSC3575List,
     type MSC3575RoomData,
@@ -32,6 +33,14 @@ const RESTORE_STEP = 8;
 
 type ProfileUpdates = Record<string, { updated?: SyncUserProfile; removed?: string[] } | null>;
 type StickyEvent = NonNullable<CheckpointResponse["stickyEvents"]>[number];
+
+/** What the connection's owner does about the user's rooms, as each response is committed. */
+export interface MembershipHandlers {
+    /** Saved rooms the user is no longer in: they are shown as left and their rows dropped, within this response. */
+    onGone(roomIds: string[]): void;
+    /** The server confirmed the rooms the user is in, and the rows kept agree with it. */
+    onReconciled(joined: ReadonlySet<string>): void;
+}
 
 /** What a response was asked and answered, gathered while it is applied and committed once it has been. */
 interface PendingResponse {
@@ -150,6 +159,7 @@ export class CheckpointResponses {
      * @param cache - The adopted cache, checkpointing with `context`.
      * @param context - The owner's frozen context.
      * @param generation - The owner generation the connection belongs to.
+     * @param membership - What to do about the rooms the user left or is in.
      */
     public constructor(
         private readonly client: MatrixClient,
@@ -157,6 +167,7 @@ export class CheckpointResponses {
         private readonly cache: SlidingSyncCache,
         private readonly context: ResumeContext,
         private readonly generation: number,
+        private readonly membership: MembershipHandlers,
     ) {
         this.profiles = cache.restoredProfiles;
         slidingSync.on(SlidingSyncEvent.Lifecycle, this.onLifecycle);
@@ -247,8 +258,8 @@ export class CheckpointResponses {
         } catch (error) {
             pending.failure ??= error instanceof Error ? error : new Error(String(error));
         }
-        // Membership is checked only where the answered lists cover the account. The answer is started now, while
-        // the response's extensions are processed.
+        // Membership is checked where the answered lists cover the account, or are growing towards it from a
+        // committed base. The answer is started now, while the response's extensions are processed.
         if (pending.complete && validLists(pending.lists, !this.cache.checkpoint)) {
             pending.joined = this.joinedRooms(pending);
         }
@@ -343,9 +354,7 @@ export class CheckpointResponses {
                 if (!owned()) throw new Error("Sliding sync resume ownership lost");
             }
             const joined = await pending.joined;
-            // True only when the rows kept are exactly the rooms the server says the user is in.
-            const kept = this.cache.roomIds;
-            const reconciled = !!joined && joined.size === kept.size && [...joined].every((roomId) => kept.has(roomId));
+            const reconciled = !!joined && this.reconcile(pending, joined);
             await this.cache.commitResponse(pending.number, {
                 pos: response.pos,
                 lists: pending.lists,
@@ -364,4 +373,24 @@ export class CheckpointResponses {
         if (pending.profiles) this.profiles = pending.profiles;
         if (!owned()) throw new Error("Sliding sync resume ownership lost");
     };
+
+    /**
+     * Bring the rows kept in line with the rooms the server says the user is in, within this response: a saved room
+     * the user is no longer in is dropped. An invite is the server's to report.
+     * @returns Whether membership is verified for the answered lists: every row is a joined room and, once the lists
+     *     cover the account, every joined room has its row. While the lists grow, a joined room may wait beyond
+     *     them: membership is only checked then on top of a base already committed.
+     */
+    private reconcile(pending: PendingResponse, joined: ReadonlySet<string>): boolean {
+        const gone = [...this.cache.roomIds].filter(
+            (roomId) =>
+                !joined.has(roomId) && this.client.getRoom(roomId)?.getMyMembership() !== KnownMembership.Invite,
+        );
+        if (gone.length > 0) this.membership.onGone(gone);
+        const kept = this.cache.roomIds;
+        if ([...kept].some((roomId) => !joined.has(roomId))) return false;
+        const complete = !validLists(pending.lists, true) || [...joined].every((roomId) => kept.has(roomId));
+        if (complete) this.membership.onReconciled(joined);
+        return complete;
+    }
 }
