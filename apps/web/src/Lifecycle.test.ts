@@ -790,6 +790,16 @@ describe("Lifecycle", () => {
                 expect(invalidate).toHaveBeenCalledWith(userId, deviceId);
             });
 
+            it("does not start the new login when the old one's saved position cannot be fenced", async () => {
+                const failure = new Error("blocked");
+                vi.spyOn(ResumeSession.instance, "invalidate").mockRejectedValue(failure);
+                vi.spyOn(SlidingSyncManager.instance, "shutdown").mockResolvedValue(undefined);
+                vi.spyOn(Modal, "createDialog").mockReturnValue(undefined as never);
+                vi.mocked(MatrixClientPeg.start).mockClear();
+                await expect(Lifecycle.hydrateSession({ ...credentials, userId: "@bob:domain" })).rejects.toBe(failure);
+                expect(MatrixClientPeg.start).not.toHaveBeenCalled();
+            });
+
             it("keeps the saved position when the same login is restored", async () => {
                 const invalidate = vi.spyOn(ResumeSession.instance, "invalidate").mockResolvedValue(undefined);
                 await Lifecycle.hydrateSession(credentials);
@@ -995,6 +1005,17 @@ describe("Lifecycle", () => {
             await logout();
             expect(ResumeSession.instance.invalidate).toHaveBeenCalledWith(userId, deviceId, undefined);
             expect(order).toEqual(["fence", "logout"]);
+        });
+        it("stops syncing and says so, rather than log out, when the saved position cannot be fenced", async () => {
+            vi.spyOn(MatrixClientPeg, "get").mockReturnValue(mockClient);
+            const failure = new Error("blocked");
+            vi.spyOn(ResumeSession.instance, "invalidate").mockRejectedValue(failure);
+            vi.spyOn(SlidingSyncManager.instance, "shutdown").mockResolvedValue(undefined);
+            const createDialog = vi.spyOn(Modal, "createDialog").mockReturnValue(undefined as never);
+            await expect(logout()).rejects.toBe(failure);
+            expect(mockClient.logout).not.toHaveBeenCalled();
+            expect(mockClient.stopClient).toHaveBeenCalled();
+            expect(createDialog).toHaveBeenCalledOnce();
         });
     });
 

@@ -13,6 +13,7 @@ import { MatrixClientPeg } from "../../MatrixClientPeg";
 import { SlidingSyncManager } from "../../SlidingSyncManager";
 import { SlidingSyncCache } from "../../sliding-sync/SlidingSyncCache";
 import { ResumeSession } from "../../sliding-sync/ResumeSession";
+import Modal from "../../Modal";
 
 describe("SlidingSyncController", () => {
     let order: string[];
@@ -24,6 +25,7 @@ describe("SlidingSyncController", () => {
             getUserId: () => "@alice:example.org",
             getDeviceId: () => "DEVICE",
             store: { deleteAllData: vi.fn(async () => void order.push("delete sync store")) },
+            stopClient: () => order.push("stop"),
         } as unknown as MatrixClient;
         vi.spyOn(MatrixClientPeg, "get").mockReturnValue(client);
         vi.spyOn(ResumeSession.instance, "invalidate").mockImplementation(async () => void order.push("fence"));
@@ -59,11 +61,20 @@ describe("SlidingSyncController", () => {
         expect(order).toEqual(["fence", "reload"]);
     });
 
-    it("still reloads when the saved position cannot be fenced", async () => {
-        vi.mocked(ResumeSession.instance.invalidate).mockRejectedValue(new Error("blocked"));
-        await new SlidingSyncController().onChange(SettingLevel.DEVICE, null, true);
-        expect(order).toEqual(["reload"]);
-    });
+    it.each([true, false])(
+        "stops syncing and says so, rather than reload, when the saved position cannot be fenced (turned on: %s)",
+        async (on) => {
+            vi.mocked(ResumeSession.instance.invalidate).mockRejectedValue(new Error("blocked"));
+            const createDialog = vi.spyOn(Modal, "createDialog").mockReturnValue(undefined as never);
+            vi.spyOn(SlidingSyncManager.instance, "shutdown").mockImplementation(
+                async () => void order.push("shutdown"),
+            );
+            await new SlidingSyncController().onChange(SettingLevel.DEVICE, null, on);
+            // The position stays trusted: a reload would sync past it.
+            expect(order).toEqual(["shutdown", "stop"]);
+            expect(createDialog).toHaveBeenCalledOnce();
+        },
+    );
 
     describe("settingDisabled", () => {
         const withSetting = (on: boolean): void => {

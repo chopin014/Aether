@@ -25,6 +25,7 @@ import { MatrixClientPeg, type MatrixClientPegAssignOpts } from "./MatrixClientP
 import EventIndexPeg from "./indexing/EventIndexPeg";
 import { SlidingSyncCache } from "./sliding-sync/SlidingSyncCache";
 import { ResumeSession } from "./sliding-sync/ResumeSession";
+import { stopAfterFailedFence } from "./sliding-sync/stopAfterFailedFence";
 import { SlidingSyncManager } from "./SlidingSyncManager";
 import { createMatrixClient, createClientWithCreds, type IMatrixClientCreds } from "./utils/createMatrixClient";
 import UserActivity from "./UserActivity";
@@ -178,6 +179,7 @@ export function isSessionLockStolen(): boolean {
 /**
  * Fence the current session's resume state before it stops being the one in use, such as on logout. In the calling
  * task the generation is retired, so nothing from before is saved or resumed meanwhile.
+ * @throws if it could not be fenced. Syncing has then stopped and the user has been told.
  */
 async function fenceResume(client: MatrixClient | null): Promise<void> {
     const userId = client?.getUserId();
@@ -186,7 +188,8 @@ async function fenceResume(client: MatrixClient | null): Promise<void> {
     try {
         await ResumeSession.instance.invalidate(userId, deviceId, SlidingSyncManager.instance.liveCache);
     } catch (error) {
-        logger.error("Could not fence the saved sliding sync position", error);
+        await stopAfterFailedFence(client, error);
+        throw error;
     }
 }
 
@@ -909,9 +912,12 @@ export async function hydrateSession(credentials: IMatrixClientCreds): Promise<M
         logger.warn("Clearing all data: Old session belongs to a different user/session");
         // Nothing the old login saved may be resumed by the new one.
         if (oldUserId && oldDeviceId) {
-            await ResumeSession.instance
-                .invalidate(oldUserId, oldDeviceId)
-                .catch((error) => logger.error("Could not fence the old session's sliding sync position", error));
+            try {
+                await ResumeSession.instance.invalidate(oldUserId, oldDeviceId);
+            } catch (error) {
+                await stopAfterFailedFence(undefined, error);
+                throw error;
+            }
         }
     }
 
@@ -1140,8 +1146,9 @@ export function softLogout(): void {
     // random clients stopping in the middle of the logs.
     logger.log("Soft logout initiated");
     _isLoggingOut = true; // to avoid repeated flags
-    // The saved rooms are kept, but no position saved before the logout is resumed after it.
-    void fenceResume(MatrixClientPeg.get());
+    // The saved rooms are kept, but no position saved before the logout is resumed after it. A fence that fails
+    // stops syncing and tells the user.
+    void fenceResume(MatrixClientPeg.get()).catch(() => undefined);
     // Ensure that we dispatch a view change **before** stopping the client so
     // so that React components unmount first. This avoids React soft crashes
     // that can occur when components try to use a null client.

@@ -15,6 +15,7 @@ import { _t } from "../../languageHandler";
 import { SlidingSyncManager } from "../../SlidingSyncManager";
 import { SlidingSyncCache } from "../../sliding-sync/SlidingSyncCache";
 import { ResumeSession } from "../../sliding-sync/ResumeSession";
+import { stopAfterFailedFence } from "../../sliding-sync/stopAfterFailedFence";
 import { MatrixClientPeg } from "../../MatrixClientPeg";
 import { type SettingLevel } from "../SettingLevel";
 
@@ -28,7 +29,9 @@ export default class SlidingSyncController extends SettingController {
             try {
                 await ResumeSession.instance.invalidate(userId, deviceId, SlidingSyncManager.instance.liveCache);
             } catch (error) {
-                logger.warn("SlidingSyncController: could not fence the saved sliding sync position", error);
+                // The saved position is still trusted: syncing stops and nothing reloads past it.
+                await stopAfterFailedFence(client, error);
+                return;
             }
         }
         if (!newValue) {

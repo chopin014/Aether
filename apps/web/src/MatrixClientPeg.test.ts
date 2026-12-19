@@ -27,6 +27,7 @@ import { ResumeSession } from "./sliding-sync/ResumeSession";
 import { type ResumeContext } from "./sliding-sync/ResumeCheckpoint";
 import { LegacyCryptoStoreError } from "./utils/LegacyCryptoStoreError.ts";
 import SettingsStore from "./settings/SettingsStore";
+import Modal from "./Modal";
 // These internal startup gates verify the SDK patch; neither class is exported by matrix.ts.
 // oxlint-disable-next-line no-restricted-imports
 import { SyncApi } from "matrix-js-sdk/src/sync";
@@ -218,6 +219,29 @@ describe("MatrixClientPeg", () => {
                 expect(reload).not.toHaveBeenCalled();
                 fenced.resolve();
                 await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+            });
+
+            it("stops syncing and says so, rather than reload, when the saved position cannot be fenced", async () => {
+                vi.spyOn(SlidingSyncManager.instance, "hasPrefetchedSnapshot").mockResolvedValue(true);
+                vi.spyOn(SlidingSyncManager.instance, "knownServerSupport")
+                    .mockReturnValueOnce(true)
+                    .mockReturnValue(false);
+                vi.spyOn(SlidingSyncManager.instance, "serverOffersSlidingSync").mockResolvedValue(false);
+                vi.spyOn(SlidingSyncManager.instance, "setup").mockResolvedValue(undefined);
+                vi.spyOn(SlidingSyncManager.instance, "isActiveFor").mockReturnValue(true);
+                const shutdown = vi.spyOn(SlidingSyncManager.instance, "shutdown").mockResolvedValue(undefined);
+                const createDialog = vi.spyOn(Modal, "createDialog").mockReturnValue(undefined as never);
+                const reload = vi.fn();
+                vi.spyOn(PlatformPeg, "get").mockReturnValue({ reload } as unknown as BasePlatform);
+                vi.spyOn(ResumeSession.instance, "invalidate").mockRejectedValue(new Error("blocked"));
+                testPeg.safeGet().stopClient = vi.fn();
+                await testPeg.start();
+                await vi.waitFor(() => expect(createDialog).toHaveBeenCalledOnce());
+                for (let i = 0; i < 10; i++) await Promise.resolve();
+                // The position stays trusted: a reload would sync past it.
+                expect(reload).not.toHaveBeenCalled();
+                expect(shutdown).toHaveBeenCalled();
+                expect(testPeg.safeGet().stopClient).toHaveBeenCalled();
             });
 
             it("does not reload when the server's new answer could not be kept, which would reload every time", async () => {
