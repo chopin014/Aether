@@ -1120,7 +1120,7 @@ diff --git a/src/models/room.ts b/src/models/room.ts
 diff --git a/src/sync.ts b/src/sync.ts
 --- a/src/sync.ts
 +++ b/src/sync.ts
-@@ -605,7 +605,13 @@
+@@ -605,7 +605,13 @@ export class SyncApi {
      private getPushRules = async (): Promise<void> => {
          try {
              this.syncOpts.logger.debug("Getting push rules...");
@@ -1135,7 +1135,7 @@ diff --git a/src/sync.ts b/src/sync.ts
              this.syncOpts.logger.debug("Got push rules");
  
              this.client.pushRules = result;
-@@ -853,10 +859,10 @@
+@@ -853,10 +859,10 @@ export class SyncApi {
              this.syncOpts.logger.error("Error processing cached sync", e);
          }
  
@@ -1148,7 +1148,7 @@ diff --git a/src/sync.ts b/src/sync.ts
              this.updateSyncState(SyncState.Prepared, syncEventData);
          }
      }
-@@ -1267,9 +1273,30 @@
+@@ -1267,9 +1273,30 @@ export class SyncApi {
              }),
          );
  
@@ -1181,7 +1181,7 @@ diff --git a/src/sync.ts b/src/sync.ts
                  const room = joinObj.room;
                  const stateEvents = this.mapSyncEventsFormat(joinObj.state, room);
                  const stateAfterEvents = this.mapSyncEventsFormat(joinObj["org.matrix.msc4222.state_after"], room);
-@@ -1521,6 +1548,8 @@
+@@ -1521,6 +1548,8 @@ export class SyncApi {
              }),
          );
  
@@ -1190,6 +1190,22 @@ diff --git a/src/sync.ts b/src/sync.ts
          // Handle leaves (e.g. kicked rooms)
          await Promise.all(
              leaveRooms.map(async (leaveObj) => {
+@@ -2016,6 +2045,7 @@ export async function processSyncCryptoChanges(
+     client: MatrixClient,
+     cryptoCallbacks: SyncCryptoCallbacks | undefined,
+     changes: SyncCryptoChanges,
++    strict = false,
+ ): Promise<void> {
+     const toDeviceEvents = changes.toDeviceEvents.filter(noUnsafeEventProps);
+ 
+@@ -2024,6 +2054,7 @@ export async function processSyncCryptoChanges(
+         try {
+             receivedToDeviceMessages = await cryptoCallbacks.processSyncChanges({ ...changes, toDeviceEvents });
+         } catch (e) {
++            if (strict) throw e;
+             // Don't let a failure in the crypto layer stop the rest of the sync response from being processed: the
+             // sync token has already been advanced, so the room data would otherwise be lost.
+             logger.error("Error passing sync changes to the crypto layer", e);
 diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
 --- a/src/sliding-sync-sdk.ts
 +++ b/src/sliding-sync-sdk.ts
@@ -1211,11 +1227,12 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
  import {
      type IMinimalEvent,
      type IRoomEvent,
-@@ -49,13 +49,16 @@ import {
+@@ -49,13 +49,17 @@ import {
      type MSC3575SlidingSyncResponse,
      type SlidingSync,
      SlidingSyncEvent,
 +    type SlidingSyncSnapshot,
++    type SlidingSyncResume,
      SlidingSyncState,
 +    yieldToEventLoop,
  } from "./sliding-sync.ts";
@@ -1229,7 +1246,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
  
  // Number of consecutive failed syncs that will lead to a syncState of ERROR as opposed
  // to RECONNECTING. This is needed to inform the client of server issues when the
-@@ -83,6 +86,11 @@ class E2EESyncChangesCollector {
+@@ -83,12 +87,22 @@ class E2EESyncChangesCollector {
      private toDeviceEvents: IToDeviceEvent[] = [];
      private e2ee?: ExtensionE2EEResponse;
      private hasChanges = false;
@@ -1241,7 +1258,18 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
  
      public constructor(
          private readonly client: MatrixClient,
-@@ -99,13 +107,66 @@ class E2EESyncChangesCollector {
++        private readonly slidingSync: SlidingSync,
+         private readonly cryptoCallbacks?: SyncCryptoCallbacks,
+     ) {}
+ 
++    public get strict(): boolean {
++        return this.slidingSync.isCheckpointing;
++    }
++
+     public onToDeviceEvents(events: IToDeviceEvent[]): void {
+         this.toDeviceEvents = events;
+         this.hasChanges = true;
+@@ -99,13 +113,67 @@ class E2EESyncChangesCollector {
          this.hasChanges = true;
      }
  
@@ -1291,6 +1319,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
 +                    break;
 +                } catch (error) {
 +                    if (this.stopped) return;
++                    if (this.strict) throw error;
 +                    logger.warn("E2EE: could not mark device lists out of date; trying again", error);
 +                }
 +                let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1309,7 +1338,23 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
          const toDeviceEvents = this.toDeviceEvents;
          const e2ee = this.e2ee;
          this.toDeviceEvents = [];
-@@ -127,10 +188,7 @@ class E2EESyncChangesCollector {
+@@ -121,16 +189,22 @@ class E2EESyncChangesCollector {
+             unusedFallbackKeys:
+                 e2ee?.device_unused_fallback_key_types ?? e2ee?.["org.matrix.msc2732.device_unused_fallback_key_types"],
+             useMsc4186: true,
+-        });
++        }, this.strict);
++        if (this.strict) {
++            if (this.stopped) return;
++            // Rust can log a device-list update failure without rejecting processSyncChanges.
++            const lists = e2ee?.device_lists;
++            if (lists?.changed?.length || lists?.left?.length) {
++                await this.cryptoCallbacks!.markAllTrackedUsersAsDirty();
++                if (this.stopped) return;
++            }
++        }
+         this.cryptoCallbacks?.onSyncCompleted({});
+     }
  }
  
  class ExtensionE2EE implements Extension<ExtensionE2EERequest, ExtensionE2EEResponse> {
@@ -1321,7 +1366,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
  
      public name(): string {
          return "e2ee";
-@@ -149,7 +207,9 @@ class ExtensionE2EE implements Extension<ExtensionE2EERequest, ExtensionE2EEResp
+@@ -149,7 +223,9 @@ class ExtensionE2EE implements Extension<ExtensionE2EERequest, ExtensionE2EEResp
              // to encrypt for new devices. This is an expensive call, so we should
              // really really remember `?pos=` wherever possible.
              logger.log("ExtensionE2EE: invalidating all device lists due to missing 'pos'");
@@ -1332,7 +1377,36 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
          }
          return {
              enabled: true, // this is sticky so only send it on the initial request
-@@ -254,28 +314,52 @@ class ExtensionAccountData implements Extension<ExtensionAccountDataRequest, Ext
+@@ -178,6 +254,7 @@ type ExtensionToDeviceResponse = {
+ 
+ class ExtensionToDevice implements Extension<ExtensionToDeviceRequest, ExtensionToDeviceResponse> {
+     private nextBatch: string | null = null;
++    private candidate?: string;
+ 
+     public constructor(private readonly collector: E2EESyncChangesCollector) {}
+ 
+@@ -199,7 +276,19 @@ class ExtensionToDevice implements Extension<ExtensionToDeviceRequest, Extension
+ 
+     public async onResponse(data: ExtensionToDeviceResponse): Promise<void> {
+         this.collector.onToDeviceEvents(data["events"] || []);
+-        this.nextBatch = data.next_batch;
++        if (!this.collector.strict) {
++            this.nextBatch = data.next_batch;
++        } else if (typeof data.next_batch === "string" && data.next_batch) {
++            this.candidate = data.next_batch;
++        } else if (data.events?.length) {
++            throw new Error("Missing to-device cursor");
++        }
++    }
++
++    public onCommitted(): void {
++        // Only this running connection acknowledges inbox delivery. A restart always asks without since.
++        this.nextBatch = this.candidate ?? this.nextBatch;
++        this.candidate = undefined;
+     }
+ 
+     public async onResponseComplete(): Promise<void> {
+@@ -254,28 +343,52 @@ class ExtensionAccountData implements Extension<ExtensionAccountDataRequest, Ext
      }
  
      private processGlobalAccountData(globalAccountData: IMinimalEvent[]): void {
@@ -1404,7 +1478,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
  type ExtensionTypingRequest = {
      enabled: boolean;
  };
-@@ -375,6 +459,87 @@ type ExtensionStickyEventsResponse = {
+@@ -375,6 +488,87 @@ type ExtensionStickyEventsResponse = {
   * outside the list window. Sticky events already in a room's timeline are excluded here, so
   * `processRoomData` picks those up separately.
   */
@@ -1492,7 +1566,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
  class ExtensionStickyEvents implements Extension<ExtensionStickyEventsRequest, ExtensionStickyEventsResponse> {
      private nextBatch?: string;
  
-@@ -417,6 +582,11 @@ class ExtensionStickyEvents implements Extension<ExtensionStickyEventsRequest, E
+@@ -417,6 +611,11 @@ class ExtensionStickyEvents implements Extension<ExtensionStickyEventsRequest, E
      }
  }
  
@@ -1504,7 +1578,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
  /**
   * A copy of SyncApi such that it can be used as a drop-in replacement for sync v2. For the actual
   * sliding sync API, see sliding-sync.ts or the class SlidingSync.
-@@ -428,7 +598,26 @@ export class SlidingSyncSdk {
+@@ -428,7 +627,26 @@ export class SlidingSyncSdk {
      private syncStateData?: ISyncStateData;
      private lastPos: string | null = null;
      private failCount = 0;
@@ -1531,19 +1605,20 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
  
      public constructor(
          private readonly slidingSync: SlidingSync,
-@@ -445,9 +634,11 @@ export class SlidingSyncSdk {
+@@ -445,9 +663,11 @@ export class SlidingSyncSdk {
  
          this.slidingSync.on(SlidingSyncEvent.Lifecycle, this.onLifecycle.bind(this));
          this.slidingSync.on(SlidingSyncEvent.RoomData, this.onRoomData.bind(this));
 +        this.client.on(ClientEvent.DeleteRoom, this.onDeleteRoom);
          // The `e2ee` and `to_device` extensions feed a shared collector, so that the crypto layer sees all the
          // encryption-relevant data from a response in a single call.
-         const e2eeCollector = new E2EESyncChangesCollector(this.client, this.syncOpts.cryptoCallbacks);
+-        const e2eeCollector = new E2EESyncChangesCollector(this.client, this.syncOpts.cryptoCallbacks);
++        const e2eeCollector = new E2EESyncChangesCollector(this.client, this.slidingSync, this.syncOpts.cryptoCallbacks);
 +        this.e2eeCollector = e2eeCollector;
          const extensions: Extension<any, any>[] = [
              new ExtensionToDevice(e2eeCollector),
              new ExtensionAccountData(this.client),
-@@ -455,28 +646,41 @@ export class SlidingSyncSdk {
+@@ -455,28 +675,41 @@ export class SlidingSyncSdk {
              new ExtensionReceipts(this.client),
              new ExtensionStickyEvents(this.client),
          ];
@@ -1599,7 +1674,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
      }
  
      private onLifecycle(state: SlidingSyncState, resp: MSC3575SlidingSyncResponse | null, err?: Error): void {
-@@ -490,7 +694,7 @@ export class SlidingSyncSdk {
+@@ -490,7 +723,7 @@ export class SlidingSyncSdk {
                      break;
                  }
                  // Element won't stop showing the initial loading spinner unless we fire SyncState.Prepared
@@ -1608,7 +1683,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
                      this.updateSyncState(SyncState.Prepared, {
                          oldSyncToken: undefined,
                          nextSyncToken: resp.pos,
-@@ -512,7 +716,8 @@ export class SlidingSyncSdk {
+@@ -512,7 +745,8 @@ export class SlidingSyncSdk {
                  if (err) {
                      this.failCount += 1;
                      this.updateSyncState(
@@ -1618,7 +1693,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
                          {
                              error: new MatrixError(err),
                          },
-@@ -651,7 +856,12 @@ export class SlidingSyncSdk {
+@@ -651,7 +885,12 @@ export class SlidingSyncSdk {
          return false;
      }
  
@@ -1632,7 +1707,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
          roomData = ensureNameEvent(client, room.roomId, roomData);
          const stateEvents = mapEvents(this.client, room.roomId, roomData.required_state);
          // Prevent events from being decrypted ahead of time
-@@ -659,6 +869,8 @@ export class SlidingSyncSdk {
+@@ -659,6 +898,8 @@ export class SlidingSyncSdk {
          // room::decryptCriticalEvent is in charge of decrypting all the events
          // required for a client to function properly
          let timelineEvents = mapEvents(this.client, room.roomId, roomData.timeline, false);
@@ -1641,7 +1716,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
          const ephemeralEvents: MatrixEvent[] = []; // TODO this.mapSyncEventsFormat(joinObj.ephemeral);
  
          // TODO: handle threaded / beacon events
-@@ -669,6 +881,8 @@ export class SlidingSyncSdk {
+@@ -669,6 +910,8 @@ export class SlidingSyncSdk {
          // necessarily set `initial` in the latter case, so without checking `expanded_timeline` the older events would
          // be appended after the newer ones we already have.
          const expandedTimeline = roomData.expanded_timeline || roomData.unstable_expanded_timeline;
@@ -1650,7 +1725,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
          if (roomData.limited || roomData.initial || expandedTimeline) {
              // we should not know about any of these timeline entries if this is a genuinely new room.
              // If we do, then we've effectively done scrollback.
-@@ -703,20 +917,33 @@ export class SlidingSyncSdk {
+@@ -703,20 +946,33 @@ export class SlidingSyncSdk {
                      newEvents.unshift(recvEvent);
                  }
              }
@@ -1690,7 +1765,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
              // We track unread notifications ourselves in encrypted rooms, so don't
              // bother setting it here. We trust our calculations better than the
              // server's for this case, and therefore will assume that our non-zero
-@@ -738,7 +965,11 @@ export class SlidingSyncSdk {
+@@ -738,7 +994,11 @@ export class SlidingSyncSdk {
  
          if (roomData.invite_state) {
              const inviteStateEvents = mapEvents(this.client, room.roomId, roomData.invite_state);
@@ -1702,7 +1777,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
              if (roomData.initial) {
                  room.recalculate();
                  this.client.store.storeRoom(room);
-@@ -750,9 +981,15 @@ export class SlidingSyncSdk {
+@@ -750,9 +1010,15 @@ export class SlidingSyncSdk {
              return;
          }
  
@@ -1719,7 +1794,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
              room.getLiveTimeline().setPaginationToken(roomData.prev_batch ?? null, EventTimeline.BACKWARDS);
          }
  
-@@ -809,14 +1046,49 @@ export class SlidingSyncSdk {
+@@ -809,14 +1075,49 @@ export class SlidingSyncSdk {
              }
          } */
  
@@ -1771,7 +1846,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
  
          room.setMSC4186SummaryData(roomData.heroes, roomData.joined_count, roomData.invited_count);
  
-@@ -825,6 +1097,19 @@ export class SlidingSyncSdk {
+@@ -825,6 +1126,19 @@ export class SlidingSyncSdk {
          room._unstable_addStickyEvents(timelineEvents.filter((e) => e.unstableStickyInfo !== undefined));
  
          room.recalculate();
@@ -1791,7 +1866,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
          if (roomData.initial) {
              client.store.storeRoom(room);
              client.emit(ClientEvent.Room, room);
-@@ -832,17 +1117,15 @@ export class SlidingSyncSdk {
+@@ -832,17 +1146,15 @@ export class SlidingSyncSdk {
  
          // check if any timeline events should bing and add them to the notifEvents array:
          // we'll purge this once we've fully processed the sync response
@@ -1816,7 +1891,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
          ephemeralEvents.forEach(function (e) {
              client.emit(ClientEvent.Event, e);
          });
-@@ -853,6 +1136,82 @@ export class SlidingSyncSdk {
+@@ -853,6 +1165,82 @@ export class SlidingSyncSdk {
          room.decryptCriticalEvents();
      }
  
@@ -1899,7 +1974,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
      /**
       * Injects events into a room's model.
       * @param stateEventList - A list of state events. This is the state
-@@ -887,20 +1246,11 @@ export class SlidingSyncSdk {
+@@ -887,20 +1275,11 @@ export class SlidingSyncSdk {
              liveTimeline.initialiseState(stateEventList);
          }
  
@@ -1924,7 +1999,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
              room.oldState.setStateEvents(stateEventList);
              room.currentState.setStateEvents(stateEventList);
          }
-@@ -931,6 +1281,13 @@ export class SlidingSyncSdk {
+@@ -931,6 +1310,13 @@ export class SlidingSyncSdk {
                  addToState: false,
              });
          }
@@ -1938,7 +2013,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
  
          room.recalculate();
  
-@@ -982,6 +1339,8 @@ export class SlidingSyncSdk {
+@@ -982,21 +1368,206 @@ export class SlidingSyncSdk {
      }
  
      public retryImmediately(): boolean {
@@ -1947,8 +2022,12 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
          return true;
      }
  
-@@ -991,12 +1350,193 @@ export class SlidingSyncSdk {
-     public async sync(): Promise<void> {
+     /**
+      * Main entry point. Blocks until stop() is called.
+      */
+-    public async sync(): Promise<void> {
++    public async sync(resume?: SlidingSyncResume): Promise<void> {
++        if (resume && !this.syncOpts.cryptoCallbacks) throw new Error("Checkpointing requires crypto");
          this.syncOpts.logger.debug("Sliding sync init loop");
  
 -        //   1) We need to get push rules so we can check if events should bing as we get
@@ -1958,7 +2037,8 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
 +        // rooms shown first are in place and push rules have loaded, so notification and crypto processing stay
 +        // behind the rule gate. Each room's live data lands on top of its saved data.
 +        const shownFirst = this.restoreSnapshot();
-+        await this.slidingSync.start(Promise.all([this.preparePushRules(), shownFirst]).then(() => undefined));
++        const ready = Promise.all([this.preparePushRules(), shownFirst]).then(() => undefined);
++        await this.slidingSync.start(ready, resume);
 +    }
 +
 +    /**
@@ -2145,7 +2225,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
                  this.syncOpts.logger.debug("Got push rules");
                  this.client.pushRules = result;
                  break;
-@@ -1005,11 +1545,20 @@ export class SlidingSyncSdk {
+@@ -1005,11 +1576,20 @@ export class SlidingSyncSdk {
                  if (this.shouldAbortSync(<MatrixError>err)) {
                      return;
                  }
@@ -2169,7 +2249,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
      }
  
      /**
-@@ -1017,7 +1566,16 @@ export class SlidingSyncSdk {
+@@ -1017,7 +1597,16 @@ export class SlidingSyncSdk {
       */
      public stop(): void {
          this.syncOpts.logger.debug("SyncApi.stop");
@@ -2186,7 +2266,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
      }
  
      /**
-@@ -1099,6 +1657,22 @@ function ensureNameEvent(client: MatrixClient, roomId: string, roomData: MSC3575
+@@ -1099,6 +1688,22 @@ function ensureNameEvent(client: MatrixClient, roomId: string, roomData: MSC3575
      return roomData;
  }
  
@@ -2212,7 +2292,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
 diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
 --- a/src/sliding-sync.ts
 +++ b/src/sliding-sync.ts
-@@ -16,10 +16,10 @@
+@@ -16,10 +16,10 @@ limitations under the License.
  
  import { logger } from "./logger.ts";
  import { type MatrixClient } from "./client.ts";
@@ -2225,7 +2305,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
  
  // /sync requests allow you to set a timeout= but the request may continue
  // beyond that and wedge forever, so we need to track how long we are willing
-@@ -27,6 +27,10 @@
+@@ -27,6 +27,10 @@ import { type HTTPError } from "./http-api/index.ts";
  // to determine the max time we're willing to wait.
  const BUFFER_PERIOD_MS = 10 * 1000;
  
@@ -2236,7 +2316,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
  export const MSC3575_WILDCARD = "*";
  export const MSC3575_STATE_KEY_ME = "$ME";
  export const MSC3575_STATE_KEY_LAZY = "$LAZY";
-@@ -55,6 +59,34 @@
+@@ -55,6 +59,34 @@ export interface MSC3575Filter {
      not_tags?: string[];
  }
  
@@ -2271,7 +2351,33 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
  /**
   * Represents a list subscription.
   */
-@@ -296,6 +328,11 @@
+@@ -70,6 +102,7 @@ export interface MSC3575List extends MSC3575RoomSubscription {
+  */
+ export interface MSC3575SlidingSyncRequest {
+     // json body params
++    conn_id?: string;
+     lists?: Record<string, MSC3575List>;
+     unsubscribe_rooms?: string[];
+     room_subscriptions?: Record<string, MSC3575RoomSubscription>;
+@@ -144,6 +177,8 @@ export enum SlidingSyncState {
+      * Fired by SlidingSyncEvent.Lifecycle event immediately before processing the response.
+      */
+     RequestFinished = "FINISHED",
++    /** The initial position was rejected. The caller must discard it before starting a new connection. */
++    ResumeRejected = "RESUME_REJECTED",
+     /**
+      * Fired by SlidingSyncEvent.Lifecycle event immediately after all room data listeners have been
+      * invoked, but before list listeners.
+@@ -270,6 +305,8 @@ export interface Extension<Req extends object, Res extends object> {
+      * `to_device`) to act once the whole response has been seen.
+      */
+     onResponseComplete?(): Promise<void>;
++    /** Promote extension cursors only after the response was durably checkpointed. */
++    onCommitted?(): void;
+ }
+ 
+ /**
+@@ -296,6 +333,11 @@ export enum SlidingSyncEvent {
       *  - SlidingSyncState.Complete: Fires after the response has been processed.
       */
      Lifecycle = "SlidingSync.Lifecycle",
@@ -2283,7 +2389,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
  }
  
  export type SlidingSyncEventHandlerMap = {
-@@ -305,8 +342,58 @@
+@@ -305,8 +347,71 @@ export type SlidingSyncEventHandlerMap = {
          resp: MSC3575SlidingSyncResponse | null,
          err?: Error,
      ) => void;
@@ -2335,17 +2441,36 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
 +
 +/** What a request carried, for whoever applies its response. */
 +export interface SlidingSyncSentRequest {
++    /** In checkpoint mode, the actual answered lists and subscription revisions, before any resends. */
++    lists?: Readonly<Record<string, MSC3575List>>;
++    revisions?: ReadonlyMap<string, number>;
++    shape?: string;
 +    /** Every room subscription the request carried, by room ID, frozen as it was sent. */
 +    roomSubscriptions: ReadonlyMap<string, Readonly<MSC3575RoomSubscription>>;
++}
++
++/** A validated starting point, or a new connection if pos is absent. */
++export interface SlidingSyncResume {
++    pos?: string;
++    connId: string;
++    shape: string;
++    /** Reject to end this loop without acknowledging the response. */
++    checkpoint(response: MSC3575SlidingSyncResponse): Promise<void>;
 +}
 +
  /**
   * SlidingSync is a high-level data structure which controls the majority of sliding sync.
   * It has no hooks into JS SDK except for needing a MatrixClient to perform the HTTP request.
-@@ -317,13 +404,24 @@
+@@ -317,13 +422,30 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
      private lists: Map<string, SlidingList>;
      private listModifiedCount = 0;
      private terminated = false;
++    private checkpointing = false;
++
++    /** Whether extension failures must prevent acknowledgement. */
++    public get isCheckpointing(): boolean {
++        return this.checkpointing;
++    }
 +    private readonly stopped = Promise.withResolvers<void>();
      // flag set when resend() is called because we cannot rely on detecting AbortError in JS SDK :(
      private needsResend = false;
@@ -2368,7 +2493,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
  
      // map of custom subscription name to the subscription
      private customSubscriptions: Map<string, MSC3575RoomSubscription> = new Map();
-@@ -332,6 +430,8 @@
+@@ -332,6 +454,8 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
  
      private pendingReq?: Promise<MSC3575SlidingSyncResponse>;
      private abortController?: AbortController;
@@ -2377,7 +2502,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
  
      /**
       * Create a new sliding sync instance
-@@ -363,11 +463,29 @@
+@@ -363,11 +487,29 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
       * @param sub - The subscription information.
       */
      public addCustomSubscription(name: string, sub: MSC3575RoomSubscription): void {
@@ -2411,7 +2536,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
      }
  
      /**
-@@ -378,14 +496,22 @@
+@@ -378,14 +520,22 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
       * will be used.
       */
      public useCustomSubscription(roomId: string, name: string): void {
@@ -2441,7 +2566,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
      }
  
      /**
-@@ -465,6 +591,54 @@
+@@ -465,6 +615,54 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
          return new Set(Array.from(this.desiredRoomSubscriptions));
      }
  
@@ -2496,7 +2621,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
      /**
       * Modify the room subscriptions for the sync API. Calling this function will interrupt the
       * /sync request to resend new subscriptions. If the /sync stream has not started, this will
-@@ -472,7 +646,18 @@
+@@ -472,7 +670,18 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
       * @param s - The new desired room subscriptions.
       */
      public modifyRoomSubscriptions(s: Set<string>): void {
@@ -2516,7 +2641,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
          this.resend();
      }
  
-@@ -482,8 +667,11 @@
+@@ -482,8 +691,11 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
       * @param rs - The new room subscription fields to fetch.
       */
      public modifyRoomSubscriptionInfo(rs: MSC3575RoomSubscription): void {
@@ -2529,7 +2654,26 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
          this.resend();
      }
  
-@@ -569,6 +757,7 @@
+@@ -547,7 +759,17 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+         if (!roomData.timeline) {
+             roomData.timeline = [];
+         }
+-        await this.emitPromised(SlidingSyncEvent.RoomData, roomId, roomData);
++        if (!this.checkpointing) {
++            await this.emitPromised(SlidingSyncEvent.RoomData, roomId, roomData);
++            return;
++        }
++        // emitPromised ignores failures. Wait for every listener before reporting a failed room.
++        const results = await Promise.allSettled(
++            this.listeners(SlidingSyncEvent.RoomData).map(async (listener) => listener(roomId, roomData)),
++        );
++        for (const result of results) {
++            if (result.status === "rejected") throw result.reason;
++        }
+     }
+ 
+     /**
+@@ -569,6 +791,7 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
       */
      public resend(): void {
          this.needsResend = true;
@@ -2537,7 +2681,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
          this.abortController?.abort();
          this.abortController = new AbortController();
      }
-@@ -578,12 +767,21 @@
+@@ -578,12 +801,21 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
       */
      public stop(): void {
          this.terminated = true;
@@ -2559,7 +2703,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
      /**
       * Re-setup this connection e.g in the event of an expired session.
       */
-@@ -593,22 +791,50 @@
+@@ -593,60 +825,110 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
          this.lists.forEach((l) => {
              l.setModified(true);
          });
@@ -2576,7 +2720,8 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
 +     * Rejection stops the sync without processing the response.
       */
 -    public async start(): Promise<void> {
-+    public async start(processingReady?: Promise<void>): Promise<void> {
++    public async start(processingReady?: Promise<void>, resume?: SlidingSyncResume): Promise<void> {
++        this.checkpointing = !!resume;
          this.abortController = new AbortController();
 +        // Attach the rejection handler immediately, even if the first HTTP request is still pending.
 +        let ready = processingReady?.then(
@@ -2588,7 +2733,9 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
 +            },
 +        );
  
-         let currentPos: string | undefined;
+-        let currentPos: string | undefined;
++        let currentPos = resume?.pos;
++        let resuming = currentPos !== undefined;
 +        // Consecutive rejected requests, other than for an expired connection, to back off between fresh starts.
 +        let rejectedRequests = 0;
 +        // Requests in a row that failed otherwise, such as with a server error or no connection.
@@ -2613,8 +2760,9 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
                  const reqLists: Record<string, MSC3575List> = {};
                  this.lists.forEach((l: SlidingList, key: string) => {
                      reqLists[key] = l.getList(true);
-@@ -616,37 +842,50 @@
+                 });
                  const reqBody: MSC3575SlidingSyncRequest = {
++                    ...(resume && { conn_id: resume.connId }),
                      lists: reqLists,
                      pos: currentPos,
 -                    timeout: this.timeoutMS,
@@ -2651,6 +2799,11 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
                      }
                  }
 -                this.pendingReq = this.client.slidingSync(reqBody, this.proxyBaseUrl, this.abortController.signal);
++                const snapshot = resume && {
++                    lists: frozenCopy(reqLists),
++                    revisions: new Map([...sent].map(([id, sub]) => [id, sub.revision])),
++                    shape: resume.shape,
++                };
 +                requestSent = true;
 +                const signal = this.abortController.signal;
 +                this.pendingReq = this.client.slidingSync(reqBody, this.proxyBaseUrl, signal);
@@ -2663,9 +2816,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
 +                    const canProcess = await Promise.race([ready, this.stopped.promise.then(() => false)]);
 +                    if (!canProcess || this.terminated) return;
 +                    ready = undefined;
-                 }
--                for (const roomId of unsubscriptions) {
--                    this.confirmedRoomSubscriptions.delete(roomId);
++                }
 +                if (this.terminated) return;
 +                // Cancelled after its answer arrived, such as by a change made while the answer waited for the
 +                // startup gate: the answer is to a request that no longer stands. The server keeps the position it
@@ -2673,8 +2824,10 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
 +                if (signal.aborted) {
 +                    resp = undefined;
 +                    continue;
-+                }
-+                currentPos = resp.pos;
+                 }
+-                for (const roomId of unsubscriptions) {
+-                    this.confirmedRoomSubscriptions.delete(roomId);
++                if (!resume) currentPos = resp.pos;
 +                // The server has answered these subscriptions. A room unsubscribed meanwhile, subscribed afresh or
 +                // given another subscription is not confirmed by it.
 +                for (const [roomId, { revision }] of sent) {
@@ -2683,16 +2836,27 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
 +                    }
                  }
 +                this.sentRequests.set(resp, {
++                    ...snapshot,
 +                    roomSubscriptions: new Map([...sent].map(([roomId, { subscription }]) => [roomId, subscription])),
 +                });
                  // mark all these lists as having been sent as sticky so we don't keep sending sticky params
                  this.lists.forEach((l) => {
                      l.setModified(false);
-@@ -664,42 +903,74 @@
+@@ -664,42 +946,96 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
                  });
                  this.invokeLifecycleListeners(SlidingSyncState.RequestFinished, resp);
              } catch (err) {
 -                if ((<HTTPError>err).httpStatus) {
++                // Failures while processing a received response must never be retried as transport errors.
++                if (resume && (resp || !requestSent)) throw err;
++                if (resume && currentPos !== undefined &&
++                    ((err as HTTPError).httpStatus === 400 || (err as MatrixError).errcode === "M_UNKNOWN_POS")) {
++                    // Never reuse extension state for a new connection. The owner fences the checkpoint first.
++                    if (!resuming) throw err;
++                    this.invokeLifecycleListeners(SlidingSyncState.ResumeRejected, null, err as Error);
++                    this.stop();
++                    return;
++                }
 +                // The server never answered this request, so whatever it changed still needs an immediate answer.
 +                if (changed) this.requestChanged = true;
 +                const httpStatus = (<HTTPError>err).httpStatus;
@@ -2747,7 +2911,10 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
              }
 +            rejectedRequests = 0;
 +            failedRequests = 0;
++            if (resume && (typeof resp.pos !== "string" || !resp.pos)) throw new Error("Missing sliding sync position");
++            const position = resp.pos;
              await this.onPreExtensionsResponse(resp.extensions);
++            if (resume && this.terminated) return;
  
 +            // Rooms are applied in order, in slices of time with input and drawing let in between.
 +            let sliceStart = Date.now();
@@ -2760,11 +2927,20 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
 +                    sliceStart = Date.now();
 +                }
                  await this.invokeRoomDataListeners(roomId, resp.rooms[roomId]);
++                if (resume && this.terminated) return;
              }
  
              this.invokeLifecycleListeners(SlidingSyncState.Complete, resp);
              await this.onPostExtensionsResponse(resp.extensions);
++            if (resume && this.terminated) return;
 +            this.emit(SlidingSyncEvent.Applied, resp);
++            if (resume && !this.terminated) {
++                await resume.checkpoint(resp);
++                if (this.terminated) return;
++                currentPos = position;
++                resuming = false;
++                for (const extension of Object.values(this.extensions)) extension.onCommitted?.();
++            }
          }
      }
  }
