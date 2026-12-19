@@ -143,6 +143,22 @@ describe("ResumeSession", () => {
             await vi.waitFor(() => expect(locks.isHeld(OWNER_LOCK_NAME)).toBe(false));
         });
 
+        it("keeps the lock for work tracked while it waits for earlier work", async () => {
+            await session.acquire(() => true);
+            const write = Promise.withResolvers<void>();
+            session.trackOwnedWork(write.promise);
+            const releasing = session.release();
+            // Such as closing the stores once the client has stopped.
+            const closing = Promise.withResolvers<void>();
+            session.trackOwnedWork(closing.promise);
+            write.resolve();
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            expect(locks.isHeld(OWNER_LOCK_NAME)).toBe(true);
+            closing.resolve();
+            await releasing;
+            await vi.waitFor(() => expect(locks.isHeld(OWNER_LOCK_NAME)).toBe(false));
+        });
+
         it("gives the lock straight back when this window lost the session lock while waiting", async () => {
             await session.acquire(() => true);
             const next = new ResumeSession();

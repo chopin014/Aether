@@ -1062,6 +1062,38 @@ describe("Lifecycle", () => {
                 vi.unstubAllGlobals();
             }
         });
+
+        it("releases ownership only once the token refresh has settled and the stores are closed", async () => {
+            vi.spyOn(MatrixClientPeg, "get").mockReturnValue(mockClient);
+            const settled = Promise.withResolvers<boolean>();
+            vi.spyOn(AccessTokenRenewal, "settle").mockReturnValue(settled.promise);
+            const destroyed = Promise.withResolvers<void>();
+            vi.mocked(mockClient.store.destroy).mockReturnValue(destroyed.promise);
+            vi.spyOn(SlidingSyncManager.instance, "shutdown").mockResolvedValue(undefined);
+            vi.stubGlobal("navigator", {
+                ...navigator,
+                locks: { request: (_name: string, _options: unknown, callback: () => Promise<void>) => callback() },
+            });
+            const resume = ResumeSession.resetForTests();
+            await resume.acquire(() => true);
+            try {
+                const stopping = Lifecycle.onSessionLockStolen();
+                await new Promise((resolve) => setTimeout(resolve, 20));
+                // The refresh token may still change: the window taking over must not read it yet.
+                expect(resume.isOwner).toBe(true);
+                settled.resolve(true);
+                await vi.waitFor(() => expect(mockClient.store.destroy).toHaveBeenCalled());
+                await new Promise((resolve) => setTimeout(resolve, 20));
+                // The stores are still closing: the window taking over must not open them yet.
+                expect(resume.isOwner).toBe(true);
+                destroyed.resolve();
+                await stopping;
+                expect(resume.isOwner).toBe(false);
+            } finally {
+                ResumeSession.resetForTests();
+                vi.unstubAllGlobals();
+            }
+        });
     });
 
     describe("overwritelogin", () => {

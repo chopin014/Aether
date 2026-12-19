@@ -151,14 +151,21 @@ export async function onSessionLockStolen(): Promise<void> {
     // Nothing started for this window's resumable sync goes on: not the loop, a cache write or a wait for the lock.
     // Its last complete checkpoint is kept for the window taking over.
     const resume = ResumeSession.instance;
+    resume.retire();
     const stopping = SlidingSyncManager.instance.shutdown();
-    // The window taking over gets the resume lock only once the last cache write has finished.
+    const client = MatrixClientPeg.get();
+    const handingOver = (async (): Promise<void> => {
+        // A refresh under way replaces the refresh token. The instance taking over must read the new one, so it is
+        // stored before the session is handed over.
+        await AccessTokenRenewal.settle(client);
+        await stopMatrixClientAndStores().catch((error) => logger.warn("Could not close the stopped client", error));
+    })();
+    // The window taking over gets the resume lock only once the last cache write, the token refresh and the closing
+    // of the stores have finished, as well as startup work already under way, such as opening crypto.
     resume.trackOwnedWork(stopping);
+    resume.trackOwnedWork(handingOver);
     const releasing = resume.release();
-    // A refresh under way replaces the refresh token. The instance taking over must read the new one, so it is
-    // stored before the session is handed over.
-    await AccessTokenRenewal.settle(MatrixClientPeg.get());
-    stopMatrixClient();
+    await handingOver;
     await stopping;
     await releasing;
 }
@@ -1399,6 +1406,16 @@ export async function clearStorage(opts?: { deleteEverything?: boolean }): Promi
  * on MatrixClientPeg after stopping.
  */
 export function stopMatrixClient(unsetClient = true): void {
+    void stopMatrixClientAndStores(unsetClient).catch((error) =>
+        logger.warn("Could not close the stopped client", error),
+    );
+}
+
+/**
+ * {@link stopMatrixClient}, resolving once the stopped client's stores have been destroyed.
+ * @param unsetClient - True (default) to abandon the client and destroy its stores.
+ */
+async function stopMatrixClientAndStores(unsetClient = true): Promise<void> {
     stopDesktopVoiceSound();
     SDKContextClass.instance.legacyCallHandler.stop();
     SDKContextClass.instance.notifier.stop();
@@ -1439,7 +1456,7 @@ export function stopMatrixClient(unsetClient = true): void {
         if (unsetClient) {
             MatrixClientPeg.unset();
             void EventIndexPeg.unset();
-            void cli.store.destroy();
+            await cli.store.destroy();
         }
     }
 }

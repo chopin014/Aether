@@ -72,6 +72,8 @@ export class ResumeSession {
     private generationNumber = 0;
     // Work started inside the lock that must finish before it is released, such as the loop and the cache writer.
     private readonly ownedWork = new Set<Promise<unknown>>();
+    // Set once this window gives ownership up, such as on a takeover.
+    private released = false;
 
     /** The current generation. Work holding an older one must stop. */
     public get generation(): number {
@@ -86,6 +88,14 @@ export class ResumeSession {
     /** Retire the current generation, such as when the stored logins are wiped: nothing started before goes on. */
     public retire(): void {
         this.generationNumber++;
+    }
+
+    /**
+     * Whether this window gave resume up, such as when another window took its session over. Startup work begun
+     * before, such as opening crypto, must not go on.
+     */
+    public get isReleased(): boolean {
+        return this.released;
     }
 
     /** Whether this window holds the owner lock. */
@@ -134,6 +144,7 @@ export class ResumeSession {
                 }
                 const held = Promise.withResolvers<void>();
                 this.releaseLock = held.resolve;
+                this.released = false;
                 this.generationNumber++;
                 granted.resolve(true);
                 // Pending until released: the lock is held for as long as this window owns resume.
@@ -163,15 +174,16 @@ export class ResumeSession {
 
     /**
      * Give up ownership: in the calling task, retire the generation and stop waiting for the lock; release it once
-     * the owned work has settled.
+     * the owned work has settled, including work tracked while waiting.
      */
     public async release(): Promise<void> {
         this.generationNumber++;
+        this.released = true;
         this.acquiring?.cancel();
         this.acquiring = undefined;
         const release = this.releaseLock;
         if (!release) return;
-        await Promise.all(this.ownedWork);
+        while (this.ownedWork.size > 0) await Promise.all(this.ownedWork);
         if (this.releaseLock === release) {
             this.releaseLock = undefined;
             release();

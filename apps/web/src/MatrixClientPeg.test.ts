@@ -404,6 +404,44 @@ describe("MatrixClientPeg", () => {
                     expect(setup.mock.calls[0][3]).toBe(adoption);
                 });
 
+                it("keeps ownership until crypto has opened, and starts nothing more once the session is taken over", async () => {
+                    // This window owns resume.
+                    vi.stubGlobal("navigator", {
+                        ...navigator,
+                        locks: {
+                            request: (_name: string, _options: unknown, callback: () => Promise<void>) => callback(),
+                        },
+                    });
+                    try {
+                        const resume = ResumeSession.resetForTests();
+                        await resume.acquire(() => true);
+                        vi.spyOn(SlidingSyncManager.instance, "serverOffersSlidingSync").mockResolvedValue(true);
+                        const setup = vi.spyOn(SlidingSyncManager.instance, "setup").mockResolvedValue(undefined);
+                        const crypto = Promise.withResolvers<void>();
+                        vi.spyOn(testPeg.safeGet(), "initRustCrypto").mockReturnValue(crypto.promise);
+                        const starting = testPeg.start();
+                        await vi.waitFor(() => expect(testPeg.safeGet().initRustCrypto).toHaveBeenCalled());
+
+                        // Another window takes the session over while crypto is still opening.
+                        const releasing = resume.release();
+                        for (let i = 0; i < 10; i++) await Promise.resolve();
+                        // It must not open the same crypto store yet.
+                        expect(resume.isOwner).toBe(true);
+
+                        crypto.resolve();
+                        await expect(starting).rejects.toThrow("stopped while it was being started");
+                        await releasing;
+                        expect(resume.isOwner).toBe(false);
+                        expect(setup).not.toHaveBeenCalled();
+                        expect(testPeg.safeGet().startClient).not.toHaveBeenCalled();
+                        expect(
+                            (testPeg as unknown as { persistentCryptoClient?: MatrixClient }).persistentCryptoClient,
+                        ).toBeUndefined();
+                    } finally {
+                        vi.unstubAllGlobals();
+                    }
+                });
+
                 it("sets the manager up without an adoption for an ordinary start", async () => {
                     vi.spyOn(SlidingSyncManager.instance, "serverOffersSlidingSync").mockResolvedValue(true);
                     vi.spyOn(ResumeSession.instance, "plan").mockResolvedValue({ kind: "ordinary" });

@@ -245,10 +245,22 @@ class MatrixClientPegClass implements IMatrixClientPeg {
     /**
      * Implementation of {@link IMatrixClientPeg.assign}.
      */
-    public async assign(assignOpts: MatrixClientPegAssignOpts = {}): Promise<IStartClientOpts> {
+    public assign(assignOpts: MatrixClientPegAssignOpts = {}): Promise<IStartClientOpts> {
+        return ownedStartup(this.assignClient(assignOpts));
+    }
+
+    /** Throw if the client being started was stopped, or this window gave its session up, meanwhile. */
+    private checkStillStarting(client: MatrixClient): void {
+        if (this.matrixClient !== client || ResumeSession.instance.isReleased) {
+            throw new Error("MatrixClientPeg: the client stopped while it was being started");
+        }
+    }
+
+    private async assignClient(assignOpts: MatrixClientPegAssignOpts): Promise<IStartClientOpts> {
         if (!this.matrixClient) {
             throw new Error("createClient must be called first");
         }
+        const startingClient = this.matrixClient;
 
         // An access token that has expired, or soon will, is renewed while the stores open. Requests made meanwhile,
         // such as for the push rules below, wait for it rather than fail with an unknown token first.
@@ -282,6 +294,7 @@ class MatrixClientPegClass implements IMatrixClientPeg {
         const [store, crypto] = await Promise.allSettled([storeReady, cryptoReady]);
         if (store.status === "rejected") throw store.reason;
         if (crypto.status === "rejected") throw crypto.reason;
+        this.checkStillStarting(startingClient);
 
         const opts = utils.deepCopy(this.opts);
         // Both sync protocols await the rules only before processing events, so stored data and the first request
@@ -369,6 +382,7 @@ class MatrixClientPegClass implements IMatrixClientPeg {
                 ),
             SlidingSyncManager.instance.liveCache,
         );
+        this.checkStillStarting(client);
         if (slidingSyncOn && !useSlidingSync) {
             // The saved rooms read early are not needed.
             SlidingSyncManager.instance.discardPrefetchedSnapshot();
@@ -379,6 +393,7 @@ class MatrixClientPegClass implements IMatrixClientPeg {
                 plan.kind === "resume"
                     ? await SlidingSyncManager.instance.adoptForResume(client, plan.context)
                     : undefined;
+            this.checkStillStarting(client);
             opts.slidingSync = await SlidingSyncManager.instance.setup(
                 this.matrixClient,
                 this.getInitialRoomId(),
@@ -567,7 +582,8 @@ class MatrixClientPegClass implements IMatrixClientPeg {
         }
 
         this.persistentCryptoClient = undefined;
-        await this.matrixClient.initRustCrypto({
+        const client = this.matrixClient;
+        await client.initRustCrypto({
             // Explicit: only a crypto store that outlives the page lets a sliding sync position be resumed.
             useIndexedDB: true,
             storageKey: opts.rustCryptoStoreKey,
@@ -576,6 +592,8 @@ class MatrixClientPegClass implements IMatrixClientPeg {
             x509Signer: opts.x509?.signer,
             x509Validity: opts.x509?.validity,
         });
+        // A window taking the session over waits for this, then opens the same crypto store: nothing goes on here.
+        this.checkStillStarting(client);
 
         StorageManager.setCryptoInitialised(true);
         this.persistentCryptoClient = this.matrixClient;
@@ -600,7 +618,11 @@ class MatrixClientPegClass implements IMatrixClientPeg {
     /**
      * Implementation of {@link IMatrixClientPeg.start}.
      */
-    public async start(assignOpts?: MatrixClientPegAssignOpts): Promise<void> {
+    public start(assignOpts?: MatrixClientPegAssignOpts): Promise<void> {
+        return ownedStartup(this.startSyncing(assignOpts));
+    }
+
+    private async startSyncing(assignOpts?: MatrixClientPegAssignOpts): Promise<void> {
         const opts = await this.assign(assignOpts);
 
         logger.log(`MatrixClientPeg: really starting MatrixClient`);
@@ -616,6 +638,15 @@ class MatrixClientPegClass implements IMatrixClientPeg {
         }
         logger.log(`MatrixClientPeg: MatrixClient started`);
     }
+}
+
+/**
+ * Keep the resume owner lock until a start settles: a window taking the session over waits for it, crypto included,
+ * before it opens the same stores.
+ */
+function ownedStartup<T>(starting: Promise<T>): Promise<T> {
+    ResumeSession.instance.trackOwnedWork(starting);
+    return starting;
 }
 
 /**
