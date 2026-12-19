@@ -243,7 +243,7 @@ export function RemotePlayGame({ vm, state, hostName, stage }: RemotePlayGamePro
                     cyclePreference={cyclePreference}
                 />
             )}
-            {fullscreen && stage ? (
+            {stage?.session ? (
                 <>
                     {voiceOverlay !== "off" && <VoiceOverlay members={stage.members} overlay={voiceOverlay} />}
                     <PlayApplet
@@ -300,13 +300,12 @@ export function RemotePlayGame({ vm, state, hostName, stage }: RemotePlayGamePro
                     {stage && (
                         <button
                             type="button"
-                            className={styles.iconButton}
-                            aria-label={_t("desktop|remote_play|play_fullscreen")}
-                            title={_t("desktop|remote_play|play_fullscreen")}
-                            onClick={() => stage.toggleFullscreen()}
-                            data-testid="remote-play-fullscreen"
+                            className={styles.primaryButton}
+                            onClick={() => stage.openSession()}
+                            data-testid="remote-play-open-session"
                         >
-                            <ExpandIcon width={18} height={18} />
+                            <ExpandIcon width={16} height={16} aria-hidden="true" />
+                            {_t("desktop|remote_play|back_to_game")}
                         </button>
                     )}
                     <button type="button" className={styles.secondaryButton} onClick={() => vm.leaveGame()}>
@@ -318,8 +317,19 @@ export function RemotePlayGame({ vm, state, hostName, stage }: RemotePlayGamePro
     );
 }
 
-/** The permissions granted by the host and the guest's local clipboard switch. */
-function GuestPermissions({ vm, state }: { vm: RemotePlayViewModel; state: Playing }): JSX.Element | null {
+/**
+ * The permissions granted by the host and the guest's local clipboard switch. The game's menu has a row for each input
+ * already, so it leaves the list of granted permissions out.
+ */
+function GuestPermissions({
+    vm,
+    state,
+    listGranted = true,
+}: {
+    vm: RemotePlayViewModel;
+    state: Playing;
+    listGranted?: boolean;
+}): JSX.Element | null {
     const { translate: _t } = useI18n();
     const permissions = state.permissions;
     if (!permissions) return null;
@@ -327,7 +337,7 @@ function GuestPermissions({ vm, state }: { vm: RemotePlayViewModel; state: Playi
     const granted = (Object.keys(labels) as RemotePlayPermission[]).filter((permission) => permissions[permission]);
     return (
         <>
-            {granted.length > 0 && (
+            {listGranted && granted.length > 0 && (
                 <Text as="span" size="xs" className={styles.muted}>
                     {granted.map((permission) => labels[permission]).join(" · ")}
                 </Text>
@@ -905,7 +915,7 @@ function PlayApplet({
                         <Text size="xs" weight="semibold" className={styles.sectionTitle} aria-hidden="true">
                             {_t("desktop|remote_play|section_input")}
                         </Text>
-                        {state.permissions && <GuestPermissions vm={vm} state={state} />}
+                        {state.permissions && <GuestPermissions vm={vm} state={state} listGranted={false} />}
                         {state.permissions?.controller !== false && (
                             <div className={styles.row}>
                                 <GamepadIcon width={16} height={16} aria-hidden="true" />
@@ -970,6 +980,9 @@ function PlayApplet({
                             </Text>
                             <input
                                 type="checkbox"
+                                role="switch"
+                                aria-checked={statsOverlay}
+                                className={styles.switch}
                                 checked={statsOverlay}
                                 onChange={() => vm.toggleStatsOverlay()}
                                 title={_t("desktop|remote_play|stats_toggle_hint")}
@@ -992,13 +1005,28 @@ function PlayApplet({
                                 </label>
                             ))}
                         </fieldset>
+                        <label className={styles.row}>
+                            <Text as="span" size="sm" className={styles.rowLabel}>
+                                {_t("desktop|remote_play|fullscreen")}
+                            </Text>
+                            <input
+                                type="checkbox"
+                                role="switch"
+                                aria-checked={stage.fullscreen}
+                                className={styles.switch}
+                                checked={stage.fullscreen}
+                                onChange={() => stage.toggleFullscreen()}
+                                data-testid="remote-play-fullscreen"
+                            />
+                        </label>
                         <button
                             type="button"
                             className={styles.secondaryButton}
-                            onClick={() => stage.toggleFullscreen()}
+                            onClick={() => stage.showCall()}
+                            data-testid="remote-play-show-call"
                         >
                             <CollapseIcon width={16} height={16} aria-hidden="true" />
-                            {_t("desktop|remote_play|exit_fullscreen")}
+                            {_t("desktop|remote_play|show_call")}
                         </button>
                     </section>
 
@@ -1040,7 +1068,16 @@ function PlayApplet({
                         </div>
                     </section>
 
-                    <button type="button" className={styles.dangerButton} onClick={() => vm.leaveGame()}>
+                    <button
+                        type="button"
+                        className={styles.dangerButton}
+                        onClick={() => {
+                            vm.leaveGame();
+                            // The session ends with the game: back to the call as it was.
+                            stage.closeSession();
+                        }}
+                        data-testid="remote-play-leave"
+                    >
                         {_t("desktop|remote_play|leave")}
                     </button>
                 </div>

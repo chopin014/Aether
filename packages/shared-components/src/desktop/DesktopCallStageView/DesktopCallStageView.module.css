@@ -1878,3 +1878,43 @@
 .stage[data-idle] {
     cursor: none;
 }
+
+/* Playing fullscreen: the game is the whole window, without the call's controls or the tile's frame. */
+.stage[data-immersive] {
+    background: #000;
+}
+/*
+ * Windowed, the game still takes the whole window rather than the call's place in it, as on the sharer's screen. The
+ * stage shows in the top layer as a popover, the way fullscreen does, so the frames the call sits in cannot hold it.
+ */
+.stage[data-immersive]:popover-open {
+    inset: 0;
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    color: inherit;
+}
+.stage[data-immersive] .header,
+.stage[data-immersive] .bottomBar,
+.stage[data-immersive] .banner,
+.stage[data-immersive] .filmstripDock,
+.stage[data-immersive] .tileTopBar,
+.stage[data-immersive] .tileBottomBar,
+.stage[data-immersive] .tileClickSurface {
+    display: none;
+}
+.stage[data-immersive] .canvas {
+    padding: 0;
+}
+.stage[data-immersive] .spotlightArea > .tile {
+    width: 100%;
+    height: 100%;
+    aspect-ratio: auto;
+    border-radius: 0;
+    background: #000;
+}

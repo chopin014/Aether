@@ -104,6 +104,8 @@ export function readPadState(view: DataView, offset: number): PadState | null {
 
 /** The subset of the Gamepad API's `Gamepad` this module reads, so tests can build one. */
 export interface GamepadLike {
+    /** The browser's name for the controller, which includes its maker's USB vendor id. */
+    readonly id?: string;
     readonly vibrationActuator?: Pick<GamepadHapticActuator, "playEffect" | "reset"> | null;
     readonly mapping: string;
     readonly connected: boolean;

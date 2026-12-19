@@ -149,63 +149,6 @@ describe("RemotePlayGuest", () => {
         expect(actuator.playEffect).toHaveBeenCalledTimes(plays);
     });
 
-    it("asks to play only on a new button press, naming the controller pressed", async () => {
-        pads[0]!.press(A);
-        const onPress = vi.fn();
-        guest.watchForJoin(true, onPress);
-        // A button already held when watching starts does not count.
-        await advance(200);
-        expect(onPress).not.toHaveBeenCalled();
-        pads[1]!.press(B);
-        await advance(60);
-        expect(onPress).toHaveBeenCalledExactlyOnceWith(1);
-
-        guest.watchForJoin(false);
-        pads[1]!.press(B, false);
-        await advance(60);
-        pads[1]!.press(B);
-        await advance(60);
-        expect(onPress).toHaveBeenCalledTimes(1);
-    });
-
-    it("does not ask to play on a press while the app has no focus, nor on that button held after", async () => {
-        const onPress = vi.fn();
-        guest.watchForJoin(true, onPress);
-        guest.setFocused(false);
-        pads[0]!.press(A);
-        await advance(200);
-        guest.setFocused(true);
-        await advance(200);
-        expect(onPress).not.toHaveBeenCalled();
-        pads[0]!.press(A, false);
-        await advance(60);
-        pads[0]!.press(A);
-        await advance(60);
-        expect(onPress).toHaveBeenCalledExactlyOnceWith(0);
-    });
-
-    it("does not ask to play on a button pressed elsewhere and still held on coming back", async () => {
-        const onPress = vi.fn();
-        guest.watchForJoin(true, onPress);
-        await advance(60);
-        // Focus leaves and comes back between two looks of the join watch.
-        guest.setFocused(false);
-        pads[0]!.press(A);
-        guest.setFocused(true);
-        await advance(200);
-        expect(onPress).not.toHaveBeenCalled();
-    });
-
-    it("does not ask to play while focus moves between the app's windows", async () => {
-        const onPress = vi.fn();
-        guest.watchForJoin(true, onPress);
-        await advance(60);
-        guest.focusMoving();
-        pads[0]!.press(A);
-        await advance(200);
-        expect(onPress).not.toHaveBeenCalled();
-    });
-
     it("holds the last state while focus moves between the app's windows, reading nothing new", async () => {
         await play();
         pads[0]!.press(A);
@@ -267,27 +210,6 @@ describe("RemotePlayGuest", () => {
         guest.focusMoving();
         await advance(300);
         expect(pressedWith(PadButton.A)).toEqual([]);
-    });
-
-    it("asks to play when another button is pressed on a controller already in use", async () => {
-        pads[0]!.press(A);
-        const onPress = vi.fn();
-        guest.watchForJoin(true, onPress);
-        await advance(200);
-        // Still holding A, then let go of it and press B between two looks.
-        pads[0]!.press(B);
-        await advance(60);
-        expect(onPress).toHaveBeenCalledExactlyOnceWith(0);
-
-        onPress.mockClear();
-        pads[0]!.press(B, false);
-        guest.watchForJoin(true, onPress);
-        await advance(60);
-        pads[0]!.press(A, false);
-        pads[0]!.press(B);
-        await advance(60);
-        expect(onPress).toHaveBeenCalledExactlyOnceWith(0);
-        guest.watchForJoin(false);
     });
 
     it("plays with the controller that asked", async () => {
@@ -734,19 +656,6 @@ describe("RemotePlayGuest", () => {
         await advance(100);
         expect(sink.log.at(-1)).toBe(`apply 2 ${PadButton.A}`);
         expect(guest.phase).toMatchObject({ kind: "playing", stalled: false });
-    });
-
-    it("asks to play on a controller plugged in with a button already down", async () => {
-        pads = [null];
-        const onPress = vi.fn();
-        guest.watchForJoin(true, onPress);
-        await advance(60);
-        const late = new FakeGamepad();
-        late.press(A);
-        pads = [late];
-        await advance(60);
-        expect(onPress).toHaveBeenCalledExactlyOnceWith(0);
-        guest.watchForJoin(false);
     });
 
     it("drops a press still being sealed when the controller is unplugged", async () => {
