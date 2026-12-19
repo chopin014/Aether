@@ -1316,6 +1316,62 @@ describe("Watching streams", () => {
         }
     });
 
+    it("pops out the game's picture straight from its host while the user plays on the stream", async () => {
+        const enabled = vi.spyOn(document, "pictureInPictureEnabled", "get").mockReturnValue(true);
+        const popped: HTMLVideoElement[] = [];
+        const request = vi.spyOn(HTMLVideoElement.prototype, "requestPictureInPicture").mockImplementation(function (
+            this: HTMLVideoElement,
+        ) {
+            if (this.disablePictureInPicture) return Promise.reject(new DOMException("", "InvalidStateError"));
+            popped.push(this);
+            return Promise.resolve({} as PictureInPictureWindow);
+        });
+        try {
+            const remotePlay = makeRemotePlay({
+                guests: {
+                    "@bob:example.org": {
+                        kind: "playing",
+                        hostName: "Bob",
+                        seat: 2,
+                        status: "applying",
+                        roundTripMs: 20,
+                        controllerConnected: true,
+                        stalled: false,
+                        reconnecting: false,
+                        control: false,
+                        captured: false,
+                        direct: {
+                            fps: 60,
+                            rttMs: 4,
+                            kbps: 18_000,
+                            codec: "H264",
+                            width: 1920,
+                            height: 1080,
+                            decodeMs: 1,
+                            encodeMs: null,
+                            lossPercent: null,
+                            bufferMs: null,
+                            relayed: null,
+                            limitedBy: null,
+                        },
+                    },
+                },
+            });
+            const vm = new WatchingViewModel({
+                screenShares: [makeScreenShare({ watching: true, video: { attach: vi.fn(), detach: vi.fn() } })],
+                remotePlay,
+            });
+            render(<DesktopCallStageView vm={vm} />);
+            fireEvent.click(screen.getByRole("button", { name: "Pop Out Stream" }));
+            await waitFor(() => expect(request).toHaveBeenCalledOnce());
+            // The call's own picture is paused meanwhile; the one that moves goes.
+            expect(popped).toEqual([screen.getByTestId("remote-play-picture")]);
+        } finally {
+            enabled.mockRestore();
+            request.mockRestore();
+        }
+    });
+
     it("offers no pop out where the app cannot show one", () => {
         const enabled = vi.spyOn(document, "pictureInPictureEnabled", "get").mockReturnValue(false);
         try {
