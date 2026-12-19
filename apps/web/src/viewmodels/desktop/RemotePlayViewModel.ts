@@ -401,14 +401,18 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         return document.hasFocus() || this.focusedStageWindow() !== undefined;
     }
 
-    /** Looks again whether this device is verified, as the person may have just verified it elsewhere. */
+    /**
+     * Looks again whether this device is signed by its account, as the person may have just verified it elsewhere.
+     * A host lets only such a device control: a device always trusts itself, so that alone says nothing here.
+     */
     private async checkOwnDevice(): Promise<void> {
         const { client } = this.props;
         const userId = client.getUserId();
         const deviceId = client.getDeviceId();
         if (!userId || !deviceId) return;
         try {
-            const verified = mayControl(await this.trustOf({ userId, deviceId }));
+            const status = await client.getCrypto()?.getDeviceVerificationStatus(userId, deviceId);
+            const verified = !!status && (status.signedByOwner || status.crossSigningVerified);
             if (this.isDisposed || verified === this.ownDeviceVerified) return;
             this.ownDeviceVerified = verified;
             this.refresh();

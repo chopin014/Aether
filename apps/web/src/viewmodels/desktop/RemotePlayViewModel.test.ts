@@ -86,8 +86,10 @@ class FakeElementCall extends EventEmitter {
 const queueToDevice = vi.fn(async () => {});
 
 let turnServers: { urls: string[]; username: string; credential: string }[] = [];
-/** How this device's own verification looks to the app; unverified unless a test says otherwise. */
-let ownDeviceStatus: { signedByOwner: boolean; crossSigningVerified: boolean; localVerified: boolean } | null = null;
+/** How this device's own verification looks to the app: trusted by itself only, unless a test says otherwise. */
+const UNSIGNED_OWN_DEVICE = { signedByOwner: false, crossSigningVerified: false, localVerified: true };
+let ownDeviceStatus: { signedByOwner: boolean; crossSigningVerified: boolean; localVerified: boolean } | null =
+    UNSIGNED_OWN_DEVICE;
 let fallbackAllowed = false;
 
 function fakeClient(): MatrixClient {
@@ -155,7 +157,7 @@ describe("RemotePlayViewModel", () => {
     }
 
     beforeEach(() => {
-        ownDeviceStatus = null;
+        ownDeviceStatus = UNSIGNED_OWN_DEVICE;
         letOthersPlaySetting = false;
         const getValue = SettingsStore.getValue.bind(SettingsStore);
         vi.spyOn(SettingsStore, "getValue").mockImplementation(((name: string, ...rest: unknown[]) =>
@@ -919,7 +921,7 @@ describe("RemotePlayViewModel", () => {
                 }),
             );
             // Verified elsewhere meanwhile: coming back to the app finds out.
-            ownDeviceStatus = { signedByOwner: true, crossSigningVerified: false, localVerified: false };
+            ownDeviceStatus = { signedByOwner: true, crossSigningVerified: false, localVerified: true };
             window.dispatchEvent(new Event("focus"));
             await vi.waitFor(() =>
                 expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ controlNeedsVerifiedDevice: false }),
