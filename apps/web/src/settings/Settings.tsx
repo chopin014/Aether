@@ -364,6 +364,12 @@ export interface Settings {
     "desktopVoiceSoundToggles": IBaseSetting<Record<string, boolean>>;
     "desktopMicrophoneVolume": IBaseSetting<number>;
     "desktopSpeakerVolume": IBaseSetting<number>;
+    "desktopScreenShareQuality": IBaseSetting<{
+        resolutionHeight: number | null;
+        frameRate: number;
+        maxBitrate: number | null;
+        includeSystemAudio: boolean;
+    } | null>;
     "desktopVoiceUserPreferences": IBaseSetting<Record<string, VoiceUserPreference>>;
     "desktopInputProfile": IBaseSetting<"voice_isolation" | "studio" | "custom">;
     "desktopAnsMigrated": IBaseSetting<boolean>;
@@ -1506,6 +1512,11 @@ export const SETTINGS: Settings & { test_setting: IBaseSetting<string> } = {
     "desktopSpeakerVolume": {
         supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS,
         default: 100,
+    },
+    // The last screen share quality and sound choice on this device; null until one is made.
+    "desktopScreenShareQuality": {
+        supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS,
+        default: null,
     },
     // How each person is played in calls on this device, by Matrix user ID: their volume and what is muted.
     "desktopVoiceUserPreferences": {

@@ -36,7 +36,7 @@ export function pendingCallPresentation(call: ElementCall, roomName: string): Ae
             participants: [],
             screenShares: [],
             lobbyPreviewVideo: null,
-            screenShareQuality: { resolutionHeight: 1080, frameRate: 30, maxBitrate: null, includeSystemAudio: false },
+            screenShareQuality: { resolutionHeight: 1080, frameRate: 30, maxBitrate: null, includeSystemAudio: true },
             screenSharePolicyLimits: { maxResolutionHeight: null, maxFrameRate: null, maxBitrate: null },
             renderAudioElement: () => null,
         },
