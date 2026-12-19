@@ -233,6 +233,11 @@ export interface RemotePlayViewSnapshot {
     readonly clipboardNotice?: RemotePlayClipboardNotice | null;
     /** Whether this computer is shared for people in the call to play and use, as the call controls show it. */
     readonly shareComputer: RemotePlayShareComputerState;
+    /**
+     * Whether this device's screen shares let people in the call ask to play and use the computer: the person's choice,
+     * or by default whether the call is small enough. Absent outside the desktop app.
+     */
+    readonly letOthersPlay?: boolean;
     /** The host's controls; null unless this device shares its screen. */
     readonly host: RemotePlayHostState | null;
     /** Requests waiting for the host's answer, oldest first. */
@@ -253,6 +258,11 @@ export type RemotePlayVoiceOverlay = "off" | "always" | "speaking";
 export interface RemotePlayViewActions {
     /** Lets others ask to play on the shared screen. */
     startHosting(): void;
+    /**
+     * Chooses whether screen shares from this device let others play, from now on: a share that is on starts or stops
+     * taking players at once.
+     */
+    setLetOthersPlay?(on: boolean): void;
     /** Installs the missing virtual controller driver, then lets others play. */
     installDriver(): void;
     /** Removes every player and stops taking requests. */
@@ -703,12 +713,16 @@ function DriverSetup({ vm, state }: { vm: RemotePlayViewModel; state: RemotePlay
 
 function HostControls({ vm }: RemotePlayTileOverlayProps): JSX.Element | null {
     const { translate: _t } = useI18n();
-    const { host, clipboardNotice } = useViewModel(vm);
+    const { host, clipboardNotice, letOthersPlay } = useViewModel(vm);
     const [menuOpen, setMenuOpen] = useState(false);
     if (!host) return null;
 
     if (host.kind === "off") {
+        // The share options turn playing on and off. Here the tile only sets up what is missing, says why it did not
+        // start or that it is starting, and offers to try again; it stays quiet when the person chose not to.
+        if (letOthersPlay === false) return null;
         if (host.driver) return <DriverSetup vm={vm} state={host.driver} />;
+        if (!host.starting && !host.unavailable) return null;
         const reason = host.unavailable ? unavailableText(_t, host.unavailable) : undefined;
         return (
             <div className={styles.hostDock}>
@@ -725,7 +739,7 @@ function HostControls({ vm }: RemotePlayTileOverlayProps): JSX.Element | null {
                     {host.starting ? _t("desktop|remote_play|starting") : _t("desktop|remote_play|let_others_play")}
                 </button>
                 {reason && (
-                    <span id="remote-play-unavailable" className={styles.visuallyHidden}>
+                    <span id="remote-play-unavailable" className={styles.hostReason}>
                         {reason}
                     </span>
                 )}

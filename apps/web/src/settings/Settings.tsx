@@ -364,6 +364,7 @@ export interface Settings {
     "desktopVoiceSoundToggles": IBaseSetting<Record<string, boolean>>;
     "desktopMicrophoneVolume": IBaseSetting<number>;
     "desktopSpeakerVolume": IBaseSetting<number>;
+    "desktopLetOthersPlay": IBaseSetting<boolean | null>;
     "desktopScreenShareQuality": IBaseSetting<{
         resolutionHeight: number | null;
         frameRate: number;
@@ -1512,6 +1513,11 @@ export const SETTINGS: Settings & { test_setting: IBaseSetting<string> } = {
     "desktopSpeakerVolume": {
         supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS,
         default: 100,
+    },
+    // Whether screen shares let people in the call play and use this computer; null follows the size of the call.
+    "desktopLetOthersPlay": {
+        supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS,
+        default: null,
     },
     // The last screen share quality and sound choice on this device; null until one is made.
     "desktopScreenShareQuality": {
