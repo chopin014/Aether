@@ -153,6 +153,8 @@ class MatrixClientPegClass implements IMatrixClientPeg {
 
     private matrixClient: MatrixClient | null = null;
     private justRegisteredUserId: string | null = null;
+    // The client whose Rust crypto last started with its IndexedDB store.
+    private persistentCryptoClient?: MatrixClient;
 
     public get(): MatrixClient | null {
         return this.matrixClient;
@@ -337,15 +339,51 @@ class MatrixClientPegClass implements IMatrixClientPeg {
             );
             serverOffersSlidingSync = false;
         }
-        if (slidingSyncOn && serverOffersSlidingSync === false) {
+        const useSlidingSync = slidingSyncOn && serverOffersSlidingSync !== false;
+        // Decided once, before any sync request: a start that does not resume fences what was saved to resume.
+        const client = this.matrixClient;
+        const plan = await ResumeSession.instance.plan(
+            {
+                // Turned on by `feature_sliding_sync_resume` once a resumed connection can make its first request.
+                enabled: false,
+                userId: client.getUserId(),
+                deviceId: client.getDeviceId(),
+                isGuest: client.isGuest(),
+                serverOffersSlidingSync,
+                unusable: SlidingSyncManager.instance.isUnusable(client),
+                persistentCrypto: this.persistentCryptoClient === client,
+                lowBandwidth: !!SettingsStore.getValue("lowBandwidth"),
+                cacheStorage: typeof indexedDB !== "undefined",
+            },
+            useSlidingSync,
+            () =>
+                ResumeSession.instance.context(
+                    client.baseUrl,
+                    client.getSafeUserId(),
+                    client.getDeviceId()!,
+                    client.getCrypto(),
+                    ResumeSession.shape(
+                        { retention: SettingsStore.getValue("feature_retention") },
+                        opts.unstableMSC4429SyncUserProfileFields,
+                    ),
+                ),
+            SlidingSyncManager.instance.liveCache,
+        );
+        if (slidingSyncOn && !useSlidingSync) {
             // The saved rooms read early are not needed.
             SlidingSyncManager.instance.discardPrefetchedSnapshot();
         }
-        if (slidingSyncOn && serverOffersSlidingSync !== false) {
+        if (useSlidingSync) {
+            // A lost owner or cache cancels the resume: the start goes on as an ordinary one.
+            const adoption =
+                plan.kind === "resume"
+                    ? await SlidingSyncManager.instance.adoptForResume(client, plan.context)
+                    : undefined;
             opts.slidingSync = await SlidingSyncManager.instance.setup(
                 this.matrixClient,
                 this.getInitialRoomId(),
                 this.getHomePrefetch(),
+                adoption,
             );
             // Show the rooms this device saved last time while the first request is under way.
             opts.slidingSyncSnapshot = SlidingSyncManager.instance.snapshotLoader(this.matrixClient);
@@ -528,7 +566,10 @@ class MatrixClientPegClass implements IMatrixClientPeg {
             throw new LegacyCryptoStoreError();
         }
 
+        this.persistentCryptoClient = undefined;
         await this.matrixClient.initRustCrypto({
+            // Explicit: only a crypto store that outlives the page lets a sliding sync position be resumed.
+            useIndexedDB: true,
             storageKey: opts.rustCryptoStoreKey,
             storagePassword: opts.rustCryptoStorePassword,
             caCertsPem: opts.x509?.userVerificationCaCertsPem,
@@ -537,6 +578,7 @@ class MatrixClientPegClass implements IMatrixClientPeg {
         });
 
         StorageManager.setCryptoInitialised(true);
+        this.persistentCryptoClient = this.matrixClient;
 
         setDeviceIsolationMode(this.matrixClient, SettingsStore.getValue("feature_exclude_insecure_devices"));
 
