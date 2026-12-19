@@ -558,6 +558,7 @@ index f2c46a1..f07f4df 100644
  
          this.logger?.info(`creating new outbound key index:${newOutboundKey.keyId}`);
 diff --git a/src/client.ts b/src/client.ts
+index b86d711..a6fdd27 100644
 --- a/src/client.ts
 +++ b/src/client.ts
 @@ -19,7 +19,14 @@ limitations under the License.
@@ -967,7 +968,15 @@ diff --git a/src/client.ts b/src/client.ts
      /**
       * Sends events directly to specific devices using Matrix's to-device
       * messaging system. The batch will be split up into appropriately sized
-@@ -9153,6 +9369,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -8975,6 +9191,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+             baseUrl: proxyBaseUrl,
+             localTimeoutMs: clientTimeout,
+             abortSignal,
++            measureJsonParseAs: "aether:sync:json-parse",
+         });
+     }
+ 
+@@ -9153,6 +9370,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
   * accurate notification_count
   */
  export function fixNotificationCountOnDecryption(cli: MatrixClient, event: MatrixEvent): void {
@@ -1274,6 +1283,7 @@ diff --git a/src/sync.ts b/src/sync.ts
              // sync token has already been advanced, so the room data would otherwise be lost.
              logger.error("Error passing sync changes to the crypto layer", e);
 diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
+index c5ecde3..1f4abb1 100644
 --- a/src/sliding-sync-sdk.ts
 +++ b/src/sliding-sync-sdk.ts
 @@ -17,7 +17,6 @@ limitations under the License.
@@ -1499,7 +1509,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
      }
  
      public async onResponseComplete(): Promise<void> {
-@@ -254,28 +363,52 @@ class ExtensionAccountData implements Extension<ExtensionAccountDataRequest, Ext
+@@ -254,28 +363,58 @@ class ExtensionAccountData implements Extension<ExtensionAccountDataRequest, Ext
      }
  
      private processGlobalAccountData(globalAccountData: IMinimalEvent[]): void {
@@ -1552,6 +1562,12 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
 +/** How many of the most recently active saved rooms are shown before the client is announced as prepared. */
 +const ROOMS_SHOWN_FIRST = 20;
 +
++/**
++ * How long a checkpointed loop waits for one saved room to be applied before it fails, such as when decrypting the
++ * room's saved events never ends. Generous: a slow device must not lose its resume.
++ */
++export const SAVED_ROOM_STALL_MS = 60_000;
++
 +/** Whether a saved room is a Space. Spaces are shown first, as the Space bar lists them all. */
 +function isSavedSpace(data: MSC3575RoomData): boolean {
 +    return [...(data.required_state ?? []), ...(data.timeline ?? [])].some(
@@ -1571,7 +1587,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
  type ExtensionTypingRequest = {
      enabled: boolean;
  };
-@@ -375,6 +508,87 @@ type ExtensionStickyEventsResponse = {
+@@ -375,6 +514,87 @@ type ExtensionStickyEventsResponse = {
   * outside the list window. Sticky events already in a room's timeline are excluded here, so
   * `processRoomData` picks those up separately.
   */
@@ -1659,7 +1675,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
  class ExtensionStickyEvents implements Extension<ExtensionStickyEventsRequest, ExtensionStickyEventsResponse> {
      private nextBatch?: string;
  
-@@ -417,6 +631,11 @@ class ExtensionStickyEvents implements Extension<ExtensionStickyEventsRequest, E
+@@ -417,6 +637,11 @@ class ExtensionStickyEvents implements Extension<ExtensionStickyEventsRequest, E
      }
  }
  
@@ -1671,11 +1687,14 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
  /**
   * A copy of SyncApi such that it can be used as a drop-in replacement for sync v2. For the actual
   * sliding sync API, see sliding-sync.ts or the class SlidingSync.
-@@ -428,7 +647,31 @@ export class SlidingSyncSdk {
+@@ -428,7 +653,34 @@ export class SlidingSyncSdk {
      private syncStateData?: ISyncStateData;
      private lastPos: string | null = null;
      private failCount = 0;
 +    private stopped = false;
++    // Resolved by stop(), so waits on saved rooms end with it.
++    private onStopped!: () => void;
++    private readonly whenStopped = new Promise<void>((resolve) => (this.onStopped = resolve));
 +    /** Ends the wait between failed attempts to fetch push rules. */
 +    private wakePushRules?: () => void;
 +    // Set for a checkpointed loop: failures to apply saved or live data end it instead of being logged.
@@ -1703,7 +1722,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
  
      public constructor(
          private readonly slidingSync: SlidingSync,
-@@ -445,9 +688,11 @@ export class SlidingSyncSdk {
+@@ -445,9 +697,11 @@ export class SlidingSyncSdk {
  
          this.slidingSync.on(SlidingSyncEvent.Lifecycle, this.onLifecycle.bind(this));
          this.slidingSync.on(SlidingSyncEvent.RoomData, this.onRoomData.bind(this));
@@ -1716,7 +1735,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
          const extensions: Extension<any, any>[] = [
              new ExtensionToDevice(e2eeCollector),
              new ExtensionAccountData(this.client),
-@@ -455,28 +700,59 @@ export class SlidingSyncSdk {
+@@ -455,28 +709,59 @@ export class SlidingSyncSdk {
              new ExtensionReceipts(this.client),
              new ExtensionStickyEvents(this.client),
          ];
@@ -1746,7 +1765,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
 +        // Live data lands on top of the room's saved data, which may still be waiting its turn.
 +        if (!fromSnapshot) {
 +            const restore = this.roomRestores.get(roomId) ?? (this.snapshot?.rooms[roomId] && this.restoreRoom(roomId));
-+            if (restore) await restore;
++            if (restore) await this.untilRestored(roomId, restore);
 +            if (this.stopped) return;
 +        }
 +        const stored = this.client.store.getRoom(roomId);
@@ -1789,7 +1808,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
      }
  
      private onLifecycle(state: SlidingSyncState, resp: MSC3575SlidingSyncResponse | null, err?: Error): void {
-@@ -484,13 +760,17 @@ export class SlidingSyncSdk {
+@@ -484,13 +769,17 @@ export class SlidingSyncSdk {
              this.syncOpts.logger.debug("onLifecycle", state, err);
          }
          switch (state) {
@@ -1808,7 +1827,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
                      this.updateSyncState(SyncState.Prepared, {
                          oldSyncToken: undefined,
                          nextSyncToken: resp.pos,
-@@ -512,7 +792,8 @@ export class SlidingSyncSdk {
+@@ -512,7 +801,8 @@ export class SlidingSyncSdk {
                  if (err) {
                      this.failCount += 1;
                      this.updateSyncState(
@@ -1818,7 +1837,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
                          {
                              error: new MatrixError(err),
                          },
-@@ -651,7 +932,12 @@ export class SlidingSyncSdk {
+@@ -651,7 +941,12 @@ export class SlidingSyncSdk {
          return false;
      }
  
@@ -1832,7 +1851,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
          roomData = ensureNameEvent(client, room.roomId, roomData);
          const stateEvents = mapEvents(this.client, room.roomId, roomData.required_state);
          // Prevent events from being decrypted ahead of time
-@@ -659,6 +945,8 @@ export class SlidingSyncSdk {
+@@ -659,6 +954,8 @@ export class SlidingSyncSdk {
          // room::decryptCriticalEvent is in charge of decrypting all the events
          // required for a client to function properly
          let timelineEvents = mapEvents(this.client, room.roomId, roomData.timeline, false);
@@ -1841,7 +1860,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
          const ephemeralEvents: MatrixEvent[] = []; // TODO this.mapSyncEventsFormat(joinObj.ephemeral);
  
          // TODO: handle threaded / beacon events
-@@ -669,6 +957,8 @@ export class SlidingSyncSdk {
+@@ -669,6 +966,8 @@ export class SlidingSyncSdk {
          // necessarily set `initial` in the latter case, so without checking `expanded_timeline` the older events would
          // be appended after the newer ones we already have.
          const expandedTimeline = roomData.expanded_timeline || roomData.unstable_expanded_timeline;
@@ -1850,7 +1869,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
          if (roomData.limited || roomData.initial || expandedTimeline) {
              // we should not know about any of these timeline entries if this is a genuinely new room.
              // If we do, then we've effectively done scrollback.
-@@ -703,20 +993,33 @@ export class SlidingSyncSdk {
+@@ -703,20 +1002,33 @@ export class SlidingSyncSdk {
                      newEvents.unshift(recvEvent);
                  }
              }
@@ -1890,7 +1909,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
              // We track unread notifications ourselves in encrypted rooms, so don't
              // bother setting it here. We trust our calculations better than the
              // server's for this case, and therefore will assume that our non-zero
-@@ -738,7 +1041,11 @@ export class SlidingSyncSdk {
+@@ -738,7 +1050,11 @@ export class SlidingSyncSdk {
  
          if (roomData.invite_state) {
              const inviteStateEvents = mapEvents(this.client, room.roomId, roomData.invite_state);
@@ -1902,7 +1921,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
              if (roomData.initial) {
                  room.recalculate();
                  this.client.store.storeRoom(room);
-@@ -750,9 +1057,15 @@ export class SlidingSyncSdk {
+@@ -750,9 +1066,15 @@ export class SlidingSyncSdk {
              return;
          }
  
@@ -1919,7 +1938,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
              room.getLiveTimeline().setPaginationToken(roomData.prev_batch ?? null, EventTimeline.BACKWARDS);
          }
  
-@@ -809,14 +1122,49 @@ export class SlidingSyncSdk {
+@@ -809,14 +1131,49 @@ export class SlidingSyncSdk {
              }
          } */
  
@@ -1971,7 +1990,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
  
          room.setMSC4186SummaryData(roomData.heroes, roomData.joined_count, roomData.invited_count);
  
-@@ -825,6 +1173,20 @@ export class SlidingSyncSdk {
+@@ -825,6 +1182,20 @@ export class SlidingSyncSdk {
          room._unstable_addStickyEvents(timelineEvents.filter((e) => e.unstableStickyInfo !== undefined));
  
          room.recalculate();
@@ -1992,7 +2011,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
          if (roomData.initial) {
              client.store.storeRoom(room);
              client.emit(ClientEvent.Room, room);
-@@ -832,17 +1194,15 @@ export class SlidingSyncSdk {
+@@ -832,17 +1203,15 @@ export class SlidingSyncSdk {
  
          // check if any timeline events should bing and add them to the notifEvents array:
          // we'll purge this once we've fully processed the sync response
@@ -2017,7 +2036,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
          ephemeralEvents.forEach(function (e) {
              client.emit(ClientEvent.Event, e);
          });
-@@ -853,6 +1213,82 @@ export class SlidingSyncSdk {
+@@ -853,6 +1222,82 @@ export class SlidingSyncSdk {
          room.decryptCriticalEvents();
      }
  
@@ -2100,7 +2119,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
      /**
       * Injects events into a room's model.
       * @param stateEventList - A list of state events. This is the state
-@@ -887,20 +1323,11 @@ export class SlidingSyncSdk {
+@@ -887,20 +1332,11 @@ export class SlidingSyncSdk {
              liveTimeline.initialiseState(stateEventList);
          }
  
@@ -2125,7 +2144,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
              room.oldState.setStateEvents(stateEventList);
              room.currentState.setStateEvents(stateEventList);
          }
-@@ -931,6 +1358,13 @@ export class SlidingSyncSdk {
+@@ -931,6 +1367,13 @@ export class SlidingSyncSdk {
                  addToState: false,
              });
          }
@@ -2139,7 +2158,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
  
          room.recalculate();
  
-@@ -982,21 +1416,244 @@ export class SlidingSyncSdk {
+@@ -982,21 +1425,273 @@ export class SlidingSyncSdk {
      }
  
      public retryImmediately(): boolean {
@@ -2304,7 +2323,10 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
 +                }
 +                if (this.stopped) return;
 +                endBatch ??= this.startSavedRoomsBatch();
-+                await this.restoreRoom(roomIds[i]);
++                // Rooms applied in the background may wait on an idle page for long, so only rooms someone waits for
++                // are given up on.
++                const restore = this.restoreRoom(roomIds[i]);
++                await (background ? restore : this.untilRestored(roomIds[i], restore));
 +                sinceWait++;
 +            }
 +        } finally {
@@ -2333,6 +2355,32 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
 +        } catch (error) {
 +            logger.warn("Sliding sync: could not start a batch of saved rooms", error);
 +            return () => {};
++        }
++    }
++
++    /**
++     * Wait for a saved room's restore. A checkpointed loop gives up once it takes longer than
++     * {@link SAVED_ROOM_STALL_MS}, so a restore that never settles fails the loop rather than holding it, and with it
++     * the response, forever. Returns early once syncing stops; the caller checks for that.
++     * @throws if the restore fails, or for a checkpointed loop, if it takes too long.
++     */
++    private async untilRestored(roomId: string, restore: Promise<void>): Promise<void> {
++        if (!this.strict) return restore;
++        let timer: ReturnType<typeof setTimeout> | undefined;
++        const stalled = new Promise<"stalled">((resolve) => {
++            timer = setTimeout(() => resolve("stalled"), SAVED_ROOM_STALL_MS);
++        });
++        try {
++            const outcome = await Promise.race([
++                restore.then(() => "restored" as const),
++                stalled,
++                this.whenStopped.then(() => "stopped" as const),
++            ]);
++            if (outcome === "stalled") {
++                throw new Error(`Sliding sync: saved room ${roomId} was not applied within ${SAVED_ROOM_STALL_MS} ms`);
++            }
++        } finally {
++            clearTimeout(timer);
 +        }
 +    }
 +
@@ -2389,7 +2437,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
                  this.syncOpts.logger.debug("Got push rules");
                  this.client.pushRules = result;
                  break;
-@@ -1005,11 +1662,20 @@ export class SlidingSyncSdk {
+@@ -1005,11 +1700,20 @@ export class SlidingSyncSdk {
                  if (this.shouldAbortSync(<MatrixError>err)) {
                      return;
                  }
@@ -2413,11 +2461,12 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
      }
  
      /**
-@@ -1017,7 +1683,16 @@ export class SlidingSyncSdk {
+@@ -1017,7 +1721,17 @@ export class SlidingSyncSdk {
       */
      public stop(): void {
          this.syncOpts.logger.debug("SyncApi.stop");
 +        this.stopped = true;
++        this.onStopped();
 +        this.wakePushRules?.();
 +        this.e2eeCollector.stop();
 +        // Saved rooms not applied yet are let go.
@@ -2430,7 +2479,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
      }
  
      /**
-@@ -1099,6 +1774,22 @@ function ensureNameEvent(client: MatrixClient, roomId: string, roomData: MSC3575
+@@ -1099,6 +1813,22 @@ function ensureNameEvent(client: MatrixClient, roomId: string, roomData: MSC3575
      return roomData;
  }
  
@@ -3295,9 +3344,18 @@ index 7303fab..f724e8d 100644
              .then(() => {
                  // Success, we reset retries and schedule update.
 diff --git a/src/http-api/fetch.ts b/src/http-api/fetch.ts
+index f52b7d4..ec28e45 100644
 --- a/src/http-api/fetch.ts
 +++ b/src/http-api/fetch.ts
-@@ -68,6 +68,30 @@
+@@ -34,6 +34,7 @@ import { anySignal, parseErrorResponse, timeoutSignal } from "./utils.ts";
+ import { sanitizeUrlForLogs } from "./logging.ts";
+ import { type QueryDict } from "../utils.ts";
+ import { TokenManager, TokenRefreshOutcome } from "./refresh.ts";
++import { aetherTimingsEnabled, measureSince } from "../aether-timing.ts";
+ 
+ export class FetchHttpApi<O extends IHttpOpts> {
+     private abortController = new AbortController();
+@@ -68,6 +69,30 @@ export class FetchHttpApi<O extends IHttpOpts> {
          return this.tokenManager.revokeTokens();
      }
  
@@ -3328,6 +3386,21 @@ diff --git a/src/http-api/fetch.ts b/src/http-api/fetch.ts
      public fetch(resource: URL | string, options?: RequestInit): ReturnType<typeof globalThis.fetch> {
          if (this.opts.fetchFn) {
              return this.opts.fetchFn(resource, options);
+@@ -336,6 +361,14 @@ export class FetchHttpApi<O extends IHttpOpts> {
+         if (opts.rawResponseBody) {
+             return (await res.blob()) as T;
+         } else if (jsonResponse) {
++            if (opts.measureJsonParseAs && aetherTimingsEnabled()) {
++                // Aether: read the text first, so the time spent parsing it is told apart from receiving it.
++                const text = await res.text();
++                const parseStart = performance.now();
++                const parsed = JSON.parse(text);
++                measureSince(opts.measureJsonParseAs, parseStart, { chars: text.length });
++                return parsed;
++            }
+             return await res.json();
+         } else {
+             return (await res.text()) as T;
 diff --git a/src/http-api/refresh.ts b/src/http-api/refresh.ts
 --- a/src/http-api/refresh.ts
 +++ b/src/http-api/refresh.ts
@@ -4550,3 +4623,166 @@ diff --git a/src/timeline-window.ts b/src/timeline-window.ts
          if (!token) {
              debuglog("TimelineWindow: no token");
              return false;
+diff --git a/src/aether-timing.ts b/src/aether-timing.ts
+new file mode 100644
+index 0000000..272844f
+--- /dev/null
++++ b/src/aether-timing.ts
+@@ -0,0 +1,46 @@
++/**
++ * Aether: timings of SDK work done on the page's main thread, kept as `performance.measure` entries so a benchmark
++ * can add them up. They are recorded only when the page set `aetherRoomSwitchMarks` on its window before the client
++ * started, the switch the app's own room switch marks use. Otherwise nothing is wrapped and nothing is recorded.
++ */
++
++/** What a page sets on its window to have SDK work timed. */
++interface AetherTimingsGlobal {
++    aetherRoomSwitchMarks?: unknown;
++}
++
++/** At most about this many entries of each name are kept; older ones are cleared, should nobody collect them. */
++const MAX_ENTRIES_PER_NAME = 5000;
++
++/** How often, in entries of one name, the number kept is checked against {@link MAX_ENTRIES_PER_NAME}. */
++const CHECK_EVERY = 500;
++
++const recordedSinceCheck = new Map<string, number>();
++
++/** Whether the page asked for SDK work to be timed. */
++export function aetherTimingsEnabled(): boolean {
++    return (globalThis as AetherTimingsGlobal).aetherRoomSwitchMarks === true;
++}
++
++/**
++ * Record a `performance.measure` named `name` from `start` until now.
++ * @param name - The entry's name, such as `aether:crypto:decryptRoomEvent`.
++ * @param start - When the work began, from `performance.now()`.
++ * @param detail - Extra numbers to keep with the entry. Nothing a message or a key holds goes here.
++ */
++export function measureSince(name: string, start: number, detail?: Record<string, number | boolean>): void {
++    try {
++        const count = (recordedSinceCheck.get(name) ?? 0) + 1;
++        if (count >= CHECK_EVERY) {
++            recordedSinceCheck.set(name, 0);
++            if (performance.getEntriesByName(name, "measure").length >= MAX_ENTRIES_PER_NAME) {
++                performance.clearMeasures(name);
++            }
++        } else {
++            recordedSinceCheck.set(name, count);
++        }
++        performance.measure(name, { start, end: performance.now(), detail });
++    } catch {
++        // Timings are only diagnostics.
++    }
++}
+diff --git a/src/http-api/interface.ts b/src/http-api/interface.ts
+index bc71d86..9861a5c 100644
+--- a/src/http-api/interface.ts
++++ b/src/http-api/interface.ts
+@@ -153,6 +153,13 @@ export interface BaseRequestOpts extends Pick<RequestInit, "priority"> {
+      *    instead of parsing it as JSON.
+      */
+     rawResponseBody?: boolean;
++
++    /**
++     * Aether: when SDK work is being timed (see `aetherTimingsEnabled`), the name of a `performance.measure` entry
++     * covering the parse of the JSON response. The response is then read as text first, so the entry holds only the
++     * parse. It has no effect otherwise.
++     */
++    measureJsonParseAs?: string;
+ }
+ 
+ export interface IRequestOpts extends BaseRequestOpts {
+diff --git a/src/rust-crypto/index.ts b/src/rust-crypto/index.ts
+index a799388..8b7f18a 100644
+--- a/src/rust-crypto/index.ts
++++ b/src/rust-crypto/index.ts
+@@ -28,6 +28,7 @@ import {
+     migrateRoomSettingsFromLegacyCrypto,
+ } from "./libolm_migration.ts";
+ import { type CryptoCallbacks } from "../crypto-api/index.ts";
++import { timeOlmMachineCalls } from "./olm-machine-timing.ts";
+ 
+ /**
+  * The arguments used to initialise RustCrypto, passed in to initRustCrypto.
+@@ -193,6 +194,8 @@ async function initOlmMachine(
+         x509Signer,
+         x509Validity,
+     );
++    // Aether: time the machine's calls when the page asked for it, before anything else uses it.
++    timeOlmMachineCalls(olmMachine);
+ 
+     // A final migration step, now that we have an OlmMachine.
+     if (legacyCryptoStore) {
+diff --git a/src/rust-crypto/olm-machine-timing.ts b/src/rust-crypto/olm-machine-timing.ts
+new file mode 100644
+index 0000000..23ef72c
+--- /dev/null
++++ b/src/rust-crypto/olm-machine-timing.ts
+@@ -0,0 +1,66 @@
++import type { OlmMachine } from "@matrix-org/matrix-sdk-crypto-wasm";
++
++import { aetherTimingsEnabled, measureSince } from "../aether-timing.ts";
++
++/** The start of each timed call's entry name; the method's name follows it. */
++export const CRYPTO_TIMING_PREFIX = "aether:crypto:";
++
++/** Methods left untimed: lifecycle, and callback registration done once at start. */
++function isTimedMethod(name: string): boolean {
++    if (name === "constructor" || name === "free" || name === "close") return false;
++    return !name.startsWith("__") && !name.startsWith("register");
++}
++
++/**
++ * Aether: time every call made to `olmMachine`'s methods, as `performance.measure` entries named
++ * `aether:crypto:<method>`, when the page asked for SDK work to be timed (see {@link aetherTimingsEnabled}). Otherwise
++ * this does nothing, and the machine's methods stay as they are.
++ *
++ * Each entry runs from the call until its result is ready, so for a method returning a promise it includes waiting
++ * for the crypto store. Its `detail.sync` holds the part spent before the method returned, and `detail.failed` is set
++ * when the call threw or its promise rejected.
++ *
++ * The methods are replaced on the instance itself, so every user of the machine is timed and the instance stays the
++ * one the WebAssembly bindings know.
++ * @param olmMachine - The machine to time.
++ */
++export function timeOlmMachineCalls(olmMachine: OlmMachine): void {
++    if (!aetherTimingsEnabled()) return;
++    const prototype = Object.getPrototypeOf(olmMachine) as Record<string, unknown>;
++    for (const method of Object.getOwnPropertyNames(prototype)) {
++        if (!isTimedMethod(method)) continue;
++        const descriptor = Object.getOwnPropertyDescriptor(prototype, method);
++        if (typeof descriptor?.value !== "function") continue;
++        const original = descriptor.value as (...args: unknown[]) => unknown;
++        const name = CRYPTO_TIMING_PREFIX + method;
++        Object.defineProperty(olmMachine, method, {
++            configurable: true,
++            writable: true,
++            value: function (this: OlmMachine, ...args: unknown[]): unknown {
++                const start = performance.now();
++                let result: unknown;
++                try {
++                    result = original.apply(this, args);
++                } catch (e) {
++                    measureSince(name, start, { sync: performance.now() - start, failed: true });
++                    throw e;
++                }
++                const sync = performance.now() - start;
++                if (!(result instanceof Promise)) {
++                    measureSince(name, start, { sync });
++                    return result;
++                }
++                return result.then(
++                    (value) => {
++                        measureSince(name, start, { sync });
++                        return value;
++                    },
++                    (e) => {
++                        measureSince(name, start, { sync, failed: true });
++                        throw e;
++                    },
++                );
++            },
++        });
++    }
++}
