@@ -2059,6 +2059,21 @@ describe("SlidingSyncManager", () => {
             expect(sync.getRoomSubscriptions()).toEqual(new Set(["!server", ...[...channels].sort().slice(0, 32)]));
         });
 
+        it("subscribes a big Space's voice channels before its other channels", async () => {
+            const space = knownRoom("!server", "space");
+            const channels = Array.from({ length: 50 }, (_, i) => `!channel${String(i).padStart(2, "0")}`);
+            // The last channels in the Space's order are voice channels.
+            const voice = channels.slice(-3);
+            for (const roomId of channels) {
+                const room = knownRoom(roomId);
+                if (voice.includes(roomId)) vi.spyOn(room, "isCallRoom").mockReturnValue(true);
+            }
+            addChildren(space, channels);
+            manager.setActiveSpace("!server");
+            await tick();
+            expect(sync.getRoomSubscriptions()).toEqual(new Set(["!server", ...voice, ...channels.slice(0, 29)]));
+        });
+
         it("holds back the Space's channels that would make a request too large, but not the open room", async () => {
             const space = knownRoom("!server", "space");
             const channels = Array.from({ length: 10 }, (_, i) => `!channel${i}`);

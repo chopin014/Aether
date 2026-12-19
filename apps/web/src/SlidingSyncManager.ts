@@ -1468,13 +1468,23 @@ export class SlidingSyncManager {
      * The channels to subscribe, of a Space's: those the lists do not keep up to date. A known channel holds a
      * subscription until the lists cover the account, other than one the user is invited to or knocked on, which
      * the invites list has. A channel nobody has seen is asked about once, a few at a time, as sliding sync serves
-     * no room the user has never been in. At most {@link MAX_CHANNEL_INTERESTS}, in the Space's order.
+     * no room the user has never been in. At most {@link MAX_CHANNEL_INTERESTS}: voice channels first, then the rest,
+     * each in the Space's order.
      * @param candidates - The Space's channels, in its order.
      */
     private channelInterests(candidates: Iterable<string>): Set<string> {
+        // Known voice channels come first, so that in a Space with more channels than are subscribed, who is in its
+        // calls is confirmed as it opens rather than once the lists reach those channels.
+        const voice: string[] = [];
+        const others: string[] = [];
+        for (const roomId of candidates) {
+            const room = this.client?.getRoom(roomId);
+            if (room?.isCallRoom() || room?.isElementVideoRoom()) voice.push(roomId);
+            else others.push(roomId);
+        }
         const interests = new Set<string>();
         let discovering = 0;
-        for (const roomId of candidates) {
+        for (const roomId of [...voice, ...others]) {
             if (interests.size >= MAX_CHANNEL_INTERESTS) break;
             const room = this.client?.getRoom(roomId);
             if (room) {
