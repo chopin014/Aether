@@ -45,14 +45,24 @@ interface Carrier {
     send(userId: string, deviceId: string, message: object): void;
 }
 
+/** What the fast lane hands on about the people in the media room (see ElementCallRemoteMicrophone.test.ts). */
+const remoteMicrophones = {
+    arrivedAt: new WeakMap<object, number>(),
+    takeMuteAnnouncement: vi.fn<(identity: string, payload: Uint8Array) => void>(),
+};
+const voiceStateTopic = "io.aether.voice";
+
 function loadCarrier(): {
     aetherSealedTopic: string;
     aetherAttachCarrier: (room: unknown, client: unknown, session: unknown, log: unknown) => () => void;
 } {
     return new Function(
         "q",
+        "aetherParticipantArrivedAt",
+        "aetherTakeMuteAnnouncement",
+        "aetherVoiceStateTopic",
         `${slice("const aetherSealedTopic", "// Aether: sound triggers travel with the call")}; return { aetherSealedTopic, aetherAttachCarrier };`,
-    )(RoomEvent);
+    )(RoomEvent, remoteMicrophones.arrivedAt, remoteMicrophones.takeMuteAnnouncement, voiceStateTopic);
 }
 
 describe("Element Call's fast lane", () => {
@@ -133,10 +143,31 @@ describe("Element Call's fast lane", () => {
         expect(session.aetherOnReachable).toHaveBeenCalledWith("@carol:x", "CAROL");
     });
 
+    it("notes when each participant arrived in the media room", () => {
+        const { room } = setup();
+        const carol = { identity: "@carol:x:CAROL" };
+        room.emit(RoomEvent.ParticipantConnected, carol);
+        expect(remoteMicrophones.arrivedAt.get(carol)).toBeCloseTo(Date.now(), -2);
+    });
+
+    it("passes mute announcements on, also from a sender the media room does not know yet", () => {
+        const { room, topic } = setup();
+        remoteMicrophones.takeMuteAnnouncement.mockClear();
+        const payload = new TextEncoder().encode(JSON.stringify({ type: "io.aether.voice_state", muted: true }));
+        room.emit(RoomEvent.DataReceived, payload, { identity: "@bob:x:BOB" }, 0, voiceStateTopic);
+        room.emit(RoomEvent.DataReceived, payload, undefined, 0, voiceStateTopic, 0, "@carol:x:CAROL");
+        room.emit(RoomEvent.DataReceived, payload, { identity: "@bob:x:BOB" }, 0, topic);
+        expect(remoteMicrophones.takeMuteAnnouncement.mock.calls).toEqual([
+            ["@bob:x:BOB", payload],
+            ["@carol:x:CAROL", payload],
+        ]);
+    });
+
     it("closes the fast lane when detached", () => {
         const { room, session, client, topic, detach } = setup();
         detach();
         expect(session.aetherSetCarrier).toHaveBeenLastCalledWith(undefined);
+        expect(room.listenerCount(RoomEvent.DataReceived)).toBe(0);
         room.emit(RoomEvent.DataReceived, new Uint8Array(), { identity: "@bob:x:BOB" }, 0, topic);
         room.emit(RoomEvent.ParticipantConnected, { identity: "@carol:x:CAROL" });
         expect(client.aetherReceiveCarriedToDevice).not.toHaveBeenCalled();

@@ -538,7 +538,7 @@ index 0000000..1496bec
 +    };
 +}
 diff --git a/dist/element-call.js b/dist/element-call.js
-index e597a18..4bd56d2 100644
+index e597a18..aa4ba2c 100644
 --- a/dist/element-call.js
 +++ b/dist/element-call.js
 @@ -1,3 +1,4 @@
@@ -1476,7 +1476,7 @@ index e597a18..4bd56d2 100644
  		return t && n ? e.localParticipant.enableCameraAndMicrophone() : t ? e.localParticipant.setMicrophoneEnabled(!0) : n && e.localParticipant.setCameraEnabled(!0), Promise.resolve();
  	}
  	async pauseUpstreams(e, t) {
-@@ -43118,6 +43685,635 @@ function _3(e, t) {
+@@ -43118,6 +43685,715 @@ function _3(e, t) {
  }
  //#endregion
  //#region src/state/media/UserMediaViewModel.ts
@@ -1631,6 +1631,78 @@ index e597a18..4bd56d2 100644
 +const aetherVoiceStateTopic = "io.aether.voice";
 +// The deafen each remote participant last sent, kept per participant so it outlives any one subscription.
 +const aetherAnnouncedDeafen = new WeakMap();
++// Aether: a remote microphone shows as muted only when its owner muted it. Someone joining publishes their microphone
++// a moment after they arrive, and someone leaving unpublishes it a moment before they go: neither is muting it, and
++// treating "no microphone" as muted made everyone flash muted as they joined and left. Someone joining muted publishes
++// no microphone at all, which others cannot tell apart from one still on its way, so Aether devices say they are
++// muted (`muted` on the voice state topic); for other clients, a microphone still missing this long after they
++// arrived means muted.
++const aetherMicrophonePublishGraceMs = 2e3;
++// When each remote participant arrived in the media room after we did, by participant.
++const aetherParticipantArrivedAt = new WeakMap();
++// What each remote microphone last showed while it was published, by participant.
++const aetherLastPublishedMicrophone = new WeakMap();
++// The mute each remote device last announced, by LiveKit identity: it may come before the participant is known.
++const aetherAnnouncedMute = new Map();
++const aetherAnnouncedMuteListeners = new Set();
++function aetherTakeMuteAnnouncement(identity, payload) {
++	let message;
++	try {
++		message = JSON.parse(new TextDecoder().decode(payload));
++	} catch {
++		return;
++	}
++	if (message?.type !== aetherVoiceStateType || typeof message.muted !== "boolean") return;
++	aetherAnnouncedMute.set(identity, { muted: message.muted, at: Date.now() });
++	for (const listener of [...aetherAnnouncedMuteListeners]) listener(identity);
++}
++// When a remote participant arrived, if recently: those already in the media room when we joined it count from when
++// the media server says they joined, which is only to the second and by its clock, so anything older means long ago.
++function aetherArrivedAt(participant) {
++	const arrived = aetherParticipantArrivedAt.get(participant);
++	if (arrived !== void 0) return arrived;
++	const joined = participant.joinedAt?.getTime?.();
++	return typeof joined === "number" && Math.abs(Date.now() - joined) < aetherMicrophonePublishGraceMs ? joined : -Infinity;
++}
++// Whether a remote participant's microphone is on, as their media item shows it (see aetherMicrophonePublishGraceMs).
++function aetherObserveRemoteMicrophone(participant) {
++	return new C((observer) => {
++		let reported, timer;
++		const arrivedAt = aetherArrivedAt(participant);
++		const report = () => {
++			const publication = participant.getTrackPublication(Z.Source.Microphone);
++			let enabled;
++			if (publication) {
++				enabled = publication.isMuted === !1;
++				aetherLastPublishedMicrophone.set(participant, enabled);
++			} else if (aetherLastPublishedMicrophone.has(participant)) {
++				// Unpublished while leaving, or while switching devices: what it was until then still holds.
++				enabled = aetherLastPublishedMicrophone.get(participant);
++			} else {
++				const announced = aetherAnnouncedMute.get(participant.identity);
++				// An announcement from before this arrival is from an earlier time in the call.
++				if (announced && announced.at >= arrivedAt - aetherMicrophonePublishGraceMs) enabled = !announced.muted;
++				else enabled = Date.now() - arrivedAt < aetherMicrophonePublishGraceMs;
++			}
++			if (enabled !== reported) {
++				reported = enabled;
++				observer.next(enabled);
++			}
++		};
++		const onAnnouncement = (identity) => identity === participant.identity && report();
++		const events = [J.TrackMuted, J.TrackUnmuted, J.TrackPublished, J.TrackUnpublished, J.TrackSubscriptionStatusChanged];
++		for (const event of events) participant.on(event, report);
++		aetherAnnouncedMuteListeners.add(onAnnouncement);
++		report();
++		const wait = arrivedAt + aetherMicrophonePublishGraceMs - Date.now();
++		if (wait > 0) timer = setTimeout(report, wait + 1);
++		return () => {
++			clearTimeout(timer);
++			for (const event of events) participant.off(event, report);
++			aetherAnnouncedMuteListeners.delete(onAnnouncement);
++		};
++	});
++}
 +// Aether: what the host asked of the call's audio and video. Kept at module level so it also applies to calls joined later.
 +const aetherAudio = {
 +	playbackVolume: 1,
@@ -1762,17 +1834,25 @@ index e597a18..4bd56d2 100644
 +		// The sender is only claimed here: Olm decryption checks it against the sending device's keys.
 +		client.aetherReceiveCarriedToDevice([{ type: message.type, sender: identity.slice(0, separator), content: message.content }]).catch((error) => log.warn("Could not take a sealed message", error));
 +	};
++	// Mute announcements can come before the media room has told us about their sender (see aetherTakeMuteAnnouncement).
++	const onVoiceState = (payload, participant, _kind, topic, _encryptionType, senderIdentity) => {
++		const identity = participant?.identity ?? senderIdentity;
++		if (topic === aetherVoiceStateTopic && typeof identity === "string" && payload instanceof Uint8Array && payload.byteLength <= 4096) aetherTakeMuteAnnouncement(identity, payload);
++	};
 +	// A member arriving in the media room gets our key through it at once (see `aetherOnReachable`).
 +	const onParticipant = (participant) => {
++		if (participant) aetherParticipantArrivedAt.set(participant, Date.now());
 +		const identity = participant?.identity ?? "", separator = identity.lastIndexOf(":");
 +		if (separator > 0) session.aetherOnReachable?.(identity.slice(0, separator), identity.slice(separator + 1));
 +	};
 +	room.on(q.DataReceived, onData);
++	room.on(q.DataReceived, onVoiceState);
 +	room.on(q.ParticipantConnected, onParticipant);
 +	session.aetherSetCarrier(carrier);
 +	log.info("Fast lane open through the media room");
 +	return () => {
 +		room.off(q.DataReceived, onData);
++		room.off(q.DataReceived, onVoiceState);
 +		room.off(q.ParticipantConnected, onParticipant);
 +		session.aetherSetCarrier(void 0);
 +	};
@@ -2112,7 +2192,7 @@ index e597a18..4bd56d2 100644
  function v3(e, { rtcBackendIdentity: t, handRaised$: n, reaction$: r, statsType: i, ...a }) {
  	let { participant$: o } = a, s = e.behavior(o.pipe(wA((e) => (e && aL(e)) ?? Ck(void 0)))), c = new He(), l = new Rt(NaN), u = (e, t) => e.behavior(Lk([o, Et.value$]).pipe(wA(([e, n]) => e && n ? p3(e, t, i) : Ck(void 0))));
  	return {
-@@ -43127,6 +44323,7 @@ function v3(e, { rtcBackendIdentity: t, handRaised$: n, reaction$: r, statsType:
+@@ -43127,6 +44403,7 @@ function v3(e, { rtcBackendIdentity: t, handRaised$: n, reaction$: r, statsType:
  			videoSource: Z.Source.Camera
  		}),
  		type: "user",
@@ -2120,7 +2200,7 @@ index e597a18..4bd56d2 100644
  		speaking$: e.behavior(o.pipe(wA((e) => e ? iL(e, J.IsSpeakingChanged).pipe(F((e) => e.isSpeaking)) : Ck(!1)))),
  		audioEnabled$: e.behavior(s.pipe(F((e) => e?.microphoneTrack?.isMuted === !1))),
  		videoEnabled$: e.behavior(s.pipe(F((e) => e?.cameraTrack?.isMuted === !1))),
-@@ -43153,7 +44350,7 @@ function y3(e, { mediaDevices: t, ...n }) {
+@@ -43153,7 +44430,7 @@ function y3(e, { mediaDevices: t, ...n }) {
  	return {
  		...r,
  		local: !0,
@@ -2129,7 +2209,7 @@ index e597a18..4bd56d2 100644
  		alwaysShow$: se.value$,
  		setAlwaysShow: se.setValue,
  		switchCamera$: e.behavior(Wt === "desktop" ? Ck(null) : i.pipe(F((e) => {
-@@ -43209,7 +44406,7 @@ function x3(e, { pretendToBeDisconnected$: t, ...n }) {
+@@ -43209,9 +44486,11 @@ function x3(e, { pretendToBeDisconnected$: t, ...n }) {
  		...r,
  		...b3(e, {
  			pretendToBeDisconnected$: t,
@@ -2137,8 +2217,12 @@ index e597a18..4bd56d2 100644
 +			sink$: e.behavior(Lk([n.participant$, aetherPlaybackVolume$]).pipe(F(([e, master]) => (t) => e?.setVolume(t * master))))
  		}),
  		local: !1,
++		// Aether: see aetherObserveRemoteMicrophone. Not in the media room (yet, or any more) is not muted either.
++		audioEnabled$: e.behavior(n.participant$.pipe(wA((participant) => participant ? aetherObserveRemoteMicrophone(participant) : Ck(!0)))),
  		speaking$: e.behavior(t.pipe(wA((e) => e ? Ck(!1) : r.speaking$))),
-@@ -43234,6 +44431,7 @@ function S3(e, t) {
+ 		videoEnabled$: e.behavior(t.pipe(wA((e) => e ? Ck(!1) : r.videoEnabled$))),
+ 		waitingForMedia$: i
+@@ -43234,6 +44513,7 @@ function S3(e, t) {
  function C3(e, t) {
  	return {
  		...S3(e, t),
@@ -2146,7 +2230,7 @@ index e597a18..4bd56d2 100644
  		local: !0
  	};
  }
-@@ -43244,9 +44442,14 @@ function w3(e, { pretendToBeDisconnected$: t, ...n }) {
+@@ -43244,9 +44524,14 @@ function w3(e, { pretendToBeDisconnected$: t, ...n }) {
  		...S3(e, n),
  		...b3(e, {
  			pretendToBeDisconnected$: t,
@@ -2162,7 +2246,7 @@ index e597a18..4bd56d2 100644
  		videoEnabled$: e.behavior(t.pipe(F((e) => !e))),
  		audioEnabled$: e.behavior(n.participant$.pipe(wA((e) => e ? s3(e, Z.Source.ScreenShareAudio) : Ck(null)), F(Boolean)))
  	};
-@@ -43344,7 +44547,7 @@ function k3(e, t, n, r, i, a, o, s, c) {
+@@ -43344,7 +44629,7 @@ function k3(e, t, n, r, i, a, o, s, c) {
  		}
  	}), A = w4({
  		scope: e,
@@ -2171,7 +2255,7 @@ index e597a18..4bd56d2 100644
  		muteStates: i,
  		joinMatrixRTC: (e, n) => D4(t, E, e, {
  			encryptMedia: b !== void 0,
-@@ -43611,7 +44814,118 @@ function k3(e, t, n, r, i, a, o, s, c) {
+@@ -43611,7 +44896,130 @@ function k3(e, t, n, r, i, a, o, s, c) {
  		let t = {};
  		return e instanceof hX ? { transportError: e } : e === C4.Waiting ? null : (e.matrix instanceof hX && (t.matrixError = e.matrix), e.media instanceof hX ? t.publishError = e.media : typeof e.media == "object" && e.media.connection instanceof hX && (t.connectionError = e.media.connection), t);
  	})), null);
@@ -2266,6 +2350,18 @@ index e597a18..4bd56d2 100644
 +		).subscribe(notifyVoiceStates);
 +		e.onEnd(() => notifyVoiceStates([]));
 +	}
++	// Aether: a device whose microphone is muted says so, as it publishes no microphone when it joins muted (see
++	// aetherObserveRemoteMicrophone). Again whenever the call's media changes, such as someone joining, so they know
++	// at once. A microphone off only because no device is listed yet is not muted.
++	Lk([
++		ue.pipe(wA((media) => media.find((item) => item.local)?.microphoneParticipant$ ?? Ck(null))),
++		i.audio.canControlDevices$,
++		i.audio.enabled$
++	]).pipe(e.bind()).subscribe(([participant, canControl, enabled]) => {
++		if (!participant?.publishData || !canControl || enabled) return;
++		const payload = new TextEncoder().encode(JSON.stringify({ type: aetherVoiceStateType, muted: !0 }));
++		Promise.resolve(participant.publishData(payload, { reliable: true, topic: aetherVoiceStateTopic })).catch((error) => l.debug("Could not announce the muted microphone to the call", error));
++	});
 +	if (p.deafen$) {
 +		let aetherAnnounceTimer;
 +		// Also runs again whenever the call's media changes, such as someone joining, so they hear it at once.
@@ -2290,7 +2386,7 @@ index e597a18..4bd56d2 100644
  		autoLeave$: ie,
  		ringingVm$: de,
  		ringingStatusLocation: h === Ut.AppBar ? "app_bar" : "tile",
-@@ -45408,18 +46722,31 @@ function J8(e, t, n, r, i) {
+@@ -45408,18 +46816,31 @@ function J8(e, t, n, r, i) {
  		s?.abort(), await a, await o;
  	};
  }
@@ -2325,7 +2421,7 @@ index e597a18..4bd56d2 100644
  		};
  	}, c = [e.sounds, e.latencyHint], t[0] = e.latencyHint, t[1] = e.sounds, t[2] = s, t[3] = c) : (s = t[2], c = t[3]), z(s, c);
  	let l = P(XL().audioOutput.selected$)?.id, { controlledAudioDevices: u } = k(), d, f;
-@@ -45955,7 +47282,7 @@ var k5 = (e) => {
+@@ -45955,7 +47376,7 @@ var k5 = (e) => {
  		n
  	], t[30] = u, t[31] = e.client, t[32] = e.e2eeSystem, t[33] = e.matrixRoom, t[34] = e.muteStates, t[35] = e.onLeft, t[36] = e.rtcSession, t[37] = d, t[38] = c, t[39] = n, t[40] = g) : g = t[40], z(h, g), n === null || i === null || o === null) return null;
  	let _;
@@ -2334,7 +2430,7 @@ index e597a18..4bd56d2 100644
  		...e,
  		vm: n,
  		footerVm: i,
-@@ -45967,6 +47294,316 @@ var k5 = (e) => {
+@@ -45967,6 +47388,316 @@ var k5 = (e) => {
  		rtcSession: e.rtcSession,
  		children: _
  	}), t[46] = e.rtcSession, t[47] = _, t[48] = n, t[49] = v) : v = t[49], v;
@@ -2651,7 +2747,7 @@ index e597a18..4bd56d2 100644
  }, A5 = ({ client: e, vm: t, footerVm: n, developerSettingsVm: r, matrixInfo: i, matrixRoom: a, muteStates: o, onShareClick: s }) => {
  	let c = V.getChild("[InCallView]"), { t: l } = Je(), u = pe(), { sendReaction: d, toggleRaisedHand: f } = rZ();
  	N2();
-@@ -47656,6 +49293,8 @@ var L5 = /* @__PURE__ */ c(((e, t) => {
+@@ -47656,6 +49387,8 @@ var L5 = /* @__PURE__ */ c(((e, t) => {
  	}) }), t[23] = n.localisedTitle, t[24] = a, t[25] = c, t[26] = u, t[27] = d, t[28] = f, t[29] = p) : p = t[29], p;
  }, v7 = (e) => {
  	let t = I(8), { recoveryActionHandler: n, onError: r, children: i } = e, a;
@@ -2660,7 +2756,7 @@ index e597a18..4bd56d2 100644
  	t[0] === n ? a = t[1] : (a = (e) => {
  		let { error: t, resetError: r } = e, i = t instanceof hX ? t : new xX(t instanceof Error ? t : /* @__PURE__ */ Error());
  		return /* @__PURE__ */ H(_7, {
-@@ -47692,8 +49331,14 @@ var b7 = async (e) => Promise.resolve(e), x7 = class {
+@@ -47692,8 +49425,14 @@ var b7 = async (e) => Promise.resolve(e), x7 = class {
  	unsetHandler() {
  		this.handler$.next(b7);
  	}
@@ -2677,7 +2773,7 @@ index e597a18..4bd56d2 100644
  			if (V.info(`MuteState: canControlDevices: ${e}, enabled by default: ${this.enabledByDefault}`), !e) return V.info(`MuteState: devices connected: ${e}, disabling`), this.handler$.value(!1).catch((e) => {
  				V.error("MuteState-disable: handler error", e);
  			}), {
-@@ -47737,7 +49382,7 @@ var b7 = async (e) => Promise.resolve(e), x7 = class {
+@@ -47737,7 +49476,7 @@ var b7 = async (e) => Promise.resolve(e), x7 = class {
  			if (!t?.id) return !1;
  			let n = e.get(t.id);
  			return V.info("MuteStates: selected audio output device:", n), n?.type === "earpiece";
@@ -2686,7 +2782,7 @@ index e597a18..4bd56d2 100644
  		let i = Lk([this.audio.enabled$, this.video.enabled$], (e, t) => ({
  			audio_enabled: e,
  			video_enabled: t
-@@ -47874,8 +49519,8 @@ var T7 = (e) => {
+@@ -47874,8 +49613,8 @@ var T7 = (e) => {
  		s
  	]);
  	let [ee, te] = B(!1), ne = st(), M = nn((e) => {
@@ -2697,7 +2793,7 @@ index e597a18..4bd56d2 100644
  			case "allOthersLeft":
  				r = g.current?.playSound("left", 0);
  				break;
-@@ -47925,7 +49570,8 @@ var T7 = (e) => {
+@@ -47925,7 +49664,8 @@ var T7 = (e) => {
  		a
  	]);
  	let ie = F5(_), [ae, oe] = B(!1), se = nn(() => oe(!1), [oe]), ce = nn(() => oe(!0), [oe]), le = ie === Hn.Public ? ce : null;
@@ -2707,7 +2803,7 @@ index e597a18..4bd56d2 100644
  	let ue = /* @__PURE__ */ H(g7, {
  		room: _,
  		open: ae,
-@@ -47940,9 +49586,26 @@ var T7 = (e) => {
+@@ -47940,9 +49680,26 @@ var T7 = (e) => {
  		participantCount: D,
  		onShareClick: le
  	})] }), fe;
@@ -2735,7 +2831,7 @@ index e597a18..4bd56d2 100644
  		client: e,
  		matrixInfo: E,
  		rtcSession: a,
-@@ -47950,6 +49613,7 @@ var T7 = (e) => {
+@@ -47950,6 +49707,7 @@ var T7 = (e) => {
  		onLeft: M,
  		muteStates: c,
  		e2eeSystem: T,
@@ -2743,7 +2839,7 @@ index e597a18..4bd56d2 100644
  		onShareClick: le
  	})] }) : ee && !m ? t || tt.instance.isEnabled() ? /* @__PURE__ */ H(sQ, {
  		endedCallId: a.room.roomId,
-@@ -47964,7 +49628,10 @@ var T7 = (e) => {
+@@ -47964,7 +49722,10 @@ var T7 = (e) => {
  			}));
  		},
  		onError: (e) => {
@@ -2755,7 +2851,7 @@ index e597a18..4bd56d2 100644
  		},
  		children: fe
  	});
-@@ -48021,7 +49688,9 @@ function j7(e, t, n) {
+@@ -48021,7 +49782,9 @@ function j7(e, t, n) {
  		themeChange$: new FO(1),
  		join$: new He(),
  		hangUp$: new He(),
@@ -2766,7 +2862,7 @@ index e597a18..4bd56d2 100644
  	}));
  	z(() => {
  		n !== void 0 && i.themeChange$.next({
-@@ -48045,6 +49714,32 @@ function j7(e, t, n) {
+@@ -48045,6 +49808,32 @@ function j7(e, t, n) {
  		notifyDeviceMute: async (e) => {
  			await r.current.notifyDeviceMute?.(e);
  		},
@@ -2799,7 +2895,7 @@ index e597a18..4bd56d2 100644
  		get close() {
  			let e = r.current.close;
  			return e === void 0 ? void 0 : async () => await e();
-@@ -48061,7 +49756,20 @@ function j7(e, t, n) {
+@@ -48061,7 +49850,20 @@ function j7(e, t, n) {
  	return on(t, () => ({
  		join: async (e) => await A7(i.join$, "join a call", e),
  		hangUp: async () => await A7(i.hangUp$, "hang up", {}),
@@ -2821,7 +2917,7 @@ index e597a18..4bd56d2 100644
  	}), [i]), a;
  }
  //#endregion
-@@ -48173,7 +49881,7 @@ var I7 = (e) => {
+@@ -48173,7 +49975,7 @@ var I7 = (e) => {
  		children: /* @__PURE__ */ H(dt, {
  			value: m,
  			children: /* @__PURE__ */ H(oo, {
@@ -2830,7 +2926,7 @@ index e597a18..4bd56d2 100644
  				onError: () => void d.setAlwaysOnScreen(!1),
  				children: /* @__PURE__ */ H(I7, { children: /* @__PURE__ */ H(zn, { children: /* @__PURE__ */ H(Mt, {
  					client: n,
-@@ -48219,6 +49927,6 @@ function z7(e) {
+@@ -48219,6 +50021,6 @@ function z7(e) {
  	return /* @__PURE__ */ H(S, { error: e });
  }
  //#endregion
