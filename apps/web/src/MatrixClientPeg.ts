@@ -403,6 +403,8 @@ class MatrixClientPegClass implements IMatrixClientPeg {
             );
             // Show the rooms this device saved last time while the first request is under way.
             opts.slidingSyncSnapshot = SlidingSyncManager.instance.snapshotLoader(this.matrixClient);
+            // A resumed start continues from its checkpoint, committing each response before acknowledging it.
+            opts.slidingSyncResume = SlidingSyncManager.instance.resumeFor(this.matrixClient);
             // The saved rooms are applied in batches, each worked out once by what depends on every room.
             opts.slidingSyncSavedRoomsBatch = SlidingSyncManager.instance.holdForSavedRooms;
             this.fallBackWhenSlidingSyncFails(this.matrixClient);

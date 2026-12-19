@@ -26,6 +26,7 @@ import {
     Room,
     RoomEvent,
     RoomStateEvent,
+    SyncState,
 } from "matrix-js-sdk/src/matrix";
 import { logger } from "matrix-js-sdk/src/logger";
 import { KnownMembership } from "matrix-js-sdk/src/types";
@@ -2727,6 +2728,79 @@ describe("SlidingSyncManager", () => {
                 // The rows are checked once, by the adoption.
                 expect(adopt).toHaveBeenCalledTimes(1);
                 await expect(loader()).rejects.toThrow("already consumed");
+            });
+
+            describe("a checkpointing connection", () => {
+                async function setUpResuming(): Promise<SlidingSyncCache> {
+                    vi.spyOn(SlidingSyncCache.prototype, "read").mockResolvedValue(null);
+                    vi.spyOn(SlidingSyncCache.prototype, "adopt").mockResolvedValue({ rooms: {} });
+                    vi.spyOn(SlidingSyncCache.prototype, "checkpoint", "get").mockReturnValue(checkpoint);
+                    manager.prefetchSnapshot(client);
+                    const adoption = (await manager.adoptForResume(client, context))!;
+                    await manager.setup(client, undefined, undefined, adoption);
+                    return (manager as unknown as { cache: SlidingSyncCache }).cache;
+                }
+
+                it("starts from the saved position under the context's connection", async () => {
+                    await setUpResuming();
+                    expect(manager.resumeFor(client)).toMatchObject({ pos: "saved", connId: "aether-resume-v1" });
+                    expect(manager.resumeFor(stubClient())).toBeUndefined();
+                });
+
+                it("commits each response instead of writing it when applied", async () => {
+                    const cache = await setUpResuming();
+                    const begin = vi.spyOn(cache, "beginResponse").mockReturnValue(1);
+                    const end = vi.spyOn(cache, "endResponse");
+                    const sync = (manager as unknown as { slidingSync: SlidingSync }).slidingSync;
+                    const response = { pos: "next", lists: {}, rooms: {}, extensions: {} };
+                    sync.emit(SlidingSyncEvent.Lifecycle, SlidingSyncState.RequestFinished, response as never);
+                    sync.emit(SlidingSyncEvent.Applied, response as never);
+                    expect(begin).toHaveBeenCalledTimes(1);
+                    expect(end).not.toHaveBeenCalled();
+                });
+
+                it("saves what the server sent, never what the client announces", async () => {
+                    const cache = await setUpResuming();
+                    const observe = vi.spyOn(cache, "observeAccountData");
+                    client.emit(ClientEvent.Sync, SyncState.Prepared, null);
+                    client.emit(ClientEvent.AccountData, new MatrixEvent({ type: "org.example.local", content: {} }));
+                    expect(observe).not.toHaveBeenCalled();
+                });
+
+                it("waits for the counts a response left to work out before committing it", async () => {
+                    const setCountsSource = vi.spyOn(SlidingSyncCache.prototype, "setCountsSource");
+                    await setUpResuming();
+                    const drain = setCountsSource.mock.calls.at(-1)![1];
+                    expect(drain).toBeInstanceOf(Function);
+                    const engine = (manager as unknown as { countEngine: { drainPending(): Promise<void> } })
+                        .countEngine;
+                    const draining = vi.spyOn(engine, "drainPending").mockResolvedValue(undefined);
+                    await drain!();
+                    expect(draining).toHaveBeenCalled();
+                });
+
+                it("is not used once the adopted rows were deleted before set-up", async () => {
+                    vi.spyOn(SlidingSyncCache.prototype, "read").mockResolvedValue(null);
+                    vi.spyOn(SlidingSyncCache.prototype, "adopt").mockResolvedValue({ rooms: {} });
+                    manager.prefetchSnapshot(client);
+                    const adoption = (await manager.adoptForResume(client, context))!;
+                    // Such as by a logout in another window.
+                    vi.spyOn(adoption.cache, "isClosed", "get").mockReturnValue(true);
+                    await manager.setup(client, undefined, undefined, adoption);
+                    expect(manager.resumeFor(client)).toBeUndefined();
+                });
+
+                it("is not used for an ordinary start", async () => {
+                    const setCountsSource = vi.spyOn(SlidingSyncCache.prototype, "setCountsSource");
+                    await manager.setup(client);
+                    expect(manager.resumeFor(client)).toBeUndefined();
+                    expect(setCountsSource.mock.calls.at(-1)![1]).toBeUndefined();
+                    const cache = (manager as unknown as { cache: SlidingSyncCache }).cache;
+                    const observe = vi.spyOn(cache, "observeAccountData");
+                    client.emit(ClientEvent.Sync, SyncState.Prepared, null);
+                    client.emit(ClientEvent.AccountData, new MatrixEvent({ type: "org.example.local", content: {} }));
+                    expect(observe).toHaveBeenCalled();
+                });
             });
 
             it("puts the saved profiles in the store before the first response can change them", async () => {
