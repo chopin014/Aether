@@ -160,9 +160,11 @@ vi.mock("../../viewmodels/room/timeline/RoomTimelineViewModel", () => ({
 
 // EventTile pulls in a large tree that isn't what these tests are about; record
 // what the row asked for instead.
-const { tileProps, tileMounts } = vi.hoisted(() => ({
+const { tileProps, tileMounts, unmountChecks } = vi.hoisted(() => ({
     tileProps: { current: [] as Record<string, unknown>[] },
     tileMounts: { current: 0 },
+    /** What each tile's `checkUnmounting` said as the tile was removed, as a receipt avatar asks it then. */
+    unmountChecks: { current: [] as (boolean | undefined)[] },
 }));
 
 vi.mock("../views/rooms/LegacyEventTileAdapter", () => ({
@@ -171,6 +173,13 @@ vi.mock("../views/rooms/LegacyEventTileAdapter", () => ({
         React.useEffect(() => {
             tileMounts.current++;
         }, []);
+        const checkUnmounting = props.checkUnmounting as (() => boolean) | undefined;
+        React.useLayoutEffect(
+            () => () => {
+                unmountChecks.current.push(checkUnmounting?.());
+            },
+            [checkUnmounting],
+        );
         return <div data-testid="event-row" />;
     },
 }));
@@ -209,6 +218,7 @@ describe("<NewTimelinePanel />", () => {
         vi.restoreAllMocks();
         tileProps.current = [];
         tileMounts.current = 0;
+        unmountChecks.current = [];
         rowsRendered.current = [];
         vmState.setRows([]);
         for (const spy of [
@@ -514,6 +524,17 @@ describe("<NewTimelinePanel />", () => {
 
         expect(screen.getByTestId("event-row")).toBeInTheDocument();
         expect(tileProps.current[0].mxEvent).toBe(event);
+    });
+
+    it("tells its tiles when the whole timeline is being removed, so receipt avatars skip measuring themselves", () => {
+        withItems([eventRow(event)]);
+        const { unmount } = renderPanel();
+        const checkUnmounting = tileProps.current.at(-1)?.checkUnmounting as () => boolean;
+        expect(checkUnmounting()).toBe(false);
+
+        unmount();
+
+        expect(unmountChecks.current).toEqual([true]);
     });
 
     it("keeps a message's tile as its id changes from the one it was sent with to the server's", () => {
