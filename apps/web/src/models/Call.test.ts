@@ -1677,9 +1677,38 @@ describe("ElementCall with the React component embedding", () => {
             expect(call.floatsOffScreen).toBe(false);
             call.handleScreenShare(sharing);
             expect(call.floatsOffScreen).toBe(true);
+            // A stage that shows the call's streams lets a watched stream float on its own instead.
+            const stage = {};
+            call.streamWatching.setStreams(stage, []);
+            expect(call.floatsOffScreen).toBe(false);
+            call.streamWatching.stopReporting(stage);
+            expect(call.floatsOffScreen).toBe(true);
             enabledSettings.delete("feature_element_call_react");
             call.handleScreenShare(NO_SCREEN_SHARE);
             expect(call.floatsOffScreen).toBe(true);
+        });
+
+        it("forgets which streams the user watched when the call closes", () => {
+            const stage = {};
+            const share = {
+                id: "s-alice",
+                userId: "@alice:example.org",
+                identity: "@alice:example.org:ALICE",
+                displayName: "Alice",
+                local: false,
+                videoEnabled: true,
+                audioEnabled: true,
+                unencryptedWarning: false,
+                encryptionStatus: "okay" as const,
+                video: null,
+                streamAudioVolume: null,
+            };
+            call.streamWatching.setStreams(stage, [share]);
+            call.streamWatching.watch("@alice:example.org:ALICE");
+            expect(call.streamWatching.watchedStream).toBe(share);
+            call.handleClose();
+            expect(call.streamWatching.watchedStream).toBeNull();
+            expect(call.streamWatching.presented).toBe(false);
         });
 
         it("toggles our screen share through the component handle", async () => {

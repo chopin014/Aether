@@ -74,6 +74,7 @@ import { VoiceStatePublisher } from "./VoiceStatePublisher";
 import { DmCallRinger, DmCallRingerEvent, type DmRingState } from "./DmCallRinger";
 import type { SoundboardTransport } from "../audio/soundboard/SoundboardTransport";
 import type { RemotePlayTransport } from "../activities/remote-play/RemotePlayTransport";
+import { StreamWatching } from "../utils/call/StreamWatching";
 
 export type { CallConnectionStats } from "./CallConnectionStats";
 
@@ -1557,6 +1558,7 @@ export class ElementCall extends Call {
         this.setConnectionStats(emptyCallConnectionStats("disconnected"));
         this.handleScreenShare(NO_SCREEN_SHARE);
         this.handleVoiceStates([]);
+        this.streamWatching.reset();
         super.close();
         // A voice call in PiP has no CallView to stop presenting it on close
         // (whether the widget asked to close or its messaging just stopped),
@@ -1587,6 +1589,7 @@ export class ElementCall extends Call {
 
         clearTimeout(this.terminationTimer);
         this.terminationTimer = undefined;
+        this.streamWatching.reset();
 
         super.destroy();
     }
@@ -1808,12 +1811,17 @@ export class ElementCall extends Call {
         return this._screenShare;
     }
 
+    /** Which of the call's streams the user watches; see {@link StreamWatching}. */
+    public readonly streamWatching = new StreamWatching();
+
     /**
      * The component's controls are in the sidebar, so it only floats while someone else's screen is
-     * there to watch. The widget embedding cannot report screen shares and keeps its own controls.
+     * there to watch. The widget embedding cannot report screen shares and keeps its own controls. Aether's
+     * call stage never floats: a stream the user watches floats on its own instead (see `PipContainer`).
      */
     public get floatsOffScreen(): boolean {
-        return !ElementCall.usesReactComponent || this._screenShare.remoteSharerIds.length > 0;
+        if (!ElementCall.usesReactComponent) return true;
+        return !this.streamWatching.presented && this._screenShare.remoteSharerIds.length > 0;
     }
 
     private _sharingComputer = false;
