@@ -1855,7 +1855,8 @@
             "unignore": "Stop ignoring",
             "user_volume": "User volume",
             "user_volume_for": "Volume for %(name)s",
-            "verify": "Verify"
+            "verify": "Verify",
+            "watch_stream": "Watch Stream"
         },
         "voice_video": {
             "advanced_voice": "Show advanced voice settings",
