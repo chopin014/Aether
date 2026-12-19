@@ -138,6 +138,53 @@ PLAYWRIGHT_CAPTURE_LOGS=1 pnpm run test:playwright playwright/e2e/threads/thread
 grep -h "Processed request" playwright/test-results/*/homeserver.log
 ```
 
+### Using a Synapse that is already running
+
+Set `AETHER_EXTERNAL_SYNAPSE="<base url>|<registration shared secret>"` to run the tests against a Synapse you
+started yourself instead of a container. The tests then start no container and create no Docker network: anything
+that would need one (the `matrixRTC` option, MAS, mailpit, Postgres, Dendrite) fails at once rather than starting
+Docker, and tests that set `synapseConfig` are skipped, as a running server cannot take their options. Test users are
+registered with the shared secret, as they are on the container.
+
+`apps/web/scripts/bench/local-synapse.sh <state dir> <port>` runs such a Synapse as a plain process on a loopback
+port, with the container's configuration (an in-memory SQLite database and high rate limits). It needs a Python with
+Synapse installed, given as `SYNAPSE_PYTHON` (for example a virtualenv's `bin/python` after
+`pip install matrix-synapse`), prints the `AETHER_EXTERNAL_SYNAPSE` value to use and runs in the foreground:
+
+```sh
+python3 -m venv ~/synapse-venv && ~/synapse-venv/bin/pip install matrix-synapse
+SYNAPSE_PYTHON=~/synapse-venv/bin/python apps/web/scripts/bench/local-synapse.sh ~/bench-synapse 8448
+# in another terminal, with the value it printed:
+AETHER_EXTERNAL_SYNAPSE="http://localhost:8448|<secret>" pnpm exec playwright test <spec> --project=Chrome
+```
+
+The database lives in memory, so every start is empty. Restart it before each run: users are registered under fixed
+names, which a second run on the same server would find taken. Pass `AETHER_SYNAPSE_SECRET` to keep the same secret
+across restarts.
+
+### Benchmarks
+
+`playwright/e2e/benchmarks/` holds benchmarks that run only with `AETHER_BENCHMARK=1`. Each file's header lists its
+options and metrics. Run them on a production build (`CI_PACKAGE=true pnpm exec nx build element-web`, served
+statically and given as `BASE_URL`), one at a time, against a Synapse from `local-synapse.sh`:
+
+- `navigation.spec.ts`: fresh and warm starts, Space and channel switches.
+- `interaction.spec.ts`: how long the account takes to be current at start, opening rooms never opened before,
+  sending, scrolling back through history and catching up after being cut off, in plain and really encrypted rooms.
+
+`AETHER_BENCHMARK_CPU_THROTTLE=<n>` slows the page's CPU down `n` times through DevTools, as on a slower machine. The
+run checks that the slowdown took effect, fails if it did not, and records the rate in its results.
+
+`AETHER_BENCHMARK_OUT=<file>` appends each run's results as a line of JSON. To see how noisy a metric is, run the same
+build twice into two files and compare them:
+
+```sh
+node playwright/e2e/benchmarks/tools/compare-runs.ts first.jsonl second.jsonl --markdown
+```
+
+A metric whose medians differ by more than 5%, or whose 95th percentiles differ by more than 10%, between two runs of
+the same build is marked unstable, and cannot tell a change from noise.
+
 ### Fixtures
 
 We heavily leverage [Playwright fixtures](https://playwright.dev/docs/test-fixtures) to provide:
