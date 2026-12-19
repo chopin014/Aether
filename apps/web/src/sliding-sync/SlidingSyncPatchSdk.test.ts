@@ -2740,6 +2740,25 @@ describe("a checkpointed loop started by the client", () => {
             await expect(run.ended).resolves.toEqual({ stopped: true });
         });
 
+        it("replays every saved receipt event of a room", async () => {
+            // Two events, as the cache writes receipts that one event could not hold together.
+            const receipts = ["@bob:example.org", "@carol:example.org"].map((reader) => ({
+                type: EventType.Receipt,
+                content: { [`$m-${roomId}`]: { "m.read": { [reader]: { ts: 1 } } } },
+            }));
+            const run = setup({
+                snapshot: async () => ({
+                    rooms: { [roomId]: { ...joined(roomId), initial: undefined } },
+                    receipts: { [roomId]: receipts },
+                }),
+            });
+            await vi.waitFor(() => expect(run.client.getRoom(roomId)).not.toBeNull());
+            const room = run.client.getRoom(roomId)!;
+            expect(room.getEventReadUpTo("@bob:example.org")).toBe(`$m-${roomId}`);
+            expect(room.getEventReadUpTo("@carol:example.org")).toBe(`$m-${roomId}`);
+            run.client.stopClient();
+        });
+
         it("applies a saved room before the per-room extension data of a response that names it", async () => {
             // Background rooms wait for an idle page that never comes.
             vi.stubGlobal("requestIdleCallback", () => 0);

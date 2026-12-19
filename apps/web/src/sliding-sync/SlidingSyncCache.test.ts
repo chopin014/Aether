@@ -4,7 +4,7 @@ import "fake-indexeddb/auto";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EventType, MatrixEvent } from "matrix-js-sdk/src/matrix";
-import { type MSC3575RoomData } from "matrix-js-sdk/src/sliding-sync";
+import { type MSC3575RoomData, type SlidingSyncSnapshot } from "matrix-js-sdk/src/sliding-sync";
 
 import { SlidingSyncCache } from "./SlidingSyncCache";
 import { type SavedEvent, type SavedLedger } from "./notification-counts/RoomCountLedger";
@@ -570,6 +570,12 @@ describe("checkpointed sliding sync", () => {
         expect(after.cache.historyAnchor(id(1))).toBe("$1-1");
     });
 
+    /** The content of the room's saved receipt event, which this cache writes as one event. */
+    const receiptContent = (snapshot: SlidingSyncSnapshot | null | undefined): unknown => {
+        const receipts = snapshot?.receipts?.[roomId];
+        return Array.isArray(receipts) ? undefined : receipts?.content;
+    };
+
     it("commits receipt-only deltas, evicts markers outside the timeline and keeps own receipts", async () => {
         const cache = await seed();
         const seq = cache.beginResponse();
@@ -577,18 +583,18 @@ describe("checkpointed sliding sync", () => {
         await cache.commitResponse(seq, response("two"));
         const after = await read();
         expect(after.cache.checkpoint?.pos).toBe("two");
-        expect(after.snapshot?.receipts?.[roomId].content).toEqual(receipt("$a", 3).getContent());
+        expect(receiptContent(after.snapshot)).toEqual(receipt("$a", 3).getContent());
         const next = cache.beginResponse();
         cache.observeRoomData(roomId, data({ limited: true, timeline: [message("$b")] }));
         await cache.commitResponse(next, response("three"));
-        expect((await read()).snapshot?.receipts?.[roomId].content).toEqual({
+        expect(receiptContent((await read()).snapshot)).toEqual({
             $a: { "m.read.private": { [userId]: { ts: 3, thread_id: "$thread" } } },
         });
         const last = cache.beginResponse();
         cache.observeReceipt(roomId, receipt("$b", 5));
         cache.observeReceipt(roomId, receipt("$outside", 6));
         await cache.commitResponse(last, response("four"));
-        expect((await read()).snapshot?.receipts?.[roomId].content).toEqual({
+        expect(receiptContent((await read()).snapshot)).toEqual({
             $outside: { "m.read.private": { [userId]: { ts: 6, thread_id: "$thread" } } },
         });
     });

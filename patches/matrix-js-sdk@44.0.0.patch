@@ -2324,7 +2324,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
 +        const data = snapshot?.rooms[roomId];
 +        if (!snapshot || !data || this.stopped) return;
 +        const accountData = snapshot.roomAccountData?.[roomId];
-+        const receipt = snapshot.receipts?.[roomId];
++        const receipts = snapshot.receipts?.[roomId];
 +        // Applied data is not kept twice.
 +        delete snapshot.rooms[roomId];
 +        delete snapshot.roomAccountData?.[roomId];
@@ -2336,7 +2336,7 @@ diff --git a/src/sliding-sync-sdk.ts b/src/sliding-sync-sdk.ts
 +            const room = this.client.getRoom(roomId);
 +            if (!room) return;
 +            if (accountData) room.addAccountData(mapEvents(this.client, roomId, accountData));
-+            if (receipt) processEphemeralEvents(this.client, roomId, [receipt]);
++            if (receipts) processEphemeralEvents(this.client, roomId, Array.isArray(receipts) ? receipts : [receipts]);
 +            this.client.getRoomHistoryObserver()?.onSavedRoomApplied(room);
 +        } catch (error) {
 +            if (this.strict) throw error;
@@ -2452,7 +2452,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
  export const MSC3575_WILDCARD = "*";
  export const MSC3575_STATE_KEY_ME = "$ME";
  export const MSC3575_STATE_KEY_LAZY = "$LAZY";
-@@ -55,6 +59,34 @@ export interface MSC3575Filter {
+@@ -55,6 +59,37 @@ export interface MSC3575Filter {
      not_tags?: string[];
  }
  
@@ -2467,8 +2467,11 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
 +    accountData?: IMinimalEvent[];
 +    /** Each room's account data events. */
 +    roomAccountData?: Record<string, IMinimalEvent[]>;
-+    /** Each room's `m.receipt` event, holding at least the user's own receipts. */
-+    receipts?: Record<string, IMinimalEvent>;
++    /**
++     * Each room's `m.receipt` events, holding at least the user's own receipts. A list is replayed in order, so
++     * receipts that would overwrite each other in one event, such as two scopes of one reader on one event, are kept.
++     */
++    receipts?: Record<string, IMinimalEvent | IMinimalEvent[]>;
 +    /** Rooms to show first, such as the one the client opens at start, before the most recently active. */
 +    priorityRoomIds?: string[];
 +}
@@ -2487,7 +2490,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
  /**
   * Represents a list subscription.
   */
-@@ -70,6 +102,7 @@ export interface MSC3575List extends MSC3575RoomSubscription {
+@@ -70,6 +105,7 @@ export interface MSC3575List extends MSC3575RoomSubscription {
   */
  export interface MSC3575SlidingSyncRequest {
      // json body params
@@ -2495,7 +2498,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
      lists?: Record<string, MSC3575List>;
      unsubscribe_rooms?: string[];
      room_subscriptions?: Record<string, MSC3575RoomSubscription>;
-@@ -144,6 +177,8 @@ export enum SlidingSyncState {
+@@ -144,6 +180,8 @@ export enum SlidingSyncState {
       * Fired by SlidingSyncEvent.Lifecycle event immediately before processing the response.
       */
      RequestFinished = "FINISHED",
@@ -2504,7 +2507,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
      /**
       * Fired by SlidingSyncEvent.Lifecycle event immediately after all room data listeners have been
       * invoked, but before list listeners.
-@@ -270,6 +305,8 @@ export interface Extension<Req extends object, Res extends object> {
+@@ -270,6 +308,8 @@ export interface Extension<Req extends object, Res extends object> {
       * `to_device`) to act once the whole response has been seen.
       */
      onResponseComplete?(): Promise<void>;
@@ -2513,7 +2516,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
  }
  
  /**
-@@ -296,6 +333,11 @@ export enum SlidingSyncEvent {
+@@ -296,6 +336,11 @@ export enum SlidingSyncEvent {
       *  - SlidingSyncState.Complete: Fires after the response has been processed.
       */
      Lifecycle = "SlidingSync.Lifecycle",
@@ -2525,7 +2528,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
  }
  
  export type SlidingSyncEventHandlerMap = {
-@@ -305,8 +347,86 @@ export type SlidingSyncEventHandlerMap = {
+@@ -305,8 +350,86 @@ export type SlidingSyncEventHandlerMap = {
          resp: MSC3575SlidingSyncResponse | null,
          err?: Error,
      ) => void;
@@ -2612,7 +2615,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
  /**
   * SlidingSync is a high-level data structure which controls the majority of sliding sync.
   * It has no hooks into JS SDK except for needing a MatrixClient to perform the HTTP request.
-@@ -317,13 +437,30 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -317,13 +440,30 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
      private lists: Map<string, SlidingList>;
      private listModifiedCount = 0;
      private terminated = false;
@@ -2644,7 +2647,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
  
      // map of custom subscription name to the subscription
      private customSubscriptions: Map<string, MSC3575RoomSubscription> = new Map();
-@@ -332,6 +469,8 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -332,6 +472,8 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
  
      private pendingReq?: Promise<MSC3575SlidingSyncResponse>;
      private abortController?: AbortController;
@@ -2653,7 +2656,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
  
      /**
       * Create a new sliding sync instance
-@@ -363,11 +502,29 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -363,11 +505,29 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
       * @param sub - The subscription information.
       */
      public addCustomSubscription(name: string, sub: MSC3575RoomSubscription): void {
@@ -2687,7 +2690,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
      }
  
      /**
-@@ -378,14 +535,22 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -378,14 +538,22 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
       * will be used.
       */
      public useCustomSubscription(roomId: string, name: string): void {
@@ -2717,7 +2720,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
      }
  
      /**
-@@ -465,6 +630,54 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -465,6 +633,54 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
          return new Set(Array.from(this.desiredRoomSubscriptions));
      }
  
@@ -2772,7 +2775,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
      /**
       * Modify the room subscriptions for the sync API. Calling this function will interrupt the
       * /sync request to resend new subscriptions. If the /sync stream has not started, this will
-@@ -472,7 +685,18 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -472,7 +688,18 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
       * @param s - The new desired room subscriptions.
       */
      public modifyRoomSubscriptions(s: Set<string>): void {
@@ -2792,7 +2795,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
          this.resend();
      }
  
-@@ -482,8 +706,11 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -482,8 +709,11 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
       * @param rs - The new room subscription fields to fetch.
       */
      public modifyRoomSubscriptionInfo(rs: MSC3575RoomSubscription): void {
@@ -2805,7 +2808,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
          this.resend();
      }
  
-@@ -535,6 +762,22 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -535,6 +765,22 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
          }
      }
  
@@ -2828,7 +2831,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
      /**
       * Invoke all attached room data listeners.
       * @param roomId - The room which received some data.
-@@ -547,7 +790,17 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -547,7 +793,17 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
          if (!roomData.timeline) {
              roomData.timeline = [];
          }
@@ -2847,7 +2850,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
      }
  
      /**
-@@ -569,6 +822,7 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -569,6 +825,7 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
       */
      public resend(): void {
          this.needsResend = true;
@@ -2855,7 +2858,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
          this.abortController?.abort();
          this.abortController = new AbortController();
      }
-@@ -578,12 +832,21 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -578,12 +835,21 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
       */
      public stop(): void {
          this.terminated = true;
@@ -2877,7 +2880,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
      /**
       * Re-setup this connection e.g in the event of an expired session.
       */
-@@ -593,60 +856,110 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -593,60 +859,110 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
          this.lists.forEach((l) => {
              l.setModified(true);
          });
@@ -3016,7 +3019,7 @@ diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
                  // mark all these lists as having been sent as sticky so we don't keep sending sticky params
                  this.lists.forEach((l) => {
                      l.setModified(false);
-@@ -664,42 +977,104 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -664,42 +980,104 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
                  });
                  this.invokeLifecycleListeners(SlidingSyncState.RequestFinished, resp);
              } catch (err) {
