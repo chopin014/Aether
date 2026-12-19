@@ -59,6 +59,7 @@ import {
 } from "../../activities/remote-play/RemotePlayStream";
 import { NO_STATS } from "../../activities/remote-play/RemotePlayStreamStats";
 import { RemotePlaySound, type SoundLevel } from "../../activities/remote-play/RemotePlaySound";
+import { getServerVoiceMute, onServerVoiceMutesChanged } from "../../utils/call/serverVoiceMute";
 
 interface Props {
     client: MatrixClient;
@@ -67,6 +68,12 @@ interface Props {
 
 /** A finished game's message goes away by itself after this long. */
 const ENDED_MESSAGE_MS = 8_000;
+
+/**
+ * How long after this device's share stops while others can play a new share still counts as the same one: a change
+ * to the share, such as turning its sound on, stops and starts it again, and the players stay welcome.
+ */
+const SHARE_RESTART_MS = 10_000;
 
 /** Where this device remembers who shows over a game played fullscreen. */
 const VOICE_OVERLAY_KEY = "aether_remote_play_voice_overlay";
@@ -187,6 +194,8 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
     private starting = false;
     /** Whether to let others ask to play once this device's screen share starts: it is being started for that. */
     private hostOnShare = false;
+    /** Until when a share that starts again goes on letting others play, after one stopped while they could. */
+    private resumeHostingUntil = 0;
     /** Installing the missing controller driver, while it is missing. */
     private driver: RemotePlayDriverState = "ready";
     /** Whether the driver installer finished, so a driver still missing needs a restart rather than another install. */
@@ -265,6 +274,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         });
         this.disposables.track(() => this.guest.dispose());
         this.disposables.track(() => this.sound.dispose());
+        this.disposables.track(onServerVoiceMutesChanged(props.client, () => this.sound.refresh()));
         this.disposables.trackListener(this.guest, GuestEvent.Changed, this.onGuestChanged);
 
         this.disposables.trackListener(call, CallEvent.RemotePlayTransport, this.bindTransport);
@@ -383,9 +393,12 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
 
     private readonly onScreenShare = (): void => {
         // A game share ends with the screen share: every player's controller goes with it.
-        if (!this.props.call.screenShare.sharing && this.host) this.stopHosting();
-        else if (this.props.call.screenShare.sharing && this.hostOnShare) {
+        if (!this.props.call.screenShare.sharing && this.host) {
+            this.stopHosting();
+            this.resumeHostingUntil = Date.now() + SHARE_RESTART_MS;
+        } else if (this.props.call.screenShare.sharing && (this.hostOnShare || Date.now() < this.resumeHostingUntil)) {
             this.hostOnShare = false;
+            this.resumeHostingUntil = 0;
             void this.startHosting();
         } else this.refresh();
     };
@@ -461,7 +474,10 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
     }
 
     /** Plays the game's sound straight from its host, while it comes that way. */
-    private readonly sound = new RemotePlaySound();
+    private readonly sound = new RemotePlaySound(
+        () =>
+            getServerVoiceMute(this.props.client, this.props.call.roomId, this.props.client.getUserId() ?? "").deafened,
+    );
     /** How loud each sharer's sound is set to in the call, by their media identity. */
     private shareSound: ReadonlyMap<string, SoundLevel> = new Map();
 
@@ -859,6 +875,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
 
     public stopHosting = (): void => {
         const host = this.host;
+        this.resumeHostingUntil = 0;
         this.host = null;
         this.controlGeneration++;
         this.stopClipboardEvents?.();

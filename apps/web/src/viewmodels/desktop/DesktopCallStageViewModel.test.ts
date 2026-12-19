@@ -1315,6 +1315,34 @@ describe("DesktopCallStageViewModel", () => {
         vm.dispose();
     });
 
+    it("offers a share's volume only once it carries sound, and keeps it if its sound pauses", () => {
+        const base: AetherScreenShareMediaItem = {
+            id: "s-bob",
+            userId: "@bob:example.org",
+            identity: "bob-media",
+            displayName: "Bob",
+            local: false,
+            videoEnabled: true,
+            audioEnabled: false,
+            unencryptedWarning: false,
+            encryptionStatus: "okay",
+            video: null,
+            streamAudioVolume: createVolumeController(1, false),
+        };
+        const vm = new DesktopCallStageViewModel({
+            client: mockClient,
+            call: mockCall,
+            bridge: createBridge({ screenShares: [base] }),
+        });
+        expect(vm.getSnapshot().screenShares[0].hasStreamAudioVolumeControl).toBe(false);
+        vm.setBridge(createBridge({ screenShares: [{ ...base, audioEnabled: true }] }));
+        expect(vm.getSnapshot().screenShares[0].hasStreamAudioVolumeControl).toBe(true);
+        // Its sound comes another way for a while, such as straight from a game's host.
+        vm.setBridge(createBridge({ screenShares: [{ ...base, audioEnabled: false }] }));
+        expect(vm.getSnapshot().screenShares[0].hasStreamAudioVolumeControl).toBe(true);
+        vm.dispose();
+    });
+
     it("clears desktopDeafened when unmuting local audio while deafened", () => {
         vi.spyOn(SettingsStore, "getValue").mockImplementation((setting: string) => setting === "desktopDeafened");
         const setValueSpy = vi.spyOn(SettingsStore, "setValue").mockResolvedValue(undefined);
