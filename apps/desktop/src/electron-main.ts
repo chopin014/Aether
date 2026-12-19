@@ -24,7 +24,19 @@ import {
 import { installMediaDrivers, mediaDriverDirectory } from "./mediaDrivers.js";
 import { configureVideoPlayout } from "./videoPlayout.js";
 
-import { app, BrowserWindow, Menu, dialog, type Input, type Event, session, protocol, desktopCapturer } from "electron";
+import {
+    app,
+    BrowserWindow,
+    Menu,
+    dialog,
+    ipcMain,
+    type Input,
+    type Event,
+    type IpcMainEvent,
+    session,
+    protocol,
+    desktopCapturer,
+} from "electron";
 import path from "node:path";
 import { homedir } from "node:os";
 import { openSync, readdirSync } from "node:fs";
@@ -41,7 +53,6 @@ import * as tray from "./tray.js";
 import Store from "./store.js";
 import { buildMenuTemplate } from "./vectormenu.js";
 import webContentsHandler from "./webcontents-handler.js";
-import * as updater from "./updater.js";
 import ProtocolHandler, { APP_LINK_PROTOCOL } from "./protocol.js";
 import { _t, AppLocalization } from "./language-helper.js";
 import { setDisplayMediaCallback } from "./displayMediaCallback.js";
@@ -51,6 +62,7 @@ import { setupHomeserverFetch } from "./homeserver-fetch.js";
 import { setupSiteView } from "./site-view.js";
 import { setupDirectShare } from "./direct-share.js";
 import { handleWindowClose, revealMainWindow } from "./window-close.js";
+import { WindowReveal } from "./window-reveal.js";
 import { type RendererRecovery, setupRendererRecovery } from "./renderer-recovery.js";
 import { getBuildConfig } from "./build-config.js";
 import { getAsarPath } from "./asar.js";
@@ -290,8 +302,6 @@ app.on("ready", async () => {
         });
     });
 
-    void updater.desktopUpdater.start(args.update);
-
     // Set up i18n before loading storage as we need translations for dialogs
     global.appLocalization = new AppLocalization({
         languages: app.getPreferredSystemLanguages(),
@@ -342,45 +352,45 @@ app.on("ready", async () => {
             devTools: devToolsAllowed(args, app.isPackaged),
         },
     });
-    updater.desktopUpdater.attachRenderer(global.mainWindow.webContents);
-
     setupGlobalShortcuts(global.mainWindow, config);
 
     global.mainWindow.setContentProtection(store.get("enableContentProtection"));
 
-    try {
-        console.debug("Ensuring storage is ready");
-        if (!(await store.prepareSafeStorage(global.mainWindow.webContents.session))) return;
-    } catch (e) {
-        console.error(e);
-        app.exit(1);
-    }
+    // Secret storage is made ready while the page loads, which takes far longer. Every secret read and write waits
+    // for it (see Store.safeStorageReady), and the window is not shown before it: it may still ask the person
+    // something about the keyring, or relaunch the app.
+    console.debug("Ensuring storage is ready");
+    const storageReady = store.prepareSafeStorage(global.mainWindow.webContents.session);
 
     // A downloaded AppImage has no launcher, so without one the browser cannot hand sign-in links back to the app.
     // It must exist before the protocol handler registers it as the default for the app's links.
     // A packaged install such as the .deb ships its own launcher, which an old AppImage launcher would hide.
-    if (process.platform === "linux" && app.isPackaged) {
-        const dataHome = getXdgDataHome(process.env, homedir());
-        try {
-            if (process.env.APPIMAGE) {
-                await registerAppImageDesktopEntry({
-                    appImagePath: process.env.APPIMAGE,
-                    iconSource: await getIconPath(),
-                    dataHome,
-                    desktopName: buildConfig.desktopName,
-                    protocols: [buildConfig.protocol, APP_LINK_PROTOCOL],
+    const launcherReady = storageReady.then(
+        async (ready) => {
+            if (!ready || process.platform !== "linux" || !app.isPackaged) return;
+            const dataHome = getXdgDataHome(process.env, homedir());
+            try {
+                if (process.env.APPIMAGE) {
+                    await registerAppImageDesktopEntry({
+                        appImagePath: process.env.APPIMAGE,
+                        iconSource: await getIconPath(),
+                        dataHome,
+                        desktopName: buildConfig.desktopName,
+                        protocols: [buildConfig.protocol, APP_LINK_PROTOCOL],
+                    });
+                } else {
+                    await removeAppImageDesktopEntry(dataHome, buildConfig.desktopName);
+                }
+                // Start before the sign-in page loads without blocking startup on desktop settings tools.
+                void registerLinuxSignInHandler(buildConfig.protocol, buildConfig.desktopName).catch((error) => {
+                    console.warn("Could not register the sign-in handler", error);
                 });
-            } else {
-                await removeAppImageDesktopEntry(dataHome, buildConfig.desktopName);
+            } catch (e) {
+                console.error("Could not update the desktop launcher", e);
             }
-            // Start before the sign-in page loads without blocking startup on desktop settings tools.
-            void registerLinuxSignInHandler(buildConfig.protocol, buildConfig.desktopName).catch((error) => {
-                console.warn("Could not register the sign-in handler", error);
-            });
-        } catch (e) {
-            console.error("Could not update the desktop launcher", e);
-        }
-    }
+        },
+        () => {},
+    );
 
     if (process.platform === "darwin") {
         setupMacosTitleBar(global.mainWindow);
@@ -390,27 +400,52 @@ app.on("ready", async () => {
     // For some reason spellCheckerEnabled isn't persisted, so we have to use the store here
     global.mainWindow.webContents.session.setSpellCheckerEnabled(store.get("spellCheckerEnabled", true));
 
-    global.mainWindow.once("ready-to-show", () => {
+    // The window is first shown with the app's first screen already drawn, such as the chats from the last session,
+    // instead of an empty window and then a loading screen. See WindowReveal for when it is shown anyway.
+    const windowReveal = new WindowReveal(() => {
         if (!global.mainWindow) return;
         mainWindowState.manage(global.mainWindow);
 
         // Registering for links waits on the desktop's settings tools, which can be slow on a busy computer: do it
         // once the window is up instead of while it loads.
-        setTimeout(() => {
-            try {
-                protocolHandler.registerAsDefaultClient(args);
-            } catch (e) {
-                console.error("Could not register the app's links", e);
-            }
-        }, PROTOCOL_REGISTRATION_DELAY_MS);
+        void launcherReady.then(() =>
+            setTimeout(() => {
+                try {
+                    protocolHandler.registerAsDefaultClient(args);
+                } catch (e) {
+                    console.error("Could not register the app's links", e);
+                }
+            }, PROTOCOL_REGISTRATION_DELAY_MS),
+        );
+
+        // Updates are looked for once the app is up: the updater takes a while to load, and nothing on the first
+        // screen needs it.
+        void import("./updater.js").then(({ desktopUpdater }) => {
+            if (global.mainWindow) desktopUpdater.attachRenderer(global.mainWindow.webContents);
+            void desktopUpdater.start(args.update);
+        });
 
         if (!args.hidden) {
+            console.debug("Showing main window");
             global.mainWindow.show();
         } else {
             // hide here explicitly because window manage above sometimes shows it
             global.mainWindow.hide();
         }
     });
+    const mainWebContents = global.mainWindow.webContents;
+    const onAppContentShown = (event: IpcMainEvent): void => {
+        if (event.sender !== mainWebContents || event.senderFrame !== mainWebContents.mainFrame) return;
+        windowReveal.appContentShown();
+    };
+    ipcMain.on("app-content-shown", onAppContentShown);
+    global.mainWindow.once("ready-to-show", () => windowReveal.pagePainted());
+    // A page that fails or crashes shows what happened, or the recovered page, without waiting for the app.
+    mainWebContents.on("did-fail-load", (_event, errorCode, _description, _url, isMainFrame) => {
+        // -3 is ERR_ABORTED: the page went elsewhere, such as an app link opening another of its pages.
+        if (isMainFrame && errorCode !== -3) windowReveal.showAnyway();
+    });
+    mainWebContents.on("render-process-gone", () => windowReveal.showAnyway());
 
     global.mainWindow.webContents.on("before-input-event", (event: Event, input: Input): void => {
         const exitShortcutPressed =
@@ -446,6 +481,8 @@ app.on("ready", async () => {
     });
 
     global.mainWindow.on("closed", () => {
+        windowReveal.cancel();
+        ipcMain.removeListener("app-content-shown", onAppContentShown);
         global.mainWindow = null;
     });
     global.mainWindow.on("close", (e) => {
@@ -527,6 +564,20 @@ app.on("ready", async () => {
     if (!hasDeeplink) {
         void global.mainWindow.loadURL("vector://vector/webapp/");
     }
+
+    try {
+        if (!(await storageReady)) {
+            // The app relaunches.
+            windowReveal.cancel();
+            return;
+        }
+    } catch (e) {
+        console.error(e);
+        windowReveal.cancel();
+        app.exit(1);
+        return;
+    }
+    windowReveal.storageIsReady();
 
     // Create trayIcon icon
     if (store.get("minimizeToTray")) {
