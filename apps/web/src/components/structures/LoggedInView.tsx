@@ -212,6 +212,7 @@ class LoggedInView extends React.Component<IProps, IState> {
             }
         }
         document.addEventListener("keydown", this.onNativeKeyDown, false);
+        document.addEventListener("paste", this.onNativePaste, false);
         this.context.legacyCallHandler.addListener(LegacyCallHandlerEvent.CallState, this.onCallState);
 
         void this.updateServerNoticeEvents();
@@ -313,6 +314,7 @@ class LoggedInView extends React.Component<IProps, IState> {
         this.cancelCallPreparation?.();
         if (this.desktopShellEnabled) document.body.classList.remove("mx_DesktopShell");
         document.removeEventListener("keydown", this.onNativeKeyDown, false);
+        document.removeEventListener("paste", this.onNativePaste, false);
         this.context.legacyCallHandler.removeListener(LegacyCallHandlerEvent.CallState, this.onCallState);
         this._matrixClient.removeListener(ClientEvent.AccountData, this.onAccountData);
         this._matrixClient.removeListener(ClientEvent.Sync, this.onSync);
@@ -462,6 +464,7 @@ class LoggedInView extends React.Component<IProps, IState> {
         const element = ev.target as HTMLElement;
         const inputableElement = getInputableElement(element);
         if (inputableElement === document.activeElement) return; // nothing to do
+        if (!inputableElement && this.keepPasteForAwaitedComposer(ev, ev.clipboardData)) return;
 
         if (inputableElement?.focus) {
             inputableElement.focus();
@@ -478,6 +481,27 @@ class LoggedInView extends React.Component<IProps, IState> {
             );
         }
     };
+
+    /** A paste with nothing focused, which does not reach {@link onPaste}, as it is outside this component. */
+    private onNativePaste = (ev: globalThis.ClipboardEvent): void => {
+        if (ev.target === document.body) this.keepPasteForAwaitedComposer(ev, ev.clipboardData);
+    };
+
+    /**
+     * While a room's composer is still to be drawn, such as while the room is being opened, keep pasted text for it, as
+     * plain text, rather than move focus to a composer: the one there may be the previous room's.
+     * @returns Whether the paste was kept, or dropped as it has no text.
+     */
+    private keepPasteForAwaitedComposer(
+        ev: ClipboardEvent | globalThis.ClipboardEvent,
+        data: DataTransfer | null,
+    ): boolean {
+        if (document.activeElement?.closest(".mx_ThreadView")) return false;
+        if (!composerKeyBuffer.insert(data?.getData("text/plain") ?? "")) return false;
+        ev.preventDefault();
+        ev.stopPropagation();
+        return true;
+    }
 
     /*
     SOME HACKERY BELOW:
@@ -682,6 +706,19 @@ class LoggedInView extends React.Component<IProps, IState> {
             // move focus to the composer so the user can re-type the dead key correctly.
             const isPrintable = ev.key.length === 1 || ev.key === "Dead";
 
+            // Backspace outside an input while the room's composer is still to be drawn removes the last character kept
+            // for it, as it would in the composer.
+            if (
+                ev.key === Key.BACKSPACE &&
+                !ev.altKey &&
+                !getInputableElement(ev.target as HTMLElement) &&
+                !document.activeElement?.closest(".mx_ThreadView") &&
+                composerKeyBuffer.deleteBackward()
+            ) {
+                ev.stopPropagation();
+                ev.preventDefault();
+                return;
+            }
             // If the user is entering a printable character outside of an input field
             // redirect it to the composer for them.
             if (!isClickShortcut && isPrintable && !getInputableElement(ev.target as HTMLElement)) {

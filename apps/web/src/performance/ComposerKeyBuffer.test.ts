@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ComposerKeyBuffer } from "./ComposerKeyBuffer";
 
@@ -67,6 +67,32 @@ describe("ComposerKeyBuffer", () => {
         buffer.expect("!b:server");
         expect(buffer.awaitsOtherThan("!a:server")).toBe(true);
         expect(buffer.awaitsOtherThan("!b:server")).toBe(false);
+    });
+
+    it("applies pasted text and Backspace to what is kept for the awaited composer", () => {
+        expect(buffer.insert("ignored")).toBe(false);
+        expect(buffer.deleteBackward()).toBe(false);
+        buffer.expect("!a:server");
+        // With nothing kept, Backspace still belongs to the awaited composer, and does nothing.
+        expect(buffer.deleteBackward()).toBe(true);
+        expect(buffer.insert("one\ntwo 🎉")).toBe(true);
+        // A character outside the basic plane goes whole.
+        expect(buffer.deleteBackward()).toBe(true);
+        expect(buffer.take("!a:server")).toBe("one\ntwo ");
+    });
+
+    it("tells watchers when the awaited composer changes, until they stop watching", () => {
+        const listener = vi.fn();
+        const unwatch = buffer.watch(listener);
+        buffer.expect("!a:server");
+        buffer.expect("!a:server");
+        buffer.stopExpecting("!b:server");
+        expect(listener).toHaveBeenCalledTimes(1);
+        buffer.stopExpecting("!a:server");
+        expect(listener).toHaveBeenCalledTimes(2);
+        unwatch();
+        buffer.expect("!b:server");
+        expect(listener).toHaveBeenCalledTimes(2);
     });
 
     it("forgets everything on reset", () => {

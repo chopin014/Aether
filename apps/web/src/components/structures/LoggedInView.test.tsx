@@ -901,5 +901,41 @@ describe("<LoggedInView />", () => {
             );
             expect(composerKeyBuffer.take("!a:server")).toBe("");
         });
+
+        it("applies Backspace to what is kept for that room", () => {
+            getComponent();
+            const dispatched = vi.spyOn(defaultDispatcher, "dispatch");
+            composerKeyBuffer.expect("!a:server");
+            for (const key of "hey") fireEvent.keyDown(document.body, { key });
+
+            const backspace = fireEvent.keyDown(document.body, { key: "Backspace" });
+
+            expect(composerKeyBuffer.take("!a:server")).toBe("he");
+            expect(backspace).toBe(false);
+            expect(dispatched).not.toHaveBeenCalledWith(
+                expect.objectContaining({ action: Action.FocusSendMessageComposer }),
+                true,
+            );
+        });
+
+        it("keeps a paste for that room as plain text instead of moving focus to the composer on screen", () => {
+            const { container } = getComponent();
+            const dispatched = vi.spyOn(defaultDispatcher, "dispatch");
+            const clipboardData = { getData: (type: string) => (type === "text/plain" ? "pasted" : "") };
+            composerKeyBuffer.expect("!a:server");
+
+            // With nothing focused, and with something focused that takes no text.
+            const pastes = [document.body, container.firstElementChild!].map((target) =>
+                fireEvent.paste(target, { clipboardData }),
+            );
+
+            // Moving focus to the composer on screen would put the paste in the previous room's draft.
+            expect(dispatched).not.toHaveBeenCalledWith(
+                expect.objectContaining({ action: Action.FocusSendMessageComposer }),
+                true,
+            );
+            expect(composerKeyBuffer.take("!a:server")).toBe("pastedpasted");
+            expect(pastes).toEqual([false, false]);
+        });
     });
 });
