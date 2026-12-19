@@ -218,16 +218,27 @@ export class OwnProfileStore extends AsyncStoreWithClient<IState> {
         }
         // Each room's state is loaded at every start, with our own member event among it. That says nothing new
         // about the profile (it is fetched once when the client is ready), and fetching it again for every room
-        // made dozens of requests per start. Only a member event that changes our name or avatar in a room we
-        // already knew can mean the profile was changed elsewhere.
-        if (!prevEvent || !nameOrAvatarChanged(prevEvent, ev)) return;
+        // made dozens of requests per start. A member event can mean the profile was changed elsewhere only when it
+        // changes our name or avatar in a room we already knew, or, with no earlier event, such as on a first
+        // join, when it differs from the profile we hold. A room may use its own name, so this only prompts a fetch.
+        const changed = prevEvent
+            ? nameOrAvatarChanged(prevEvent.getContent(), ev.getContent())
+            : nameOrAvatarChanged(
+                  { displayname: this.state.displayName, avatar_url: this.state.avatarUrl },
+                  ev.getContent(),
+              );
+        if (!changed) return;
         await this.onProfileUpdate();
     };
 }
 
-/** Whether a member event changes the display name or avatar that the previous one in its room gave. */
-function nameOrAvatarChanged(prevEvent: MatrixEvent, ev: MatrixEvent): boolean {
-    const before = prevEvent.getContent();
-    const after = ev.getContent();
-    return before.displayname !== after.displayname || before.avatar_url !== after.avatar_url;
+/** Whether a member event's content gives another display name or avatar than `before`. Absent and empty match. */
+function nameOrAvatarChanged(
+    before: { displayname?: string; avatar_url?: string },
+    after: { displayname?: string; avatar_url?: string },
+): boolean {
+    return (
+        (before.displayname || undefined) !== (after.displayname || undefined) ||
+        (before.avatar_url || undefined) !== (after.avatar_url || undefined)
+    );
 }

@@ -127,6 +127,16 @@ describe("OwnProfileStore", () => {
             expect(client.getProfileInfo).not.toHaveBeenCalled();
         });
 
+        it("fetches the profile when a first member event in a room differs from the profile held", async () => {
+            // Such as the first room joined, from another device that changed the profile meanwhile.
+            client.getProfileInfo.mockResolvedValue({ displayname: "Elsewhere" });
+            emitState(ownMember("Elsewhere"), null);
+            await afterThrottle();
+
+            expect(client.getProfileInfo).toHaveBeenCalledTimes(1);
+            expect(ownProfileStore.displayName).toBe("Elsewhere");
+        });
+
         it("fetches the profile when a room's member event changes the name or the avatar", async () => {
             client.getProfileInfo.mockResolvedValue({ displayname: "New name" });
             emitState(ownMember("New name"), ownMember("Name"));
