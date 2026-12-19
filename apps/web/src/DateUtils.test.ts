@@ -192,6 +192,40 @@ describe("date formatters", () => {
             make.mockRestore();
         }
     });
+
+    it("make each formatter in the time zone its cache entry is for", () => {
+        // The system zone is read at most once a second, so it can change between that read and making a formatter.
+        let systemZone = "UTC";
+        const make = vi.spyOn(Intl, "DateTimeFormat").mockImplementation(function (
+            locale?: Intl.LocalesArgument,
+            options?: Intl.DateTimeFormatOptions,
+        ) {
+            return new RealDateTimeFormat(locale, { ...options, timeZone: options?.timeZone ?? systemZone });
+        });
+        const start = Date.now() + 100_000;
+        const now = vi.spyOn(Date, "now");
+        try {
+            // A locale no other test uses, so no formatter for it is cached yet.
+            const date = new Date(Date.UTC(2022, 0, 15, 12, 0));
+            now.mockReturnValue(start);
+            expect(formatTime(date, false, "en-IE")).toBe("12:00");
+
+            // The zone changes before it is read again, and a formatter is first made then.
+            systemZone = "Asia/Tokyo";
+            now.mockReturnValue(start + 500);
+            formatFullTime(date, false, "en-IE");
+            now.mockReturnValue(start + 2000);
+            expect(formatFullTime(date, false, "en-IE")).toBe("21:00:00");
+
+            // Back in the first zone, its formatter shows that zone's time.
+            systemZone = "UTC";
+            now.mockReturnValue(start + 4000);
+            expect(formatFullTime(date, false, "en-IE")).toBe("12:00:00");
+        } finally {
+            now.mockRestore();
+            make.mockRestore();
+        }
+    });
 });
 
 describe("formatSeconds", () => {

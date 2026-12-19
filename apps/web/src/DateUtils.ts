@@ -40,12 +40,14 @@ function getSystemTimeZone(): string | undefined {
  */
 function dateTimeFormat(locale: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
     // Options come from the literals below, so the same options always give the same key. A formatter without a time
-    // zone keeps the system zone it was made in, so that zone is part of the key.
-    const zone = options.timeZone ?? `system:${getSystemTimeZone()}`;
+    // zone keeps the system zone it was made in, so that zone is part of the key, and the formatter is made in the
+    // zone its key names: the system may have changed zone since it was last read.
+    const systemZone = options.timeZone === undefined ? getSystemTimeZone() : undefined;
+    const zone = options.timeZone ?? `system:${systemZone}`;
     const key = `${locale}|${zone}|${JSON.stringify(options)}`;
     let format = dateTimeFormats.get(key);
     if (!format) {
-        format = new Intl.DateTimeFormat(locale, options);
+        format = new Intl.DateTimeFormat(locale, systemZone ? { ...options, timeZone: systemZone } : options);
         dateTimeFormats.set(key, format);
     }
     return format;
