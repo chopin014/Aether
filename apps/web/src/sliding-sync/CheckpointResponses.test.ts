@@ -67,6 +67,7 @@ const room = (fields: Partial<MSC3575RoomData> = {}): MSC3575RoomData =>
 /** A sliding sync connection that answers for itself: the test drives each response through its lifecycle. */
 class FakeSlidingSync extends EventEmitter {
     public readonly sent = new Map<MSC3575SlidingSyncResponse, SlidingSyncSentRequest>();
+    public restoreSavedRooms = vi.fn(async (_roomIds: string[]): Promise<void> => {});
 
     public getRequestForResponse(response: MSC3575SlidingSyncResponse): SlidingSyncSentRequest | undefined {
         return this.sent.get(response);
@@ -289,6 +290,43 @@ describe("CheckpointResponses", () => {
         const track = vi.spyOn(session, "trackOwnedWork");
         await respond({ pos: "p1", rooms: { [general]: room(), [random]: room() } });
         expect(track).toHaveBeenCalledWith(expect.any(Promise));
+    });
+
+    describe("resuming from a saved position", () => {
+        beforeEach(() => {
+            vi.spyOn(cache, "restoredRoomIds", "get").mockReturnValue(new Set([general, random]));
+            responses.resume("saved");
+        });
+
+        it("acknowledges its first response only once every saved room is restored, and not when one fails", async () => {
+            const restored = Promise.withResolvers<void>();
+            sync.restoreSavedRooms.mockReturnValue(restored.promise);
+            // An empty response: the saved rooms it builds on may still be restoring in the background.
+            let acknowledged = false;
+            const committing = respond({ pos: "p2" }).then(() => (acknowledged = true));
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            expect(acknowledged).toBe(false);
+            expect(sync.restoreSavedRooms).toHaveBeenCalledWith([general, random]);
+
+            restored.reject(new Error("could not apply a saved room"));
+            await expect(committing).rejects.toThrow("could not apply a saved room");
+            expect(cache.checkpoint?.pos).not.toBe("p2");
+        });
+
+        it("acknowledges its first response once the saved rooms are restored, joining them only once", async () => {
+            await expect(respond({ pos: "p2" })).resolves.toBeDefined();
+            await expect(respond({ pos: "p3" })).resolves.toBeDefined();
+            expect(sync.restoreSavedRooms).toHaveBeenCalledOnce();
+        });
+
+        it("never acknowledges its first response once the connection stopped while saved rooms were restored", async () => {
+            sync.restoreSavedRooms.mockImplementation(async () => {
+                // Stopping a connection drops its lifecycle listeners.
+                sync.removeAllListeners(SlidingSyncEvent.Lifecycle);
+            });
+            await expect(respond({ pos: "p2" })).rejects.toThrow("stopped while saved rooms were restored");
+            expect(cache.checkpoint?.pos).not.toBe("p2");
+        });
     });
 
     it("declines a position while the user has an invite", async () => {

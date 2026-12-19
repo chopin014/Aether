@@ -130,6 +130,9 @@ export class CheckpointResponses {
     private profiles: ReadonlyMap<string, SyncUserProfile>;
     // The last joined rooms answer, and the list counts it was asked at, while no response has made it stale.
     private joinedAnswer?: { joined: ReadonlySet<string>; counts: string };
+    // Set until the first response of a resumed connection has joined every saved room's restore.
+    private joinSavedRooms = false;
+    private detached = false;
     private readonly detachListeners: () => void;
 
     /**
@@ -155,8 +158,14 @@ export class CheckpointResponses {
 
     /** Stop listening to the connection. */
     public detach(): void {
+        this.detached = true;
         this.detachListeners();
         this.pending = undefined;
+    }
+
+    /** Whether the connection still runs with this commit path: stopping it drops every lifecycle listener. */
+    private get isCurrent(): boolean {
+        return !this.detached && this.slidingSync.listeners(SlidingSyncEvent.Lifecycle).includes(this.onLifecycle);
     }
 
     /**
@@ -165,6 +174,8 @@ export class CheckpointResponses {
      * @param pos - The validated saved position.
      */
     public resume(pos: string | undefined): SlidingSyncResume {
+        // A resumed position builds on the saved rows: the first response may leave out rooms still restoring.
+        this.joinSavedRooms = pos !== undefined;
         return { pos, connId: this.context.conn_id, shape: this.context.shape, checkpoint: this.checkpoint };
     }
 
@@ -267,6 +278,15 @@ export class CheckpointResponses {
         const owned = (): boolean => session.isOwner && session.isCurrent(this.generation);
         if (!owned()) throw new Error("Sliding sync resume ownership lost");
         const commit = (async (): Promise<void> => {
+            if (this.joinSavedRooms) {
+                // The resumed position is acknowledged only once every saved room it builds on is in place: one the
+                // response leaves out may still be restoring in the background, and its failure must keep the
+                // position unacknowledged. Restores under way are joined; a failed one rejects here.
+                this.joinSavedRooms = false;
+                await this.slidingSync.restoreSavedRooms([...this.cache.restoredRoomIds]);
+                if (!this.isCurrent) throw new Error("Sliding sync connection stopped while saved rooms were restored");
+                if (!owned()) throw new Error("Sliding sync resume ownership lost");
+            }
             const joined = await pending.joined;
             // True only when the rows kept are exactly the rooms the server says the user is in.
             const kept = this.cache.roomIds;
