@@ -15,7 +15,9 @@ import React, {
     type InputHTMLAttributes,
     type LegacyRef,
     type RefObject,
+    type PointerEvent,
     useContext,
+    useRef,
 } from "react";
 import classNames from "classnames";
 import { type Room, RoomEvent } from "matrix-js-sdk/src/matrix";
@@ -161,6 +163,29 @@ export const SpaceButton = <T extends keyof HTMLElementTagNameMap>({
     };
     const onClick = props.onClick ?? (selected && space ? viewSpaceHome : activateSpace);
 
+    // A server or the Home button opens as the primary mouse button goes down, as channels do, saving the time the
+    // button is held. Buttons with an action of their own (such as creating a server, which opens a dialog under the
+    // pointer) still wait for the click.
+    const opensOnPress = useSettingValue("feature_open_on_press") && !props.onClick;
+    // Set when a press already opened it, so the click that ends the same press does not open it again.
+    const openedOnPress = useRef(false);
+    const onPointerDown = (ev: PointerEvent<HTMLElement>): void => {
+        openedOnPress.current = false;
+        if (!opensOnPress || ev.pointerType !== "mouse" || ev.button !== 0) return;
+        if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
+        // Not a press on one of its own buttons, such as the badge, the menu or the collapse toggle.
+        if ((ev.target as Element).closest('[role="button"], button') !== ev.currentTarget) return;
+        openedOnPress.current = true;
+        onClick();
+    };
+    const onButtonClick = (ev: ButtonEvent): void => {
+        // A click from the keyboard (detail 0) always opens: a press dragged off the button leaves no click to clear
+        // the mark, and must not swallow the next Enter.
+        const pressed = openedOnPress.current && "detail" in ev && ev.detail > 0;
+        openedOnPress.current = false;
+        if (!pressed) onClick(ev);
+    };
+
     return (
         <AccessibleButton
             {...props}
@@ -184,7 +209,8 @@ export const SpaceButton = <T extends keyof HTMLElementTagNameMap>({
                     />
                 ) : undefined
             }
-            onClick={onClick}
+            onClick={onButtonClick}
+            onPointerDown={onPointerDown}
             // Without a menu of its own, a wrapping menu such as the desktop server menu handles right-clicks.
             onContextMenu={ContextMenuComponent ? openMenu : props.onContextMenu}
             ref={ref}

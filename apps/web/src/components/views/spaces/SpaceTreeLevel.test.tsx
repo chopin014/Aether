@@ -72,6 +72,80 @@ describe("SpaceButton", () => {
             expect(SDKContextClass.instance.spaceStore.setActiveSpace).toHaveBeenCalledWith("!1:example.org");
         });
 
+        it("activates the space once, as the primary mouse button goes down", async () => {
+            const user = userEvent.setup();
+            const { container } = render(
+                <SpaceButton space={space} selected={false} label="My space" data-testid="space" size="32px" />,
+                clientAndSDKContextRenderOptions(cli, SDKContextClass.instance),
+            );
+            const button = getByTestId(container, "space");
+
+            await user.pointer({ keys: "[MouseLeft>]", target: button });
+            expect(SDKContextClass.instance.spaceStore.setActiveSpace).toHaveBeenCalledTimes(1);
+            await user.pointer({ keys: "[/MouseLeft]", target: button });
+            expect(SDKContextClass.instance.spaceStore.setActiveSpace).toHaveBeenCalledTimes(1);
+        });
+
+        it("waits for the click when opening on press is off", async () => {
+            const realGetValue = SettingsStore.getValue.bind(SettingsStore);
+            const getValue = vi
+                .spyOn(SettingsStore, "getValue")
+                .mockImplementation((name, ...args) =>
+                    name === "feature_open_on_press" ? false : realGetValue(name, ...args),
+                );
+            const user = userEvent.setup();
+            const { container } = render(
+                <SpaceButton space={space} selected={false} label="My space" data-testid="space" size="32px" />,
+                clientAndSDKContextRenderOptions(cli, SDKContextClass.instance),
+            );
+            const button = getByTestId(container, "space");
+
+            await user.pointer({ keys: "[MouseLeft>]", target: button });
+            expect(SDKContextClass.instance.spaceStore.setActiveSpace).not.toHaveBeenCalled();
+            await user.pointer({ keys: "[/MouseLeft]", target: button });
+            expect(SDKContextClass.instance.spaceStore.setActiveSpace).toHaveBeenCalledTimes(1);
+            getValue.mockRestore();
+        });
+
+        it("leaves a button with its own action to the click", async () => {
+            const onClick = vi.fn();
+            const user = userEvent.setup();
+            const { container } = render(
+                <SpaceButton
+                    space={space}
+                    selected={false}
+                    label="Create a server"
+                    data-testid="create"
+                    size="32px"
+                    onClick={onClick}
+                />,
+                clientAndSDKContextRenderOptions(cli, SDKContextClass.instance),
+            );
+            const button = getByTestId(container, "create");
+
+            await user.pointer({ keys: "[MouseLeft>]", target: button });
+            expect(onClick).not.toHaveBeenCalled();
+            await user.pointer({ keys: "[/MouseLeft]", target: button });
+            expect(onClick).toHaveBeenCalledTimes(1);
+        });
+
+        it("still opens from the keyboard after a press that was dragged off", async () => {
+            const user = userEvent.setup();
+            const { container } = render(
+                <SpaceButton space={space} selected={false} label="My space" data-testid="space" size="32px" />,
+                clientAndSDKContextRenderOptions(cli, SDKContextClass.instance),
+            );
+            const button = getByTestId(container, "space");
+
+            await user.pointer({ keys: "[MouseLeft>]", target: button });
+            await user.pointer({ keys: "[/MouseLeft]", target: document.body });
+            expect(SDKContextClass.instance.spaceStore.setActiveSpace).toHaveBeenCalledTimes(1);
+
+            button.focus();
+            await user.keyboard("{Enter}");
+            expect(SDKContextClass.instance.spaceStore.setActiveSpace).toHaveBeenCalledTimes(2);
+        });
+
         it("navigates to the space home on click if already active", () => {
             const { container } = render(
                 <SpaceButton
