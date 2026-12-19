@@ -14,20 +14,11 @@
  * account is seeded through the client-server API; nothing joins or leaves rooms on a public server.
  */
 
-import { type APIRequestContext, type Page } from "@playwright/test";
-import { rejectToastIfExists } from "@element-hq/element-web-playwright-common";
+import { type Page } from "@playwright/test";
 
 import { expect, test } from "../../element-web-test";
-import type { Credentials } from "../../plugins/homeserver";
-import {
-    add,
-    blockingWithin,
-    type LongTask,
-    longestOverlapping,
-    type Samples,
-    summarise,
-    withoutProbes,
-} from "./metrics";
+import { add, blockingWithin, longestOverlapping, type Samples, summarise, withoutProbes } from "./metrics";
+import { Api, dismissToasts, inBatches, type LongTaskWindow, startupMarks, watchLongTasks } from "./benchPage";
 import { installReadableCheck, type ReadableTarget, type ReadableWindow } from "./readableTimeline";
 import {
     ROOM_SWITCH_MARK_PREFIX,
@@ -66,86 +57,11 @@ const AFTER_SWITCH_MS = Number(process.env.AETHER_BENCHMARK_AFTER_SWITCH_MS ?? 3
 // messages are still sent in the clear, as the seeding has no keys to encrypt with, so nothing is decrypted.
 const ENCRYPTED = Boolean(process.env.AETHER_BENCHMARK_ENCRYPTED);
 
-/** What {@link watchLongTasks} keeps on the page's window. */
-interface LongTaskWindow {
-    /** The long tasks the observer has delivered. */
-    aetherBenchLongTasks?: LongTask[];
-    /**
-     * Every long task so far, those the observer has not delivered yet included: it delivers at low priority, so a
-     * task that has ended may not have reached the list when it is read.
-     */
-    aetherBenchLongTasksNow?: () => LongTask[];
-}
-
 interface SeededAccount {
     /** A room opened directly at startup, as its newest message. */
     destination: ReadableTarget;
     /** Spaces with their channels, each channel as its newest message. */
     spaces: { roomId: string; name: string; channels: (ReadableTarget & { name: string })[] }[];
-}
-
-/** Sends client-server API requests as the seeded user. */
-class Api {
-    private txn = 0;
-
-    public constructor(
-        private readonly request: APIRequestContext,
-        private readonly credentials: Credentials,
-    ) {}
-
-    public async createRoom(body: Record<string, unknown>): Promise<string> {
-        const response = await this.call("POST", "/_matrix/client/v3/createRoom", body);
-        return response.room_id as string;
-    }
-
-    /** Send a text message, returning its event id. */
-    public async sendMessage(roomId: string, body: string): Promise<string> {
-        const txn = `bench-${Date.now()}-${this.txn++}`;
-        const response = await this.call(
-            "PUT",
-            `/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/send/m.room.message/${txn}`,
-            { msgtype: "m.text", body },
-        );
-        return response.event_id as string;
-    }
-
-    public async sendState(roomId: string, type: string, stateKey: string, content: object): Promise<void> {
-        await this.call(
-            "PUT",
-            `/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/state/${type}/${encodeURIComponent(stateKey)}`,
-            content,
-        );
-    }
-
-    public async getState(roomId: string, type: string, stateKey = ""): Promise<Record<string, unknown>> {
-        return this.call(
-            "GET",
-            `/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/state/${type}/${encodeURIComponent(stateKey)}`,
-        );
-    }
-
-    private async call(method: "GET" | "POST" | "PUT", path: string, data?: object): Promise<Record<string, unknown>> {
-        for (let attempt = 0; ; attempt++) {
-            const response = await this.request.fetch(`${this.credentials.homeserverBaseUrl}${path}`, {
-                method,
-                data,
-                headers: { Authorization: `Bearer ${this.credentials.accessToken}` },
-            });
-            if (response.status() === 429 && attempt < 20) {
-                await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
-                continue;
-            }
-            expect(response.ok(), `${method} ${path}: ${response.status()}`).toBe(true);
-            return (await response.json()) as Record<string, unknown>;
-        }
-    }
-}
-
-/** Run `tasks` with at most `limit` in flight. */
-async function inBatches<T>(items: T[], limit: number, task: (item: T, index: number) => Promise<void>): Promise<void> {
-    for (let start = 0; start < items.length; start += limit) {
-        await Promise.all(items.slice(start, start + limit).map((item, offset) => task(item, start + offset)));
-    }
 }
 
 /** Create a room with {@link MESSAGES_PER_ROOM} messages, returning it as its newest message. */
@@ -209,25 +125,6 @@ async function watchForText(page: Page, target: ReadableTarget): Promise<void> {
     }, target);
 }
 
-/** Record the page's long tasks from the moment each page load starts. */
-async function watchLongTasks(page: Page): Promise<void> {
-    await page.addInitScript(() => {
-        const win = window as unknown as LongTaskWindow;
-        const tasks: LongTask[] = [];
-        const record = (entries: PerformanceEntryList): void => {
-            for (const entry of entries) tasks.push({ start: entry.startTime, duration: entry.duration });
-        };
-        const observer = new PerformanceObserver((list) => record(list.getEntries()));
-        observer.observe({ type: "longtask", buffered: true });
-        win.aetherBenchLongTasks = tasks;
-        win.aetherBenchLongTasksNow = (): LongTask[] => {
-            // Only entries not delivered yet, so none is counted twice.
-            record(observer.takeRecords());
-            return tasks;
-        };
-    });
-}
-
 /**
  * How the page answered in the {@link AFTER_START_MS} after the room it opened at start was shown: the longest task
  * running then, whole, the blocking time in that window, the part of each long task beyond its first 50 ms, and how
@@ -255,18 +152,6 @@ async function blockingAfterStart(page: Page): Promise<{ longest: number; blocki
     const tasks = withoutProbes(pageTasks, probes);
     const end = shownAt + AFTER_START_MS;
     return { longest: longestOverlapping(tasks, shownAt, end), blocking: blockingWithin(tasks, shownAt, end), busy };
-}
-
-/** Startup marks recorded by the app, in milliseconds since navigation. */
-async function startupMarks(page: Page): Promise<Record<string, number>> {
-    return page.evaluate(() =>
-        Object.fromEntries(
-            performance
-                .getEntriesByType("mark")
-                .filter((mark) => mark.name.startsWith("aether:startup:"))
-                .map((mark) => [mark.name.slice("aether:startup:".length), Math.round(mark.startTime)]),
-        ),
-    );
 }
 
 /** How a click to a message went. */
@@ -372,15 +257,6 @@ async function timeClickToText(page: Page, click: () => Promise<void>, target: R
     } finally {
         await page.evaluate(() => (window as unknown as ClickWindow).aetherBenchCancel?.());
     }
-}
-
-/** Close the toasts that can cover the room list, such as "Verify this device". */
-async function dismissToasts(page: Page): Promise<void> {
-    await rejectToastIfExists(page, "Verify this device", { timeout: 50 });
-    if (await rejectToastIfExists(page, "Turn on key storage", { timeout: 50 })) {
-        await page.getByRole("button", { name: "Yes, dismiss" }).click();
-    }
-    await rejectToastIfExists(page, "Notifications", { timeout: 50 });
 }
 
 /**
