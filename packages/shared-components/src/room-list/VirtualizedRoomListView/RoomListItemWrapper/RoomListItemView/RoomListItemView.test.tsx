@@ -36,6 +36,7 @@ const {
     DesktopVoiceParticipantsSilent,
     DesktopVoiceParticipantsMultipleSpeaking,
     DesktopVoiceParticipantsMutedAndDeafened,
+    DesktopVoiceParticipantScreenSharing,
     DesktopPrivateChannel,
     DesktopPrivateVoiceChannel,
     DesktopMutedChannel,
@@ -354,6 +355,19 @@ describe("<RoomListItemView />", () => {
         const participant = within(screen.getByRole("button", { name: label }));
         expect(!!participant.queryByTestId("participant-muted")).toBe(isMuted);
         expect(!!participant.queryByTestId("participant-deafened")).toBe(isDeafened);
+    });
+
+    it("marks people sharing their screen as LIVE, and says so in their name", () => {
+        render(<DesktopVoiceParticipantScreenSharing />);
+        const alice = within(screen.getByRole("button", { name: "Alice (speaking), sharing their screen" }));
+        const bob = within(screen.getByRole("button", { name: "Bob (muted), sharing their screen" }));
+        const charlie = within(screen.getByRole("button", { name: "Charlie" }));
+        expect(alice.getByTestId("participant-live")).toHaveTextContent("LIVE");
+        // The badge is folded into the name rather than read out twice.
+        expect(alice.getByTestId("participant-live")).toHaveAttribute("aria-hidden", "true");
+        expect(bob.getByTestId("participant-live")).toBeVisible();
+        expect(bob.getByTestId("participant-muted")).toBeVisible();
+        expect(charlie.queryByTestId("participant-live")).toBeNull();
     });
 
     it.each([

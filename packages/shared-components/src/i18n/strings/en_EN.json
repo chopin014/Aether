@@ -1807,6 +1807,7 @@
             "output_options": "Output options",
             "output_volume": "Output volume",
             "participant_deafened": "%(name)s (deafened)",
+            "participant_live": "%(label)s, sharing their screen",
             "participant_muted": "%(name)s (muted)",
             "participant_muted_and_deafened": "%(name)s (muted and deafened)",
             "participant_server_deafened": "%(name)s (deafened by a moderator)",
