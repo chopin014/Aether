@@ -50,10 +50,14 @@ export function callMembersWithoutRoomMembership(room: Room, now = Date.now()): 
  * to start.
  */
 export class CallMemberLoader {
-    /** People whose membership is being fetched. */
+    /** People still to fetch, in the order they were found. */
+    private readonly queued = new Set<string>();
+    /** People in the batch being fetched. */
     private readonly fetching = new Set<string>();
     /** People whose membership was asked for, so that someone who turns out not to be in the room is not asked again. */
     private readonly asked = new Set<string>();
+    /** {@link loading} as last reported. */
+    private reportedLoading = false;
     private disposed = false;
 
     /**
@@ -74,7 +78,7 @@ export class CallMemberLoader {
 
     /** Whether members of the call are being fetched: until then, some people in it may be missing. */
     public get loading(): boolean {
-        return this.fetching.size > 0;
+        return this.queued.size > 0 || this.fetching.size > 0;
     }
 
     public dispose(): void {
@@ -89,21 +93,45 @@ export class CallMemberLoader {
     /** Ask for the members the call is missing. */
     public check(): void {
         if (this.disposed) return;
-        const manager = SlidingSyncManager.instance;
         // Without sliding sync, members are loaded by the room as it is used: there is nothing to ask for here.
-        if (!manager.isActiveFor(this.client)) return;
-        const missing = callMembersWithoutRoomMembership(this.room).filter((userId) => !this.asked.has(userId));
-        if (missing.length === 0) return;
-        const wasLoading = this.loading;
-        for (const userId of missing) {
+        if (!SlidingSyncManager.instance.isActiveFor(this.client)) return;
+        for (const userId of callMembersWithoutRoomMembership(this.room)) {
+            if (this.asked.has(userId)) continue;
             this.asked.add(userId);
+            this.queued.add(userId);
+        }
+        this.reportLoading();
+        this.fetchNext();
+    }
+
+    /**
+     * Fetch the next batch of queued people, one batch at a time: each stays asked for a while after it is let go,
+     * and the room may only have so many selectors asked for at once.
+     */
+    private fetchNext(): void {
+        if (this.disposed || this.fetching.size > 0) return;
+        const manager = SlidingSyncManager.instance;
+        if (!manager.isActiveFor(this.client)) {
+            this.stopLoading([...this.queued]);
+            return;
+        }
+        // People whose membership arrived some other way, or who left the call, need no fetching.
+        const missing = new Set(callMembersWithoutRoomMembership(this.room));
+        const stale = [...this.queued].filter((userId) => !missing.has(userId));
+        if (stale.length > 0) this.stopLoading(stale);
+        if (this.queued.size === 0) return;
+        const room = Math.min(MAX_SELECTORS_PER_DEMAND, manager.demandedSelectorsLeft(this.room.roomId));
+        if (room <= 0) {
+            // Other readers of the room fill it: shown as they are, as after a failed fetch.
+            this.stopLoading([...this.queued]);
+            return;
+        }
+        const batch = [...this.queued].slice(0, room);
+        for (const userId of batch) {
+            this.queued.delete(userId);
             this.fetching.add(userId);
         }
-        for (let i = 0; i < missing.length; i += MAX_SELECTORS_PER_DEMAND) {
-            const userIds = missing.slice(i, i + MAX_SELECTORS_PER_DEMAND);
-            void this.fetch(manager, userIds);
-        }
-        if (!wasLoading) this.onLoadingChange();
+        void this.fetch(manager, batch);
     }
 
     private async fetch(manager: SlidingSyncManager, userIds: string[]): Promise<void> {
@@ -122,7 +150,21 @@ export class CallMemberLoader {
         }
         if (this.disposed) return;
         await this.settle().catch((error) => logger.warn("Could not read the call's members", error));
+        if (this.disposed) return;
         for (const userId of userIds) this.fetching.delete(userId);
-        if (!this.disposed && !this.loading) this.onLoadingChange();
+        this.reportLoading();
+        this.fetchNext();
+    }
+
+    /** Stop fetching some queued people, and say so if nobody is left to fetch. */
+    private stopLoading(userIds: string[]): void {
+        for (const userId of userIds) this.queued.delete(userId);
+        this.reportLoading();
+    }
+
+    private reportLoading(): void {
+        if (this.disposed || this.loading === this.reportedLoading) return;
+        this.reportedLoading = this.loading;
+        this.onLoadingChange();
     }
 }

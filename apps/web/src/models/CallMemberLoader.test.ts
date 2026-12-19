@@ -1,12 +1,12 @@
 // @vitest-environment happy-dom
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, type Mock, vi } from "vitest";
 import { EventType, MatrixEvent, Room, RoomStateEvent } from "matrix-js-sdk/src/matrix";
 import { createTestClient } from "test-utils";
 
 import { CallMemberLoader, callMembersWithoutRoomMembership } from "./CallMemberLoader";
 import { SlidingSyncManager } from "../SlidingSyncManager";
-import { type RoomStateDemand } from "../sliding-sync/RoomStateDemands";
+import { type RoomStateDemand, RoomStateUnavailableError } from "../sliding-sync/RoomStateDemands";
 
 const roomId = "!voice:server";
 const NOW = 1_000_000_000;
@@ -55,45 +55,82 @@ describe("callMembersWithoutRoomMembership", () => {
 });
 
 describe("CallMemberLoader", () => {
-    afterEach(() => vi.restoreAllMocks());
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    });
 
-    function setup(): {
+    /** A demand made by the loader, answered or failed by the test. */
+    interface FakeDemand {
+        userIds: string[];
+        ready: () => void;
+        fail: (reason: RoomStateUnavailableError["reason"]) => void;
+        release: Mock<() => void>;
+    }
+
+    /** The most selectors one room may have asked for at once, open and lingering, as the manager allows. */
+    const ROOM_LIMIT = 32;
+    /** The most selectors kept asked for after their demands are let go. */
+    const LINGER_LIMIT = 16;
+
+    function setup(userIds = ["@alice:server", "@bob:server"]): {
         room: Room;
         loader: CallMemberLoader;
         demandRoomState: ReturnType<typeof vi.fn>;
-        ready: () => void;
-        release: ReturnType<typeof vi.fn>;
+        demands: FakeDemand[];
+        peakSelectors: () => number;
         settle: ReturnType<typeof vi.fn>;
         onLoadingChange: ReturnType<typeof vi.fn>;
     } {
         const client = createTestClient();
         const room = new Room(roomId, client, "@me:server");
-        room.currentState.setStateEvents([
-            callMember("@alice:server", { age: 0 }),
-            callMember("@bob:server", { age: 0 }),
-        ]);
-        let ready!: () => void;
-        const release = vi.fn();
-        const demand: RoomStateDemand = {
-            roomId,
-            isReady: () => false,
-            whenReady: () => new Promise<void>((resolve) => (ready = resolve)),
-            release,
-        };
+        room.currentState.setStateEvents(userIds.map((userId) => callMember(userId, { age: 0 })));
+        const demands: FakeDemand[] = [];
+        // What the room has asked for: selectors of open demands, and those of released ones, kept for a while.
+        const open = new Set<FakeDemand>();
+        let lingering: string[] = [];
+        let peak = 0;
+        const selectorsInUse = (): number => new Set([...lingering, ...[...open].flatMap((d) => d.userIds)]).size;
         const manager = SlidingSyncManager.instance;
         vi.spyOn(manager, "isActiveFor").mockReturnValue(true);
-        const demandRoomState = vi.spyOn(manager, "demandRoomState").mockReturnValue(demand) as unknown as ReturnType<
-            typeof vi.fn
-        >;
+        vi.spyOn(manager, "demandedSelectorsLeft").mockImplementation(() => Math.max(0, ROOM_LIMIT - selectorsInUse()));
+        const demandRoomState = vi.spyOn(manager, "demandRoomState").mockImplementation((id, selectors) => {
+            let resolve!: () => void;
+            let reject!: (error: Error) => void;
+            const answer = new Promise<void>((res, rej) => {
+                resolve = res;
+                reject = rej;
+            });
+            const demand: FakeDemand = {
+                userIds: selectors.map(({ stateKey }) => stateKey!),
+                ready: () => resolve(),
+                fail: (reason) => reject(new RoomStateUnavailableError(reason, id)),
+                release: vi.fn<() => void>(() => {
+                    if (!open.delete(demand)) return;
+                    lingering = [...lingering.filter((u) => !demand.userIds.includes(u)), ...demand.userIds];
+                    lingering = lingering.slice(-LINGER_LIMIT);
+                }),
+            };
+            open.add(demand);
+            demands.push(demand);
+            peak = Math.max(peak, selectorsInUse());
+            const result: RoomStateDemand = {
+                roomId: id,
+                isReady: () => false,
+                whenReady: () => answer,
+                release: demand.release,
+            };
+            return result;
+        }) as unknown as ReturnType<typeof vi.fn>;
         const settle = vi.fn().mockResolvedValue(undefined);
         const onLoadingChange = vi.fn();
         const loader = new CallMemberLoader(client, room, settle, onLoadingChange);
-        return { room, loader, demandRoomState, ready: () => ready(), release, settle, onLoadingChange };
+        return { room, loader, demandRoomState, demands, peakSelectors: () => peak, settle, onLoadingChange };
     }
 
     it("asks the server for the missing members, and stops loading once the call has read them", async () => {
         vi.spyOn(Date, "now").mockReturnValue(NOW);
-        const { loader, demandRoomState, ready, release, settle, onLoadingChange } = setup();
+        const { loader, demandRoomState, demands, settle, onLoadingChange } = setup();
 
         loader.check();
 
@@ -108,9 +145,9 @@ describe("CallMemberLoader", () => {
         expect(loader.loading).toBe(true);
         expect(onLoadingChange).toHaveBeenCalledTimes(1);
 
-        ready();
+        demands[0].ready();
         await vi.waitFor(() => expect(loader.loading).toBe(false));
-        expect(release).toHaveBeenCalled();
+        expect(demands[0].release).toHaveBeenCalled();
         expect(settle).toHaveBeenCalled();
         // The call read the new members before it said it stopped loading.
         expect(settle.mock.invocationCallOrder[0]).toBeLessThan(onLoadingChange.mock.invocationCallOrder[1]);
@@ -119,9 +156,9 @@ describe("CallMemberLoader", () => {
 
     it("asks for each person once, even when they turn out not to be in the room", async () => {
         vi.spyOn(Date, "now").mockReturnValue(NOW);
-        const { room, loader, demandRoomState, ready } = setup();
+        const { room, loader, demandRoomState, demands } = setup();
         loader.check();
-        ready();
+        demands[0].ready();
         await vi.waitFor(() => expect(loader.loading).toBe(false));
 
         // Another call membership event: Alice and Bob are still unknown, Carol is new.
@@ -135,6 +172,23 @@ describe("CallMemberLoader", () => {
             [{ type: EventType.RoomMember, stateKey: "@carol:server" }],
             "read",
         );
+        loader.dispose();
+    });
+
+    it("never asks for more of the room's state at once than the room may have", async () => {
+        vi.spyOn(Date, "now").mockReturnValue(NOW);
+        const userIds = Array.from({ length: 40 }, (_, i) => `@person${i}:server`);
+        const { loader, demands, peakSelectors } = setup(userIds);
+        loader.check();
+
+        // Answer each part as it is asked for.
+        for (let answered = 0; answered < demands.length; answered++) {
+            demands[answered].ready();
+            await vi.waitFor(() => expect(demands.length > answered + 1 || !loader.loading).toBe(true));
+        }
+        expect(loader.loading).toBe(false);
+        expect(demands.flatMap((demand) => demand.userIds).sort()).toEqual([...userIds].sort());
+        expect(peakSelectors()).toBeLessThanOrEqual(ROOM_LIMIT);
         loader.dispose();
     });
 

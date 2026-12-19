@@ -2369,6 +2369,25 @@ describe("SlidingSyncManager", () => {
                 ).rejects.toMatchObject({ reason: "capacity" });
             });
 
+            it("says how many more selectors may be demanded of a room, counting state still asked for", async () => {
+                vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+                knownRoom("!open");
+                await manager.setRoomVisible("!open");
+                const selectors = (prefix: string): { type: string }[] =>
+                    Array.from({ length: 16 }, (_, i) => ({ type: `org.example.${prefix}.${i}` }));
+                expect(manager.demandedSelectorsLeft("!open")).toBe(MAX_DEMANDED_SELECTORS_PER_ROOM);
+                const first = manager.demandRoomState("!open", selectors("first"), "read");
+                expect(manager.demandedSelectorsLeft("!open")).toBe(MAX_DEMANDED_SELECTORS_PER_ROOM - 16);
+                // Let go, its state is still asked for a while.
+                first.release();
+                expect(manager.demandedSelectorsLeft("!open")).toBe(MAX_DEMANDED_SELECTORS_PER_ROOM - 16);
+                const second = manager.demandRoomState("!open", selectors("second"), "read");
+                expect(manager.demandedSelectorsLeft("!open")).toBe(MAX_DEMANDED_SELECTORS_PER_ROOM - 32);
+                second.release();
+                await vi.advanceTimersByTimeAsync(DEMAND_LINGER_MS + 200);
+                expect(manager.demandedSelectorsLeft("!open")).toBe(MAX_DEMANDED_SELECTORS_PER_ROOM);
+            });
+
             it("counts the bytes demanded state adds to a room subscribed anyway", async () => {
                 knownRoom("!open");
                 await manager.setRoomVisible("!open");

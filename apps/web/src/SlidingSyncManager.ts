@@ -1066,6 +1066,17 @@ export class SlidingSyncManager {
     }
 
     /**
+     * How many more selectors the state demanded of a room may add to its subscription before that state no longer
+     * fits, counting what open demands and state still asked for after release already add. A reader that needs more
+     * asks for it a part at a time, as earlier parts are let go.
+     * @param roomId - The room.
+     */
+    public demandedSelectorsLeft(roomId: string): number {
+        const used = this.demandedAdditions(roomId, this.profileNameFor(roomId)).size;
+        return Math.max(0, MAX_DEMANDED_SELECTORS_PER_ROOM - used);
+    }
+
+    /**
      * Read some of a room's current state, asking the server for it first when sliding sync has not sent it. An
      * empty answer means the room has no such state.
      * @param client - The client to read from. Without sliding sync for it, its state is read as it is.
