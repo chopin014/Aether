@@ -837,6 +837,7 @@
 }
 .controlButton[data-active="true"]:hover:not(:disabled) {
     background: var(--cpd-color-bg-accent-hovered);
+    color: var(--cpd-color-text-on-solid-primary);
 }
 
 .controlButton[data-muted="true"] {
@@ -1039,6 +1040,10 @@
 
 .pillOption:hover:not(:disabled) {
     color: var(--cpd-color-text-primary);
+}
+
+.pillOption[aria-pressed="true"]:hover:not(:disabled) {
+    color: var(--cpd-color-text-on-solid-primary);
 }
 
 .pillOption[aria-pressed="true"] {
