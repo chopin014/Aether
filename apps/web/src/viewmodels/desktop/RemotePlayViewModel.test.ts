@@ -91,6 +91,7 @@ function fakeClient(): MatrixClient {
         getDeviceId: () => me.deviceId,
         getCrypto: () => crypto,
         getRoom: () => null,
+        getRooms: () => [],
         queueToDevice,
         getTurnServers: () => turnServers,
         isFallbackICEServerAllowed: () => fallbackAllowed,

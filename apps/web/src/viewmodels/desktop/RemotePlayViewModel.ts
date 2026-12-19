@@ -59,6 +59,7 @@ import {
 } from "../../activities/remote-play/RemotePlayStream";
 import { NO_STATS } from "../../activities/remote-play/RemotePlayStreamStats";
 import { RemotePlaySound, type SoundLevel } from "../../activities/remote-play/RemotePlaySound";
+import { getServerVoiceMute, onServerVoiceMutesChanged } from "../../utils/call/serverVoiceMute";
 
 interface Props {
     client: MatrixClient;
@@ -265,6 +266,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         });
         this.disposables.track(() => this.guest.dispose());
         this.disposables.track(() => this.sound.dispose());
+        this.disposables.track(onServerVoiceMutesChanged(props.client, () => this.sound.refresh()));
         this.disposables.trackListener(this.guest, GuestEvent.Changed, this.onGuestChanged);
 
         this.disposables.trackListener(call, CallEvent.RemotePlayTransport, this.bindTransport);
@@ -461,7 +463,10 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
     }
 
     /** Plays the game's sound straight from its host, while it comes that way. */
-    private readonly sound = new RemotePlaySound();
+    private readonly sound = new RemotePlaySound(
+        () =>
+            getServerVoiceMute(this.props.client, this.props.call.roomId, this.props.client.getUserId() ?? "").deafened,
+    );
     /** How loud each sharer's sound is set to in the call, by their media identity. */
     private shareSound: ReadonlyMap<string, SoundLevel> = new Map();
 
