@@ -1194,10 +1194,9 @@ describe("RoomView", () => {
             expect(ask).toHaveBeenCalledTimes(1);
         });
 
-        it("asks crypto again when the room is encrypted while a check waits", async () => {
+        it("shows the room as encrypted when it is encrypted while a check waits", async () => {
             const before = Promise.withResolvers<boolean>();
-            const after = Promise.withResolvers<boolean>();
-            ask.mockReturnValueOnce(before.promise).mockReturnValueOnce(after.promise);
+            ask.mockReturnValueOnce(before.promise);
             const ref = createRef<RoomView>();
             await mountRoomView(ref, { hideHeader: true, hideComposer: true });
 
@@ -1206,13 +1205,22 @@ describe("RoomView", () => {
                 room.currentState.setStateEvents([event]);
                 cli.emit(RoomStateEvent.Events, event, room.currentState, null);
             });
-            expect(ask).toHaveBeenCalledTimes(2);
+            // The encryption event answers the new check by itself.
+            expect(ask).toHaveBeenCalledTimes(1);
 
-            await act(async () => {
-                before.resolve(false);
-                after.resolve(true);
-            });
+            await act(async () => before.resolve(false));
             await waitFor(() => expect(ref.current!.state.isRoomEncrypted).toBe(true));
+        });
+
+        it("shows the timeline of a room whose state enables encryption without waiting for crypto", async () => {
+            // Crypto's store can be slow to answer while it reads; the room's state already says.
+            ask.mockReturnValue(new Promise(() => {}));
+            room.currentState.setStateEvents([encryptionEvent()]);
+            const ref = createRef<RoomView>();
+            await mountRoomView(ref, { hideHeader: true, hideComposer: true });
+
+            await waitFor(() => expect(ref.current!.state.isRoomEncrypted).toBe(true));
+            expect(ask).not.toHaveBeenCalled();
         });
 
         it("shows the newest answer when an older one comes back after it", async () => {
