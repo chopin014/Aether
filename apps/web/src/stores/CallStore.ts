@@ -24,6 +24,7 @@ import { VoiceMoveFollower } from "../models/VoiceMoveFollower";
 import { Action } from "../dispatcher/actions";
 import { type FollowVoiceMovePayload } from "../dispatcher/payloads/FollowVoiceMovePayload";
 import { ServerVoiceMuteEnforcer } from "../models/ServerVoiceMuteEnforcer";
+import { CallMemberResolver } from "../utils/call/CallMemberResolver";
 import ToastStore from "./ToastStore";
 import { GenericToast } from "@element-hq/web-shared-components";
 import { _t } from "../languageHandler";
@@ -125,6 +126,11 @@ export class CallStore extends AsyncStoreWithClient<EmptyObject> {
             })
             .catch(() => {});
 
+        // Resolve missing m.room.member events for active call participants under sliding sync $LAZY.
+        CallMemberResolver.instance.start(this.matrixClient, (room) => {
+            if (!this.calls.has(room.roomId)) this.updateRoom(room);
+        });
+
         // We assume that the calls present in a room are a function of room
         // widgets and group calls, so we initialize the room map here and then
         // update it whenever those change
@@ -157,6 +163,7 @@ export class CallStore extends AsyncStoreWithClient<EmptyObject> {
     }
 
     protected async onNotReady(): Promise<any> {
+        CallMemberResolver.instance.stop();
         this.handoff?.dispose();
         this.handoff = undefined;
         this.voiceMoves?.dispose();
