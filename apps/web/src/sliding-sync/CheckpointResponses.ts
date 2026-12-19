@@ -284,25 +284,40 @@ export class CheckpointResponses {
     private async joinRestores(roomIds: string[]): Promise<void> {
         const stopped = this.stopped.promise.then(() => "stopped" as const);
         for (let i = 0; i < roomIds.length; i += RESTORE_STEP) {
-            const restoring = this.slidingSync.restoreSavedRooms(roomIds.slice(i, i + RESTORE_STEP));
+            const batch = roomIds.slice(i, i + RESTORE_STEP);
+            // The SDK applies the batch's rooms one after another, as one batch for the app.
+            const restoring = this.slidingSync.restoreSavedRooms(batch);
             // Ownership is kept while the restore works on crypto, even past a stall. A connection let go for a
             // takeover is followed by the client stopping, which closes crypto, before ownership is released.
             ResumeSession.instance.trackOwnedWork(Promise.race([restoring, stopped]));
-            let timer: ReturnType<typeof setTimeout> | undefined;
-            const stalled = new Promise<"stalled">((resolve) => {
-                timer = setTimeout(() => resolve("stalled"), RESTORE_STALL_MS);
-            });
-            try {
-                const outcome = await Promise.race([restoring.then(() => "restored" as const), stalled, stopped]);
-                if (outcome === "stopped") {
-                    throw new Error("Sliding sync connection stopped while saved rooms were restored");
-                }
-                if (outcome === "stalled") {
-                    throw new Error(`Saved rooms made no restore progress for ${RESTORE_STALL_MS} ms`);
-                }
-            } finally {
-                clearTimeout(timer);
+            // Each room is joined on its own, so the stall time counts from the last room that finished rather than
+            // from the start of the batch. Joining a room the batch is applying waits for that same work.
+            for (const roomId of batch) {
+                await this.untilRestored(this.slidingSync.restoreSavedRooms([roomId]), stopped);
             }
+            await this.untilRestored(restoring, stopped);
+        }
+    }
+
+    /**
+     * Wait for a restore to finish.
+     * @throws if it fails, if the connection is let go first, or if it takes longer than {@link RESTORE_STALL_MS}.
+     */
+    private async untilRestored(restoring: Promise<void>, stopped: Promise<"stopped">): Promise<void> {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const stalled = new Promise<"stalled">((resolve) => {
+            timer = setTimeout(() => resolve("stalled"), RESTORE_STALL_MS);
+        });
+        try {
+            const outcome = await Promise.race([restoring.then(() => "restored" as const), stalled, stopped]);
+            if (outcome === "stopped") {
+                throw new Error("Sliding sync connection stopped while saved rooms were restored");
+            }
+            if (outcome === "stalled") {
+                throw new Error(`Saved rooms made no restore progress for ${RESTORE_STALL_MS} ms`);
+            }
+        } finally {
+            clearTimeout(timer);
         }
     }
 

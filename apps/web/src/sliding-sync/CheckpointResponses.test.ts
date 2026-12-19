@@ -315,8 +315,46 @@ describe("CheckpointResponses", () => {
 
         it("acknowledges its first response once the saved rooms are restored, joining them only once", async () => {
             await expect(respond({ pos: "p2" })).resolves.toBeDefined();
+            const joins = sync.restoreSavedRooms.mock.calls.length;
+            expect(joins).toBeGreaterThan(0);
             await expect(respond({ pos: "p3" })).resolves.toBeDefined();
-            expect(sync.restoreSavedRooms).toHaveBeenCalledOnce();
+            expect(sync.restoreSavedRooms).toHaveBeenCalledTimes(joins);
+        });
+
+        it("keeps waiting while saved rooms restored one after another each finish within the stall time", async () => {
+            const rooms = Array.from({ length: 10 }, (_, i) => `!room${i}:example.org`);
+            vi.spyOn(cache, "restoredRoomIds", "get").mockReturnValue(new Set(rooms));
+            // Like the SDK: rooms are applied in turn, each taking a sixth of the stall time, and a room asked for
+            // again joins the restore already under way.
+            const restores = new Map<string, Promise<void>>();
+            let previous = Promise.resolve();
+            const restoreOf = (roomId: string): Promise<void> => {
+                let restore = restores.get(roomId);
+                if (!restore) {
+                    restore = previous.then(
+                        () => new Promise<void>((resolve) => setTimeout(resolve, RESTORE_STALL_MS / 6)),
+                    );
+                    previous = restore;
+                    restores.set(roomId, restore);
+                }
+                return restore;
+            };
+            sync.restoreSavedRooms.mockImplementation(async (roomIds: string[]) => {
+                for (const roomId of roomIds) await restoreOf(roomId);
+            });
+            const commitResponse = vi.spyOn(cache, "commitResponse");
+            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+            let committing: Promise<unknown>;
+            try {
+                committing = respond({ pos: "p2" });
+                // Ten rooms in turn take longer than the stall time in all, but each finishes well within it.
+                await vi.advanceTimersByTimeAsync((RESTORE_STALL_MS / 6) * 10 + 1000);
+            } finally {
+                vi.useRealTimers();
+            }
+            // Saving the response needs real time.
+            await expect(committing).resolves.toBeDefined();
+            expect(commitResponse).toHaveBeenCalledWith(expect.any(Number), expect.objectContaining({ pos: "p2" }));
         });
 
         it("never acknowledges its first response once the connection stopped while saved rooms were restored", async () => {
@@ -348,6 +386,8 @@ describe("CheckpointResponses", () => {
             });
             const commitResponse = vi.spyOn(cache, "commitResponse");
             vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+            // Every room is already restoring in the background when the response arrives.
+            for (const roomId of rooms) void restoreOf(roomId);
             try {
                 let outcome: unknown;
                 void respond({ pos: "p2" }).then(
@@ -358,7 +398,7 @@ describe("CheckpointResponses", () => {
                 await vi.advanceTimersByTimeAsync(RESTORE_STALL_MS + 1000);
                 expect(outcome).toBeUndefined();
                 // Then nothing finishes for the whole stall time.
-                await vi.advanceTimersByTimeAsync(RESTORE_STALL_MS);
+                await vi.advanceTimersByTimeAsync(RESTORE_STALL_MS + 1000);
                 expect(outcome).toBeInstanceOf(Error);
                 expect((outcome as Error).message).toMatch("no restore progress");
                 expect(commitResponse).not.toHaveBeenCalled();
