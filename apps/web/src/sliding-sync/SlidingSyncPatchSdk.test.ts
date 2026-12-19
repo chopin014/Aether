@@ -17,7 +17,9 @@ import {
     RoomEvent,
     RoomStateEvent,
     SyncState,
+    TimelineWindow,
     type MatrixClient,
+    type TimelineHistoryRepair,
 } from "matrix-js-sdk/src/matrix";
 import { type QueryDict } from "matrix-js-sdk/src/utils";
 import { logger } from "matrix-js-sdk/src/logger";
@@ -2786,5 +2788,71 @@ describe("a checkpointed loop started by the client", () => {
             expect(run.client.getRoom(id(2))).toBeNull();
             run.client.stopClient();
         });
+    });
+});
+
+describe("reading a restored timeline's history once its token was lost", () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    async function setup(repair?: TimelineHistoryRepair) {
+        const client = makeClient();
+        (client as unknown as { clientOpts: object }).clientOpts = { timelineHistoryRepair: repair };
+        const room = new Room(roomId, client, userId);
+        const timeline = room.getLiveTimeline();
+        await room.addLiveEvents([new MatrixEvent(message("$first", 1)), new MatrixEvent(message("$second", 2))], {
+            addToState: false,
+        });
+        timeline.setPaginationToken(null, EventTimeline.BACKWARDS);
+        const window = new TimelineWindow(client, room.getUnfilteredTimelineSet());
+        return { client, room, timeline, window };
+    }
+
+    it("says there is no more history without a repair", async () => {
+        const { window } = await setup();
+        await window.load(undefined, 10);
+        expect(window.canPaginate(EventTimeline.BACKWARDS)).toBe(false);
+        await expect(window.paginate(EventTimeline.BACKWARDS, 10)).resolves.toBe(false);
+    });
+
+    it("finds the lost token, then reads history from it", async () => {
+        const repair: TimelineHistoryRepair = {
+            canRepair: (timeline) => !timeline.getPaginationToken(EventTimeline.BACKWARDS),
+            repair: vi.fn(async (timeline) => timeline.setPaginationToken("found", EventTimeline.BACKWARDS)),
+        };
+        const { client, window } = await setup(repair);
+        const paginate = vi.spyOn(client, "paginateEventTimeline").mockResolvedValue(false);
+        await window.load(undefined, 10);
+        expect(window.canPaginate(EventTimeline.BACKWARDS)).toBe(true);
+        // Two readers at once share one repair.
+        await Promise.all([window.paginate(EventTimeline.BACKWARDS, 10), window.paginate(EventTimeline.BACKWARDS, 10)]);
+        expect(repair.repair).toHaveBeenCalledTimes(1);
+        expect(paginate).toHaveBeenCalled();
+        expect(paginate.mock.calls[0][1]).toEqual({ backwards: true, limit: 10 });
+    });
+
+    it("reads nothing when the repair finds no token, and never repairs forwards", async () => {
+        const repair: TimelineHistoryRepair = { canRepair: () => true, repair: vi.fn(async () => {}) };
+        const { client, window } = await setup(repair);
+        const paginate = vi.spyOn(client, "paginateEventTimeline");
+        await window.load(undefined, 10);
+        await expect(window.paginate(EventTimeline.BACKWARDS, 10)).resolves.toBe(false);
+        expect(paginate).not.toHaveBeenCalled();
+        expect(window.canPaginate(EventTimeline.FORWARDS)).toBe(false);
+        await window.paginate(EventTimeline.FORWARDS, 10);
+        expect(repair.repair).toHaveBeenCalledTimes(1);
+    });
+
+    it("asks the server for the token just before the earliest event", async () => {
+        const client = makeClient();
+        const request = vi
+            .spyOn(client.http, "authedRequest")
+            .mockResolvedValueOnce({ event: { event_id: "$first" }, start: "t1" } as never)
+            .mockResolvedValueOnce({ event: { event_id: "$other" }, start: "t2" } as never)
+            .mockResolvedValueOnce({ event: { event_id: "$first" } } as never);
+        await expect(client.getBackwardsTokenBefore(roomId, "$first")).resolves.toBe("t1");
+        expect(request.mock.calls[0][1]).toBe(`/rooms/${encodeURIComponent(roomId)}/context/%24first`);
+        expect(request.mock.calls[0][2]).toMatchObject({ limit: "0" });
+        await expect(client.getBackwardsTokenBefore(roomId, "$first")).rejects.toThrow("another event");
+        await expect(client.getBackwardsTokenBefore(roomId, "$first")).rejects.toThrow("no token");
     });
 });
