@@ -59,7 +59,9 @@ import {
 } from "../../activities/remote-play/RemotePlayStream";
 import { NO_STATS } from "../../activities/remote-play/RemotePlayStreamStats";
 import { RemotePlaySound, type SoundLevel } from "../../activities/remote-play/RemotePlaySound";
+import SettingsStore from "../../settings/SettingsStore";
 import { getServerVoiceMute, onServerVoiceMutesChanged } from "../../utils/call/serverVoiceMute";
+import { letsOthersPlay, setLetsOthersPlay } from "../../activities/remote-play/LetOthersPlay";
 
 interface Props {
     client: MatrixClient;
@@ -68,6 +70,9 @@ interface Props {
 
 /** A finished game's message goes away by itself after this long. */
 const ENDED_MESSAGE_MS = 8_000;
+
+/** How many people are in a call, each counted once however many devices they joined from. */
+const peopleIn = (call: { participants?: Map<unknown, unknown> }): number => call.participants?.size ?? 0;
 
 /**
  * How long after this device's share stops while others can play a new share still counts as the same one: a change
@@ -192,10 +197,12 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
     /** Why the last attempt to host failed, until the next attempt. */
     private unavailable: RemotePlayUnavailableReason | null = null;
     private starting = false;
-    /** Whether to let others ask to play once this device's screen share starts: it is being started for that. */
-    private hostOnShare = false;
     /** Until when a share that starts again goes on letting others play, after one stopped while they could. */
     private resumeHostingUntil = 0;
+    /** Whether this device's screen share was on at the last look, to tell a share that just started. */
+    private wasSharing = false;
+    /** A choice just made, until the setting reports it. */
+    private letOthersPlayChoice: boolean | null = null;
     /** Installing the missing controller driver, while it is missing. */
     private driver: RemotePlayDriverState = "ready";
     /** Whether the driver installer finished, so a driver still missing needs a restart rather than another install. */
@@ -227,6 +234,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
     public constructor(props: Props) {
         super(props, {
             shareComputer: window.electron?.remotePlay ? "off" : "unavailable",
+            letOthersPlay: window.electron?.remotePlay ? letsOthersPlay(peopleIn(props.call)) : undefined,
             host: null,
             requests: [],
             guests: {},
@@ -279,6 +287,13 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
 
         this.disposables.trackListener(call, CallEvent.RemotePlayTransport, this.bindTransport);
         this.disposables.trackListener(call, CallEvent.ScreenShare, this.onScreenShare);
+        // Whether shares let others play follows the size of the call until the person chooses.
+        this.disposables.trackListener(call, CallEvent.Participants, this.refresh);
+        const choiceRef = SettingsStore.watchSetting("desktopLetOthersPlay", null, () => {
+            this.letOthersPlayChoice = null;
+            this.refresh();
+        });
+        this.disposables.track(() => SettingsStore.unwatchSetting(choiceRef));
         this.disposables.track(this.watchWindow(window));
         this.disposables.track(() => {
             clearTimeout(this.endedTimer);
@@ -292,6 +307,8 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         this.disposables.track(() => this.control.dispose());
         this.guest.setFocused(typeof document === "undefined" || this.hasFocus());
         this.bindTransport();
+        // A share already on when the call's views open was started before: it keeps its mode.
+        this.wasSharing = call.screenShare.sharing;
         this.onScreenShare();
     }
 
@@ -392,40 +409,26 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
     };
 
     private readonly onScreenShare = (): void => {
+        const sharing = this.props.call.screenShare.sharing;
+        const started = sharing && !this.wasSharing;
+        this.wasSharing = sharing;
         // A game share ends with the screen share: every player's controller goes with it.
-        if (!this.props.call.screenShare.sharing && this.host) {
+        if (!sharing && this.host) {
             this.stopHosting();
             this.resumeHostingUntil = Date.now() + SHARE_RESTART_MS;
-        } else if (this.props.call.screenShare.sharing && (this.hostOnShare || Date.now() < this.resumeHostingUntil)) {
-            this.hostOnShare = false;
+        } else if (
+            sharing &&
+            (Date.now() < this.resumeHostingUntil || (started && !!this.pads && this.effectiveLetOthersPlay()))
+        ) {
             this.resumeHostingUntil = 0;
             void this.startHosting();
         } else this.refresh();
     };
 
-    /**
-     * Lets others ask to play as soon as this device's screen share starts, for a share being started to share the
-     * computer; at once if it is already on.
-     * @returns a function that stops waiting, such as when the share is cancelled.
-     */
-    public hostWhenShared = (): (() => void) => {
-        if (this.props.call.screenShare.sharing) {
-            void this.startHosting();
-            return () => {};
-        }
-        this.hostOnShare = true;
-        this.refresh();
-        return () => {
-            if (!this.hostOnShare || this.isDisposed) return;
-            this.hostOnShare = false;
-            this.refresh();
-        };
-    };
-
     private shareComputerState(host: RemotePlayHostState | null): RemotePlayShareComputerState {
         if (!this.pads) return "unavailable";
         if (host?.kind === "on") return "on";
-        if (this.hostOnShare || (host?.kind === "off" && host.starting)) return "starting";
+        if (host?.kind === "off" && host.starting) return "starting";
         return "off";
     }
 
@@ -636,6 +639,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         this.props.call.setSharingComputer(shareComputer === "on" || shareComputer === "starting");
         this.snapshot.merge({
             shareComputer,
+            letOthersPlay: this.pads ? this.effectiveLetOthersPlay() : undefined,
             host: hostState,
             requests: (host?.requests ?? []).map((request) => ({
                 ...this.person(request.from.userId),
@@ -893,6 +897,23 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         this.controlGrant = null;
         this.confirmingRequest = null;
         this.refresh();
+    };
+
+    /** Whether shares from this device let others play now: a choice just made, else the setting. */
+    private effectiveLetOthersPlay(): boolean {
+        return this.letOthersPlayChoice ?? letsOthersPlay(peopleIn(this.props.call));
+    }
+
+    public setLetOthersPlay = (on: boolean): void => {
+        if (!this.pads) return;
+        this.letOthersPlayChoice = on;
+        setLetsOthersPlay(on);
+        if (!this.props.call.screenShare.sharing) {
+            this.refresh();
+            return;
+        }
+        if (on) void this.startHosting();
+        else this.stopHosting();
     };
 
     public setOpen = (open: boolean): void => {

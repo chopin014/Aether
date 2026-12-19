@@ -79,20 +79,25 @@ vi.mock("./WatchTogetherViewModel", () => ({
     WatchTogetherViewModel: { acquire: vi.fn(() => ({ vm: watchTogether.vm, release: vi.fn() })) },
 }));
 const remotePlay = vi.hoisted(() => {
-    let snapshot: { host: { kind: string } | null; requests: never[]; guests: object; shareComputer: string } = {
+    let snapshot: {
+        host: { kind: string } | null;
+        requests: never[];
+        guests: object;
+        shareComputer: string;
+        letOthersPlay?: boolean;
+    } = {
         host: null,
         requests: [],
         guests: {},
         shareComputer: "off",
+        letOthersPlay: true,
     };
     const listeners = new Set<() => void>();
-    const stopWaiting = vi.fn();
     return {
         vm: {
             getSnapshot: () => snapshot,
             setShareSound: vi.fn(),
-            stopWaiting,
-            hostWhenShared: vi.fn((): (() => void) => stopWaiting),
+            setLetOthersPlay: vi.fn(),
             stopHosting: vi.fn(),
             subscribe: (listener: () => void) => {
                 listeners.add(listener);
@@ -105,6 +110,10 @@ const remotePlay = vi.hoisted(() => {
         },
         setShareComputer(shareComputer: string): void {
             snapshot = { ...snapshot, shareComputer };
+            listeners.forEach((listener) => listener());
+        },
+        setLetOthersPlay(letOthersPlay: boolean): void {
+            snapshot = { ...snapshot, letOthersPlay };
             listeners.forEach((listener) => listener());
         },
     };
@@ -291,120 +300,22 @@ describe("DesktopCallStageViewModel", () => {
     });
 
     describe("sharing the computer", () => {
-        beforeEach(() => {
-            vi.mocked(remotePlay.vm.hostWhenShared).mockClear();
-            vi.mocked(remotePlay.vm.stopWaiting).mockClear();
-            vi.mocked(remotePlay.vm.stopHosting).mockClear();
-        });
-
-        it("starts a screen share with the computer's sound and lets others join in once it is on", async () => {
-            vi.useFakeTimers();
-            try {
-                const bridge = createBridge({
-                    screenShareQuality: {
-                        resolutionHeight: 1080,
-                        frameRate: 30,
-                        maxBitrate: null,
-                        includeSystemAudio: false,
-                    },
-                });
-                vi.mocked(bridge.actions.startScreenShare).mockResolvedValue(undefined);
-                const vm = new DesktopCallStageViewModel({ client: mockClient, call: mockCall, bridge });
-                vm.shareComputer();
-                expect(remotePlay.vm.hostWhenShared).toHaveBeenCalledOnce();
-                expect(bridge.actions.startScreenShare).toHaveBeenCalledExactlyOnceWith(
-                    expect.objectContaining({ includeSystemAudio: true }),
-                );
-                await vi.advanceTimersByTimeAsync(4_000);
-                expect(remotePlay.vm.stopWaiting).not.toHaveBeenCalled();
-                // A share that never shows as on does not turn a later one into a shared computer.
-                await vi.advanceTimersByTimeAsync(2_000);
-                expect(remotePlay.vm.stopWaiting).toHaveBeenCalledOnce();
-                vm.dispose();
-            } finally {
-                vi.useRealTimers();
-            }
-        });
-
-        it("keeps the computer's sound through later quality changes, such as the frame rate for players", async () => {
-            const bridge = createBridge({
-                screenShareQuality: {
-                    resolutionHeight: 1080,
-                    frameRate: 30,
-                    maxBitrate: null,
-                    includeSystemAudio: false,
-                },
-            });
-            vi.mocked(bridge.actions.startScreenShare).mockResolvedValue(undefined);
-            vi.mocked(bridge.actions.updateScreenShareQuality).mockImplementation(async (quality) => quality as never);
-            const vm = new DesktopCallStageViewModel({ client: mockClient, call: mockCall, bridge });
-            vm.shareComputer();
-            await vm.updateScreenShareQuality({ frameRate: 60 });
-            expect(bridge.actions.updateScreenShareQuality).toHaveBeenLastCalledWith(
-                expect.objectContaining({ frameRate: 60, includeSystemAudio: true }),
-            );
-            // The share menu shows the sound as on, as it is.
-            expect(vm.getSnapshot().screenShareQuality.includeSystemAudio).toBe(true);
-            vm.dispose();
-        });
-
-        it("turns the sound on for a screen share that is already on without it", async () => {
-            const bridge = createBridge({
-                sharingScreen: true,
-                screenShareQuality: {
-                    resolutionHeight: 1080,
-                    frameRate: 30,
-                    maxBitrate: null,
-                    includeSystemAudio: false,
-                },
-            });
-            vi.mocked(bridge.actions.updateScreenShareQuality).mockImplementation(async (quality) => quality as never);
-            const vm = new DesktopCallStageViewModel({ client: mockClient, call: mockCall, bridge });
-            vm.shareComputer();
-            await vm.updateScreenShareQuality({});
-            expect(bridge.actions.updateScreenShareQuality).toHaveBeenCalledWith(
-                expect.objectContaining({ includeSystemAudio: true }),
-            );
-            vm.dispose();
-        });
-
-        it("stops waiting when the screen share is cancelled, without an error", async () => {
-            const bridge = createBridge({});
-            const cancelled = Object.assign(new Error("cancelled"), { name: "ScreenShareCancelledError" });
-            vi.mocked(bridge.actions.startScreenShare).mockRejectedValue(cancelled);
-            const vm = new DesktopCallStageViewModel({ client: mockClient, call: mockCall, bridge });
-            vm.shareComputer();
-            await Promise.resolve();
-            await Promise.resolve();
-            expect(remotePlay.vm.stopWaiting).toHaveBeenCalledOnce();
-            expect(vm.getSnapshot().deviceError).toBeNull();
-            vm.dispose();
-        });
-
-        it("lets others join in on a screen share that is already on", () => {
+        it("passes the choice to let others play on to remote play", () => {
             const bridge = createBridge({ sharingScreen: true });
             const vm = new DesktopCallStageViewModel({ client: mockClient, call: mockCall, bridge });
-            vm.shareComputer();
-            expect(remotePlay.vm.hostWhenShared).toHaveBeenCalledOnce();
-            expect(bridge.actions.startScreenShare).not.toHaveBeenCalled();
-            vm.dispose();
-        });
-
-        it("goes back to sharing the screen only, keeping the screen share", () => {
-            const bridge = createBridge({ sharingScreen: true });
-            const vm = new DesktopCallStageViewModel({ client: mockClient, call: mockCall, bridge });
-            vm.shareScreenOnly();
-            expect(remotePlay.vm.stopHosting).toHaveBeenCalledOnce();
+            vm.setLetOthersPlay(false);
+            expect(remotePlay.vm.setLetOthersPlay).toHaveBeenCalledWith(false);
+            // The share itself goes on.
             expect(bridge.actions.stopScreenShare).not.toHaveBeenCalled();
             vm.dispose();
         });
 
-        it("stops sharing the computer, screen share and all", () => {
-            const bridge = createBridge({ sharingScreen: true });
-            const vm = new DesktopCallStageViewModel({ client: mockClient, call: mockCall, bridge });
-            vm.stopSharingComputer();
-            expect(remotePlay.vm.stopHosting).toHaveBeenCalledOnce();
-            expect(bridge.actions.stopScreenShare).toHaveBeenCalledOnce();
+        it("tells the share options whether shares let others play", () => {
+            const vm = new DesktopCallStageViewModel({ client: mockClient, call: mockCall, bridge: createBridge({}) });
+            expect(vm.getSnapshot().letOthersPlay).toBe(true);
+            remotePlay.setLetOthersPlay(false);
+            expect(vm.getSnapshot().letOthersPlay).toBe(false);
+            remotePlay.setLetOthersPlay(true);
             vm.dispose();
         });
 
