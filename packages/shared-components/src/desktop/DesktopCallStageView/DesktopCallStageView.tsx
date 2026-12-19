@@ -7,6 +7,7 @@ import React, {
     useLayoutEffect,
     useRef,
     useState,
+    useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
 import { Text, useIdColorHash } from "@vector-im/compound-web";
@@ -45,6 +46,7 @@ import {
     RemotePlayRequests,
     RemotePlayTileName,
     RemotePlayTileOverlay,
+    remotePlaySessionShare,
     type RemotePlayShareComputerState,
     type RemotePlayStage,
     type RemotePlayViewModel,
@@ -534,6 +536,9 @@ function lobbySummary(snapshot: DesktopCallStageViewSnapshot, _t: ReturnType<typ
         ? _t("desktop|call_stage|lobby_participants", { count: snapshot.participantCount })
         : _t("desktop|call_stage|lobby_empty");
 }
+
+/** A subscription that never fires, for a store that is not there. */
+const noSubscription = (): (() => void) => () => {};
 
 /** Aether call presentation. Media capture, publication and playback remain owned by the call engine. */
 export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Element {
@@ -1120,17 +1125,23 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
     const remotePlayVm = snapshot.remotePlay;
     // Sharing the computer includes its screen share: only one of the two modes shows as on.
     const sharingComputer = snapshot.shareComputer === "on" || snapshot.shareComputer === "starting";
+    const sessionShare = useSyncExternalStore(remotePlayVm?.subscribe ?? noSubscription, () =>
+        remotePlayVm ? remotePlaySessionShare(remotePlayVm.getSnapshot()) : null,
+    );
+    // A game played fullscreen is the whole window, as on the sharer's own screen: no call around it, and its own
+    // controls in the game's menu.
+    const immersive =
+        snapshot.isFullscreen &&
+        !!spotlightShare &&
+        !spotlightShare.local &&
+        (spotlightShare.sharerIdentity ?? spotlightShare.userId) === sessionShare;
     const tilesShown = !snapshot.fatalError && snapshot.phase !== "ended" && snapshot.phase !== "lobby";
+    // The remote shares whose tiles show their remote play overlay; a game on any other shows apart from its tile.
     const shownShares = tilesShown
         ? (hasSpotlight ? (spotlightShare ? [spotlightShare] : []) : allScreenShares)
               .filter((tile) => !tile.local)
               .map((tile) => tile.sharerIdentity ?? tile.userId)
         : [];
-    const shownSharesKey = shownShares.join("\n");
-    useEffect(() => {
-        if (!remotePlayVm || !shownSharesKey) return;
-        return remotePlayVm.showShares(shownSharesKey.split("\n"));
-    }, [remotePlayVm, shownSharesKey]);
     useEffect(() => {
         if (!remotePlayVm || !popoutWindow) return;
         return remotePlayVm.watchStageWindow(popoutWindow);
@@ -1165,6 +1176,7 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
             }
             data-mini={snapshot.miniMode ? "true" : undefined}
             data-fullscreen={snapshot.isFullscreen || undefined}
+            data-immersive={immersive || undefined}
             data-idle={idle || undefined}
             data-phase={snapshot.phase}
             data-hovered-tile={hoveredTileId ?? undefined}
