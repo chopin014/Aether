@@ -318,9 +318,9 @@ export class RoomListItemViewModel
     }
 
     /**
-     * Whether a call participant is talking, muted or deafened, and whether this user muted them for themselves.
-     * While we are in the call it says so itself; from outside it, mute and deafen come from what the participant's
-     * devices have published to the room.
+     * Whether a call participant is talking, muted, deafened or sharing their screen, and whether this user muted them
+     * for themselves. While we are in the call it says so itself; from outside it, mute, deafen and screen sharing
+     * come from what the participant's devices have published to the room.
      */
     private static voiceActivityOf(
         client: MatrixClient,
@@ -336,10 +336,15 @@ export class RoomListItemViewModel
         isLocallyMuted: boolean;
         isServerMuted: boolean;
         isServerDeafened: boolean;
+        isScreenSharing: boolean;
     } {
-        const voiceState = call?.connected
-            ? call.voiceStates.get(userId)
-            : getPublishedVoiceState(room, userId, deviceIds);
+        const published = call?.connected ? undefined : getPublishedVoiceState(room, userId, deviceIds);
+        const voiceState = call?.connected ? call.voiceStates.get(userId) : published;
+        const isScreenSharing = call?.connected
+            ? userId === client.getUserId()
+                ? call.screenShare.sharing
+                : call.screenShare.remoteSharerIds.includes(userId)
+            : (published?.screensharing ?? false);
         const serverMute = getServerVoiceMute(client, room.roomId, userId);
         return {
             isServerMuted: serverMute.muted,
@@ -349,6 +354,7 @@ export class RoomListItemViewModel
             isMuted: voiceState?.muted ?? false,
             isDeafened: voiceState?.deafened ?? false,
             isLocallyMuted: VoiceUserPreferences.instance.get(userId).muted,
+            isScreenSharing,
         };
     }
 
@@ -368,6 +374,7 @@ export class RoomListItemViewModel
                 this.callDisposables.trackListener(call, CallEvent.SpeakingUsers, this.onVoiceActivityChanged);
                 this.callDisposables.trackListener(call, CallEvent.SoundboardUsers, this.onVoiceActivityChanged);
                 this.callDisposables.trackListener(call, CallEvent.VoiceStates, this.onVoiceActivityChanged);
+                this.callDisposables.trackListener(call, CallEvent.ScreenShare, this.onVoiceActivityChanged);
                 // The user is listed while joining, dimmed until their media connects.
                 this.callDisposables.trackListener(call, CallEvent.JoinRequested, this.onOwnCallPresenceChanged);
                 this.callDisposables.trackListener(call, CallEvent.ConnectionState, this.onOwnCallPresenceChanged);
