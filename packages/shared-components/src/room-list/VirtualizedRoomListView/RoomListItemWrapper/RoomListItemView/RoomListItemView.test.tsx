@@ -385,6 +385,33 @@ describe("<RoomListItemView />", () => {
         expect(participant.getByTestId("participant-server-muted").getAttribute("class")).toMatch(/byModerator/);
     });
 
+    it("marks a voice channel whose people are not confirmed yet, and stops once they are", () => {
+        const participants = [{ userId: "@alice:example.org", name: "Alice", isMuted: true }];
+        const { rerender } = render(
+            <Default channelKind="voice" callParticipants={participants} callPresencePending={true} />,
+        );
+        const row = screen.getByRole("option");
+        expect(row).toHaveAttribute("data-presence-pending", "true");
+        expect(row).toHaveAccessibleDescription("Checking who is here");
+        const group = screen.getByRole("group", { name: /People in/ });
+        expect(group).toHaveAttribute("aria-busy", "true");
+        expect(group.className).toMatch(/participantsPending/);
+        expect(screen.getByTestId("channel-kind-voice").parentElement?.className).toMatch(/presencePending/);
+        // The last people known stay listed, with their icons, while they are checked.
+        expect(screen.getByRole("button", { name: "Alice (muted)" })).toBeVisible();
+
+        rerender(<Default channelKind="voice" callParticipants={participants} callPresencePending={false} />);
+        expect(screen.getByRole("option")).not.toHaveAttribute("data-presence-pending");
+        expect(screen.getByRole("option")).not.toHaveAttribute("aria-description");
+        expect(screen.getByRole("group", { name: /People in/ })).not.toHaveAttribute("aria-busy");
+        expect(screen.getByTestId("channel-kind-voice").parentElement?.className).not.toMatch(/presencePending/);
+    });
+
+    it("says both that a voice channel is private and that its people are being checked", () => {
+        render(<DesktopPrivateVoiceChannel callPresencePending={true} />);
+        expect(screen.getByRole("option")).toHaveAccessibleDescription(/private channel.*checking who is here/i);
+    });
+
     it("marks the user as still connecting, and nobody else", () => {
         render(
             <Default
