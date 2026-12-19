@@ -952,26 +952,30 @@ class Harness {
         await this.context.route(/\/(sendToDevice|room_keys|keys\/query|keys\/claim)\b/, offline);
         this.beforeFetch = async () => "hold";
         await this.page.goto(BLANK_PATH);
+        // The messages to decrypt are the sent ones the saved timelines hold, read from disk before the app starts.
+        // Saved timelines keep a room's newest events only, so an older message may rightly be gone.
+        const durable = await this.durable();
+        const expected = this.sent.filter((message) => durable.timelines[message.roomId]?.includes(message.eventId));
+        if (expected.length === 0) failures.push("no sent encrypted message is in the saved timelines");
         await this.page.evaluate(() => localStorage.removeItem("react_sdk_session_lock_ping"));
         await this.page.goto("/");
-        const recent = this.sent.slice(-2 * ENCRYPTED_ROOMS);
         await expect
             .poll(
                 () =>
-                    this.page.evaluate((recent) => {
+                    this.page.evaluate((expected) => {
                         const cli = window.mxMatrixClientPeg.get();
                         if (!cli) return "no client";
-                        for (const message of recent) {
+                        for (const message of expected) {
+                            // Every saved message must come back from the saved data alone, and decrypt.
                             const event = cli.getRoom(message.roomId)?.findEventById(message.eventId);
-                            // Saved timelines keep a room's newest events only: an older one may be gone.
-                            if (!event) continue;
+                            if (!event) return `not restored: ${message.eventId}`;
                             if (event.isBeingDecrypted()) return "decrypting";
                             if (event.isDecryptionFailure() || event.getContent().body !== message.body) {
                                 return `not decrypted: ${message.eventId}`;
                             }
                         }
                         return "ok";
-                    }, recent),
+                    }, expected),
                 { message: "saved messages decrypt offline", timeout: 60_000 },
             )
             .toBe("ok")
