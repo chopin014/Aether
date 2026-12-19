@@ -511,6 +511,190 @@
     object-fit: contain;
 }
 
+/*
+ * Someone's stream the user does not watch: a still of it under a dark veil, their avatar, and a button to watch it,
+ * the way Discord offers a stream before it is watched.
+ */
+.streamPreview {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+}
+
+.streamPreviewVideo,
+.streamPreviewStill {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+/* The video only needs to be on screen while a still is taken; the still covers it. */
+.streamPreviewVideo {
+    opacity: 0.01;
+}
+
+.streamPreviewStill {
+    opacity: 0;
+    filter: blur(2px) saturate(80%);
+    transform: scale(1.03);
+    transition: opacity 300ms ease-out;
+}
+
+.streamPreview[data-taken="true"] .streamPreviewStill {
+    opacity: 1;
+}
+
+.tile[data-watching="false"] {
+    background: linear-gradient(
+        145deg,
+        var(--cpd-color-bg-subtle-secondary),
+        color-mix(in srgb, var(--cpd-color-bg-critical-primary) 18%, var(--cpd-color-bg-canvas-default))
+    );
+}
+
+.tile[data-watching="false"]::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    background: color-mix(in srgb, var(--cpd-color-bg-canvas-default) 55%, transparent);
+    pointer-events: none;
+}
+
+.streamOffer {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--cpd-space-2x);
+    padding: var(--cpd-space-3x);
+    max-width: 100%;
+    text-align: center;
+    pointer-events: none;
+}
+
+.streamOffer .avatarCircle {
+    width: clamp(40px, 8cqw, 72px);
+    height: clamp(40px, 8cqw, 72px);
+}
+
+.streamOfferTitle {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-shadow: 0 1px 2px color-mix(in srgb, black 40%, transparent);
+}
+
+.watchStreamButton {
+    height: var(--cpd-space-8x);
+    padding: 0 var(--cpd-space-4x);
+    border: 0;
+    border-radius: var(--cpd-space-2x);
+    background: var(--cpd-color-text-primary);
+    color: var(--cpd-color-bg-canvas-default);
+    font: var(--cpd-font-body-sm-semibold);
+    cursor: pointer;
+    pointer-events: auto;
+    box-shadow: 0 4px 14px rgb(0 0 0 / 22%);
+    transition: transform 120ms ease-out;
+}
+
+.watchStreamButton:hover {
+    transform: translateY(-1px);
+}
+
+.watchStreamButton:focus-visible {
+    outline: 2px solid var(--cpd-color-border-focused);
+    outline-offset: 2px;
+}
+
+/* In the strip under a focused tile there is room only for the avatar and the button. */
+.tile[data-compact="true"] .streamOffer {
+    flex-direction: row;
+    gap: var(--cpd-space-1-5x);
+    padding: var(--cpd-space-1x);
+}
+
+.tile[data-compact="true"] .streamOfferTitle,
+.tile[data-compact="true"] .tileTopBar {
+    display: none;
+}
+
+.tile[data-compact="true"] .streamOffer .avatarCircle {
+    width: var(--cpd-space-6x);
+    height: var(--cpd-space-6x);
+    font: var(--cpd-font-body-xs-semibold);
+}
+
+.tile[data-compact="true"] .watchStreamButton {
+    height: var(--cpd-space-6x);
+    padding: 0 var(--cpd-space-2x);
+    font: var(--cpd-font-body-xs-semibold);
+}
+
+/* Leaving a focused stream is one click away, beside its volume, whenever the pointer is over it. */
+.stopStreamPill {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--cpd-space-1-5x);
+    height: var(--cpd-space-8x);
+    padding: 0 var(--cpd-space-3x);
+    border: 0;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--cpd-color-bg-canvas-default) 72%, transparent);
+    color: var(--cpd-color-text-primary);
+    font: var(--cpd-font-body-sm-semibold);
+    backdrop-filter: blur(16px) saturate(140%);
+    cursor: pointer;
+    pointer-events: auto;
+    opacity: 0;
+    transition:
+        opacity 150ms ease-out,
+        background-color 120ms ease-out;
+}
+
+.stopStreamPill[data-local="true"] {
+    background: var(--cpd-color-bg-critical-primary);
+}
+
+.stopStreamPill:hover {
+    background: color-mix(in srgb, var(--cpd-color-bg-canvas-default) 88%, transparent);
+}
+
+.stopStreamPill[data-local="true"]:hover {
+    background: var(--cpd-color-bg-critical-hovered);
+}
+
+.stopStreamPill:focus-visible {
+    outline: var(--cpd-border-width-2) solid var(--cpd-color-border-focused);
+    outline-offset: 2px;
+}
+
+.stopStreamPill svg {
+    width: var(--cpd-space-4x);
+    height: var(--cpd-space-4x);
+}
+
+.tile:hover .stopStreamPill,
+.tile:focus-within .stopStreamPill {
+    opacity: 1;
+}
+
+/* The volume capsule pushes itself right; the pill follows it there. */
+.streamVolumeControl + .stopStreamPill {
+    margin-left: 0;
+}
+
+.stopStreamPill:first-child,
+.nameBadge + .stopStreamPill {
+    margin-left: auto;
+}
+
 .videoElement[data-mirror="true"] {
     transform: scaleX(-1);
 }
@@ -1397,6 +1581,52 @@
 
 .lobbySecondaryBtn:hover {
     background: color-mix(in srgb, var(--cpd-color-bg-canvas-default) 60%, transparent);
+}
+
+/* The people already live in the call, each with a button to join and watch them. */
+.lobbyLive {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-2x);
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.lobbyLiveRow {
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-2x);
+    padding: var(--cpd-space-1-5x) var(--cpd-space-2x);
+    border-radius: var(--cpd-space-2x);
+    background: color-mix(in srgb, var(--cpd-color-bg-canvas-default) 40%, transparent);
+}
+
+.lobbyLiveAvatar {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--cpd-space-6x);
+    height: var(--cpd-space-6x);
+    border-radius: 50%;
+    overflow: hidden;
+    background: var(--cpd-color-bg-subtle-primary);
+    font: var(--cpd-font-body-xs-semibold);
+}
+
+.lobbyLiveName {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: start;
+}
+
+.lobbyLiveRow .lobbySecondaryBtn {
+    margin-left: auto;
+    padding: var(--cpd-space-1x) var(--cpd-space-3x);
 }
 
 .lobbyJoinBtn:focus-visible,

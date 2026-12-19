@@ -11,7 +11,14 @@ import {
     type DesktopCallStageViewSnapshot,
     WATCH_TOGETHER_TILE_ID,
 } from "@element-hq/web-shared-components";
-import { ClientEvent, KnownMembership, type MatrixClient, type RoomMember } from "matrix-js-sdk/src/matrix";
+import {
+    ClientEvent,
+    KnownMembership,
+    type MatrixClient,
+    type MatrixEvent,
+    type RoomMember,
+    RoomStateEvent,
+} from "matrix-js-sdk/src/matrix";
 import { isVideoRoom } from "../../utils/video-rooms";
 import { mediaFromMxc } from "../../customisations/Media";
 
@@ -50,6 +57,9 @@ import {
 } from "../../audio/desktop/VoiceUserPreferences";
 import { getServerVoiceMute, onServerVoiceMutesChanged } from "../../utils/call/serverVoiceMute";
 import { DesktopCallRingtone } from "../../audio/DesktopCallRingtone";
+import { streamKey, type StreamWatching, StreamWatchingEvent } from "../../utils/call/StreamWatching";
+import { liveStreamersOf } from "../../utils/call/liveStreamers";
+import { VOICE_STATE_EVENT_TYPE } from "../../utils/call/publishedVoiceState";
 
 /** The existing call engine and Matrix client shown by the desktop stage. */
 export interface DesktopCallStageViewModelProps {
@@ -108,6 +118,7 @@ const mapParticipantTile = (
 const mapScreenShareTile = (
     client: MatrixClient,
     item: AetherScreenShareMediaItem,
+    watching: StreamWatching,
 ): DesktopCallStageScreenShareTile => {
     const avatarUrl = item.avatarMxcUrl
         ? (mediaFromMxc(item.avatarMxcUrl, client).getSquareThumbnailHttp(96) ?? undefined)
@@ -128,7 +139,8 @@ const mapScreenShareTile = (
         video: item.video,
         hasStreamAudioVolumeControl: !item.local && vol !== null,
         streamAudioVolumePercent: vol ? clampVolumePercent(vol.volume * 100) : 100,
-        streamAudioMuted: vol ? vol.muted : false,
+        streamAudioMuted: vol ? watching.isMuted(vol) : false,
+        watching: watching.isWatching(item),
     };
 };
 
@@ -272,6 +284,12 @@ const presentedState = (
     return { phase: "joining", participants, ringing };
 };
 
+/** The screen shares the user sees, their own and those they watch, in the order the call gives them. */
+const watchedShares = (
+    call: ElementCall,
+    shares: readonly AetherScreenShareMediaItem[],
+): readonly AetherScreenShareMediaItem[] => shares.filter((share) => call.streamWatching.isWatching(share));
+
 /** Everyone already in the call, shown in the lobby before the user joins. */
 const lobbyParticipants = (client: MatrixClient, members: Iterable<RoomMember>): DesktopCallStageCallee[] =>
     [...members]
@@ -318,6 +336,8 @@ export class DesktopCallStageViewModel
     /** Whether this device was hosting remote play when last checked. */
     private remotePlayHosting = false;
     private participantsOpenBeforeFullscreen = true;
+    /** Whether this stage is reporting the call's streams, which tells it nothing it does not already know. */
+    private reportingStreams = false;
 
     public constructor(props: DesktopCallStageViewModelProps) {
         const { state } = props.bridge;
@@ -343,8 +363,8 @@ export class DesktopCallStageViewModel
                 ActiveWidgetStore.instance.getWidgetPersistence(props.call.widget.id, props.call.widget.roomId),
             isFullscreen: typeof document !== "undefined" && Boolean(document.fullscreenElement),
             participantsOpen: true,
-            layoutMode: state.screenShares.length > 0 ? "spotlight" : "grid",
-            spotlightTileId: state.screenShares[0]?.id ?? null,
+            layoutMode: watchedShares(props.call, state.screenShares).length > 0 ? "spotlight" : "grid",
+            spotlightTileId: watchedShares(props.call, state.screenShares)[0]?.id ?? null,
             activeMenu: null,
             openTileMenuId: null,
             audioInputDevices: [],
@@ -353,7 +373,7 @@ export class DesktopCallStageViewModel
             participants: presented.participants.map((p) =>
                 mapParticipantTile(props.client, p, props.call.soundboardUserIds),
             ),
-            screenShares: state.screenShares.map((s) => mapScreenShareTile(props.client, s)),
+            screenShares: state.screenShares.map((s) => mapScreenShareTile(props.client, s, props.call.streamWatching)),
             lobbyPreviewVideo: state.lobbyPreviewVideo,
             screenShareQuality: state.screenShareQuality,
             screenSharePolicyLimits: state.screenSharePolicyLimits,
@@ -375,6 +395,7 @@ export class DesktopCallStageViewModel
                 presented.participants,
             ),
             lobbyParticipants: lobbyParticipants(props.client, props.call.participants.keys()),
+            liveStreamers: liveStreamersOf(props.client, props.call),
             participantMenu: null,
             canShareSystemAudio: !window.electron || !!window.electron.desktopAudio,
         });
@@ -409,6 +430,16 @@ export class DesktopCallStageViewModel
         this.bridge = props.bridge;
         this.syncVolumeMaps(state.participants, state.screenShares);
         this.applyUserPreferences();
+        // The floating stream window and the channel list watch streams through the call: report what is shown.
+        const watching = props.call.streamWatching;
+        watching.setStreams(this, state.screenShares);
+        // Reporting mutes the streams the user does not watch: show their sound as it now is.
+        this.snapshot.merge({ screenShares: this.screenShareTiles() });
+        this.syncGameSound();
+        this.disposables.track(() => watching.stopReporting(this));
+        this.disposables.trackListener(watching, StreamWatchingEvent.Changed, this.onStreamWatchingChanged);
+        this.disposables.trackListener(watching, StreamWatchingEvent.Focus, this.onStreamFocus);
+        this.disposables.trackListener(props.client, RoomStateEvent.Events, this.onRoomState);
         this.syncProfiles();
         this.disposables.track(() => {
             for (const unsubscribe of this.profileSubscriptions.values()) unsubscribe();
@@ -541,7 +572,7 @@ export class DesktopCallStageViewModel
             return;
         }
         const wasFocused = current.spotlightTileId === WATCH_TOGETHER_TILE_ID;
-        const fallback = this.bridge.state.screenShares[0]?.id ?? null;
+        const fallback = watchedShares(this.props.call, this.bridge.state.screenShares)[0]?.id ?? null;
         this.snapshot.merge({
             watchTogetherActive: false,
             ...(wasFocused ? { spotlightTileId: fallback, layoutMode: fallback ? "spotlight" : "grid" } : {}),
@@ -576,26 +607,21 @@ export class DesktopCallStageViewModel
     /** Refresh engine-owned state without replacing local layout and open-menu preferences. */
     public setBridge = (bridge: AetherCallPresentationBridge): void => {
         if (this.isDisposed) return;
-        const previousShareCount = this.bridge.state.screenShares.length;
+        const previousWatchedCount = watchedShares(this.props.call, this.bridge.state.screenShares).length;
         this.bridge = bridge;
         const { state } = bridge;
         this.syncProfiles();
         this.syncVolumeMaps(state.participants, state.screenShares);
         this.applyUserPreferences();
-
-        let { layoutMode, spotlightTileId } = this.snapshot.current;
-        if (previousShareCount === 0 && state.screenShares.length > 0) {
-            layoutMode = "spotlight";
-            spotlightTileId = state.screenShares[0].id;
-        } else if (
-            spotlightTileId !== null &&
-            !(spotlightTileId === WATCH_TOGETHER_TILE_ID && this.snapshot.current.watchTogetherActive) &&
-            !state.screenShares.some((s) => s.id === spotlightTileId) &&
-            !state.participants.some((p) => p.id === spotlightTileId)
-        ) {
-            spotlightTileId = state.screenShares[0]?.id ?? null;
-            if (spotlightTileId === null) layoutMode = "grid";
+        // Reported before anything reads what is watched: a stream someone asked for is watched from now on.
+        this.reportingStreams = true;
+        try {
+            this.props.call.streamWatching.setStreams(this, state.screenShares);
+        } finally {
+            this.reportingStreams = false;
         }
+
+        const { layoutMode, spotlightTileId } = this.followShares(previousWatchedCount === 0);
 
         if (state.ringing !== null || state.participants.some((participant) => !participant.local)) {
             this.ringPending = false;
@@ -620,7 +646,7 @@ export class DesktopCallStageViewModel
             participants: presented.participants.map((p) =>
                 mapParticipantTile(this.props.client, p, this.props.call.soundboardUserIds),
             ),
-            screenShares: state.screenShares.map((s) => mapScreenShareTile(this.props.client, s)),
+            screenShares: this.screenShareTiles(),
             lobbyPreviewVideo: state.lobbyPreviewVideo,
             screenShareQuality: state.screenShareQuality,
             screenSharePolicyLimits: state.screenSharePolicyLimits,
@@ -736,6 +762,62 @@ export class DesktopCallStageViewModel
         }
         this.remotePlay?.setShareSound(levels);
     }
+
+    /** The stage's tiles for the call's screen shares, each saying whether the user watches it. */
+    private screenShareTiles(): DesktopCallStageScreenShareTile[] {
+        return this.bridge.state.screenShares.map((share) =>
+            mapScreenShareTile(this.props.client, share, this.props.call.streamWatching),
+        );
+    }
+
+    /**
+     * What the stage focuses as the streams change. The first stream the user sees takes the focus, the way the shared
+     * player does; a focused stream that ended, or that the user stopped watching, gives it to the next one they see,
+     * or back to the grid.
+     *
+     * @param focusFirst - Whether the user saw no stream before, so that one they now see takes the focus.
+     */
+    private followShares(focusFirst: boolean): Pick<DesktopCallStageViewSnapshot, "layoutMode" | "spotlightTileId"> {
+        const { state } = this.bridge;
+        const watched = watchedShares(this.props.call, state.screenShares);
+        let { layoutMode, spotlightTileId } = this.snapshot.current;
+        if (focusFirst && watched.length > 0) return { layoutMode: "spotlight", spotlightTileId: watched[0].id };
+        if (
+            spotlightTileId !== null &&
+            !(spotlightTileId === WATCH_TOGETHER_TILE_ID && this.snapshot.current.watchTogetherActive) &&
+            !watched.some((s) => s.id === spotlightTileId) &&
+            !state.participants.some((p) => p.id === spotlightTileId)
+        ) {
+            spotlightTileId = watched[0]?.id ?? null;
+            if (spotlightTileId === null) layoutMode = "grid";
+        }
+        return { layoutMode, spotlightTileId };
+    }
+
+    /** The user started or stopped watching a stream, here or in another view of the call. */
+    private readonly onStreamWatchingChanged = (): void => {
+        if (this.isDisposed || this.reportingStreams) return;
+        this.snapshot.merge({ ...this.followShares(false), screenShares: this.screenShareTiles() });
+        this.syncGameSound();
+    };
+
+    /** Brings a watched stream into view, as when the user chose to watch it or came back to the call for it. */
+    private readonly onStreamFocus = (...args: unknown[]): void => {
+        // trackListener types its listeners loosely; StreamWatchingEvent.Focus passes the stream's key.
+        const [key] = args as [string];
+        if (this.isDisposed) return;
+        const share = this.bridge.state.screenShares.find((s) => streamKey(s) === key);
+        if (share) this.snapshot.merge({ layoutMode: "spotlight", spotlightTileId: share.id });
+    };
+
+    /** Someone in the call starting or stopping a stream shows in the lobby, before the user joins. */
+    private readonly onRoomState = (...args: unknown[]): void => {
+        // trackListener types its listeners loosely; RoomStateEvent.Events passes the event first.
+        const [event] = args as [MatrixEvent];
+        if (this.isDisposed || event.getType() !== VOICE_STATE_EVENT_TYPE) return;
+        if (event.getRoomId() !== this.props.call.roomId) return;
+        this.snapshot.merge({ liveStreamers: liveStreamersOf(this.props.client, this.props.call) });
+    };
 
     private syncVolumeMaps(
         participants: readonly AetherParticipantMediaItem[],
@@ -1062,7 +1144,7 @@ export class DesktopCallStageViewModel
         const nextSpotlight =
             mode === "spotlight"
                 ? (this.snapshot.current.spotlightTileId ??
-                  this.snapshot.current.screenShares[0]?.id ??
+                  this.snapshot.current.screenShares.find((share) => share.watching !== false)?.id ??
                   this.snapshot.current.participants[0]?.id ??
                   null)
                 : null;
@@ -1096,6 +1178,7 @@ export class DesktopCallStageViewModel
         if (this.isDisposed) return;
         this.snapshot.merge({
             lobbyParticipants: lobbyParticipants(this.props.client, this.props.call.participants.keys()),
+            liveStreamers: liveStreamersOf(this.props.client, this.props.call),
         });
         // While joining, the people the call already lists stand in for the tiles Element Call has not reported.
         if (this.snapshot.current.phase === "joining") this.setBridge(this.bridge);
@@ -1124,13 +1207,39 @@ export class DesktopCallStageViewModel
     public toggleScreenShareAudioMuted = (tileId: string): void => {
         const ctrl = this.screenShareVolumes.get(tileId);
         if (!ctrl) return;
-        ctrl.toggleMuted();
+        this.props.call.streamWatching.toggleMuted(ctrl);
         this.snapshot.merge({
             screenShares: this.snapshot.current.screenShares.map((s) =>
                 s.id === tileId ? { ...s, streamAudioMuted: !s.streamAudioMuted } : s,
             ),
         });
         this.syncGameSound();
+    };
+
+    /** Watches a stream someone shares, and brings it into view. */
+    public watchStream = (tileId: string): void => {
+        const share = this.bridge.state.screenShares.find((s) => s.id === tileId);
+        if (share) this.props.call.streamWatching.watch(streamKey(share));
+    };
+
+    /**
+     * Stops watching a stream while staying in the call: the stage goes back to the call as it was, and the stream is
+     * offered again.
+     */
+    public stopWatchingStream = (tileId: string): void => {
+        const share = this.bridge.state.screenShares.find((s) => s.id === tileId);
+        if (!share) return;
+        // Fullscreen showed this stream; the call itself is not what the user asked to see in its place.
+        if (this.snapshot.current.isFullscreen && this.snapshot.current.spotlightTileId === tileId) {
+            void document.exitFullscreen?.().catch(() => {});
+        }
+        this.props.call.streamWatching.stopWatching(streamKey(share));
+    };
+
+    /** Joins the call from its lobby to watch someone's stream, which is shown as soon as the call has it. */
+    public watchStreamOf = (userId: string): void => {
+        this.props.call.streamWatching.requestWatch(userId);
+        this.joinCall();
     };
 
     public openInviteDialog = (): void => {
