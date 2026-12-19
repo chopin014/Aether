@@ -71,6 +71,7 @@ import { playDesktopVoiceSound } from "../audio/DesktopVoiceSounds";
 import { joinElementCallEarly } from "../components/views/voip/ElementCallLoader";
 import { afterNextPaint } from "../utils/afterNextPaint";
 import { VoiceStatePublisher } from "./VoiceStatePublisher";
+import { CallMemberLoader } from "./CallMemberLoader";
 import { DmCallRinger, DmCallRingerEvent, type DmRingState } from "./DmCallRinger";
 import type { SoundboardTransport } from "../audio/soundboard/SoundboardTransport";
 import type { RemotePlayTransport } from "../activities/remote-play/RemotePlayTransport";
@@ -134,6 +135,8 @@ export enum CallEvent {
     RemotePlayTransport = "remote_play_transport",
     JoinRequested = "join_requested",
     OutgoingRing = "outgoing_ring",
+    /** Whether {@link Call.participantsKnown} changed. */
+    ParticipantsKnown = "participants_known",
 }
 
 interface CallEventHandlerMap {
@@ -157,6 +160,7 @@ interface CallEventHandlerMap {
     [CallEvent.RemotePlayTransport]: () => void;
     [CallEvent.JoinRequested]: (requested: boolean) => void;
     [CallEvent.OutgoingRing]: (state: DmRingState) => void;
+    [CallEvent.ParticipantsKnown]: (known: boolean) => void;
 }
 
 const NO_VOICE_STATES: ReadonlyMap<string, VoiceState> = new Map();
@@ -226,6 +230,14 @@ export abstract class Call extends TypedEventEmitter<CallEvent, CallEventHandler
 
     public get connected(): boolean {
         return isConnected(this.connectionState);
+    }
+
+    /**
+     * Whether {@link participants} lists everyone this client can learn of from the room as it is: false while
+     * some of them are still being worked out or fetched, when an empty call may still turn out to have people in it.
+     */
+    public get participantsKnown(): boolean {
+        return true;
     }
 
     private _participants = new Map<RoomMember, Set<string>>();
@@ -1227,11 +1239,37 @@ export class ElementCall extends Call {
         this.client.matrixRTC.on(MatrixRTCSessionManagerEvents.SessionEnded, this.checkDestroy);
         this.updateParticipants();
         this.checkOwnLeftover();
+        // Someone in the call is only listed once their membership of the room is known, which sync may not have sent.
+        this.memberLoader = new CallMemberLoader(
+            client,
+            this.room,
+            () => this.session.ensureRecalculateSessionMembers(),
+            this.onParticipantsKnownChanged,
+        );
+        this.lastParticipantsKnown = this.participantsKnown;
+        this.memberLoader.check();
+        if (!this.session.aetherInitialMembershipKnown) {
+            void this.session.initialMembershipCalculated.finally(this.onParticipantsKnownChanged);
+        }
         // Voice channels list who is in them, muted and deafened included, for people who have not joined.
         if (isVideoRoom(this.room)) this.voiceStatePublisher = new VoiceStatePublisher(this, this.room, client);
     }
 
     private voiceStatePublisher?: VoiceStatePublisher;
+    private readonly memberLoader: CallMemberLoader;
+    private lastParticipantsKnown?: boolean;
+
+    public get participantsKnown(): boolean {
+        return this.session.aetherInitialMembershipKnown && !this.memberLoader.loading;
+    }
+
+    private readonly onParticipantsKnownChanged = (): void => {
+        if (this.destroyed) return;
+        const known = this.participantsKnown;
+        if (known === this.lastParticipantsKnown) return;
+        this.lastParticipantsKnown = known;
+        this.emit(CallEvent.ParticipantsKnown, known);
+    };
 
     public static get(room: Room, voiceOnly?: boolean): ElementCall | null {
         const apps = WidgetStore.instance.getApps(room.roomId);
@@ -1578,6 +1616,7 @@ export class ElementCall extends Call {
         WidgetStore.instance.removeVirtualWidget(this.widget.id, this.widget.roomId);
         this.session.off(MatrixRTCSessionEvent.MembershipsChanged, this.onMembershipChanged);
         this.client.matrixRTC.off(MatrixRTCSessionManagerEvents.SessionEnded, this.checkDestroy);
+        this.memberLoader.dispose();
         this.voiceStatePublisher?.dispose();
         this.ringer?.off(DmCallRingerEvent.State, this.onRingChanged);
         this.ringer?.off(DmCallRingerEvent.Absent, this.onRingChanged);
