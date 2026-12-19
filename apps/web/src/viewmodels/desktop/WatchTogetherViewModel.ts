@@ -229,6 +229,21 @@ export class WatchTogetherViewModel
         return true;
     };
 
+    public cancelAdd = (): void => {
+        if (this.snapshot.current.addingPlaylist) this.cancelPendingAdd();
+    };
+
+    /**
+     * Abandons a link or playlist still being looked up. Nothing reaches the call: the lookup's result is dropped
+     * when it arrives.
+     */
+    private cancelPendingAdd(addError?: string): void {
+        if (!this.snapshot.current.adding) return;
+        this.addAbort?.abort();
+        this.addAbort = undefined;
+        this.snapshot.merge({ adding: false, addingPlaylist: false, addStatus: undefined, addError });
+    }
+
     public togglePlaying = (): void => {
         const state = this.session.state;
         if (!state) return;
@@ -310,6 +325,8 @@ export class WatchTogetherViewModel
 
     private readonly bindTransport = (): void => {
         this.session.setTransport(this.props.call.soundboardTransport ?? null);
+        // What was being added can no longer be shared with anyone.
+        if (!this.session.connected) this.cancelPendingAdd();
         this.refresh();
     };
 
@@ -342,7 +359,7 @@ export class WatchTogetherViewModel
         this.addAbort?.abort();
         const abort = new AbortController();
         this.addAbort = abort;
-        this.snapshot.merge({ adding: true, addError: undefined, addStatus: undefined });
+        this.snapshot.merge({ adding: true, addingPlaylist: false, addError: undefined, addStatus: undefined });
         let metadata: PlayableMetadata = {};
         try {
             metadata = await fetchMetadata(
@@ -407,11 +424,12 @@ export class WatchTogetherViewModel
         const stale = (): boolean => abort.signal.aborted || this.isDisposed;
         this.snapshot.merge({
             adding: true,
+            addingPlaylist: true,
             addError: undefined,
             addStatus: _t("desktop|watch_together|playlist_finding"),
         });
         const fail = (addError: string): false => {
-            this.snapshot.merge({ adding: false, addError, addStatus: undefined });
+            this.snapshot.merge({ adding: false, addingPlaylist: false, addError, addStatus: undefined });
             return false;
         };
 
@@ -511,14 +529,18 @@ export class WatchTogetherViewModel
         }
 
         if (videoOnly) {
-            this.snapshot.merge({ adding: false, addStatus: _t("desktop|watch_together|playlist_video_only") });
+            this.snapshot.merge({
+                adding: false,
+                addingPlaylist: false,
+                addStatus: _t("desktop|watch_together|playlist_video_only"),
+            });
             return true;
         }
         const lines = [_t("desktop|watch_together|playlist_added", { count: fits })];
         if (skipped) lines.push(_t("desktop|watch_together|playlist_skipped", { count: skipped }));
         if (fits < accepted.length || checked < ids.length)
             lines.push(_t("desktop|watch_together|playlist_capped", { count: ids.length - fits - skipped }));
-        this.snapshot.merge({ adding: false, addStatus: lines.join(" ") });
+        this.snapshot.merge({ adding: false, addingPlaylist: false, addStatus: lines.join(" ") });
         return true;
     }
 
@@ -559,6 +581,11 @@ export class WatchTogetherViewModel
         previous: WatchState | null,
         local: boolean,
     ): void => {
+        // Someone ended the activity, or this person left it, while a link was still being looked up. Adding it
+        // now would start the activity again for everyone, so it is dropped.
+        if (previous?.items.length && !state?.items.length) {
+            this.cancelPendingAdd(_t("desktop|watch_together|error_add_stopped"));
+        }
         this.refresh();
         if (local || !state) return;
         const name = this.displayName(state.author);

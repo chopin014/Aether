@@ -509,6 +509,82 @@ describe("WatchTogetherViewModel", () => {
             expect(lastState().items.map((item) => item.ref)).toEqual(["aqz-KE-bpKQ"]);
         });
 
+        describe("while a playlist is still being listed", () => {
+            let listed: (ids: string[]) => void;
+            let signal: AbortSignal;
+
+            beforeEach(async () => {
+                youTube();
+                vm.setDraft("https://youtu.be/aqz-KE-bpKQ");
+                await vm.submitDraft("play");
+                resolvePlaylist.mockImplementation((_list, s) => {
+                    signal = s;
+                    return new Promise((resolve) => (listed = resolve));
+                });
+                vm.setDraft(`https://www.youtube.com/playlist?list=${LIST}`);
+            });
+
+            /** Lets the playlist finish listing and the videos be checked, as if YouTube were just slow. */
+            async function finishListing(): Promise<void> {
+                listed(ids(3));
+                await new Promise((resolve) => setTimeout(resolve, 0));
+                await vi.waitFor(() => expect(vm.getSnapshot().adding).toBe(false));
+            }
+
+            it.each([
+                ["this person stops it", (): void => vm.stop()],
+                ["someone else stops it", (): void => remote({ items: [], index: -1, playing: false, position: 0 })],
+            ])("does not start Watch Together again when %s", async (_, stop) => {
+                const done = vm.submitDraft("queue");
+                expect(vm.getSnapshot()).toMatchObject({ adding: true, addingPlaylist: true });
+                stop();
+                expect(signal.aborted).toBe(true);
+                expect(vm.getSnapshot()).toMatchObject({
+                    active: false,
+                    adding: false,
+                    addingPlaylist: false,
+                    addStatus: undefined,
+                    addError: "Watch Together ended before this was added.",
+                });
+                const states = sent.length;
+                listed(ids(3));
+                await done;
+                expect(sent.length).toBe(states);
+                expect(vm.getSnapshot()).toMatchObject({ active: false, queue: [] });
+            });
+
+            it("can be cancelled", async () => {
+                const done = vm.submitDraft("queue");
+                const states = sent.length;
+                vm.cancelAdd();
+                expect(signal.aborted).toBe(true);
+                expect(vm.getSnapshot()).toMatchObject({ adding: false, addingPlaylist: false, addStatus: undefined });
+                listed(ids(3));
+                await done;
+                expect(sent.length).toBe(states);
+                expect(lastState().items).toHaveLength(1);
+            });
+
+            it("is dropped on leaving the call", async () => {
+                const done = vm.submitDraft("queue");
+                Object.assign(call, { soundboardTransport: null });
+                call.emit(CallEvent.SoundboardTransport);
+                expect(signal.aborted).toBe(true);
+                expect(vm.getSnapshot()).toMatchObject({ adding: false, connected: false });
+                listed(ids(3));
+                await done;
+                expect(vm.getSnapshot().active).toBe(false);
+            });
+
+            it("still finishes when nobody stops it", async () => {
+                const done = vm.submitDraft("queue");
+                await finishListing();
+                await done;
+                expect(lastState().items).toHaveLength(4);
+                expect(vm.getSnapshot()).toMatchObject({ addingPlaylist: false, addStatus: "Added 3 videos." });
+            });
+        });
+
         it("takes a pasted playlist link", async () => {
             youTube();
             resolvePlaylist.mockResolvedValue(ids(3));

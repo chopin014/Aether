@@ -56,6 +56,7 @@ function makeVm(overrides: Partial<WatchTogetherViewSnapshot> = {}) {
             setDraft: vi.fn(),
             submitDraft: vi.fn(),
             setWholePlaylist: vi.fn(),
+            cancelAdd: vi.fn(),
             addLink: vi.fn(),
             togglePlaying: vi.fn(),
             seek: vi.fn(),
@@ -349,17 +350,28 @@ describe("WatchTogetherPanel", () => {
         expect(vm.setWholePlaylist).toHaveBeenCalledWith(false);
     });
 
-    it("asks nothing for a playlist link, and shows how adding it goes", () => {
+    it("asks nothing for a playlist link, and shows how adding it goes", async () => {
         const vm = makeVm({
             draft: "https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI",
             draftPlaylist: { fromVideo: false, whole: true },
             adding: true,
+            addingPlaylist: true,
             addStatus: "Checking videos (12 of 47)…",
         });
         render(<WatchTogetherPanel vm={vm} />);
         expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
         expect(screen.getByRole("status")).toHaveTextContent("Checking videos (12 of 47)…");
-        expect(screen.getByRole("button", { name: "Add to queue" })).toBeDisabled();
+        expect(screen.queryByRole("button", { name: "Add to queue" })).not.toBeInTheDocument();
+        await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        expect(vm.cancelAdd).toHaveBeenCalledTimes(1);
+    });
+
+    it("cancels a playlist being added when the panel closes", () => {
+        const vm = makeVm({ adding: true, addingPlaylist: true, addStatus: "Opening the playlist…" });
+        const { unmount } = render(<WatchTogetherPanel vm={vm} />);
+        expect(vm.cancelAdd).not.toHaveBeenCalled();
+        unmount();
+        expect(vm.cancelAdd).toHaveBeenCalledTimes(1);
     });
 
     it("cannot share a link outside the call", () => {

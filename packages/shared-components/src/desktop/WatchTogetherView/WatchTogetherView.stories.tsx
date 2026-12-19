@@ -9,6 +9,7 @@ const actions = {
     setDraft: fn(),
     submitDraft: fn(),
     setWholePlaylist: fn(),
+    cancelAdd: fn(),
     addLink: fn(),
     togglePlaying: fn(),
     seek: fn(),
@@ -145,6 +146,7 @@ export const PanelAddingPlaylist: StoryObj<typeof PanelStory> = {
         draft: "https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI",
         draftPlaylist: { fromVideo: false, whole: true },
         adding: true,
+        addingPlaylist: true,
         addStatus: "Checking videos (12 of 47)…",
     },
 };

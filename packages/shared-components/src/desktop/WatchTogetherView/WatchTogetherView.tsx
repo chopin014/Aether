@@ -84,6 +84,8 @@ export interface WatchTogetherViewSnapshot {
     readonly draft: string;
     readonly adding: boolean;
     readonly addError?: string;
+    /** A playlist is being listed and checked; it can be cancelled. */
+    readonly addingPlaylist?: boolean;
     /** What adding is doing or did, such as "Checking videos…" or "Added 37 videos"; shown when there is no error. */
     readonly addStatus?: string;
     /** The link in the field is a YouTube playlist. */
@@ -114,6 +116,8 @@ export interface WatchTogetherViewActions {
     setDraft(text: string): void;
     /** Plays the link in the field now, or adds it to the end of the queue. */
     submitDraft(mode: "play" | "queue"): Promise<void>;
+    /** Stops adding a playlist that is still being listed or checked. */
+    cancelAdd(): void;
     /** For a video inside a playlist: whether adding it takes the playlist from that video on, or just the video. */
     setWholePlaylist(whole: boolean): void;
     /** Takes a pasted link: true when it was playable and was played or queued. */
@@ -646,6 +650,8 @@ export function WatchTogetherPanel({ vm }: { vm: WatchTogetherViewModel }): JSX.
     const snapshot = useViewModel(vm);
     const inputRef = useRef<HTMLInputElement>(null);
     useEffect(() => inputRef.current?.focus(), []);
+    // Closing the panel hides a playlist's progress, so the playlist is not added out of sight.
+    useEffect(() => () => vm.cancelAdd(), [vm]);
 
     return (
         <div className={styles.panel} data-testid="watch-together-panel">
@@ -679,7 +685,11 @@ export function WatchTogetherPanel({ vm }: { vm: WatchTogetherViewModel }): JSX.
                         aria-describedby="watch-together-link-hint"
                         onChange={(e) => vm.setDraft(e.currentTarget.value)}
                     />
-                    {snapshot.active ? (
+                    {snapshot.addingPlaylist ? (
+                        <button type="button" className={styles.secondaryButton} onClick={() => vm.cancelAdd()}>
+                            {_t("action|cancel")}
+                        </button>
+                    ) : snapshot.active ? (
                         <>
                             <button
                                 type="submit"
