@@ -10,7 +10,7 @@ import {
     TypedEventEmitter,
 } from "matrix-js-sdk/src/matrix";
 
-import { listServerChildren, type ServerChannel } from "../../utils/servers/serverChannels";
+import { listServerChildren, type ServerChannel, type ServerChildren } from "../../utils/servers/serverChannels";
 
 export enum UnjoinedChannelsStoreEvent {
     /** The channels a server lists that the user is not in may have changed. Passes the server's room id. */
@@ -84,6 +84,19 @@ export class UnjoinedChannelsStore extends TypedEventEmitter<UnjoinedChannelsSto
      */
     public getSubservers(spaceId: string): ServerChannel[] {
         return this.read(spaceId, "subservers");
+    }
+
+    /**
+     * Keep a server's channels that were looked up elsewhere, such as while the server was being joined, so its
+     * channel list shows them at once rather than looking them up again.
+     * @param client - The client they were looked up with; a lookup made with another client is ignored.
+     * @param spaceId - The server.
+     * @param children - What the lookup found.
+     */
+    public remember(client: MatrixClient, spaceId: string, { channels, subservers }: ServerChildren): void {
+        if (client !== this.client) return;
+        this.entries.set(spaceId, { channels, subservers, fetchedAt: Date.now() });
+        this.emit(UnjoinedChannelsStoreEvent.Changed, spaceId);
     }
 
     /** Whether a server's channels were looked up at least once, even if that failed, so its list is as known as it gets. */

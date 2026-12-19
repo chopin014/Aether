@@ -9,6 +9,7 @@ import {
 } from "matrix-js-sdk/src/matrix";
 
 import { getChildOrder } from "../../stores/spaces/childOrder";
+import { joinRoomOnce } from "../room/joinRoomOnce";
 
 /** A channel of a server that the user has not joined yet. */
 export interface ServerChannel {
@@ -57,6 +58,17 @@ export interface ServerChildren {
     channels: ServerChannel[];
     /** The servers nested in it, in the server's order. Their `kind` is always "text". */
     subservers: ServerChannel[];
+    /**
+     * Whether the room looked up is a server at all, as its own hierarchy entry says. Unset when the homeserver
+     * left the room itself out.
+     */
+    isServer?: boolean;
+    /**
+     * How many rooms the server lists that the homeserver left out of the answer. Someone outside a server is not
+     * shown the rooms only its members may see, so a lookup made before joining can miss channels. Unset when none
+     * were left out.
+     */
+    unlisted?: number;
 }
 
 /**
@@ -84,13 +96,18 @@ export async function listServerChildren(client: MatrixClient, spaceId: string):
     const result: ServerChildren = { channels: [], subservers: [] };
     const root = entries.get(spaceId);
     if (!root) return result;
+    result.isServer = root.room_type === RoomType.Space;
     const children = sortBy(root.children_state, (event) =>
         getChildOrder(event.content.order, event.origin_server_ts, event.state_key),
     );
 
     for (const child of children) {
         const entry = entries.get(child.state_key);
-        if (!entry || entry.room_id === spaceId || !isJoinable(entry, spaceId)) continue;
+        if (!entry) {
+            if (child.state_key !== spaceId) result.unlisted = (result.unlisted ?? 0) + 1;
+            continue;
+        }
+        if (entry.room_id === spaceId || !isJoinable(entry, spaceId)) continue;
         if (client.getRoom(entry.room_id)?.getMyMembership() === KnownMembership.Join) continue;
         const isServer = entry.room_type === RoomType.Space;
         const isVoice = entry.room_type === RoomType.UnstableCall || entry.room_type === RoomType.ElementVideo;
@@ -156,6 +173,8 @@ export interface JoinChannelsOptions {
     concurrency?: number;
     /** Called once, when the homeserver first makes the rest of the joins wait. */
     onRateLimited?: () => void;
+    /** Called as each channel is joined, before the rest are, with the channel's room id. */
+    onJoined?: (roomId: string) => void;
 }
 
 /**
@@ -165,7 +184,7 @@ export interface JoinChannelsOptions {
 export async function joinChannels(
     client: MatrixClient,
     channels: ServerChannel[],
-    { concurrency = 4, onRateLimited }: JoinChannelsOptions = {},
+    { concurrency = 4, onRateLimited, onJoined }: JoinChannelsOptions = {},
 ): Promise<JoinChannelsResult> {
     const result: JoinChannelsResult = { joined: [], failed: [] };
     const queue = [...channels];
@@ -174,8 +193,10 @@ export async function joinChannels(
         for (let channel = queue.shift(); channel; channel = queue.shift()) {
             await joinRateLimit.wait();
             try {
-                await client.joinRoom(channel.roomId, { viaServers: channel.via });
+                // Shares a join of the channel already under way, such as one opening it from the channel list.
+                await joinRoomOnce(client, channel.roomId, { viaServers: channel.via });
                 result.joined.push(channel.roomId);
+                onJoined?.(channel.roomId);
             } catch (error) {
                 if (joinRateLimit.hold(error)) {
                     // Put it back first in line, so channels still join in the server's order.
@@ -204,7 +225,11 @@ export async function joinChannelsUntilHeldBack(
     client: MatrixClient,
     channels: ServerChannel[],
     join: typeof joinChannels = joinChannels,
+    { onJoined }: Pick<JoinChannelsOptions, "onJoined"> = {},
 ): Promise<JoinChannelsResult | undefined> {
     const { promise: heldBack, resolve: onRateLimited } = Promise.withResolvers<undefined>();
-    return Promise.race([join(client, channels, { onRateLimited: () => onRateLimited(undefined) }), heldBack]);
+    return Promise.race([
+        join(client, channels, { onRateLimited: () => onRateLimited(undefined), onJoined }),
+        heldBack,
+    ]);
 }
