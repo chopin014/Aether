@@ -44,6 +44,11 @@ export interface LegacyEventTileAdapterProps {
     readReceipts?: IReadReceiptProps[];
     readReceiptMap?: { [userId: string]: IReadReceiptPosition };
     showReadReceipts?: boolean;
+    /**
+     * Whether the whole timeline is being removed, such as when another room opens. Receipt avatars then skip
+     * noting where they were drawn, which would make the browser lay the page out again for each of them.
+     */
+    checkUnmounting?: () => boolean;
 
     // Display options
     layout?: Layout;
@@ -103,6 +108,7 @@ export const LegacyEventTileAdapter = memo(function LegacyEventTileAdapter(
             readReceipts={props.readReceipts}
             readReceiptMap={props.readReceiptMap}
             showReadReceipts={props.showReadReceipts}
+            checkUnmounting={props.checkUnmounting}
             layout={props.layout}
             showReactions={props.showReactions}
             showUrlPreview={props.showUrlPreview}
