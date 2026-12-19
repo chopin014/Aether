@@ -833,7 +833,7 @@
 /* Pressed media controls use the same accent as the voice panel's camera and screen share buttons. */
 .controlButton[data-active="true"] {
     background: var(--cpd-color-bg-accent-rest);
-    color: var(--cpd-color-icon-on-solid-primary);
+    color: var(--cpd-color-text-on-solid-primary);
 }
 .controlButton[data-active="true"]:hover:not(:disabled) {
     background: var(--cpd-color-bg-accent-hovered);
@@ -1043,7 +1043,7 @@
 
 .pillOption[aria-pressed="true"] {
     background: var(--cpd-color-bg-accent-rest);
-    color: var(--cpd-color-text-primary);
+    color: var(--cpd-color-text-on-solid-primary);
 }
 
 .pillOption:disabled {
@@ -1067,7 +1067,7 @@
     border: 0;
     border-radius: var(--cpd-space-2x);
     background: var(--cpd-color-bg-accent-rest);
-    color: var(--cpd-color-text-primary);
+    color: var(--cpd-color-text-on-solid-primary);
     font: var(--cpd-font-body-sm-semibold);
     cursor: pointer;
 }
