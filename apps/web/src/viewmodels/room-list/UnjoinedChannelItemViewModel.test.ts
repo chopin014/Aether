@@ -9,6 +9,7 @@ import { SDKContextClass } from "../../contexts/SDKContextClass";
 import { waitForRoom } from "../../utils/room/waitForRoom";
 import { type ServerChannel } from "../../utils/servers/serverChannels";
 import { PreviewRoomAvatarData } from "./PreviewRoomAvatarData";
+import { SlidingSyncManager } from "../../SlidingSyncManager";
 import { UnjoinedChannelItemViewModel } from "./UnjoinedChannelItemViewModel";
 
 vi.mock("../../utils/room/waitForRoom", () => ({ waitForRoom: vi.fn() }));
@@ -67,6 +68,42 @@ describe("UnjoinedChannelItemViewModel", () => {
             canChangeSection: false,
         });
         expect(vm.getSnapshot().room).toBeInstanceOf(PreviewRoomAvatarData);
+    });
+
+    it("says who is in a voice channel is not known while sync may still bring the channel", () => {
+        let mayStillArrive = true;
+        let notify = (): void => {};
+        const stop = vi.fn();
+        vi.spyOn(SlidingSyncManager.instance, "mayStillArrive").mockImplementation(() => mayStillArrive);
+        vi.spyOn(SlidingSyncManager.instance, "onArrivalChange").mockImplementation((listener) => {
+            notify = listener;
+            return stop;
+        });
+        const vm = new UnjoinedChannelItemViewModel({ client, channel: lounge });
+        expect(vm.getSnapshot().callPresencePending).toBe(true);
+        expect(SlidingSyncManager.instance.mayStillArrive).toHaveBeenCalledWith("!lounge:example.org");
+
+        // The server answered without it: the user is not in it, so nobody is shown in it, as known.
+        mayStillArrive = false;
+        notify();
+        expect(vm.getSnapshot().callPresencePending).toBe(false);
+
+        // It came, and the user is in it: its own row, which shows its call, is about to replace this one.
+        vi.mocked(client.getRoom).mockReturnValue(joined);
+        notify();
+        expect(vm.getSnapshot().callPresencePending).toBe(true);
+        vi.mocked(client.getRoom).mockReturnValue({ getMyMembership: () => KnownMembership.Leave } as Room);
+        notify();
+        expect(vm.getSnapshot().callPresencePending).toBe(false);
+        vi.mocked(client.getRoom).mockReturnValue(null);
+
+        // A text channel has no call to wait for.
+        const text = new UnjoinedChannelItemViewModel({ client, channel: channel() });
+        expect(text.getSnapshot().callPresencePending).toBeUndefined();
+
+        vm.dispose();
+        expect(stop).toHaveBeenCalledOnce();
+        text.dispose();
     });
 
     it("opens a text channel and joins it there", () => {

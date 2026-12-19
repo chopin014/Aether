@@ -168,6 +168,11 @@ export interface RoomListItemViewSnapshot {
     canMoveCallParticipants?: boolean;
     /** When people started gathering in an occupied voice channel, in milliseconds since the epoch. */
     callStartedAt?: number;
+    /**
+     * Whether who is in a voice channel's call is not confirmed yet, such as while the app starts: the people shown
+     * are the last ones known, and a channel shown empty may turn out to have people in it.
+     */
+    callPresencePending?: boolean;
     /** Can invite other users in the room */
     canInvite: boolean;
     /** Can copy the room link */
@@ -525,10 +530,14 @@ export const RoomListItemView = memo(function RoomListItemView({
                 aria-description={
                     item.folder
                         ? _t("desktop|server_folder|description")
-                        : item.isPrivateChannel
-                          ? _t("desktop|channel_row|private")
-                          : undefined
+                        : [
+                              item.isPrivateChannel && _t("desktop|channel_row|private"),
+                              item.callPresencePending && _t("desktop|voice|presence_pending"),
+                          ]
+                              .filter(Boolean)
+                              .join(" ") || undefined
                 }
+                data-presence-pending={item.callPresencePending || undefined}
                 aria-expanded={item.folder?.canExpand ? item.folder.expanded : undefined}
                 onClick={onItemClick}
                 onPointerDown={onItemPointerDown}
@@ -572,9 +581,12 @@ export const RoomListItemView = memo(function RoomListItemView({
         >
             {roomItem}
             <div
-                className={styles.callParticipants}
+                className={classNames(styles.callParticipants, {
+                    [styles.participantsPending]: item.callPresencePending,
+                })}
                 role="group"
                 aria-label={_t("desktop|voice|participants", { roomName: item.name })}
+                aria-busy={item.callPresencePending || undefined}
             >
                 {item.callParticipants.map((participant) => (
                     <CallParticipantButton

@@ -49,6 +49,7 @@ import {
     VoiceUserPreferencesEvent,
 } from "../../audio/desktop/VoiceUserPreferences";
 import { getServerVoiceMute, onServerVoiceMutesChanged } from "../../utils/call/serverVoiceMute";
+import { getPublishedVoiceState, type PublishedVoiceStateContent } from "../../utils/call/publishedVoiceState";
 import { DesktopCallRingtone } from "../../audio/DesktopCallRingtone";
 
 /** The existing call engine and Matrix client shown by the desktop stage. */
@@ -171,12 +172,17 @@ const conversationCallees = (
         });
 };
 
-/** A tile for someone the call has not reported media for yet: the user while joining, or a person already in it. */
+/**
+ * A tile for someone the call has not reported media for yet: the user while joining, or a person already in it.
+ * Someone already in it is shown muted or deafened as their devices published, so the tile does not change when
+ * their media arrives.
+ */
 const pendingParticipant = (
     client: MatrixClient,
     person: { userId: string; name: string; mxc?: string | null },
     local: boolean,
     id = `pending:${person.userId}`,
+    published?: PublishedVoiceStateContent,
 ): AetherParticipantMediaItem => ({
     id,
     userId: person.userId,
@@ -184,9 +190,9 @@ const pendingParticipant = (
     avatarMxcUrl: person.mxc ?? undefined,
     local,
     speaking: false,
-    audioEnabled: local ? !SettingsStore.getValue("audioInputMuted") : true,
+    audioEnabled: local ? !SettingsStore.getValue("audioInputMuted") : !published?.muted,
     videoEnabled: false,
-    deafened: local ? SettingsStore.getValue("desktopDeafened") : false,
+    deafened: local ? SettingsStore.getValue("desktopDeafened") : (published?.deafened ?? false),
     mirror: false,
     waitingForMedia: true,
     unencryptedWarning: false,
@@ -256,13 +262,16 @@ const presentedState = (
     }
     const me = client.getUserId();
     const participants = [...withLocalUser(client, call, state.participants, localTileId)];
-    for (const member of call.participants.keys()) {
+    const room = client.getRoom(call.roomId);
+    for (const [member, devices] of call.participants) {
         if (member.userId === me || participants.some((participant) => participant.userId === member.userId)) continue;
         participants.push(
             pendingParticipant(
                 client,
                 { userId: member.userId, name: member.name, mxc: member.getMxcAvatarUrl() },
                 false,
+                undefined,
+                room ? getPublishedVoiceState(room, member.userId, devices) : undefined,
             ),
         );
     }
