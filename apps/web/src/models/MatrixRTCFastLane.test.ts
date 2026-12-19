@@ -16,6 +16,7 @@ import { MatrixRTCSession, MatrixRTCSessionEvent } from "matrix-js-sdk/src/matri
 import {
     BYE_EVENT_TYPE,
     BYE_REMEMBERED_MS,
+    BYES_KEPT_PER_DEVICE,
     type CallCarrier,
     HELLO_EVENT_TYPE,
     participationOf,
@@ -1071,6 +1072,29 @@ describe("a joiner's hello and a member's farewell", () => {
         expect(members()).toEqual([`${me}|BOB`]);
         // Room state still shows her first participation, which must not come back.
         await session.ensureRecalculateSessionMembers();
+        await settle();
+        expect(members()).toEqual([`${me}|BOB`]);
+    });
+
+    it("keeps the farewell of the participation room state still shows past the number of farewells kept", async () => {
+        await aliceInState();
+        bye();
+        await settle();
+        // She joins and leaves again more times than a device's farewells are kept, all before room state has
+        // caught up with any of it.
+        for (let i = 2; i <= BYES_KEPT_PER_DEVICE + 1; i++) {
+            hello({ content: { membership: membershipContent("ALICE", `join-${i}`), replaces: [`join-${i - 1}`] } });
+            await settle();
+            expect(session.memberships.find((m) => m.userId === alice)?.aetherJoinId).toBe(`join-${i}`);
+            bye({ content: { join_id: `join-${i}` } });
+            await settle();
+        }
+        // Room state still shows her first participation, which must not come back.
+        await session.ensureRecalculateSessionMembers();
+        await settle();
+        expect(members()).toEqual([`${me}|BOB`]);
+        // Once room state shows her leave, its farewell may go.
+        await aliceLeftInState();
         await settle();
         expect(members()).toEqual([`${me}|BOB`]);
     });

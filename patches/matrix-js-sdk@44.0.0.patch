@@ -3490,7 +3490,7 @@ diff --git a/src/models/room-state.ts b/src/models/room-state.ts
              try {
                  await matrixClient.decryptEventIfNeeded(event);
 diff --git a/src/matrixrtc/MatrixRTCSession.ts b/src/matrixrtc/MatrixRTCSession.ts
-index dde93b1..67315eb 100644
+index dde93b1..c214dbf 100644
 --- a/src/matrixrtc/MatrixRTCSession.ts
 +++ b/src/matrixrtc/MatrixRTCSession.ts
 @@ -18,7 +18,7 @@ import { type Logger, logger as rootLogger } from "../logger.ts";
@@ -3616,7 +3616,7 @@ index dde93b1..67315eb 100644
  
          const leavePromise = this.membershipManager!.leave(timeout);
          this.emit(MatrixRTCSessionEvent.JoinStateChanged, false);
-@@ -666,6 +710,462 @@ export class MatrixRTCSession extends TypedEventEmitter<
+@@ -666,6 +710,463 @@ export class MatrixRTCSession extends TypedEventEmitter<
          return await leavePromise;
      }
  
@@ -3713,11 +3713,7 @@ index dde93b1..67315eb 100644
 +        const key = `${sender}|${senderDevice}`;
 +        const byes = this.aetherByes.get(key) ?? new Map<string, number>();
 +        byes.set(joinId, Date.now());
-+        // Only the participation room state shows for the device needs its farewell; a few recent ones are plenty.
-+        for (const oldest of byes.keys()) {
-+            if (byes.size <= BYES_KEPT_PER_DEVICE) break;
-+            byes.delete(oldest);
-+        }
++        // The recalculation below keeps the farewells of the device few (see aetherWithoutByes).
 +        this.aetherByes.set(key, byes);
 +        const provisional = this.aetherProvisional.get(key);
 +        if (provisional?.membership.aetherJoinId === joinId) {
@@ -3777,7 +3773,9 @@ index dde93b1..67315eb 100644
 +    /**
 +     * Aether: the memberships of room state without the participations whose device said farewell, which room state
 +     * may go on showing until the leave event reaches us. A farewell is forgotten once room state has moved past its
-+     * participation and {@link BYE_REMEMBERED_MS} have passed.
++     * participation and {@link BYE_REMEMBERED_MS} have passed, or sooner once a device has more than
++     * {@link BYES_KEPT_PER_DEVICE}, oldest first. A farewell whose participation room state still shows is never
++     * forgotten: that participation would come back into the call.
 +     */
 +    private aetherWithoutByes(fromState: CallMembership[]): CallMembership[] {
 +        if (this.aetherByes.size === 0) return fromState;
@@ -3790,12 +3788,15 @@ index dde93b1..67315eb 100644
 +            // User ids have no "|"; device ids might.
 +            const separator = key.indexOf("|");
 +            const [userId, deviceId] = [key.slice(0, separator), key.slice(separator + 1)];
++            const stillInState = (joinId: string): boolean =>
++                fromState.some((m) => m.userId === userId && m.deviceId === deviceId && m.aetherJoinId === joinId);
 +            for (const [joinId, at] of byes) {
-+                if (now - at < BYE_REMEMBERED_MS) continue;
-+                const stillInState = fromState.some(
-+                    (m) => m.userId === userId && m.deviceId === deviceId && m.aetherJoinId === joinId,
-+                );
-+                if (!stillInState) byes.delete(joinId);
++                if (now - at >= BYE_REMEMBERED_MS && !stillInState(joinId)) byes.delete(joinId);
++            }
++            // A device that joins and leaves again many times before room state catches up may have more.
++            for (const joinId of byes.keys()) {
++                if (byes.size <= BYES_KEPT_PER_DEVICE) break;
++                if (!stillInState(joinId)) byes.delete(joinId);
 +            }
 +            if (byes.size === 0) this.aetherByes.delete(key);
 +        }
@@ -4079,7 +4080,7 @@ index dde93b1..67315eb 100644
      /**
       * Get the call intent for the current call, based on what members are advertising. If one or more
       * members disagree on the current call intent, or nobody specifies one then `undefined` is returned.
-@@ -883,11 +1383,14 @@ export class MatrixRTCSession extends TypedEventEmitter<
+@@ -883,11 +1384,14 @@ export class MatrixRTCSession extends TypedEventEmitter<
          // Needs to be computed before `this.memberships` is updated below, since it is derived from it.
          const wasKeyRotationSuppressed = this.isKeyRotationSuppressed;
  
@@ -4098,7 +4099,7 @@ index dde93b1..67315eb 100644
  
          const changed =
              oldMemberships.length != this.memberships.length ||
-@@ -920,9 +1423,8 @@ export class MatrixRTCSession extends TypedEventEmitter<
+@@ -920,9 +1424,8 @@ export class MatrixRTCSession extends TypedEventEmitter<
              // If anyone else joins the session it is no longer our responsibility to send the notification.
              // (If we were the joiner we already did sent the notification in the block above.)
              if (this.memberships.length > 0) this.pendingNotificationToSend = undefined;
@@ -4111,10 +4112,10 @@ index dde93b1..67315eb 100644
          this.encryptionManager?.onMembershipsUpdate(oldMemberships);
 diff --git a/src/matrixrtc/AetherFastLane.ts b/src/matrixrtc/AetherFastLane.ts
 new file mode 100644
-index 0000000..ffd3781
+index 0000000..94bde68
 --- /dev/null
 +++ b/src/matrixrtc/AetherFastLane.ts
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,146 @@
 +/**
 + * Aether: the call's fast lane.
 + *
@@ -4155,7 +4156,10 @@ index 0000000..ffd3781
 +/** How long a member counts as having left on purpose after its farewell was taken. */
 +export const BYE_REMEMBERED_MS = 30_000;
 +
-+/** How many of a device's most recent farewells are kept while room state may still show their participations. */
++/**
++ * How many of a device's farewells are kept while room state may still show their participations, besides those
++ * whose participation it does show, which are always kept.
++ */
 +export const BYES_KEPT_PER_DEVICE = 8;
 +
 +/** The content of a {@link BYE_EVENT_TYPE} to-device event. */
