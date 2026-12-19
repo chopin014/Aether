@@ -183,7 +183,7 @@ export const SpaceButton = <T extends keyof HTMLElementTagNameMap>({
         // the mark, and must not swallow the next Enter.
         const pressed = openedOnPress.current && "detail" in ev && ev.detail > 0;
         openedOnPress.current = false;
-        if (!pressed) onClick(ev);
+        if (!pressed) void onClick(ev);
     };
 
     return (
