@@ -108,7 +108,11 @@ const mapParticipantTile = (
 const mapScreenShareTile = (
     client: MatrixClient,
     item: AetherScreenShareMediaItem,
+    sharesWithSound?: Set<string>,
 ): DesktopCallStageScreenShareTile => {
+    // A share keeps its volume once it had sound, so the control does not vanish while its sound comes another way.
+    if (item.audioEnabled) sharesWithSound?.add(item.id);
+    const hasSound = item.audioEnabled || !!sharesWithSound?.has(item.id);
     const avatarUrl = item.avatarMxcUrl
         ? (mediaFromMxc(item.avatarMxcUrl, client).getSquareThumbnailHttp(96) ?? undefined)
         : undefined;
@@ -126,7 +130,8 @@ const mapScreenShareTile = (
         unencryptedWarning: item.unencryptedWarning,
         encryptionStatus: item.encryptionStatus,
         video: item.video,
-        hasStreamAudioVolumeControl: !item.local && vol !== null,
+        // Only a share that carries sound has a volume to set.
+        hasStreamAudioVolumeControl: !item.local && vol !== null && hasSound,
         streamAudioVolumePercent: vol ? clampVolumePercent(vol.volume * 100) : 100,
         streamAudioMuted: vol ? vol.muted : false,
     };
@@ -302,6 +307,8 @@ export class DesktopCallStageViewModel
     /** Microphone playback of each remote person, by user ID; someone in the call twice has two. */
     private readonly participantVolumes = new Map<string, AetherMediaVolumeController[]>();
     private readonly screenShareVolumes = new Map<string, AetherMediaVolumeController>();
+    /** Screen shares that carried sound at some point, by tile id. */
+    private readonly sharesWithSound = new Set<string>();
     private readonly profileSubscriptions = new Map<string, () => void>();
     private deviceChangeGeneration = 0;
     private deviceEnumerationGeneration = 0;
@@ -620,7 +627,7 @@ export class DesktopCallStageViewModel
             participants: presented.participants.map((p) =>
                 mapParticipantTile(this.props.client, p, this.props.call.soundboardUserIds),
             ),
-            screenShares: state.screenShares.map((s) => mapScreenShareTile(this.props.client, s)),
+            screenShares: state.screenShares.map((s) => mapScreenShareTile(this.props.client, s, this.sharesWithSound)),
             lobbyPreviewVideo: state.lobbyPreviewVideo,
             screenShareQuality: state.screenShareQuality,
             screenSharePolicyLimits: state.screenSharePolicyLimits,
