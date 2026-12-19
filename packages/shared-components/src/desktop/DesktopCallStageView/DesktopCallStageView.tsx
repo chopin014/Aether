@@ -712,7 +712,7 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
                 )}
                 <div className={styles.tileTopBar}>
                     <div className={styles.tileBadgeGroup}>
-                        <span className={styles.liveBadge}>{_t("desktop|call_stage|live_badge")}</span>
+                        <LiveBadge size="medium" />
                         {tile.local && <span className={styles.qualityBadge}>{qualityLabel}</span>}
                     </div>
                     {!preview && (

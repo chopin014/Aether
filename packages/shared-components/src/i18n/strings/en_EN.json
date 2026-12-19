@@ -494,7 +494,6 @@
             "key_rotation_paused": "Key rotation paused during screen share",
             "key_rotation_paused_tooltip": "Encryption key rotation is paused while a screen share is active to prevent stream stutter",
             "leave_call": "Disconnect",
-            "live_badge": "LIVE",
             "lobby_empty": "No one else is in this voice channel yet.",
             "lobby_in_voice_many": {
                 "one": "%(first)s, %(second)s and %(count)s other are in voice",
