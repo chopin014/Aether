@@ -236,6 +236,53 @@ describe("Element Call's media room as we leave", () => {
         }
     });
 
+    it("waits for a farewell whose encryption ends after the room began to close, within the same moment", async () => {
+        vi.useFakeTimers();
+        try {
+            const { aetherAttachCarrier, aetherReleaseRoom, aetherCarrierHoldMaxMs } = loadCarrier();
+            let published!: () => void;
+            const room = Object.assign(new EventEmitter(), {
+                remoteParticipants: new Map([["@bob:x:BOB", {}]]),
+                localParticipant: { publishData: vi.fn(() => new Promise<void>((resolve) => (published = resolve))) },
+            });
+            let carrier: Carrier & { hold(until: Promise<unknown>): void };
+            const session = { aetherSetCarrier: (c: typeof carrier) => (carrier = c), aetherOnReachable: vi.fn() };
+            aetherAttachCarrier(room, { aetherReceiveCarriedToDevice: vi.fn() }, session, { info: vi.fn() });
+            // As the session says farewell: its hold covers the encryption, and the send starts once that ends.
+            let encrypted!: () => void;
+            carrier!.hold(
+                new Promise<void>((resolve) => (encrypted = resolve)).then(() =>
+                    carrier.send("@bob:x", "BOB", { type: "m.room.encrypted", content: {} }),
+                ),
+            );
+            let released = false;
+            void aetherReleaseRoom(room).then(() => (released = true));
+            await vi.advanceTimersByTimeAsync(100);
+            encrypted();
+            await vi.advanceTimersByTimeAsync(0);
+            expect(room.localParticipant.publishData).toHaveBeenCalledOnce();
+            // The send started after the room began to close: it is still waited for.
+            expect(released).toBe(false);
+            await vi.advanceTimersByTimeAsync(100);
+            expect(released).toBe(false);
+            published();
+            await vi.advanceTimersByTimeAsync(0);
+            expect(released).toBe(true);
+
+            // Sends that keep coming hold the room up no longer than the one moment from when it began to close.
+            released = false;
+            carrier!.hold(Promise.resolve().then(() => carrier.send("@bob:x", "BOB", { type: "x", content: {} })));
+            void aetherReleaseRoom(room).then(() => (released = true));
+            await vi.advanceTimersByTimeAsync(aetherCarrierHoldMaxMs - 1);
+            carrier!.hold(new Promise(() => {}));
+            expect(released).toBe(false);
+            await vi.advanceTimersByTimeAsync(1);
+            expect(released).toBe(true);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it("is what LiveKit's room waits for as the connection stops", () => {
         const stop = slice("\tasync stop() {\n\t\t// Aether: a farewell", "\n\t}\n}, C4 =");
         expect(stop).toContain("await aetherReleaseRoom(this.livekitRoom), await this.livekitRoom.disconnect()");
