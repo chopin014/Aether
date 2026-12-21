@@ -4892,10 +4892,10 @@ index 972b201..0832ea5 100644
  
      /**
 diff --git a/src/utils.ts b/src/utils.ts
-index 8cdfb54..d443423 100644
+index 8cdfb54..24f054e 100644
 --- a/src/utils.ts
 +++ b/src/utils.ts
-@@ -384,7 +384,84 @@ export function escapeRegExp(string: string): string {
+@@ -384,7 +384,93 @@ export function escapeRegExp(string: string): string {
   * @returns regular expression
   */
  export function globToRegexp(glob: string): string {
@@ -4914,6 +4914,15 @@ index 8cdfb54..d443423 100644
 +const NON_WORD = /\W/;
 +const LINE_END = /[\n\r\u2028\u2029]/;
 +
++/** Make letters that differ only in case the same, one by one as a regular expression ignoring case does. */
++function foldCase(text: string): string {
++    return text.replace(/[^\0-@[-`{-\x7f]/g, (char) => {
++        const upper = char.toUpperCase();
++        // Letters without a single capital stay as they are, as do those whose capital is a plain ASCII one.
++        return upper.length !== 1 || (char > "\x7f" && upper <= "\x7f") ? char : upper;
++    });
++}
++
 +/**
 + * Tests texts against a Matrix glob from an untrusted source, such as a push rule, a policy list or a server ACL.
 + * A regular expression with several `.*` can take practically forever on a text that nearly matches, so a glob with a
@@ -4930,7 +4939,7 @@ index 8cdfb54..d443423 100644
 +    ) {
 +        this.glob = glob.replace(/\*+/g, "*");
 +        if (this.glob.includes("*")) {
-+            if (ignoreCase) this.glob = this.glob.toLowerCase();
++            if (ignoreCase) this.glob = foldCase(this.glob);
 +            return;
 +        }
 +        const [prefix, suffix] = { whole: ["^", "$"], words: ["(?:^|\\W)", "(?:\\W|$)"], anywhere: ["", ""] }[align];
@@ -4941,7 +4950,7 @@ index 8cdfb54..d443423 100644
 +        if (this.regexp) return this.regexp.test(text);
 +        const { glob, align } = this;
 +        if (glob.length > MAX_GLOB_PATTERN_LENGTH) return false;
-+        if (this.ignoreCase) text = text.toLowerCase();
++        if (this.ignoreCase) text = foldCase(text);
 +
 +        // reached[i] is whether the text read so far can end the first i characters of the glob.
 +        let reached = new Uint8Array(glob.length + 1);

@@ -38,6 +38,21 @@ describe("GlobMatcher", () => {
     it("heeds case unless told not to", () => {
         expect(new GlobMatcher("He*", "whole").test("hello")).toBe(false);
         expect(new GlobMatcher("He*", "whole", true).test("hELLO")).toBe(true);
+        // A capital sigma is ς at the end of a lower case word.
+        expect(new GlobMatcher("*σ*", "words", true).test("ΟΣ")).toBe(true);
+    });
+
+    it("ignores case as a regular expression does, for every character", () => {
+        const wrong: string[] = [];
+        for (let code = 0; code < 0x10000; code++) {
+            const char = String.fromCharCode(code);
+            if ("*?\n\r\u2028\u2029".includes(char)) continue;
+            for (const other of new Set([char.toLowerCase(), char.toUpperCase()])) {
+                const expected = new RegExp("^" + globToRegexp(char) + ".*$", "i").test(other);
+                if (new GlobMatcher(char + "*", "whole", true).test(other) !== expected) wrong.push(char + other);
+            }
+        }
+        expect(wrong).toEqual([]);
     });
 
     it("agrees with a regular expression on every short text", () => {
