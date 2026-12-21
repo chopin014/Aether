@@ -9,7 +9,7 @@ import {
 } from "matrix-js-sdk/src/matrix";
 import { logger } from "matrix-js-sdk/src/logger";
 
-import { RoomNotifState } from "../../RoomNotifs";
+import { getRoomNotifsState, RoomNotifState } from "../../RoomNotifs";
 import { clearRoomNotification } from "../../utils/notifications";
 import { getLayoutChildren } from "../space-layout/SpaceLayout";
 import { StoppedError, TimedMutes } from "./TimedMutes";
@@ -207,6 +207,9 @@ export function setServerNotificationLevel(space: Room, level: ServerNotificatio
     });
 }
 
+/** How long channels are gathered before their servers are looked at: starting the app brings every one of them. */
+const ARRIVALS_SETTLE_MS = 50;
+
 /**
  * Gives a channel that joins a server after the person chose the server's level that level, as if it had been there
  * all along. The channel can reach the client before the server lists it, or the other way round, so both are
@@ -222,6 +225,11 @@ export class ServerNotificationDefaults {
 
     private client?: MatrixClient;
     private dispatcherRef?: string;
+    /** Rooms joined since they were last looked at. */
+    private readonly joined = new Set<Room>();
+    /** Channels each server listed since it was last looked at. */
+    private readonly listed = new Map<Room, Set<Room>>();
+    private settleTimer?: ReturnType<typeof setTimeout>;
 
     /** Follow a client's joins and servers. Safe to call again with the same client. */
     public watch(client: MatrixClient): void {
@@ -230,6 +238,7 @@ export class ServerNotificationDefaults {
         this.client = client;
         client.on(RoomEvent.MyMembership, this.onMembership);
         client.on(RoomStateEvent.Events, this.onStateEvent);
+        client.on(RoomEvent.AccountData, this.onRoomAccountData);
         this.dispatcherRef = defaultDispatcher.register(this.onAction);
     }
 
@@ -237,41 +246,93 @@ export class ServerNotificationDefaults {
     public stop(): void {
         this.client?.off(RoomEvent.MyMembership, this.onMembership);
         this.client?.off(RoomStateEvent.Events, this.onStateEvent);
+        this.client?.off(RoomEvent.AccountData, this.onRoomAccountData);
         this.client = undefined;
+        clearTimeout(this.settleTimer);
+        this.settleTimer = undefined;
+        this.joined.clear();
+        this.listed.clear();
         spaceQueues.clear();
         if (this.dispatcherRef) defaultDispatcher.unregister(this.dispatcherRef);
         this.dispatcherRef = undefined;
     }
 
-    /** Give a channel its servers' level, if it follows one with a level and still has the default. */
-    private apply(room: Room, space?: Room): void {
-        if (room.isSpaceRoom() || room.getMyMembership() !== KnownMembership.Join) return;
-        // A server's level may be changing right now, so every server listing the channel is asked, each in its turn.
-        const servers = space
-            ? [space]
-            : room.client
-                  .getRooms()
-                  .filter(
-                      (candidate) =>
-                          candidate.isSpaceRoom() &&
-                          getLayoutChildren(candidate).some((child) => child.roomId === room.roomId),
-                  );
-        for (const server of servers) {
-            // The synced level may not show a change this client just made, so the level is read when its turn comes.
-            inSpaceOrder(server, async (generation) => {
-                const level = levelOf(await fetchSettings(server, generation));
-                if (level === "all") return;
-                // Only a channel still at the default follows the server; one with a level of its own keeps it.
-                await TimedMutes.instance.moveLevel([room], RoomNotifState.AllMessages, LEVEL_STATES[level]);
-            }).catch((error) => {
-                if (error instanceof StoppedError) return;
-                logger.warn("Failed to apply a server's notification level to a new channel", error);
-            });
+    /** Look at the channels gathered once no more come for a moment, so that each server is looked at once. */
+    private schedule(): void {
+        this.settleTimer ??= setTimeout(this.applyAll, ARRIVALS_SETTLE_MS);
+    }
+
+    private readonly applyAll = (): void => {
+        this.settleTimer = undefined;
+        if (this.joined.size > 0) {
+            const joined = new Set([...this.joined].map((room) => room.roomId));
+            // A server's level may be changing right now, so every server listing a channel is asked, each in its turn.
+            for (const server of this.client?.getRooms() ?? []) {
+                if (!server.isSpaceRoom() || !ServerNotificationDefaults.mayHaveLevel(server)) continue;
+                for (const child of getLayoutChildren(server)) {
+                    const room = joined.has(child.roomId) ? this.client?.getRoom(child.roomId) : undefined;
+                    if (room) this.list(server, room);
+                }
+            }
+            this.joined.clear();
         }
+        const listed = [...this.listed];
+        this.listed.clear();
+        for (const [server, channels] of listed) this.apply(server, [...channels]);
+    };
+
+    private list(server: Room, channel: Room): void {
+        const channels = this.listed.get(server) ?? new Set();
+        channels.add(channel);
+        this.listed.set(server, channels);
+    }
+
+    /** Whether this client is changing a server's settings, or changed them and hasn't seen that synced yet. */
+    private static isChanging(server: Room): boolean {
+        return (
+            spaceQueues.has(server.roomId) ||
+            TimedMutes.instance.awaitsAccountData(server, SERVER_NOTIFICATIONS_ACCOUNT_DATA_TYPE)
+        );
+    }
+
+    /**
+     * Whether channels joining a server may have to be given its level. What was synced decides, so the homeserver is
+     * only asked when there may be something to do: at start, every channel of every server arrives.
+     */
+    private static mayHaveLevel(server: Room): boolean {
+        return getServerNotificationLevel(server) !== "all" || ServerNotificationDefaults.isChanging(server);
+    }
+
+    /** Give channels their server's level, if it has one, where they still have the default. */
+    private apply(server: Room, channels: Room[]): void {
+        if (!ServerNotificationDefaults.mayHaveLevel(server)) return;
+        const changing = ServerNotificationDefaults.isChanging(server);
+        const following = channels.filter(
+            (room) =>
+                !room.isSpaceRoom() &&
+                room.getMyMembership() === KnownMembership.Join &&
+                // Most channels already have the level, unless it is changing.
+                (changing ||
+                    (getRoomNotifsState(room.client, room.roomId) ?? RoomNotifState.AllMessages) ===
+                        RoomNotifState.AllMessages),
+        );
+        if (following.length === 0) return;
+        inSpaceOrder(server, async (generation) => {
+            // The synced level may not show a change this client just made, so the level is read when its turn comes.
+            const level = levelOf(await fetchSettings(server, generation));
+            if (level === "all") return;
+            // Only a channel still at the default follows the server; one with a level of its own keeps it.
+            await TimedMutes.instance.moveLevel(following, RoomNotifState.AllMessages, LEVEL_STATES[level]);
+        }).catch((error) => {
+            if (error instanceof StoppedError) return;
+            logger.warn("Failed to apply a server's notification level to new channels", error);
+        });
     }
 
     private readonly onMembership = (room: Room, membership: string, previous?: string): void => {
-        if (membership === KnownMembership.Join && previous !== KnownMembership.Join) this.apply(room);
+        if (membership !== KnownMembership.Join || previous === KnownMembership.Join) return;
+        this.joined.add(room);
+        this.schedule();
     };
 
     /** A server listing a channel the person is already in, for the first time. */
@@ -279,9 +340,17 @@ export class ServerNotificationDefaults {
         if (event.getType() !== EventType.SpaceChild || event.getPrevContent()?.via) return;
         const space = this.client?.getRoom(event.getRoomId());
         const room = this.client?.getRoom(event.getStateKey());
-        if (space && room && getLayoutChildren(space).some((child) => child.roomId === room.roomId)) {
-            this.apply(room, space);
-        }
+        const via = event.getContent().via;
+        if (!space || !room || !Array.isArray(via) || via.length === 0) return;
+        this.list(space, room);
+        this.schedule();
+    };
+
+    /** A server's settings arriving for the first time, such as at start after its channels were looked at. */
+    private readonly onRoomAccountData = (event: MatrixEvent, room: Room, previous?: MatrixEvent): void => {
+        if (event.getType() !== SERVER_NOTIFICATIONS_ACCOUNT_DATA_TYPE || previous || !room.isSpaceRoom()) return;
+        for (const channel of serverChannels(room)) this.list(room, channel);
+        this.schedule();
     };
 
     private readonly onAction = (payload: ActionPayload): void => {
