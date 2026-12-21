@@ -4786,3 +4786,207 @@ index 0000000..23ef72c
 +        });
 +    }
 +}
+diff --git a/src/models/invites-ignorer.ts b/src/models/invites-ignorer.ts
+index 87980f5..fa094c7 100644
+--- a/src/models/invites-ignorer.ts
++++ b/src/models/invites-ignorer.ts
+@@ -18,7 +18,7 @@ import { type MatrixClient } from "../client.ts";
+ import { type IContent, type MatrixEvent } from "./event.ts";
+ import { EventTimeline } from "./event-timeline.ts";
+ import { Preset } from "../@types/partials.ts";
+-import { globToRegexp } from "../utils.ts";
++import { GlobMatcher } from "../utils.ts";
+ import { type Room } from "./room.ts";
+ import { EventType, type StateEvents } from "../@types/event.ts";
+ import {
+@@ -153,19 +153,14 @@ export class IgnoredInvites {
+                         continue;
+                     }
+                     const glob = content?.entity;
+-                    if (!glob) {
++                    if (!glob || typeof glob !== "string") {
+                         // Invalid event.
+                         continue;
+                     }
+-                    let regexp: RegExp;
+-                    try {
+-                        regexp = new RegExp(globToRegexp(glob));
+-                    } catch {
+-                        // Assume invalid event.
+-                        continue;
+-                    }
++                    // Anyone who can write to the policy room chooses the glob.
++                    const matcher = new GlobMatcher(glob, "anywhere");
+                     for (const entity of entities) {
+-                        if (entity && regexp.test(entity)) {
++                        if (entity && matcher.test(entity)) {
+                             return event;
+                         }
+                     }
+diff --git a/src/models/room-retention.ts b/src/models/room-retention.ts
+index 83142fc..206ca4c 100644
+--- a/src/models/room-retention.ts
++++ b/src/models/room-retention.ts
+@@ -23,6 +23,9 @@ import type { RetentionPolicyService } from "../retentionPolicy.ts";
+ import type { IStore } from "../store/index.ts";
+ import { ROOM_RETENTION_TYPE, type RoomRetentionContent } from "../@types/retention.ts";
+ 
++/** The longest delay `setTimeout` takes, about 24.8 days. A longer one runs at once. */
++const MAX_TIMEOUT_MS = 2 ** 31 - 1;
++
+ /**
+  * Applies https://github.com/matrix-org/matrix-spec-proposals/pull/1763 by checking the current
+  * state of the room and applying the *latest* retention policy to all preceeding events.
+@@ -169,10 +172,14 @@ export class RoomRetentionPolicy {
+         if (this.retentionTimeout) {
+             clearTimeout(this.retentionTimeout);
+         }
+-        this.retentionTimeout = setTimeout(() => {
+-            this.processTimeline();
+-            this.retentionTimeout = undefined;
+-        }, nextTs);
++        this.retentionTimeout = setTimeout(
++            () => {
++                // Cleared first, as the check may schedule the next one.
++                this.retentionTimeout = undefined;
++                this.processTimeline();
++            },
++            Math.min(nextTs, MAX_TIMEOUT_MS),
++        );
+     };
+ 
+     private processTimeline(): void {
+diff --git a/src/pushprocessor.ts b/src/pushprocessor.ts
+index 972b201..0832ea5 100644
+--- a/src/pushprocessor.ts
++++ b/src/pushprocessor.ts
+@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
+ limitations under the License.
+ */
+ 
+-import { deepCompare, escapeRegExp, globToRegexp, isNullOrUndefined } from "./utils.ts";
++import { deepCompare, escapeRegExp, GlobMatcher, globToRegexp, isNullOrUndefined } from "./utils.ts";
+ import { type Logger } from "./logger.ts";
+ import { type MatrixClient } from "./client.ts";
+ import { type MatrixEvent } from "./models/event.ts";
+@@ -388,6 +388,7 @@ export class PushProcessor {
+     }
+ 
+     private static cachedGlobToRegex: Record<string, RegExp> = {}; // $glob: RegExp
++    private static cachedGlobMatchers: Record<string, GlobMatcher> = {}; // $align-$glob: GlobMatcher
+ 
+     private matchingRuleFromKindSet(ev: MatrixEvent, kindset: PushRuleSet): IAnnotatedPushRule | null {
+         for (const kind of RULEKINDS_IN_ORDER) {
+@@ -601,8 +602,11 @@ export class PushProcessor {
+ 
+         // Align to word boundary on `content.body` matches, whole string otherwise
+         // https://spec.matrix.org/v1.13/client-server-api/#conditions-1
+-        const regex = PushProcessor.getPushRuleGlobRegex(cond.pattern, cond.key === "content.body");
+-        return !!val.match(regex);
++        const align = cond.key === "content.body" ? "words" : "whole";
++        const cacheKey = `${align}-${cond.pattern}`;
++        // The pattern comes from the homeserver, so it must not be able to hold up the client.
++        PushProcessor.cachedGlobMatchers[cacheKey] ??= new GlobMatcher(cond.pattern, align, true);
++        return PushProcessor.cachedGlobMatchers[cacheKey].test(val);
+     }
+ 
+     /**
+diff --git a/src/utils.ts b/src/utils.ts
+index 8cdfb54..24f054e 100644
+--- a/src/utils.ts
++++ b/src/utils.ts
+@@ -384,7 +384,93 @@ export function escapeRegExp(string: string): string {
+  * @returns regular expression
+  */
+ export function globToRegexp(glob: string): string {
+-    return escapeRegExp(glob).replace(/\\\*/g, ".*").replace(/\?/g, ".");
++    // A run of `*` means the same as one, and would only give the expression more ways to try.
++    return escapeRegExp(glob.replace(/\*+/g, "*")).replace(/\\\*/g, ".*").replace(/\\\?/g, ".");
++}
++
++/** The longest glob with a `*` that is matched, as long as a user ID or room alias may be. A longer one matches nothing. */
++export const MAX_GLOB_PATTERN_LENGTH = 255;
++
++/** What part of a text a glob has to cover: all of it, whole words of it, or any part. */
++export type GlobAlignment = "whole" | "words" | "anywhere";
++
++/** As `\W` and `.` see characters, so a glob means the same with and without a `*`. */
++const NON_WORD = /\W/;
++const LINE_END = /[\n\r\u2028\u2029]/;
++
++/** Make letters that differ only in case the same, one by one as a regular expression ignoring case does. */
++function foldCase(text: string): string {
++    return text.replace(/[^\0-@[-`{-\x7f]/g, (char) => {
++        const upper = char.toUpperCase();
++        // Letters without a single capital stay as they are, as do those whose capital is a plain ASCII one.
++        return upper.length !== 1 || (char > "\x7f" && upper <= "\x7f") ? char : upper;
++    });
++}
++
++/**
++ * Tests texts against a Matrix glob from an untrusted source, such as a push rule, a policy list or a server ACL.
++ * A regular expression with several `.*` can take practically forever on a text that nearly matches, so a glob with a
++ * `*` is matched by following every possible position at once: the time grows with the text times the glob at most.
++ */
++export class GlobMatcher {
++    private readonly regexp?: RegExp;
++    private readonly glob: string;
++
++    public constructor(
++        glob: string,
++        private readonly align: GlobAlignment = "whole",
++        private readonly ignoreCase = false,
++    ) {
++        this.glob = glob.replace(/\*+/g, "*");
++        if (this.glob.includes("*")) {
++            if (ignoreCase) this.glob = foldCase(this.glob);
++            return;
++        }
++        const [prefix, suffix] = { whole: ["^", "$"], words: ["(?:^|\\W)", "(?:\\W|$)"], anywhere: ["", ""] }[align];
++        this.regexp = new RegExp(prefix + globToRegexp(glob) + suffix, ignoreCase ? "i" : "");
++    }
++
++    public test(text: string): boolean {
++        if (this.regexp) return this.regexp.test(text);
++        const { glob, align } = this;
++        if (glob.length > MAX_GLOB_PATTERN_LENGTH) return false;
++        if (this.ignoreCase) text = foldCase(text);
++
++        // reached[i] is whether the text read so far can end the first i characters of the glob.
++        let reached = new Uint8Array(glob.length + 1);
++        let next = new Uint8Array(glob.length + 1);
++        const reach = (positions: Uint8Array, i: number): void => {
++            positions[i] = 1;
++            // A `*` may stand for nothing. Two never follow each other.
++            if (glob[i] === "*") positions[i + 1] = 1;
++        };
++        for (let at = 0; ; at++) {
++            const ended = at === text.length;
++            if (at === 0 || align === "anywhere" || (align === "words" && NON_WORD.test(text[at - 1]))) {
++                reach(reached, 0);
++            }
++            if (
++                reached[glob.length] &&
++                (ended || align === "anywhere" || (align === "words" && NON_WORD.test(text[at])))
++            ) {
++                return true;
++            }
++            if (ended) return false;
++
++            const char = text[at];
++            const inLine = !LINE_END.test(char);
++            next.fill(0);
++            for (let i = 0; i < glob.length; i++) {
++                if (!reached[i]) continue;
++                if (glob[i] === "*") {
++                    if (inLine) reach(next, i);
++                } else if (glob[i] === "?" ? inLine : glob[i] === char) {
++                    reach(next, i + 1);
++                }
++            }
++            [reached, next] = [next, reached];
++        }
++    }
+ }
+ 
+ export function ensureNoTrailingSlash(url: string): string;
