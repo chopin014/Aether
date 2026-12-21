@@ -2022,6 +2022,7 @@ export class SlidingSyncManager {
             ? new CheckpointResponses(client, slidingSync, cache, adoption.context, adoption.generation, {
                   onGone: (roomIds) => this.markLeftWhileAway(client, cache, roomIds),
                   onReconciled: (joined) => this.publishConfirmedRooms(slidingSync, joined),
+                  holdRooms: this.holdForSavedRooms,
               })
             : undefined;
         if (responses && adoption) {

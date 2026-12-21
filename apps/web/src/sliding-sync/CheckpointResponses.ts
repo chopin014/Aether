@@ -29,8 +29,22 @@ const CHECKPOINT_LISTS = ["recent", "spaces", "invites", "favourites", "dms", "u
  * given up, such as when decrypting a room's saved events never ends. Generous: a slow device must not lose its resume.
  */
 export const RESTORE_STALL_MS = 60_000;
-/** The saved rooms joined at a time, as many as the SDK applies between two yields. */
+/** The saved rooms joined at a time. The SDK applies this many without letting anything else run. */
 const RESTORE_STEP = 8;
+/** How long joining saved rooms runs before input and drawing are let in, in milliseconds. */
+const RESTORE_SLICE_MS = 8;
+/**
+ * How long what is worked out from every room, such as each Space's rooms, waits while saved rooms are joined, in
+ * milliseconds: it costs the same for one more room as for hundreds.
+ */
+const RESTORE_HOLD_MS = 250;
+
+/** Let input and drawing in, then carry on ahead of other work where the browser can. */
+async function yieldToInput(): Promise<void> {
+    const scheduler = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
+    if (typeof scheduler?.yield === "function") return scheduler.yield();
+    return new Promise((resolve) => setTimeout(resolve, 0));
+}
 
 type ProfileUpdates = Record<string, { updated?: SyncUserProfile; removed?: string[] } | null>;
 type StickyEvent = NonNullable<CheckpointResponse["stickyEvents"]>[number];
@@ -44,6 +58,11 @@ export interface MembershipHandlers {
      * committed, while this window still owns resume and the connection still runs.
      */
     onReconciled(joined: ReadonlySet<string>): void;
+    /**
+     * Hold back what is worked out from every room while a batch of saved rooms is applied.
+     * @returns What ends the hold.
+     */
+    holdRooms(): () => void;
 }
 
 /** What a response was asked and answered, gathered while it is applied and committed once it has been. */
@@ -304,20 +323,42 @@ export class CheckpointResponses {
      */
     private async joinRestores(roomIds: string[]): Promise<void> {
         const stopped = this.stopped.promise.then(() => "stopped" as const);
-        for (let i = 0; i < roomIds.length; i += RESTORE_STEP) {
-            const batch = roomIds.slice(i, i + RESTORE_STEP);
-            // The SDK applies the batch's rooms one after another, as one batch for the app.
-            const restoring = this.slidingSync.restoreSavedRooms(batch);
-            // Ownership is kept while the restore works on crypto, even past a stall. A connection let go for a
-            // takeover is followed by the client stopping, which closes crypto, before ownership is released.
-            ResumeSession.instance.trackOwnedWork(Promise.race([restoring, stopped]));
-            // Each room is joined on its own, so the stall time counts from the last room that finished rather than
-            // from the start of the batch. Joining a room the batch is applying waits for that same work.
-            for (const roomId of batch) {
-                await this.untilRestored(this.slidingSync.restoreSavedRooms([roomId]), stopped);
+        let endHold = this.membership.holdRooms();
+        let heldSince = performance.now();
+        let sliceStart = heldSince;
+        try {
+            for (let i = 0; i < roomIds.length; i += RESTORE_STEP) {
+                // A long list of rooms must not keep the page from answering.
+                if (performance.now() - sliceStart >= RESTORE_SLICE_MS) {
+                    await yieldToInput();
+                    if (performance.now() - heldSince >= RESTORE_HOLD_MS) {
+                        endHold();
+                        endHold = this.membership.holdRooms();
+                        // What the hold kept back has just run, so it gets a turn of its own.
+                        await yieldToInput();
+                        heldSince = performance.now();
+                    }
+                    sliceStart = performance.now();
+                }
+                await this.joinBatch(roomIds.slice(i, i + RESTORE_STEP), stopped);
             }
-            await this.untilRestored(restoring, stopped);
+        } finally {
+            endHold();
         }
+    }
+
+    /** Join the restores of a few saved rooms, which the SDK applies one after another as one batch for the app. */
+    private async joinBatch(batch: string[], stopped: Promise<"stopped">): Promise<void> {
+        const restoring = this.slidingSync.restoreSavedRooms(batch);
+        // Ownership is kept while the restore works on crypto, even past a stall. A connection let go for a
+        // takeover is followed by the client stopping, which closes crypto, before ownership is released.
+        ResumeSession.instance.trackOwnedWork(Promise.race([restoring, stopped]));
+        // Each room is joined on its own, so the stall time counts from the last room that finished rather than
+        // from the start of the batch. Joining a room the batch is applying waits for that same work.
+        for (const roomId of batch) {
+            await this.untilRestored(this.slidingSync.restoreSavedRooms([roomId]), stopped);
+        }
+        await this.untilRestored(restoring, stopped);
     }
 
     /**

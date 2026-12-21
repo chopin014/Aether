@@ -88,7 +88,9 @@ describe("CheckpointResponses", () => {
     let joined: string[];
     let session: ResumeSession;
     let responses: CheckpointResponses;
-    let membership: { onGone: ReturnType<typeof vi.fn>; onReconciled: ReturnType<typeof vi.fn> };
+    let membership: Record<"onGone" | "onReconciled" | "holdRooms", ReturnType<typeof vi.fn>>;
+    // Holds on what is worked out from every room, started and ended.
+    let holds: { started: number; ended: number };
     let invited: Set<string>;
 
     /** Apply a response as the connection would, then commit it. */
@@ -122,7 +124,15 @@ describe("CheckpointResponses", () => {
             getJoinedRooms: vi.fn(async () => ({ joined_rooms: [...joined] })),
             getRoom: (roomId: string) => ({ getMyMembership: () => (invited.has(roomId) ? "invite" : "join") }),
         } as unknown as MatrixClient;
-        membership = { onGone: vi.fn((roomIds: string[]) => cache.forgetRooms(roomIds)), onReconciled: vi.fn() };
+        holds = { started: 0, ended: 0 };
+        membership = {
+            onGone: vi.fn((roomIds: string[]) => cache.forgetRooms(roomIds)),
+            onReconciled: vi.fn(),
+            holdRooms: vi.fn(() => {
+                holds.started++;
+                return () => holds.ended++;
+            }),
+        };
         cache = new SlidingSyncCache(userId, deviceId);
         await cache.adopt(context);
         responses = new CheckpointResponses(
@@ -440,6 +450,42 @@ describe("CheckpointResponses", () => {
             expect(joins).toBeGreaterThan(0);
             await expect(respond({ pos: "p3" })).resolves.toBeDefined();
             expect(sync.restoreSavedRooms).toHaveBeenCalledTimes(joins);
+        });
+
+        it("lets other work run while many saved rooms are joined, with what depends on every room held", async () => {
+            const rooms = Array.from({ length: 200 }, (_, i) => `!room${i}:example.org`);
+            vi.spyOn(cache, "restoredRoomIds", "get").mockReturnValue(new Set(rooms));
+            // Like the SDK: applying a room is work on the main thread that itself lets nothing else in.
+            const applied = new Set<string>();
+            sync.restoreSavedRooms.mockImplementation(async (roomIds: string[]) => {
+                for (const roomId of roomIds) {
+                    if (applied.has(roomId)) continue;
+                    applied.add(roomId);
+                    const until = performance.now() + 0.5;
+                    while (performance.now() < until);
+                }
+            });
+            // How many rooms were applied each time a timer, standing for input or drawing, got to run.
+            const seen: number[] = [];
+            const timer = setInterval(() => seen.push(applied.size), 0);
+            try {
+                await expect(respond({ pos: "p2" })).resolves.toBeDefined();
+            } finally {
+                clearInterval(timer);
+            }
+
+            expect(applied.size).toBe(rooms.length);
+            expect(seen.filter((count) => count > 0 && count < rooms.length).length).toBeGreaterThan(2);
+            // One hold spans many batches of rooms, and none is left behind.
+            expect(holds.started).toBeGreaterThan(0);
+            expect(holds.started).toBeLessThan(10);
+            expect(holds.ended).toBe(holds.started);
+        });
+
+        it("ends its hold when a saved room fails to restore", async () => {
+            sync.restoreSavedRooms.mockRejectedValue(new Error("could not apply a saved room"));
+            await expect(respond({ pos: "p2" })).rejects.toThrow("could not apply a saved room");
+            expect(holds).toEqual({ started: 1, ended: 1 });
         });
 
         it("keeps waiting while saved rooms restored one after another each finish within the stall time", async () => {
