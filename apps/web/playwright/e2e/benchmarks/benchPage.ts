@@ -5,6 +5,9 @@ import { expect } from "../../element-web-test";
 import type { Credentials } from "../../plugins/homeserver";
 import { type LongTask } from "./metrics";
 
+/** A sliding sync request's URL. */
+export const SYNC_URL = /\/org\.matrix\.simplified_msc3575\/sync\b/;
+
 /** What {@link watchLongTasks} keeps on the page's window. */
 export interface LongTaskWindow {
     /** The long tasks the observer has delivered. */
@@ -87,6 +90,69 @@ export class Api {
             expect(response.ok(), `${method} ${path}: ${response.status()}`).toBe(true);
             return (await response.json()) as Record<string, unknown>;
         }
+    }
+}
+
+/** Counts of what the page asked the homeserver for and what reached it, by when, in wall-clock milliseconds. */
+export class HomeserverTraffic {
+    private requests: { url: string; startAt: number }[] = [];
+    private responses: { url: string; endAt: number; bytes: Promise<number> }[] = [];
+
+    public constructor(page: Page, homeserverUrl: string) {
+        page.on("request", (request) => {
+            if (request.url().startsWith(homeserverUrl)) {
+                this.requests.push({ url: request.url(), startAt: Date.now() });
+            }
+        });
+        page.on("requestfinished", (request) => {
+            if (!request.url().startsWith(homeserverUrl)) return;
+            const timing = request.timing();
+            this.responses.push({
+                url: request.url(),
+                // Without a time for the response's end, the moment it is reported stands in for it.
+                endAt: timing.responseEnd >= 0 ? timing.startTime + timing.responseEnd : Date.now(),
+                bytes: request.sizes().then(
+                    (sizes) => sizes.responseBodySize,
+                    () => 0,
+                ),
+            });
+        });
+    }
+
+    public reset(): void {
+        this.requests = [];
+        this.responses = [];
+    }
+
+    /** Whether the first sliding sync request the page made carried a position; undefined when it made none. */
+    public get startedFromPosition(): boolean | undefined {
+        const first = this.requests.find((request) => SYNC_URL.test(request.url));
+        return first && new URL(first.url).searchParams.has("pos");
+    }
+
+    /**
+     * How many sliding sync requests and key queries the page had made by `until`, those given up, failed or still
+     * unanswered included, which {@link by} leaves out.
+     */
+    public madeBy(until: number): { syncRequests: number; keyQueries: number } {
+        const made = this.requests.filter((request) => request.startAt <= until);
+        return {
+            syncRequests: made.filter((request) => SYNC_URL.test(request.url)).length,
+            keyQueries: made.filter((request) => /\/keys\/query\b/.test(request.url)).length,
+        };
+    }
+
+    /** What had arrived by `until`: sliding sync responses, key queries and response bytes. */
+    public async by(until: number): Promise<{ syncRequests: number; keyQueries: number; bytes: number }> {
+        const arrived = this.responses.filter((response) => response.endAt <= until);
+        return {
+            syncRequests: arrived.filter((response) => SYNC_URL.test(response.url)).length,
+            keyQueries: arrived.filter((response) => /\/keys\/query\b/.test(response.url)).length,
+            bytes: (await Promise.all(arrived.map((response) => response.bytes))).reduce(
+                (sum, bytes) => sum + bytes,
+                0,
+            ),
+        };
     }
 }
 

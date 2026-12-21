@@ -134,6 +134,7 @@ describe("DesktopContactsViewModel", () => {
         const inServer = new Set([channelInvite.roomId]);
         const spaceStore = Object.assign(new TypedEventEmitter<string, Record<string, () => void>>(), {
             isRoomInSpace: vi.fn((_space: string, id: string) => !inServer.has(id)),
+            whenRoomsApplied: (run: () => void) => run(),
         });
 
         vm.dispose();
