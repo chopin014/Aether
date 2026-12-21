@@ -21,6 +21,7 @@ import type {
 } from "shared-types";
 import type ContentMessages from "../ContentMessages";
 import { type IMatrixClientPeg } from "../MatrixClientPeg";
+import { type SlidingSyncManager } from "../SlidingSyncManager";
 import type ToastStore from "../stores/ToastStore";
 import { type DeviceListener } from "../device-listener";
 import { type PlatformPeg } from "../PlatformPeg";
@@ -89,6 +90,7 @@ declare global {
         mxLoginWithAccessToken: (hsUrl: string, accessToken: string) => Promise<void>;
         mxDispatcher: MatrixDispatcher;
         mxMatrixClientPeg: IMatrixClientPeg;
+        mxSlidingSyncManager: SlidingSyncManager;
         mxReactSdkConfig: DeepReadonly<IConfigOptions>;
 
         // https://docs.microsoft.com/en-us/previous-versions/hh772328(v=vs.85)

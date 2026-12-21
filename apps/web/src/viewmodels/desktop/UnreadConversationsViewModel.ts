@@ -135,11 +135,13 @@ export class UnreadConversationsViewModel
 
     private readonly schedule = (): void => {
         if (this.settleTimer !== undefined) return;
-        this.settleTimer = setTimeout(this.refresh, SETTLE_MS);
+        this.settleTimer = setTimeout(() => {
+            this.settleTimer = undefined;
+            this.props.spaceStore.whenRoomsApplied(this.refresh);
+        }, SETTLE_MS);
     };
 
     private readonly refresh = (): void => {
-        this.settleTimer = undefined;
         if (this.isDisposed) return;
         const { conversations, homeRooms } = UnreadConversationsViewModel.compute(
             this.props.client,

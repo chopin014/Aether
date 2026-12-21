@@ -19,6 +19,7 @@ import { app, safeStorage, dialog, type SafeStorage, type Session } from "electr
 
 import { _t } from "./language-helper.js";
 import { getConfig } from "./config.js";
+import { forgetHomeserverOrigin } from "./homeserver-preconnect.js";
 
 /**
  * String union type representing all the safeStorage backends.
@@ -76,6 +77,7 @@ export async function clearData(electronSession: Session): Promise<void> {
     // The conclusion is that relauching is not necessary to clear data, see
     // https://github.com/element-hq/element-web/issues/34838 for the detailed
     // investigation.
+    if (Store.instance) forgetHomeserverOrigin(Store.instance);
     Store.instance?.clear();
     electronSession.flushStorageData();
     await electronSession.clearStorageData();
@@ -98,6 +100,8 @@ interface StoreData {
     safeStorageBackendMigrate?: boolean;
     /** whether to open the app at login minimised, only valid when app.openAtLogin is true */
     openAtLoginMinimised: boolean;
+    /** the origin of the homeserver the user is signed in to, connected to early at launch */
+    homeserverOrigin?: string;
 }
 
 /**

@@ -55,6 +55,7 @@ import { type ActionPayload } from "../../../dispatcher/payloads";
 import { decorateStartSendingTime, sendRoundTripMetric } from "../../../sendTimePerformanceMetrics";
 import RoomContext, { TimelineRenderingType } from "../../../contexts/RoomContext";
 import { markRoomSwitch } from "../../../performance/RoomSwitchPerformance";
+import { composerKeyBuffer } from "../../../performance/ComposerKeyBuffer";
 import DocumentPosition from "../../../editor/position";
 import { ComposerType } from "../../../dispatcher/payloads/ComposerInsertPayload";
 import { getSlashCommand, isSlashCommand, runSlashCommand, shouldSendAnyway } from "../../../editor/commands";
@@ -156,6 +157,12 @@ export class SendMessageComposer extends React.Component<ISendMessageComposerPro
 
     private readonly prepareToEncrypt?: DebouncedFunc<() => void>;
     private readonly editorRef = createRef<BasicMessageComposer>();
+    private readonly wrapperRef = createRef<HTMLDivElement>();
+    /** Stops watching which room's composer is awaited; see {@link onAwaitedComposerChange}. */
+    private unwatchAwaitedComposer?: () => void;
+    /** Whether this composer gave up focus because another room was opened; see {@link onAwaitedComposerChange}. */
+    private blurredForRoomSwitch = false;
+    private unmounted = false;
     private model: EditorModel;
     private currentlyComposedEditorState: SerializedPart[] | null = null;
     private dispatcherRef?: string;
@@ -194,8 +201,27 @@ export class SendMessageComposer extends React.Component<ISendMessageComposerPro
         // The editor inside has mounted and taken focus by now. Only the room's own composer is part of opening a room:
         // not a thread's, nor the composer that edits a message.
         if (this.context.timelineRenderingType === TimelineRenderingType.Room) {
+            this.insertKeysTypedBeforeMount();
             markRoomSwitch("composer", this.props.room.roomId);
+            this.unwatchAwaitedComposer = composerKeyBuffer.watch(this.onAwaitedComposerChange);
+            this.onAwaitedComposerChange();
         }
+    }
+
+    /** Add what was typed for this room while its composer was still to be drawn, after the draft, caret at the end. */
+    private insertKeysTypedBeforeMount(): void {
+        const typed = composerKeyBuffer.take(this.props.room.roomId);
+        if (!typed) return;
+        const model = this.model;
+        const { partCreator } = model;
+        // Pasted text may hold line breaks, which the editor keeps as parts of their own.
+        const parts = typed
+            .split(/\r\n|\r|\n/)
+            .flatMap((line, i) => [...(i > 0 ? [partCreator.newline()] : []), ...partCreator.plainWithEmoji(line)]);
+        void model.transform(() => {
+            model.insert(parts, model.getPositionAtEnd());
+            return model.getPositionAtEnd();
+        });
     }
 
     public componentDidUpdate(prevProps: ISendMessageComposerProps): void {
@@ -210,6 +236,72 @@ export class SendMessageComposer extends React.Component<ISendMessageComposerPro
             this.editorRef.current?.focus();
         }
     }
+
+    /**
+     * Whether another room's composer is awaited: that room is being opened and this one is on its way out, so whatever
+     * is typed, pasted or composed now is meant for the other room and must not change or send this room's draft.
+     */
+    private isLeavingRoom(): boolean {
+        return (
+            this.context.timelineRenderingType === TimelineRenderingType.Room &&
+            composerKeyBuffer.awaitsOtherThan(this.props.room.roomId)
+        );
+    }
+
+    /**
+     * While another room is being opened, this composer does not keep focus, so no key or input method composition can
+     * reach it; the page keeps what is typed for the other room instead. Should that room not be opened after all, focus
+     * comes back here.
+     */
+    private onAwaitedComposerChange = (): void => {
+        if (this.isLeavingRoom()) {
+            this.blurIfFocused();
+            return;
+        }
+        if (!this.blurredForRoomSwitch) return;
+        this.blurredForRoomSwitch = false;
+        // Later in the task, as a switch superseded by another one ends its wait just before the next one starts.
+        queueMicrotask(() => {
+            const nothingFocused = !document.activeElement || document.activeElement === document.body;
+            if (!this.unmounted && !this.isLeavingRoom() && nothingFocused) this.editorRef.current?.focus();
+        });
+    };
+
+    private blurIfFocused(): void {
+        const focused = document.activeElement;
+        if (focused instanceof HTMLElement && this.wrapperRef.current?.contains(focused)) {
+            this.blurredForRoomSwitch = true;
+            focused.blur();
+        }
+    }
+
+    /** Refuses focus while another room is being opened, such as when this composer is clicked meanwhile. */
+    private onFocusCapture = (): void => {
+        if (this.isLeavingRoom()) this.blurIfFocused();
+    };
+
+    /**
+     * Keys that still reach this composer while another room is being opened go to that room: characters and Backspace
+     * to what is kept for its composer. Nothing may act on this room's draft, so Enter and the composer's other keys are
+     * dropped. Runs before the editor's own handling.
+     */
+    private onKeyDownCapture = (event: KeyboardEvent): void => {
+        if (!this.isLeavingRoom() || this.editorRef.current?.isComposing(event)) return;
+        this.blurIfFocused();
+        const modified = event.ctrlKey || event.metaKey || event.altKey;
+        const actsOnDraft =
+            ["Enter", "Backspace", "Delete", "Tab"].includes(event.key) ||
+            !!getKeyBindingsManager().getMessageComposerAction(event) ||
+            !!getKeyBindingsManager().getAutocompleteAction(event);
+        // Any other shortcut, such as one that opens yet another room, works as usual. A paste it starts is meant for
+        // the other room too; see onPaste.
+        if (modified && !actsOnDraft) return;
+        if (!modified && event.key === "Backspace") composerKeyBuffer.deleteBackward();
+        else if (!modified) composerKeyBuffer.capture(event.key);
+        // Everything else, such as Enter, Delete or the arrows, is dropped: it would act on this room's draft.
+        event.preventDefault();
+        event.stopPropagation();
+    };
 
     private onKeyDown = (event: KeyboardEvent): void => {
         // ignore any keypress while doing IME compositions
@@ -569,6 +661,8 @@ export class SendMessageComposer extends React.Component<ISendMessageComposerPro
     }
 
     public componentWillUnmount(): void {
+        this.unmounted = true;
+        this.unwatchAwaitedComposer?.();
         dis.unregister(this.dispatcherRef);
         window.removeEventListener("beforeunload", this.saveStoredEditorState);
         this.saveStoredEditorState();
@@ -657,6 +751,11 @@ export class SendMessageComposer extends React.Component<ISendMessageComposerPro
     };
 
     private onPaste = (event: Event | SyntheticEvent, data: DataTransfer): boolean => {
+        // While another room is being opened, the paste is meant for it, as plain text; nothing lands in this draft.
+        if (this.isLeavingRoom()) {
+            composerKeyBuffer.insert(data.getData("text/plain"));
+            return true;
+        }
         // Prioritize text on the clipboard over files if RTF is present as Office on macOS puts a bitmap
         // in the clipboard as well as the content being copied. Modern versions of Office seem to not do this anymore.
         // We check text/rtf instead of text/plain as when copy+pasting a file from Finder or Gnome Image Viewer
@@ -731,7 +830,14 @@ export class SendMessageComposer extends React.Component<ISendMessageComposerPro
         const threadId =
             this.props.relation?.rel_type === THREAD_RELATION_TYPE.name ? this.props.relation.event_id : undefined;
         return (
-            <div className="mx_SendMessageComposer" onClick={this.focusComposer} onKeyDown={this.onKeyDown}>
+            <div
+                ref={this.wrapperRef}
+                className="mx_SendMessageComposer"
+                onClick={this.focusComposer}
+                onFocusCapture={this.onFocusCapture}
+                onKeyDownCapture={this.onKeyDownCapture}
+                onKeyDown={this.onKeyDown}
+            >
                 <BasicMessageComposer
                     onChange={this.onChange}
                     ref={this.editorRef}

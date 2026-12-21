@@ -76,6 +76,8 @@ export default defineConfig({
         "apps/web/src/modules.js",
         // Generated from a JSON schema. Its blanket eslint-disable only silenced the copyright header rule, which is off.
         "packages/playwright-common/src/testcontainers/mas-config.ts",
+        // Standalone experiments: scripts run by hand, not part of the app.
+        "experiments/**",
         // Test result files
         "**/test-results",
         "**/html-report",

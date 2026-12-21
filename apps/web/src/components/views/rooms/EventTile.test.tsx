@@ -57,6 +57,9 @@ import { RoomPermalinkCreator } from "../../../utils/permalinks/Permalinks";
 import PlatformPeg from "../../../PlatformPeg";
 import { EventPresentationContextProvider } from "../../../utils/EventPresentationContextProvider.tsx";
 import { EventTileViewModel } from "../../../viewmodels/room/timeline/event-tile/EventTileViewModel";
+import { EventTileE2eViewModel } from "../../../viewmodels/room/timeline/event-tile/EventTileE2eViewModel";
+import { DecryptionFailureTracker } from "../../../DecryptionFailureTracker";
+import { resetSlicedRoomSwitch } from "../../../performance/SlicedRoomSwitch";
 
 function getTile(container: HTMLElement): HTMLElement {
     const tile = container.querySelector(".mx_EventTile");
@@ -1603,5 +1606,80 @@ describe("EventTile", () => {
         const { getByRole } = getComponent({ mxEvent: ownEvent, eventSendStatus });
 
         expect(getByRole("status")).toHaveAccessibleName(text);
+    });
+
+    describe("with room switches split into shorter tasks", () => {
+        beforeEach(() => {
+            vi.spyOn(SettingsStore, "getValue").mockImplementation(
+                (name: string) => name === "feature_sliced_room_switch",
+            );
+            resetSlicedRoomSwitch();
+            vi.spyOn(client.getCrypto()!, "getEncryptionInfoForEvent").mockResolvedValue({
+                shieldColour: EventShieldColour.NONE,
+                shieldReason: null,
+            });
+        });
+
+        afterEach(() => {
+            resetSlicedRoomSwitch();
+        });
+
+        it("does not watch the encryption of an event sent in the clear in an unencrypted room", async () => {
+            const start = vi.spyOn(EventTileE2eViewModel.prototype, "start");
+            const failures = vi.spyOn(DecryptionFailureTracker.instance, "addVisibleEvent");
+            const { unmount } = getComponent({}, TimelineRenderingType.Room, { isRoomEncrypted: false });
+            await flushPromises();
+
+            expect(start).not.toHaveBeenCalled();
+            expect(client.decryptEventIfNeeded).not.toHaveBeenCalled();
+            expect(failures).not.toHaveBeenCalled();
+            unmount();
+        });
+
+        it("watches every event in a room that is encrypted, or not yet known not to be", async () => {
+            for (const isRoomEncrypted of [true, null]) {
+                vi.mocked(client.decryptEventIfNeeded).mockClear();
+                const start = vi.spyOn(EventTileE2eViewModel.prototype, "start").mockClear();
+                const { unmount } = getComponent({}, TimelineRenderingType.Room, { isRoomEncrypted });
+                await flushPromises();
+                expect(start).toHaveBeenCalledTimes(1);
+                expect(client.decryptEventIfNeeded).toHaveBeenCalledWith(mxEvent);
+                unmount();
+            }
+        });
+
+        it("watches an encrypted event in a room not known to be encrypted", async () => {
+            mxEvent = await mkEncryptedMatrixEvent({
+                plainContent: { msgtype: "m.text", body: "msg1" },
+                plainType: "m.room.message",
+                sender: "@alice:example.org",
+                roomId: room.roomId,
+            });
+            const start = vi.spyOn(EventTileE2eViewModel.prototype, "start");
+            getComponent({}, TimelineRenderingType.Room, { isRoomEncrypted: false });
+            await flushPromises();
+
+            expect(start).toHaveBeenCalledTimes(1);
+            expect(client.decryptEventIfNeeded).toHaveBeenCalledWith(mxEvent);
+        });
+
+        it("starts watching once the room turns out to be encrypted", async () => {
+            const start = vi.spyOn(EventTileE2eViewModel.prototype, "start");
+            const { rerender } = render(
+                <WrappedEventTile roomContext={getRoomContext(room, { isRoomEncrypted: false })} />,
+            );
+            await flushPromises();
+            expect(start).not.toHaveBeenCalled();
+
+            rerender(<WrappedEventTile roomContext={getRoomContext(room, { isRoomEncrypted: true })} />);
+            await flushPromises();
+            expect(start).toHaveBeenCalledTimes(1);
+            expect(client.decryptEventIfNeeded).toHaveBeenCalledWith(mxEvent);
+
+            // Watched once only, however often it is drawn again.
+            rerender(<WrappedEventTile roomContext={getRoomContext(room, { isRoomEncrypted: true, narrow: true })} />);
+            await flushPromises();
+            expect(start).toHaveBeenCalledTimes(1);
+        });
     });
 });

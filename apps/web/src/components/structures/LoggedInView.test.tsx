@@ -43,6 +43,7 @@ import LoggedInView from "./LoggedInView";
 import PageType from "../../PageTypes";
 import { prepareElementCall } from "../views/voip/prepareElementCall";
 import { currentRoomEntryVisit, notifyRoomEntryReady } from "../../performance/RoomEntryReady";
+import { composerKeyBuffer } from "../../performance/ComposerKeyBuffer";
 
 import { SDKContext } from "../../contexts/SDKContext";
 import { StandardActions } from "../../notifications/StandardActions";
@@ -862,5 +863,79 @@ describe("<LoggedInView />", () => {
         vi.spyOn(mockSdkContext.rightPanelStore, "togglePanel");
         fireEvent.keyDown(document.body, { key: ".", code: "Period", ctrlKey: true, keyCode: 190 });
         expect(mockSdkContext.rightPanelStore.togglePanel).toHaveBeenCalledWith(null);
+    });
+
+    describe("printable keys while a room's composer is still to be drawn", () => {
+        beforeEach(() => composerKeyBuffer.reset());
+        afterEach(() => composerKeyBuffer.reset());
+
+        it("keeps them for that room instead of moving focus to a composer that is not there", () => {
+            getComponent();
+            const dispatched = vi.spyOn(defaultDispatcher, "dispatch");
+            composerKeyBuffer.expect("!a:server");
+
+            const typed = ["h", "i", "!"].map((key) => fireEvent.keyDown(document.body, { key }));
+
+            // Each default action is prevented, so a key is not typed a second time where focus is.
+            expect(typed).toEqual([false, false, false]);
+            expect(dispatched).not.toHaveBeenCalledWith(
+                expect.objectContaining({ action: Action.FocusSendMessageComposer }),
+                true,
+            );
+            expect(composerKeyBuffer.take("!a:server")).toBe("hi!");
+        });
+
+        it("moves focus to the composer as before once none is awaited, and leaves other keys alone", () => {
+            getComponent();
+            const dispatched = vi.spyOn(defaultDispatcher, "dispatch");
+            composerKeyBuffer.expect("!a:server");
+            // A dead key cannot be kept as a character.
+            fireEvent.keyDown(document.body, { key: "Dead" });
+            composerKeyBuffer.stopExpecting("!a:server");
+            expect(fireEvent.keyDown(document.body, { key: "x" })).toBe(true);
+
+            expect(dispatched).toHaveBeenCalledTimes(2);
+            expect(dispatched).toHaveBeenLastCalledWith(
+                expect.objectContaining({ action: Action.FocusSendMessageComposer }),
+                true,
+            );
+            expect(composerKeyBuffer.take("!a:server")).toBe("");
+        });
+
+        it("applies Backspace to what is kept for that room", () => {
+            getComponent();
+            const dispatched = vi.spyOn(defaultDispatcher, "dispatch");
+            composerKeyBuffer.expect("!a:server");
+            for (const key of "hey") fireEvent.keyDown(document.body, { key });
+
+            const backspace = fireEvent.keyDown(document.body, { key: "Backspace" });
+
+            expect(composerKeyBuffer.take("!a:server")).toBe("he");
+            expect(backspace).toBe(false);
+            expect(dispatched).not.toHaveBeenCalledWith(
+                expect.objectContaining({ action: Action.FocusSendMessageComposer }),
+                true,
+            );
+        });
+
+        it("keeps a paste for that room as plain text instead of moving focus to the composer on screen", () => {
+            const { container } = getComponent();
+            const dispatched = vi.spyOn(defaultDispatcher, "dispatch");
+            const clipboardData = { getData: (type: string) => (type === "text/plain" ? "pasted" : "") };
+            composerKeyBuffer.expect("!a:server");
+
+            // With nothing focused, and with something focused that takes no text.
+            const pastes = [document.body, container.firstElementChild!].map((target) =>
+                fireEvent.paste(target, { clipboardData }),
+            );
+
+            // Moving focus to the composer on screen would put the paste in the previous room's draft.
+            expect(dispatched).not.toHaveBeenCalledWith(
+                expect.objectContaining({ action: Action.FocusSendMessageComposer }),
+                true,
+            );
+            expect(composerKeyBuffer.take("!a:server")).toBe("pastedpasted");
+            expect(pastes).toEqual([false, false]);
+        });
     });
 });
