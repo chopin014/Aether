@@ -79,7 +79,8 @@ export class DesktopContactsViewModel
         // every room it applies, letting promises settle between rooms. Each rebuild looks at every room.
         setTimeout(() => {
             this.refreshQueued = false;
-            if (!this.isDisposed) this.refresh();
+            if (this.props.spaceStore) this.props.spaceStore.whenRoomsApplied(this.refresh);
+            else this.refresh();
         }, 0);
     };
 
@@ -98,6 +99,7 @@ export class DesktopContactsViewModel
     };
 
     private readonly refresh = (): void => {
+        if (this.isDisposed) return;
         const { client } = this.props;
         const map = new DMRoomMap(client);
         const blocked = new Set(client.getIgnoredUsers());
