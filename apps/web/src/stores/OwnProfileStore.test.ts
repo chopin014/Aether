@@ -9,8 +9,15 @@ Please see LICENSE files in the repository root for full details.
 // @vitest-environment happy-dom
 
 import { vi, describe, it, expect, beforeEach, afterEach, type MockedObject, type Mock } from "vitest";
-import { ClientEvent, type MatrixClient, MatrixError } from "matrix-js-sdk/src/matrix";
-import { stubClient } from "test-utils";
+import {
+    ClientEvent,
+    type MatrixClient,
+    MatrixError,
+    type MatrixEvent,
+    type RoomState,
+    RoomStateEvent,
+} from "matrix-js-sdk/src/matrix";
+import { mkMembership, stubClient } from "test-utils";
 
 import { OwnProfileStore } from "./OwnProfileStore";
 import { UPDATE_EVENT } from "./AsyncStore";
@@ -78,6 +85,71 @@ describe("OwnProfileStore", () => {
         expect(onUpdate).not.toHaveBeenCalled();
         expect(ownProfileStore.displayName).toBe(client.getSafeUserId());
         expect(ownProfileStore.avatarMxc).toBeNull();
+    });
+
+    describe("own member events", () => {
+        // Longer than the 200 ms the profile fetch is throttled by, so a fetch it held back has been made.
+        const afterThrottle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 250));
+        const ownMember = (name: string, url?: string): MatrixEvent =>
+            mkMembership({
+                event: true,
+                room: "!room:example.com",
+                user: client.getSafeUserId(),
+                mship: "join",
+                name,
+                url,
+            });
+        const emitState = (event: MatrixEvent, prevEvent: MatrixEvent | null): void => {
+            client.emit(RoomStateEvent.Events, event, {} as RoomState, prevEvent);
+        };
+
+        beforeEach(async () => {
+            client.getProfileInfo.mockResolvedValue({ displayname: "Name" });
+            await ownProfileStore.start();
+            await afterThrottle();
+            client.getProfileInfo.mockClear();
+        });
+
+        it("does not fetch the profile again as each room's state is loaded", async () => {
+            for (let i = 0; i < 30; i++) {
+                emitState(ownMember("Name"), null);
+                if (i % 10 === 9) await afterThrottle();
+            }
+            await afterThrottle();
+
+            expect(client.getProfileInfo).not.toHaveBeenCalled();
+        });
+
+        it("does not fetch the profile again when a room states the same name and avatar again", async () => {
+            emitState(ownMember("Name", "mxc://example.com/a"), ownMember("Name", "mxc://example.com/a"));
+            await afterThrottle();
+
+            expect(client.getProfileInfo).not.toHaveBeenCalled();
+        });
+
+        it("fetches the profile when a first member event in a room differs from the profile held", async () => {
+            // Such as the first room joined, from another device that changed the profile meanwhile.
+            client.getProfileInfo.mockResolvedValue({ displayname: "Elsewhere" });
+            emitState(ownMember("Elsewhere"), null);
+            await afterThrottle();
+
+            expect(client.getProfileInfo).toHaveBeenCalledTimes(1);
+            expect(ownProfileStore.displayName).toBe("Elsewhere");
+        });
+
+        it("fetches the profile when a room's member event changes the name or the avatar", async () => {
+            client.getProfileInfo.mockResolvedValue({ displayname: "New name" });
+            emitState(ownMember("New name"), ownMember("Name"));
+            await afterThrottle();
+
+            expect(client.getProfileInfo).toHaveBeenCalledTimes(1);
+            expect(ownProfileStore.displayName).toBe("New name");
+
+            emitState(ownMember("New name", "mxc://example.com/b"), ownMember("New name"));
+            await afterThrottle();
+
+            expect(client.getProfileInfo).toHaveBeenCalledTimes(2);
+        });
     });
 
     describe("userStatus", () => {
