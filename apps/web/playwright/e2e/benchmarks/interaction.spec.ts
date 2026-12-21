@@ -37,9 +37,11 @@ import {
     Api,
     cpuThrottleFromEnv,
     dismissToasts,
+    HomeserverTraffic,
     inBatches,
     type LongTaskWindow,
     startupMarks,
+    SYNC_URL,
     throttleCpu,
     watchLongTasks,
 } from "./benchPage";
@@ -71,8 +73,6 @@ const CATCH_UP_TO_DEVICE = 100;
 const SETTLE_MS = Number(process.env.AETHER_BENCHMARK_SETTLE_MS ?? 3000);
 // How long after a measured moment its long tasks still count, in milliseconds.
 const AFTER_MS = Number(process.env.AETHER_BENCHMARK_AFTER_MS ?? 300);
-// A sliding sync request's URL.
-const SYNC_URL = /\/org\.matrix\.simplified_msc3575\/sync\b/;
 // The custom type of the to-device messages the catch-up sends.
 const TO_DEVICE_TYPE = "org.aether.benchmark";
 
@@ -507,44 +507,6 @@ async function timeScrollPage(page: Page, roomId: string): Promise<Timing & { me
         ),
         messagesBack: topBefore - (await topMessage()),
     };
-}
-
-/** Counts of what reached the page from the homeserver, by when each response ended, in wall-clock milliseconds. */
-class HomeserverTraffic {
-    private responses: { url: string; endAt: number; bytes: Promise<number> }[] = [];
-
-    public constructor(page: Page, homeserverUrl: string) {
-        page.on("requestfinished", (request) => {
-            if (!request.url().startsWith(homeserverUrl)) return;
-            const timing = request.timing();
-            this.responses.push({
-                url: request.url(),
-                // Without a time for the response's end, the moment it is reported stands in for it.
-                endAt: timing.responseEnd >= 0 ? timing.startTime + timing.responseEnd : Date.now(),
-                bytes: request.sizes().then(
-                    (sizes) => sizes.responseBodySize,
-                    () => 0,
-                ),
-            });
-        });
-    }
-
-    public reset(): void {
-        this.responses = [];
-    }
-
-    /** What had arrived by `until`: sliding sync responses, key queries and response bytes. */
-    public async by(until: number): Promise<{ syncRequests: number; keyQueries: number; bytes: number }> {
-        const arrived = this.responses.filter((response) => response.endAt <= until);
-        return {
-            syncRequests: arrived.filter((response) => SYNC_URL.test(response.url)).length,
-            keyQueries: arrived.filter((response) => /\/keys\/query\b/.test(response.url)).length,
-            bytes: (await Promise.all(arrived.map((response) => response.bytes))).reduce(
-                (sum, bytes) => sum + bytes,
-                0,
-            ),
-        };
-    }
 }
 
 /**
