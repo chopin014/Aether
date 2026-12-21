@@ -291,14 +291,14 @@ describe("ServerNotifications", () => {
         const loud = channel("!loud:example.org");
         states.set(loud.roomId, RoomNotifState.AllMessagesLoud);
         client.emit(RoomEvent.MyMembership, loud, KnownMembership.Join, KnownMembership.Invite);
-        await flushQueues();
+        await settleArrivals();
         expect(states.get(loud.roomId)).toBe(RoomNotifState.AllMessagesLoud);
         // A channel the person joined before the server listed it gets the level once the server does.
         const early = new Room("!early:example.org", client, "@userId:matrix.org");
         vi.spyOn(early, "getMyMembership").mockReturnValue(KnownMembership.Join);
         rooms.set(early.roomId, early);
         client.emit(RoomEvent.MyMembership, early, KnownMembership.Join, KnownMembership.Invite);
-        await flushQueues();
+        await settleArrivals();
         expect(states.get(early.roomId)).toBeUndefined();
         const child = new MatrixEvent({
             type: EventType.SpaceChild,
@@ -313,7 +313,7 @@ describe("ServerNotifications", () => {
 
         const already = channel("!already:example.org");
         client.emit(RoomEvent.MyMembership, already, KnownMembership.Join, KnownMembership.Join);
-        await flushQueues();
+        await settleArrivals();
         expect(states.get(already.roomId)).toBeUndefined();
     });
 
@@ -334,7 +334,7 @@ describe("ServerNotifications", () => {
         client.emit(RoomEvent.MyMembership, later, KnownMembership.Join, KnownMembership.Invite);
         finish();
         await changing;
-        await flushQueues();
+        await settleArrivals();
         expect(states.get(later.roomId)).toBeUndefined();
         expect(getServerNotificationLevel(space)).toBe("all");
     });
@@ -350,6 +350,35 @@ describe("ServerNotifications", () => {
         const later = channel("!later:example.org");
         client.emit(RoomEvent.MyMembership, later, KnownMembership.Join, KnownMembership.Invite);
         await vi.waitFor(() => expect(states.get(later.roomId)).toBe(RoomNotifState.MentionsOnly));
+    });
+
+    it("asks the server nothing at start for channels there is nothing to do for", async () => {
+        ServerNotificationDefaults.instance.watch(client);
+        // Every channel arrives as joined at start, with no membership before it.
+        const arrive = (): void => {
+            for (const room of rooms.values()) client.emit(RoomEvent.MyMembership, room, KnownMembership.Join);
+        };
+        for (let i = 0; i < 40; i++) channel(`!channel${i}:example.org`);
+        arrive();
+        await settleArrivals();
+        expect(serverCopy.fetchRoomAccountData).not.toHaveBeenCalled();
+
+        // A server with a level, which its channels already have.
+        setLevel("mentions");
+        for (const roomId of rooms.keys()) states.set(roomId, RoomNotifState.MentionsOnly);
+        arrive();
+        await settleArrivals();
+        expect(serverCopy.fetchRoomAccountData).not.toHaveBeenCalled();
+    });
+
+    it("asks once for all of a server's channels that arrive together", async () => {
+        ServerNotificationDefaults.instance.watch(client);
+        setLevel("mentions");
+        for (let i = 0; i < 40; i++) channel(`!channel${i}:example.org`);
+        for (const room of rooms.values()) client.emit(RoomEvent.MyMembership, room, KnownMembership.Join);
+        await vi.waitFor(() => expect(states.get("!channel39:example.org")).toBe(RoomNotifState.MentionsOnly));
+        expect([...rooms.keys()].every((roomId) => states.get(roomId) === RoomNotifState.MentionsOnly)).toBe(true);
+        expect(serverCopy.fetchRoomAccountData).toHaveBeenCalledTimes(1);
     });
 
     it("stops waiting for a server operation when the person logs out", async () => {
@@ -368,6 +397,12 @@ describe("ServerNotifications", () => {
         await expect(muteServer(space, null)).rejects.toBeInstanceOf(StoppedError);
         expect(client.setRoomAccountData).not.toHaveBeenCalled();
     });
+
+    /** Let channels that just arrived be looked at, and what that queued run. */
+    async function settleArrivals(): Promise<void> {
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        await flushQueues();
+    }
 
     /** Let the server's queued operations run. */
     async function flushQueues(): Promise<void> {
