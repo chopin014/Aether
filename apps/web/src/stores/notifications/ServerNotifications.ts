@@ -238,6 +238,7 @@ export class ServerNotificationDefaults {
         this.client = client;
         client.on(RoomEvent.MyMembership, this.onMembership);
         client.on(RoomStateEvent.Events, this.onStateEvent);
+        client.on(RoomEvent.AccountData, this.onRoomAccountData);
         this.dispatcherRef = defaultDispatcher.register(this.onAction);
     }
 
@@ -245,6 +246,7 @@ export class ServerNotificationDefaults {
     public stop(): void {
         this.client?.off(RoomEvent.MyMembership, this.onMembership);
         this.client?.off(RoomStateEvent.Events, this.onStateEvent);
+        this.client?.off(RoomEvent.AccountData, this.onRoomAccountData);
         this.client = undefined;
         clearTimeout(this.settleTimer);
         this.settleTimer = undefined;
@@ -341,6 +343,13 @@ export class ServerNotificationDefaults {
         const via = event.getContent().via;
         if (!space || !room || !Array.isArray(via) || via.length === 0) return;
         this.list(space, room);
+        this.schedule();
+    };
+
+    /** A server's settings arriving for the first time, such as at start after its channels were looked at. */
+    private readonly onRoomAccountData = (event: MatrixEvent, room: Room, previous?: MatrixEvent): void => {
+        if (event.getType() !== SERVER_NOTIFICATIONS_ACCOUNT_DATA_TYPE || previous || !room.isSpaceRoom()) return;
+        for (const channel of serverChannels(room)) this.list(room, channel);
         this.schedule();
     };
 

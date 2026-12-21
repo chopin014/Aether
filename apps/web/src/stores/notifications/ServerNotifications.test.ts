@@ -371,6 +371,18 @@ describe("ServerNotifications", () => {
         expect(serverCopy.fetchRoomAccountData).not.toHaveBeenCalled();
     });
 
+    it("gives a channel its server's level when the server's settings arrive only after it", async () => {
+        ServerNotificationDefaults.instance.watch(client);
+        const early = channel("!early:example.org");
+        client.emit(RoomEvent.MyMembership, early, KnownMembership.Join);
+        await settleArrivals();
+        expect(states.get(early.roomId)).toBeUndefined();
+
+        setLevel("mentions");
+        client.emit(RoomEvent.AccountData, space.getAccountData(SERVER_NOTIFICATIONS_ACCOUNT_DATA_TYPE)!, space);
+        await vi.waitFor(() => expect(states.get(early.roomId)).toBe(RoomNotifState.MentionsOnly));
+    });
+
     it("asks once for all of a server's channels that arrive together", async () => {
         ServerNotificationDefaults.instance.watch(client);
         setLevel("mentions");
