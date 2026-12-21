@@ -272,6 +272,17 @@ describe("Permalinks", function () {
         expect(creator.serverCandidates!.length).toBe(0);
     });
 
+    it("should answer at once for an ACL that would take a regular expression forever", function () {
+        const roomId = "!fake:example.org";
+        const room = mockRoom(roomId, [makeMemberWithPL(roomId, `@alice:${"a".repeat(48)}.com`, 100)], {
+            deny: ["a*".repeat(20) + "b"],
+            allow: ["*"],
+        });
+        const creator = new RoomPermalinkCreator(room);
+        creator.load();
+        expect(creator.serverCandidates).toEqual([`${"a".repeat(48)}.com`]);
+    });
+
     it("should not consider servers not allowed by ACLs", function () {
         const roomId = "!fake:example.org";
         const room = mockRoom(
