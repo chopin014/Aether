@@ -2382,3 +2382,6 @@ export class SlidingSyncManager {
         SlidingSyncManager.serverSupportsSlidingSync = false;
     }
 }
+
+// For debugging in the console, like the client peg: the connection, its saved data and its counts.
+window.mxSlidingSyncManager = SlidingSyncManager.instance;

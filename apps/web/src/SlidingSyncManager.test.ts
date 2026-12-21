@@ -92,6 +92,10 @@ describe("SlidingSyncManager", () => {
         fetchMock.get("https://proxy/client/server.json", {});
     });
 
+    it("is reachable from the console, like the client peg", () => {
+        expect(window.mxSlidingSyncManager).toBe(SlidingSyncManager.instance);
+    });
+
     describe("adaptive initial timeline", () => {
         const roomId = "!adaptive:example.org";
         const userId = "@alice:example.org";

@@ -624,18 +624,23 @@ describe("checkpointed sliding sync", () => {
         expect(scopes).toEqual(expect.arrayContaining([{ ts: 3 }, { ts: 4, thread_id: "main" }]));
     });
 
-    it("aborts all puts on quota failure, then clears the previous position", async () => {
+    it.each([
+        ["the position", "QuotaExceededError"],
+        ["a room", "DataCloneError"],
+    ])("aborts all puts when writing %s fails with %s, then clears the previous position", async (what, name) => {
         const cache = await seed();
         const seq = cache.beginResponse();
+        // The removal comes first, so a failing room write has an earlier change to undo.
+        cache.forgetRooms([other]);
         cache.observeRoomData(roomId, data({ timeline: [message("$b")] }));
         cache.observeAccountData(account("new"));
-        cache.forgetRooms([other]);
         const put = IDBObjectStore.prototype.put;
         vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (this: IDBObjectStore, value, key) {
-            if (key === "resume") throw new DOMException("quota", "QuotaExceededError");
+            const failing = what === "a room" ? this.name === "rooms" : key === "resume";
+            if (failing) throw new DOMException("cannot write", name);
             return put.call(this, value, key);
         });
-        await expect(cache.commitResponse(seq, response("two"))).rejects.toThrow("quota");
+        await expect(cache.commitResponse(seq, response("two"))).rejects.toMatchObject({ name });
         expect(cache.checkpoint).toBeUndefined();
         const after = await read();
         expect(after.cache.checkpoint).toBeUndefined();
