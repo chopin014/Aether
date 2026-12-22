@@ -34,7 +34,7 @@ exports[`AppTile > destroys non-persisted right panel widget on room change 1`] 
           />
         </div>
         <button
-          aria-labelledby="react-use-id-2"
+          aria-label="Close"
           class="_icon-button"
           data-kind="secondary"
           data-testid="base-card-close-button"
@@ -350,7 +350,7 @@ exports[`AppTile > for a pinned widget > should render permission request 1`] = 
               Using this widget may share data 
               <div
                 aria-describedby="react-use-id-2"
-                aria-labelledby="react-use-id-3"
+                aria-label="Any of the following data may be shared:"
                 class="mx_TextWithTooltip_target mx_TextWithTooltip_target--helpIcon"
               >
                 <svg

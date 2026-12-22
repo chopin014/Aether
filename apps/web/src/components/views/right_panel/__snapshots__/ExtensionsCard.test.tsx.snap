@@ -20,7 +20,7 @@ exports[`<ExtensionsCard /> > should render empty state 1`] = `
         </p>
       </div>
       <button
-        aria-labelledby="react-use-id-1"
+        aria-label="Close"
         class="_icon-button"
         data-kind="secondary"
         data-testid="base-card-close-button"
@@ -122,7 +122,7 @@ exports[`<ExtensionsCard /> > should render widgets 1`] = `
         </p>
       </div>
       <button
-        aria-labelledby="react-use-id-1"
+        aria-label="Close"
         class="_icon-button"
         data-kind="secondary"
         data-testid="base-card-close-button"

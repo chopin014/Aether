@@ -466,6 +466,23 @@ for (const protocol of ["regular", "sliding"] as const) {
                     }
                 }
             });
+            // One click on a server, which reopens the channel last opened in it. The switches above also click a
+            // channel, so they count two clicks and what the test spends between them.
+            await step("server returns", async () => {
+                const channel = (RUNS - 1) % SERVER_SWITCH_CHANNELS;
+                for (let run = 0; run < RUNS; run++) {
+                    for (const space of seeded.spaces) {
+                        await measureClick(
+                            page,
+                            samples,
+                            "server switch: one click",
+                            () =>
+                                rail.getByLabel(space.name, { exact: true }).first().click({ timeout: CLICK_TIMEOUT }),
+                            space.channels[channel],
+                        );
+                    }
+                }
+            });
             await step("channel switches", async () => {
                 const space = seeded.spaces[0];
                 await dismissToasts(page);

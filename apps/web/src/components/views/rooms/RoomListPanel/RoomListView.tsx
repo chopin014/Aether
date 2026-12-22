@@ -21,6 +21,7 @@ import { KeyBindingAction } from "../../../../accessibility/KeyboardShortcuts";
 import { Landmark, LandmarkNavigation } from "../../../../accessibility/LandmarkNavigation";
 import { RoomListViewModel } from "../../../../viewmodels/room-list/RoomListViewModel";
 import { SDKContext } from "../../../../contexts/SDKContext.ts";
+import { rememberStartupFilesSoon } from "../../../../performance/StartupFiles";
 import { markStartup } from "../../../../performance/StartupTimings";
 
 /**
@@ -43,7 +44,10 @@ export function RoomListView(): JSX.Element {
     useEffect(() => {
         const markWhenShown = (): void => {
             if (vm.getSnapshot().isLoadingRooms) return;
-            requestAnimationFrame(() => markStartup("chats_shown"));
+            requestAnimationFrame(() => {
+                markStartup("chats_shown");
+                rememberStartupFilesSoon();
+            });
             unsubscribe();
         };
         const unsubscribe = vm.subscribe(markWhenShown);
