@@ -409,6 +409,17 @@ export default class SpaceStore extends AsyncStoreWithClient<EmptyObject> {
     }
 
     /**
+     * Note that someone is likely to switch to a space soon, such as by pointing at its button: the history of the room
+     * it opens is fetched in the background.
+     * @param space - The space they may switch to.
+     */
+    public noteIntentToSwitch(space: SpaceKey): void {
+        if (space === this.activeSpace) return;
+        const roomId = this.getLastSelectedRoomIdForSpace(space);
+        if (roomId) this.sdkContext.slidingSyncManager.prefetchRoom(roomId);
+    }
+
+    /**
      * Returns the room-id of the last active room in a given space.
      * This is the room that would be opened when you switch to a given space.
      * @param space The space you're interested in.

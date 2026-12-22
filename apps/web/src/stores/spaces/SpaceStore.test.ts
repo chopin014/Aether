@@ -1281,6 +1281,17 @@ describe("SpaceStore", () => {
             expect(getCurrentRoom()).toBe(space2);
         });
 
+        it("fetches the room a space opens once someone is likely to switch to it", () => {
+            const prefetch = vi.spyOn(sdkContext.slidingSyncManager, "prefetchRoom");
+            store.setActiveSpace(space1);
+            viewRoom(room1);
+            store.noteIntentToSwitch(space1);
+            expect(prefetch).not.toHaveBeenCalled();
+            store.setActiveSpace(space2);
+            store.noteIntentToSwitch(space1);
+            expect(prefetch).toHaveBeenCalledExactlyOnceWith(room1);
+        });
+
         it("last viewed room in target space is in the current space", async () => {
             store.setActiveSpace(space1);
             viewRoom(room2);
