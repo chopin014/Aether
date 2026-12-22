@@ -37,7 +37,7 @@ import { DefaultTagID } from "../../stores/room-list-v3/skip-list/tag";
 import dispatcher from "../../dispatcher/dispatcher";
 import { Action } from "../../dispatcher/actions";
 import { CallStore, CallStoreEvent } from "../../stores/CallStore";
-import { CallEvent, ConnectionState, ElementCall, type Call } from "../../models/Call";
+import { CallEvent, ConnectionState, ElementCall, NO_SCREEN_SHARE, type Call } from "../../models/Call";
 import { emptyCallConnectionStats } from "../../models/CallConnectionStats";
 import { RoomListItemViewModel } from "./RoomListItemViewModel";
 import * as RoomNotifs from "../../RoomNotifs";
@@ -466,6 +466,7 @@ describe("RoomListItemViewModel", () => {
             speakingUserIds: new Set<string>(),
             soundboardUserIds: new Set<string>(),
             voiceStates: new Map<string, VoiceState>(),
+            deviceJoinedAt: (): number | undefined => undefined,
         });
         vi.mocked(CallStore.instance.getCall).mockReturnValue(call as unknown as Call);
         viewModel = new RoomListItemViewModel({ room, client: matrixClient, isServerChannel: true });
@@ -481,7 +482,90 @@ describe("RoomListItemViewModel", () => {
         });
         room.currentState.setStateEvents([published]);
         room.emit(RoomStateEvent.Events, published, room.currentState, null);
-        expect(viewModel.getSnapshot().callParticipants?.[0]).toMatchObject({ isMuted: true, isDeafened: true });
+        expect(viewModel.getSnapshot().callParticipants?.[0]).toMatchObject({
+            isMuted: true,
+            isDeafened: true,
+            isScreenSharing: false,
+        });
+
+        const sharing = new MatrixEvent({
+            type: VOICE_STATE_EVENT_TYPE,
+            state_key: "_@alice:server_ALICE",
+            sender: "@alice:server",
+            room_id: room.roomId,
+            event_id: "$alice-sharing",
+            content: { muted: false, deafened: false, screensharing: true },
+        });
+        room.currentState.setStateEvents([sharing]);
+        room.emit(RoomStateEvent.Events, sharing, room.currentState, null);
+        expect(viewModel.getSnapshot().callParticipants?.[0]).toMatchObject({ isScreenSharing: true });
+
+        // Leaving clears the state, so nobody is left marked LIVE.
+        const left = new MatrixEvent({
+            type: VOICE_STATE_EVENT_TYPE,
+            state_key: "_@alice:server_ALICE",
+            sender: "@alice:server",
+            room_id: room.roomId,
+            event_id: "$alice-left",
+            content: {},
+        });
+        room.currentState.setStateEvents([left]);
+        room.emit(RoomStateEvent.Events, left, room.currentState, null);
+        expect(viewModel.getSnapshot().callParticipants?.[0]).toMatchObject({ isScreenSharing: false });
+    });
+
+    it("does not show a state a device left behind before its current visit to the call", () => {
+        const getValue = vi.mocked(SettingsStore.getValue).getMockImplementation()!;
+        vi.mocked(SettingsStore.getValue).mockImplementation((setting, ...args) =>
+            setting === "feature_desktop_shell" ? true : getValue(setting, ...args),
+        );
+        vi.spyOn(room, "isCallRoom").mockReturnValue(true);
+        const alice = new RoomMember(room.roomId, "@alice:server");
+        // Alice shared her screen, her client crashed, and the device rejoined later on a client that does not
+        // publish its state.
+        const leftBehind = new MatrixEvent({
+            type: VOICE_STATE_EVENT_TYPE,
+            state_key: "_@alice:server_ALICE",
+            sender: "@alice:server",
+            room_id: room.roomId,
+            event_id: "$alice-sharing",
+            origin_server_ts: 1_000,
+            content: { muted: true, deafened: true, screensharing: true },
+        });
+        room.currentState.setStateEvents([leftBehind]);
+        const deviceJoinedAt = vi.fn((userId: string, deviceId: string): number | undefined =>
+            userId === alice.userId && deviceId === "ALICE" ? 5_000 : undefined,
+        );
+        const call = Object.assign(new EventEmitter(), {
+            participants: new Map([[alice, new Set(["ALICE"])]]),
+            connected: false,
+            callType: CallType.Voice,
+            speakingUserIds: new Set<string>(),
+            soundboardUserIds: new Set<string>(),
+            voiceStates: new Map<string, VoiceState>(),
+            deviceJoinedAt,
+        });
+        vi.mocked(CallStore.instance.getCall).mockReturnValue(call as unknown as Call);
+        viewModel = new RoomListItemViewModel({ room, client: matrixClient, isServerChannel: true });
+        expect(viewModel.getSnapshot().callParticipants?.[0]).toMatchObject({
+            isMuted: false,
+            isDeafened: false,
+            isScreenSharing: false,
+        });
+
+        // What the device says during this visit counts.
+        const current = new MatrixEvent({
+            type: VOICE_STATE_EVENT_TYPE,
+            state_key: "_@alice:server_ALICE",
+            sender: "@alice:server",
+            room_id: room.roomId,
+            event_id: "$alice-now",
+            origin_server_ts: 6_000,
+            content: { muted: false, deafened: false, screensharing: true },
+        });
+        room.currentState.setStateEvents([current]);
+        room.emit(RoomStateEvent.Events, current, room.currentState, null);
+        expect(viewModel.getSnapshot().callParticipants?.[0]).toMatchObject({ isScreenSharing: true });
     });
 
     it("marks participants a moderator muted or deafened in the server, and follows changes", () => {
@@ -614,6 +698,7 @@ describe("RoomListItemViewModel", () => {
             speakingUserIds: new Set<string>(),
             soundboardUserIds: new Set<string>(),
             voiceStates: new Map<string, VoiceState>(),
+            screenShare: NO_SCREEN_SHARE,
         });
         vi.mocked(CallStore.instance.getCall).mockReturnValue(call as unknown as Call);
         const profileListeners = room.listeners(RoomStateEvent.Members);
@@ -630,8 +715,16 @@ describe("RoomListItemViewModel", () => {
                 isLocallyMuted: false,
                 isServerMuted: false,
                 isServerDeafened: false,
+                isScreenSharing: false,
             },
         ]);
+        // In the call, screen sharing follows the call itself rather than what was published.
+        call.screenShare = { ...NO_SCREEN_SHARE, available: true, remoteSharerIds: [alice.userId] };
+        call.emit(CallEvent.ScreenShare, call.screenShare);
+        expect(viewModel.getSnapshot().callParticipants?.[0].isScreenSharing).toBe(true);
+        call.screenShare = { ...NO_SCREEN_SHARE, available: true };
+        call.emit(CallEvent.ScreenShare, call.screenShare);
+        expect(viewModel.getSnapshot().callParticipants?.[0].isScreenSharing).toBe(false);
         call.voiceStates = new Map([[alice.userId, { userId: alice.userId, muted: true, deafened: true }]]);
         call.emit(CallEvent.VoiceStates, call.voiceStates);
         expect(viewModel.getSnapshot().callParticipants?.[0]).toMatchObject({ isMuted: true, isDeafened: true });
@@ -677,6 +770,61 @@ describe("RoomListItemViewModel", () => {
         expect(call.listenerCount(CallEvent.Participants)).toBe(0);
         expect(call.listenerCount(CallEvent.SpeakingUsers)).toBe(0);
         expect(call.listenerCount(CallEvent.VoiceStates)).toBe(0);
+        expect(call.listenerCount(CallEvent.ScreenShare)).toBe(0);
+    });
+
+    it("marks the user LIVE in their own call while they share their screen", () => {
+        const getValue = vi.mocked(SettingsStore.getValue).getMockImplementation()!;
+        vi.mocked(SettingsStore.getValue).mockImplementation((setting, ...args) =>
+            setting === "feature_desktop_shell" ? true : getValue(setting, ...args),
+        );
+        vi.spyOn(room, "isCallRoom").mockReturnValue(true);
+        const me = new RoomMember(room.roomId, matrixClient.getUserId()!);
+        const call = Object.assign(new EventEmitter(), {
+            participants: new Map([[me, new Set(["ME"])]]),
+            connected: true,
+            callType: CallType.Voice,
+            speakingUserIds: new Set<string>(),
+            soundboardUserIds: new Set<string>(),
+            voiceStates: new Map<string, VoiceState>(),
+            screenShare: NO_SCREEN_SHARE,
+        });
+        vi.mocked(CallStore.instance.getCall).mockReturnValue(call as unknown as Call);
+        viewModel = new RoomListItemViewModel({ room, client: matrixClient, isServerChannel: true });
+        expect(viewModel.getSnapshot().callParticipants?.[0].isScreenSharing).toBe(false);
+
+        call.screenShare = { ...NO_SCREEN_SHARE, available: true, sharing: true };
+        call.emit(CallEvent.ScreenShare, call.screenShare);
+        expect(viewModel.getSnapshot().callParticipants?.[0].isScreenSharing).toBe(true);
+    });
+
+    it("marks the user LIVE in their own call while another of their devices shares its screen", () => {
+        const getValue = vi.mocked(SettingsStore.getValue).getMockImplementation()!;
+        vi.mocked(SettingsStore.getValue).mockImplementation((setting, ...args) =>
+            setting === "feature_desktop_shell" ? true : getValue(setting, ...args),
+        );
+        vi.spyOn(room, "isCallRoom").mockReturnValue(true);
+        const me = new RoomMember(room.roomId, matrixClient.getUserId()!);
+        const call = Object.assign(new EventEmitter(), {
+            participants: new Map([[me, new Set(["DESK", "PHONE"])]]),
+            connected: true,
+            callType: CallType.Voice,
+            speakingUserIds: new Set<string>(),
+            soundboardUserIds: new Set<string>(),
+            voiceStates: new Map<string, VoiceState>(),
+            screenShare: NO_SCREEN_SHARE,
+        });
+        vi.mocked(CallStore.instance.getCall).mockReturnValue(call as unknown as Call);
+        viewModel = new RoomListItemViewModel({ room, client: matrixClient, isServerChannel: true });
+
+        // This device is not sharing, the phone is.
+        call.screenShare = { ...NO_SCREEN_SHARE, available: true, remoteSharerIds: [me.userId] };
+        call.emit(CallEvent.ScreenShare, call.screenShare);
+        expect(viewModel.getSnapshot().callParticipants?.[0].isScreenSharing).toBe(true);
+
+        call.screenShare = { ...NO_SCREEN_SHARE, available: true };
+        call.emit(CallEvent.ScreenShare, call.screenShare);
+        expect(viewModel.getSnapshot().callParticipants?.[0].isScreenSharing).toBe(false);
     });
 
     it("replaces speaking listeners when the room's call changes", () => {

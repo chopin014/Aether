@@ -18,6 +18,7 @@ import {
 } from "../LiveIcons";
 import { type VoiceVideoDevice } from "../DesktopVoiceVideoSettingsView/DeviceSelect";
 import { SoundboardIcon, SoundboardView, type SoundboardViewModel } from "../SoundboardView";
+import { LiveBadge } from "../LiveBadge";
 import styles from "./DesktopVoiceControlsView.module.css";
 
 /** A microphone or speaker the device menus offer. */
@@ -245,6 +246,9 @@ export function DesktopVoiceConnectionView({ vm }: { vm: DesktopVoiceControlsVie
                     ? _t("desktop|voice|connection_poor")
                     : _t("desktop|voice|connected");
     const location = spaceName ? `${roomName} / ${spaceName}` : (roomName ?? "");
+    const identityLabel = screenSharing
+        ? _t("desktop|voice|connection_live", { status, location })
+        : `${status} ${location}`;
     return (
         <div className={styles.connection} data-voice-connected={roomName ? true : undefined} data-tone={tone}>
             {roomName && (
@@ -268,15 +272,19 @@ export function DesktopVoiceConnectionView({ vm }: { vm: DesktopVoiceControlsVie
                         <button
                             className={styles.callIdentity}
                             type="button"
-                            aria-label={`${status} ${location}`}
+                            aria-label={identityLabel}
                             onClick={vm.showCall}
                         >
                             <Text as="span" className={styles.connectedLabel} size="md" weight="medium" role="status">
                                 {status}
                             </Text>
-                            <Text as="span" size="xs" className={styles.callLocation}>
-                                {location}
-                            </Text>
+                            <span className={styles.locationLine}>
+                                {/* While sharing, the user is live to everyone in the channel, as they see them. */}
+                                {screenSharing && <LiveBadge aria-hidden="true" data-testid="voice-live" />}
+                                <Text as="span" size="xs" className={styles.callLocation}>
+                                    {location}
+                                </Text>
+                            </span>
                         </button>
                         <IconButton
                             ref={noiseButton}

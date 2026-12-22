@@ -27,6 +27,7 @@ import { type RoomNotifState } from "./RoomNotifs";
 import styles from "./RoomListItemView.module.css";
 import { type ChannelMenuViewModel } from "../../../../desktop/ChannelMenuView";
 import { VoiceUserMenuView, type VoiceUserMenuViewModel } from "../../../../desktop/VoiceUserMenuView";
+import { LiveBadge } from "../../../../desktop/LiveBadge";
 import { useViewModel, type ViewModel } from "../../../../core/viewmodel";
 import { type UserStatus } from "../../../../core/userStatus";
 import { _t } from "../../../../core/i18n/i18n";
@@ -160,6 +161,8 @@ export interface RoomListItemViewSnapshot {
         isServerDeafened?: boolean;
         /** Whether this is the user, still connecting to the call: shown dimmed until their media is up. */
         isConnecting?: boolean;
+        /** Whether the participant is sharing their screen in the call, marked LIVE beside their name. */
+        isScreenSharing?: boolean;
     }[];
     /**
      * Whether the user may move the people in this voice channel's call to another voice channel, by dragging them
@@ -292,7 +295,13 @@ type CallParticipant = NonNullable<RoomListItemViewSnapshot["callParticipants"]>
  * A participant's accessible name. Their state is folded into it rather than announced through a live
  * region, so screen readers only hear it when the participant is focused.
  */
-function participantLabel({
+function participantLabel(participant: CallParticipant): string {
+    const label = participantVoiceLabel(participant);
+    return participant.isScreenSharing ? _t("desktop|voice|participant_live", { label }) : label;
+}
+
+/** A participant's name with what they hear and say folded in. */
+function participantVoiceLabel({
     name,
     isSpeaking,
     isMuted,
@@ -621,6 +630,7 @@ export const RoomListItemView = memo(function RoomListItemView({
                             />
                         </span>
                         <span className={styles.participantName}>{participant.name}</span>
+                        {participant.isScreenSharing && <LiveBadge aria-hidden="true" data-testid="participant-live" />}
                         <ParticipantVoiceStatus
                             muted={participant.isMuted}
                             deafened={participant.isDeafened}

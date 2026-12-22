@@ -50,6 +50,7 @@ import {
     type RemotePlayViewModel,
 } from "../RemotePlayView";
 import { AnimatedDeviceIcon, HangUpIcon, ReactionIcon, ScreenShareIcon, ShareComputerIcon } from "../LiveIcons";
+import { LiveBadge } from "../LiveBadge";
 import { VoicePopover } from "../DesktopVoiceControlsView/VoicePopover";
 import {
     type DesktopProfileAppearance,
@@ -142,6 +143,8 @@ export interface DesktopCallStageParticipantTile {
     readonly video: DesktopCallStageVideoAttachment | null;
     /** Whether this user muted the person for themselves only. */
     readonly locallyMuted: boolean;
+    /** The tile of the screen the person is sharing, if they are: their tile is marked LIVE and opens it. */
+    readonly screenShareTileId?: string;
 }
 
 /** Someone in a conversation who is not in its call: being rung, or able to be rung again. */
@@ -709,7 +712,7 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
                 )}
                 <div className={styles.tileTopBar}>
                     <div className={styles.tileBadgeGroup}>
-                        <span className={styles.liveBadge}>{_t("desktop|call_stage|live_badge")}</span>
+                        <LiveBadge size="medium" />
                         {tile.local && <span className={styles.qualityBadge}>{qualityLabel}</span>}
                     </div>
                     {!preview && (
@@ -948,6 +951,10 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
 
     const renderParticipantTile = (tile: DesktopCallStageParticipantTile, isSpotlight: boolean): JSX.Element => {
         const isMenuOpen = snapshot.openTileMenuId === tile.id;
+        const streamTileId = tile.screenShareTileId;
+        const watchLabel = tile.local
+            ? _t("desktop|call_stage|show_your_stream")
+            : _t("desktop|call_stage|watch_stream", { name: tile.displayName });
         return (
             <ParticipantSurface
                 key={tile.id}
@@ -1010,7 +1017,24 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
                             </div>
                         )}
                         <div className={styles.tileTopBar}>
-                            <div />
+                            {streamTileId ? (
+                                // Marks the person as sharing, and takes the user to what they share.
+                                <button
+                                    type="button"
+                                    className={styles.liveButton}
+                                    aria-label={watchLabel}
+                                    title={watchLabel}
+                                    data-testid={`participant-live-${tile.userId}`}
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        vm.setSpotlightTileId(streamTileId);
+                                    }}
+                                >
+                                    <LiveBadge size="medium" aria-hidden="true" />
+                                </button>
+                            ) : (
+                                <div />
+                            )}
                             <div className={styles.tileActions}>
                                 <button
                                     type="button"
