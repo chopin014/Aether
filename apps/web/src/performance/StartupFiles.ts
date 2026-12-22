@@ -69,3 +69,8 @@ export function rememberStartupFiles(): void {
         logger.warn("Could not remember the files of this start", e);
     }
 }
+
+/** Do {@link rememberStartupFiles} a little later, when the open room and its files are there and the app is less busy. */
+export function rememberStartupFilesSoon(): void {
+    setTimeout(rememberStartupFiles, 2000);
+}
