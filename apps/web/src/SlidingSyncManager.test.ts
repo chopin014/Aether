@@ -636,6 +636,46 @@ describe("SlidingSyncManager", () => {
         },
     );
 
+    it("asks who the people in a call are, unless they are known, left or their membership expired", async () => {
+        const sync = (await manager.setup(client))!;
+        const roomId = "!voice:example.org";
+        const room = mkStubRoom(roomId, "Voice", client);
+        vi.mocked(client.getRoom).mockImplementation((id) => (id === roomId ? room : null));
+        const membership = (user: string, content: object, age = 0): MatrixEvent =>
+            new MatrixEvent({
+                type: EventType.GroupCallMemberPrefix,
+                state_key: `_${user}_DEVICE`,
+                sender: user,
+                room_id: roomId,
+                origin_server_ts: Date.now() - age,
+                content,
+            });
+        const inCall = { application: "m.call", expires: 60_000 };
+        const memberships = [
+            membership("@known:example.org", inCall),
+            membership("@unknown:example.org", inCall),
+            membership("@left:example.org", {}),
+            membership("@expired:example.org", inCall, 120_000),
+        ];
+        vi.mocked(room.currentState.getStateEvents).mockReturnValue(memberships as any);
+        vi.mocked(room.getMember).mockImplementation((user) => (user === "@known:example.org" ? ({} as any) : null));
+        const read = vi.spyOn(manager, "readRoomState").mockRejectedValue(new Error("offline"));
+        const answer = (events: MatrixEvent[]): MSC3575SlidingSyncResponse =>
+            ({
+                pos: "one",
+                lists: {},
+                extensions: {},
+                rooms: { [roomId]: { required_state: events.map((event) => event.event), timeline: [] } },
+            }) as unknown as MSC3575SlidingSyncResponse;
+
+        sync.emit(SlidingSyncEvent.Lifecycle, SlidingSyncState.Complete, answer([]));
+        expect(read).not.toHaveBeenCalled();
+        sync.emit(SlidingSyncEvent.Lifecycle, SlidingSyncState.Complete, answer(memberships));
+        expect(read.mock.calls).toEqual([
+            [client, roomId, { type: EventType.RoomMember, stateKey: "@unknown:example.org" }],
+        ]);
+    });
+
     describe("while the first request is under way", () => {
         const nearby = "!nearby:example.org";
         let sync: SlidingSync;
