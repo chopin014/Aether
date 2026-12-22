@@ -65,7 +65,7 @@ import {
     type SlidingSyncSnapshot,
 } from "matrix-js-sdk/src/sliding-sync";
 import { logger } from "matrix-js-sdk/src/logger";
-import { DEFAULT_EXPIRE_DURATION } from "matrix-js-sdk/src/matrixrtc/CallMembership";
+import { DEFAULT_EXPIRE_DURATION } from "matrix-js-sdk/src/matrixrtc";
 import { sleep } from "matrix-js-sdk/src/utils";
 
 import SettingsStore from "./settings/SettingsStore";
@@ -394,7 +394,7 @@ export class SlidingSyncManager {
     private readQueue: Array<() => void> = [];
     private flushQueued = false;
     private flushTimer?: ReturnType<typeof setTimeout>;
-    // Whether subscriptions changed while the connection's first request was under way.
+    // Whether subscriptions changed while the server was working out an answer; see flush.
     private flushHeld = false;
     // The Space whose channels are subscribed, the rooms met walking its tree, and the Space asked for before the
     // connection existed.
@@ -744,21 +744,24 @@ export class SlidingSyncManager {
     };
 
     /**
-     * Apply subscription changes, but not while the connection's first request is under way. A change cancels the
-     * request, and the first one brings the whole start: sent again for each change, its answer would come that much
-     * later. Only a room someone opened that has nothing to show yet is worth that.
+     * Apply subscription changes, but not while the server is working out an answer. A change cancels the request, so
+     * changes that follow each other, as at the start, would keep putting its answer off. They go with the next request
+     * instead, unless someone waits for a room that has no subscription yet. The first request brings the whole start,
+     * so only an opened room with nothing to show is worth sending that again.
      */
     private flush(): void {
         const slidingSync = this.slidingSync;
         if (!slidingSync) return;
-        const opened = this.viewLease?.roomId;
-        const waitingForRoom =
-            !!opened && !this.client?.getRoom(opened) && !slidingSync.getRoomSubscriptions().has(opened);
-        this.flushHeld = slidingSync.aetherAwaitingFirstAnswer && !waitingForRoom;
+        const subscribed = slidingSync.aetherAnswerDue ? slidingSync.getRoomSubscriptions() : undefined;
+        const waitedFor = [this.viewLease?.roomId, ...this.callLeases.keys()].some(
+            (roomId) =>
+                roomId && !subscribed?.has(roomId) && (this.answeredConnection || !this.client?.getRoom(roomId)),
+        );
+        this.flushHeld = !!subscribed && !waitedFor;
         if (!this.flushHeld) this.applySubscriptions(slidingSync);
     }
 
-    /** Apply the changes held for the first request, now that it was answered or failed. */
+    /** Apply the changes held while the server worked out an answer, now that it came or failed. */
     private releaseHeldFlush(): void {
         if (!this.flushHeld) return;
         this.flushHeld = false;
