@@ -1211,7 +1211,7 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
             const unknownDestination =
                 Boolean(roomInfo.room_alias || roomInfo.room_id) && !client.getRoom(roomInfo.room_id);
             const canOpenPreview = client.clientRunning && unknownDestination;
-            if (canOpenPreview && (await this.shouldForceVerification())) return;
+            if (canOpenPreview && (await this.shouldForceVerification(true))) return;
             if (!canOpenPreview) await this.firstSyncPromise.promise;
         }
 
@@ -1616,15 +1616,17 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
     /**
      * Returns true if the user must go through the device verification process before they
      * can use the app.
+     * @param starting - Whether the app is starting. A device found ready before syncing is then let in at once.
      * @returns true if the user must verify
      */
-    private async shouldForceVerification(): Promise<boolean> {
+    private async shouldForceVerification(starting = false): Promise<boolean> {
         if (!SdkConfig.get("force_verification")) return false;
         const mustVerifyFlag = localStorage.getItem("force_verification_on_at_login");
         if (!mustVerifyFlag) return false;
 
         const client = MatrixClientPeg.safeGet();
         if (client.isGuest()) return false;
+        if (starting && (await MatrixClientPeg.crossSigningReadyBeforeSync())) return false;
 
         const crypto = client.getCrypto();
         const crossSigningReady = await crypto?.isCrossSigningReady();
@@ -2080,7 +2082,7 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
             );
         }
 
-        const shouldForceVerification = await this.shouldForceVerification();
+        const shouldForceVerification = await this.shouldForceVerification(true);
 
         // Cannot be done in OnLoggedIn as at that point the AccountSettingsHandler doesn't yet have a client
         // Will be moved to a pre-login flow as well

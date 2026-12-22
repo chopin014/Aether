@@ -8,8 +8,9 @@ Please see LICENSE files in the repository root for full details.
 
 // @vitest-environment happy-dom
 
-import { vi, describe, it, expect, beforeEach, afterEach } from "vitest";
+import { vi, describe, it, expect, beforeEach, afterEach, type Mock } from "vitest";
 import { logger } from "matrix-js-sdk/src/logger";
+import { type CryptoApi } from "matrix-js-sdk/src/crypto-api";
 import {
     ClientEvent,
     type IPushRules,
@@ -906,6 +907,50 @@ describe("MatrixClientPeg", () => {
 
             await testPeg.start();
             expect(mockInitRustCrypto).toHaveBeenCalledTimes(1);
+        });
+
+        describe("whether cross-signing was ready before syncing", () => {
+            let isCrossSigningReady: Mock<() => Promise<boolean>>;
+
+            beforeEach(() => {
+                const client = testPeg.safeGet();
+                vi.spyOn(client, "initRustCrypto").mockResolvedValue(undefined);
+                isCrossSigningReady = vi.fn(async () => {
+                    expect(client.startClient).not.toHaveBeenCalled();
+                    return true;
+                });
+                vi.spyOn(client, "getCrypto").mockReturnValue({
+                    isCrossSigningReady,
+                    isDehydrationSupported: vi.fn().mockResolvedValue(false),
+                    setDeviceIsolationMode: vi.fn(),
+                } as unknown as CryptoApi);
+                SdkConfig.put({ force_verification: true });
+                localStorage.setItem("force_verification_on_at_login", "true");
+            });
+
+            afterEach(() => {
+                SdkConfig.reset();
+                localStorage.removeItem("force_verification_on_at_login");
+            });
+
+            it("is asked as crypto starts", async () => {
+                await expect(testPeg.crossSigningReadyBeforeSync()).resolves.toBe(false);
+                await testPeg.start();
+                await expect(testPeg.crossSigningReadyBeforeSync()).resolves.toBe(true);
+                expect(isCrossSigningReady).toHaveBeenCalledTimes(1);
+            });
+
+            it("is no when it cannot be told", async () => {
+                isCrossSigningReady.mockRejectedValue(new Error("Offline"));
+                await testPeg.start();
+                await expect(testPeg.crossSigningReadyBeforeSync()).resolves.toBe(false);
+            });
+
+            it("is not asked on a device that need not be verified", async () => {
+                localStorage.removeItem("force_verification_on_at_login");
+                await testPeg.start();
+                expect(isCrossSigningReady).not.toHaveBeenCalled();
+            });
         });
 
         it("should refuse to start a session which still has an unmigrated legacy crypto store", async () => {
