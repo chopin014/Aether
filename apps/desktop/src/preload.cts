@@ -119,7 +119,7 @@ const OPENS = "opens ";
 /**
  * Say what an element is, in the same way for the same thing in another session, wherever it is by then. Rooms and
  * servers go by their ID: their names and places change, and two can have the same. Anything else also goes by the open
- * room, as it may act on that.
+ * room, as it may act on that: the page's address names it, whatever the room shows, and so does its timeline.
  */
 function describeElement(element: HTMLElement): string {
     if (element.dataset.opens) return OPENS + element.dataset.opens;
@@ -130,6 +130,7 @@ function describeElement(element: HTMLElement): string {
         element.getAttribute("aria-label") ?? element.textContent?.trim().slice(0, 100),
         owner?.dataset.opens ?? owner?.dataset.eventId,
         document.querySelector<HTMLElement>("main[data-room-id]")?.dataset.roomId,
+        location.hash.split("?")[0],
     ]);
 }
 

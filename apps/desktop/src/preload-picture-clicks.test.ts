@@ -136,6 +136,22 @@ describe("clicks and typing on the picture of the last screen", () => {
         }
     });
 
+    it("knows the open room by the address too, as a video room has no timeline", async () => {
+        const send = button("Send message");
+        for (const [hash, expected] of [
+            ["#/room/!b", []],
+            ["#/room/!a?via=server", ["Send message"]],
+        ] as const) {
+            location.hash = "#/room/!a";
+            await start([send], [click(0)]);
+            location.hash = hash;
+            show([send]);
+            electron.appContentShown(onTyped);
+            expect(clicked).toEqual(expected);
+        }
+        location.hash = "";
+    });
+
     it("says that a room was opened with the text for it", async () => {
         await start([row("!a")]);
         clickCover(0);
