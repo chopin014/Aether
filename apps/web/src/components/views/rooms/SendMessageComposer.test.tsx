@@ -9,9 +9,10 @@ Please see LICENSE files in the repository root for full details.
 // @vitest-environment happy-dom
 
 import React from "react";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { fireEvent, render, waitFor } from "test-utils-rtl";
-import { type MatrixClient, MsgType } from "matrix-js-sdk/src/matrix";
+import { type MatrixClient, MsgType, type Room } from "matrix-js-sdk/src/matrix";
+import { type CryptoApi } from "matrix-js-sdk/src/crypto-api";
 import userEvent from "@testing-library/user-event";
 import { createTestClient, mkEvent, mkStubRoom, stubClient, mockPlatformPeg } from "test-utils";
 import { addTextToComposer } from "./__mocks__/composer.ts";
@@ -781,6 +782,72 @@ describe("<SendMessageComposer/>", () => {
             expect(isQuickReaction(model2)).toBeFalsy();
             expect(isQuickReaction(model3)).toBeFalsy();
             expect(isQuickReaction(model4)).toBeFalsy();
+        });
+    });
+
+    describe("fetching missing encryption keys once a room is open", () => {
+        const open = (
+            memberCount: number,
+            encrypted = true,
+        ): { crypto: CryptoApi; unmount: () => void; room: Room } => {
+            const cli = stubClient();
+            cli.isRoomEncrypted = vi.fn().mockReturnValue(encrypted);
+            const room = mkStubRoom("!roomId:server", "Room", cli);
+            vi.mocked(room.getJoinedMemberCount).mockReturnValue(memberCount);
+            const urlPreviewVm = new MessageComposerUrlPreviewViewModel({
+                client: cli,
+                visible: false,
+                showTooltips: false,
+                moduleUrlPreviewApi: new UrlPreviewApi(),
+            });
+            vi.useFakeTimers();
+            const { unmount } = render(
+                <MatrixClientContext.Provider value={cli}>
+                    <ScopedRoomContextProvider
+                        {...({ room, timelineRenderingType: TimelineRenderingType.Room } as unknown as RoomContextType)}
+                    >
+                        <RoomUploadContextProvider>
+                            <SendMessageComposer
+                                room={room}
+                                toggleStickerPickerOpen={vi.fn()}
+                                urlPreviewVm={urlPreviewVm}
+                            />
+                        </RoomUploadContextProvider>
+                    </ScopedRoomContextProvider>
+                </MatrixClientContext.Provider>,
+                {
+                    wrapper: ({ children }) => (
+                        <SDKContext.Provider value={SDKContextClass.instance}>{children}</SDKContext.Provider>
+                    ),
+                },
+            );
+            return { crypto: cli.getCrypto()!, unmount, room };
+        };
+        afterEach(() => {
+            vi.useRealTimers();
+        });
+
+        it("fetches them shortly after an encrypted room opens", () => {
+            const { crypto, room } = open(10);
+            expect(crypto.aetherFetchKeys).not.toHaveBeenCalled();
+            vi.advanceTimersByTime(1000);
+            expect(crypto.aetherFetchKeys).toHaveBeenCalledExactlyOnceWith(room);
+        });
+
+        it("does not for a room only passed through", () => {
+            const { crypto, unmount } = open(10);
+            unmount();
+            vi.advanceTimersByTime(1000);
+            expect(crypto.aetherFetchKeys).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ["a large room", 500, true],
+            ["a room without encryption", 10, false],
+        ])("does not for %s", (_what, memberCount, encrypted) => {
+            const { crypto } = open(memberCount, encrypted);
+            vi.advanceTimersByTime(1000);
+            expect(crypto.aetherFetchKeys).not.toHaveBeenCalled();
         });
     });
 

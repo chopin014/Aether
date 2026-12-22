@@ -2589,6 +2589,31 @@ describe("RoomTimelineViewModel", () => {
             await vi.waitFor(() => expect(eventKeys(vm.getSnapshot().items)).toContain("$enc"));
         });
 
+        it("shows a message at once when no other is still decrypting", async () => {
+            const { event, decrypt } = makeEncryptedPending("$enc");
+            seedTimeline([makeMessage("$a"), event]);
+            const vm = await createStartedViewModel();
+
+            decrypt();
+
+            expect(eventKeys(vm.getSnapshot().items)).toContain("$enc");
+        });
+
+        it("shows messages that decrypt in a burst together", async () => {
+            const first = makeEncryptedPending("$first");
+            const second = makeEncryptedPending("$second");
+            const decrypting = vi.spyOn(second.event, "isBeingDecrypted").mockReturnValue(true);
+            seedTimeline([makeMessage("$a"), first.event, second.event]);
+            const vm = await createStartedViewModel();
+
+            first.decrypt();
+            expect(eventKeys(vm.getSnapshot().items)).not.toContain("$first");
+
+            decrypting.mockReturnValue(false);
+            second.decrypt();
+            expect(eventKeys(vm.getSnapshot().items)).toEqual(expect.arrayContaining(["$first", "$second"]));
+        });
+
         it("shows a message that failed to decrypt rather than hiding it", async () => {
             // A failure may never resolve, so hiding it would silently drop the message.
             const failed = makeMessage("$utd");
@@ -4897,6 +4922,7 @@ describe("RoomTimelineViewModel", () => {
             vm.onStartReached();
             await vi.waitFor(() => expect(decrypts.listenerCount(MatrixEventEvent.Decrypted)).toBe(1));
             // A decryption the view model would rebuild for once the burst is over.
+            vi.spyOn(fails, "isBeingDecrypted").mockReturnValue(true);
             client.emit(MatrixEventEvent.Decrypted, existing[0]);
             const built = builds(vm);
 

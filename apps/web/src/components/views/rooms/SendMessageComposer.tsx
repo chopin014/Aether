@@ -135,6 +135,11 @@ export function isQuickReaction(model: EditorModel): boolean {
     return false;
 }
 
+/** How long a room is open before the encryption keys missing for it are fetched. */
+const FETCH_KEYS_DELAY_MS = 300;
+/** The most members a room may have for its missing encryption keys to be fetched before the user types. */
+const FETCH_KEYS_MAX_MEMBERS = 100;
+
 interface ISendMessageComposerProps extends MatrixClientProps {
     room: Room;
     uploadVm: RoomUploadViewModel;
@@ -163,6 +168,8 @@ export class SendMessageComposer extends React.Component<ISendMessageComposerPro
     /** Whether this composer gave up focus because another room was opened; see {@link onAwaitedComposerChange}. */
     private blurredForRoomSwitch = false;
     private unmounted = false;
+    /** The wait before {@link fetchKeys}, so that rooms only passed through do not ask for anything. */
+    private fetchKeysTimer?: ReturnType<typeof setTimeout>;
     private model: EditorModel;
     private currentlyComposedEditorState: SerializedPart[] | null = null;
     private dispatcherRef?: string;
@@ -205,8 +212,19 @@ export class SendMessageComposer extends React.Component<ISendMessageComposerPro
             markRoomSwitch("composer", this.props.room.roomId);
             this.unwatchAwaitedComposer = composerKeyBuffer.watch(this.onAwaitedComposerChange);
             this.onAwaitedComposerChange();
+            this.fetchKeysTimer = setTimeout(this.fetchKeys, FETCH_KEYS_DELAY_MS);
         }
     }
+
+    /**
+     * Get the encryption keys of the room's devices that are missing now, as asking other servers for them can take
+     * seconds, which the first message would wait for. Large rooms do so once the user types.
+     */
+    private fetchKeys = (): void => {
+        const { mxClient, room } = this.props;
+        if (!mxClient.isRoomEncrypted(room.roomId) || room.getJoinedMemberCount() > FETCH_KEYS_MAX_MEMBERS) return;
+        mxClient.getCrypto()?.aetherFetchKeys(room);
+    };
 
     /** Add what was typed for this room while its composer was still to be drawn, after the draft, caret at the end. */
     private insertKeysTypedBeforeMount(): void {
@@ -662,6 +680,7 @@ export class SendMessageComposer extends React.Component<ISendMessageComposerPro
 
     public componentWillUnmount(): void {
         this.unmounted = true;
+        clearTimeout(this.fetchKeysTimer);
         this.unwatchAwaitedComposer?.();
         dis.unregister(this.dispatcherRef);
         window.removeEventListener("beforeunload", this.saveStoredEditorState);

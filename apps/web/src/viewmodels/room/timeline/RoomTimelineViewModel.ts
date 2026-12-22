@@ -1206,15 +1206,22 @@ export class RoomTimelineViewModel
      * undecrypted message relies on this: the reader never has to scroll, or wait for someone to
      * send something, to see it.
      *
-     * Debounced so that a burst of decryptions — which is what a paginate usually triggers —
-     * causes one rebuild rather than one per message. Rebuilding per message remounted the rows
-     * repeatedly and restarted any media they were downloading.
+     * While other messages in the window are still decrypting, waits for them, so that a burst of
+     * decryptions — which is what a paginate usually triggers — causes one rebuild rather than one
+     * per message. Rebuilding per message remounted the rows repeatedly and restarted any media
+     * they were downloading. The last one, which a new message on its own is, is shown at once.
      */
     private onEventDecrypted = (event: MatrixEvent): void => {
         if (!this.following()) return;
-        if (!this.timelineWindow.getEvents().includes(event)) return;
+        const events = this.timelineWindow.getEvents();
+        if (!events.includes(event)) return;
 
         if (this.decryptDebounceTimer !== null) clearTimeout(this.decryptDebounceTimer);
+        this.decryptDebounceTimer = null;
+        if (!events.some((other) => other !== event && other.isBeingDecrypted())) {
+            this.flushDecryptRebuild();
+            return;
+        }
         this.decryptDebounceTimer = setTimeout(() => {
             this.decryptDebounceTimer = null;
             this.flushDecryptRebuild();
