@@ -1,8 +1,8 @@
 diff --git a/dist/components/Tooltip/Tooltip.cjs b/dist/components/Tooltip/Tooltip.cjs
-index a282d34afb4172398f9433cb257bfb0748b52c44..4180b19a58b3d142dff7203213adaad1cf2da97b 100644
+index a282d34afb4172398f9433cb257bfb0748b52c44..7e1f5ad7989191338d27f73b3ba00de558329eae 100644
 --- a/dist/components/Tooltip/Tooltip.cjs
 +++ b/dist/components/Tooltip/Tooltip.cjs
-@@ -11,27 +11,128 @@ let _floating_ui_react = require("@floating-ui/react");
+@@ -11,27 +11,125 @@ let _floating_ui_react = require("@floating-ui/react");
  //#region src/components/Tooltip/Tooltip.tsx
  var hasLabel = (props) => "label" in props && !!props.label;
  /**
@@ -55,20 +55,16 @@ index a282d34afb4172398f9433cb257bfb0748b52c44..4180b19a58b3d142dff7203213adaad1
 +	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [(0, react.useMemo)(() => {
 +		if (!(0, react.isValidElement)(children)) throw new Error("Tooltip anchor must be a single valid React element");
 +		// The label names the trigger itself, so no hidden element is needed for it.
-+		const naming = {
-+			...label === void 0 ? {} : { "aria-label": label },
-+			"aria-labelledby": void 0
-+		};
++		const naming = label === void 0 ? {} : { "aria-label": label };
 +		if (isTriggerInteractive) {
++			const childProps = typeof children.props === "object" ? children.props : {};
 +			const own = {
-+				...typeof children.props === "object" ? children.props : {},
-+				...label === void 0 ? {} : naming,
++				...childProps,
++				// A name the trigger refers to itself comes first, as one it describes itself with does.
++				...childProps["aria-labelledby"] ? {} : naming,
 +				ref
 +			};
-+			return (0, react.cloneElement)(children, referenceProps ? referenceProps(own) : {
-+				...own,
-+				"aria-describedby": void 0
-+			});
++			return (0, react.cloneElement)(children, referenceProps ? referenceProps(own) : own);
 +		}
 +		const { "aria-describedby": descriptionId, ...spanProps } = referenceProps?.({
 +			ref,
@@ -79,6 +75,7 @@ index a282d34afb4172398f9433cb257bfb0748b52c44..4180b19a58b3d142dff7203213adaad1
 +			...spanProps,
 +			children: (0, react.cloneElement)(children, {
 +				...naming,
++				"aria-labelledby": void 0,
 +				"aria-describedby": descriptionId
 +			})
 +		});
@@ -141,7 +138,7 @@ index a282d34afb4172398f9433cb257bfb0748b52c44..4180b19a58b3d142dff7203213adaad1
  function Caption() {
  	const { caption, captionId } = require_TooltipContext.useTooltipContext();
  	if (!caption) return null;
-@@ -53,7 +154,8 @@ function Caption() {
+@@ -53,7 +151,8 @@ function Caption() {
  */
  function TooltipContent({ children }) {
  	const { context: floatingContext, open, arrowRef, purpose, maxWidth, ...rest } = require_TooltipContext.useTooltipContext();
@@ -151,7 +148,7 @@ index a282d34afb4172398f9433cb257bfb0748b52c44..4180b19a58b3d142dff7203213adaad1
  	const escaped = floatingContext.middlewareData?.hide?.escaped ?? false;
  	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_floating_ui_react.FloatingPortal, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
  		ref: rest.refs.setFloating,
-@@ -64,53 +166,16 @@ function TooltipContent({ children }) {
+@@ -64,53 +163,16 @@ function TooltipContent({ children }) {
  		...rest.tooltipProps,
  		...rest.getFloatingProps(),
  		className: (0, classnames.default)(require_Tooltip_module.default.tooltip, { [require_Tooltip_module.default.invisible]: purpose === "label" && !open || escaped }),
@@ -209,10 +206,10 @@ index a282d34afb4172398f9433cb257bfb0748b52c44..4180b19a58b3d142dff7203213adaad1
  exports.Tooltip = Tooltip;
  
 diff --git a/dist/components/Tooltip/Tooltip.js b/dist/components/Tooltip/Tooltip.js
-index fcbf7f4c98383e319f32c8d5e3c91c540bd9e63e..7195293ef9cb80d10dbfad5f22930d251a339919 100644
+index fcbf7f4c98383e319f32c8d5e3c91c540bd9e63e..7bbf4d8616357c354563e4648f60238c786eab17 100644
 --- a/dist/components/Tooltip/Tooltip.js
 +++ b/dist/components/Tooltip/Tooltip.js
-@@ -2,33 +2,134 @@ import { useTooltip } from "./useTooltip.js";
+@@ -2,33 +2,131 @@ import { useTooltip } from "./useTooltip.js";
  import { TooltipContext, useTooltipContext } from "./TooltipContext.js";
  import Tooltip_module_default from "./Tooltip.module.js";
  import classNames from "classnames";
@@ -273,20 +270,16 @@ index fcbf7f4c98383e319f32c8d5e3c91c540bd9e63e..7195293ef9cb80d10dbfad5f22930d25
 +	return /* @__PURE__ */ jsxs(Fragment, { children: [useMemo(() => {
 +		if (!isValidElement(children)) throw new Error("Tooltip anchor must be a single valid React element");
 +		// The label names the trigger itself, so no hidden element is needed for it.
-+		const naming = {
-+			...label === void 0 ? {} : { "aria-label": label },
-+			"aria-labelledby": void 0
-+		};
++		const naming = label === void 0 ? {} : { "aria-label": label };
 +		if (isTriggerInteractive) {
++			const childProps = typeof children.props === "object" ? children.props : {};
 +			const own = {
-+				...typeof children.props === "object" ? children.props : {},
-+				...label === void 0 ? {} : naming,
++				...childProps,
++				// A name the trigger refers to itself comes first, as one it describes itself with does.
++				...childProps["aria-labelledby"] ? {} : naming,
 +				ref
 +			};
-+			return cloneElement(children, referenceProps ? referenceProps(own) : {
-+				...own,
-+				"aria-describedby": void 0
-+			});
++			return cloneElement(children, referenceProps ? referenceProps(own) : own);
 +		}
 +		const { "aria-describedby": descriptionId, ...spanProps } = referenceProps?.({
 +			ref,
@@ -297,6 +290,7 @@ index fcbf7f4c98383e319f32c8d5e3c91c540bd9e63e..7195293ef9cb80d10dbfad5f22930d25
 +			...spanProps,
 +			children: cloneElement(children, {
 +				...naming,
++				"aria-labelledby": void 0,
 +				"aria-describedby": descriptionId
 +			})
 +		});
@@ -359,7 +353,7 @@ index fcbf7f4c98383e319f32c8d5e3c91c540bd9e63e..7195293ef9cb80d10dbfad5f22930d25
  function Caption() {
  	const { caption, captionId } = useTooltipContext();
  	if (!caption) return null;
-@@ -50,7 +151,8 @@ function Caption() {
+@@ -50,7 +148,8 @@ function Caption() {
  */
  function TooltipContent({ children }) {
  	const { context: floatingContext, open, arrowRef, purpose, maxWidth, ...rest } = useTooltipContext();
@@ -369,7 +363,7 @@ index fcbf7f4c98383e319f32c8d5e3c91c540bd9e63e..7195293ef9cb80d10dbfad5f22930d25
  	const escaped = floatingContext.middlewareData?.hide?.escaped ?? false;
  	return /* @__PURE__ */ jsx(FloatingPortal, { children: /* @__PURE__ */ jsxs("div", {
  		ref: rest.refs.setFloating,
-@@ -61,53 +163,16 @@ function TooltipContent({ children }) {
+@@ -61,53 +160,16 @@ function TooltipContent({ children }) {
  		...rest.tooltipProps,
  		...rest.getFloatingProps(),
  		className: classNames(Tooltip_module_default.tooltip, { [Tooltip_module_default.invisible]: purpose === "label" && !open || escaped }),

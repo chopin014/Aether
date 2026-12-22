@@ -30,11 +30,11 @@ describe("a tooltip that has not been used yet", () => {
         const windowListener = vi.spyOn(window, "addEventListener");
         const { container } = renderTooltip(
             <Tooltip label="Mute">
-                <button />
+                <button>Icon</button>
             </Tooltip>,
         );
         expect(screen.getByRole("button", { name: "Mute" })).toBeInTheDocument();
-        expect(container.innerHTML).toBe('<button aria-label="Mute"></button>');
+        expect(container.innerHTML).toBe('<button aria-label="Mute">Icon</button>');
         expect(document.body.children).toHaveLength(1);
         expect(windowListener).not.toHaveBeenCalledWith("blur", expect.anything());
     });
@@ -57,7 +57,7 @@ describe("a tooltip that has not been used yet", () => {
         const pointer = user();
         renderTooltip(
             <Tooltip label="Mute">
-                <button />
+                <button>Icon</button>
             </Tooltip>,
         );
         const button = screen.getByRole("button");
@@ -79,7 +79,7 @@ describe("a tooltip that has not been used yet", () => {
     it("does not show when the pointer has already left as it starts", async () => {
         renderTooltip(
             <Tooltip label="Mute">
-                <button />
+                <button>Icon</button>
             </Tooltip>,
         );
         const button = screen.getByRole("button");
@@ -95,7 +95,7 @@ describe("a tooltip that has not been used yet", () => {
     it.each(["mouse", "pen"])("shows on the first hover with a %s", async (pointerType) => {
         renderTooltip(
             <Tooltip label="Mute">
-                <button />
+                <button>Icon</button>
             </Tooltip>,
         );
         const enter = Object.assign(new MouseEvent("pointerenter"), { pointerType });
@@ -108,7 +108,7 @@ describe("a tooltip that has not been used yet", () => {
         const pointer = user();
         const button = (key: string): JSX.Element => (
             <Tooltip label="Mute">
-                <button key={key} />
+                <button key={key}>Icon</button>
             </Tooltip>
         );
         const { rerender } = renderTooltip(button("first"));
@@ -156,7 +156,7 @@ describe("a tooltip that has not been used yet", () => {
     it("shows on the first long press, not on a tap", async () => {
         renderTooltip(
             <Tooltip label="Mute">
-                <button />
+                <button>Icon</button>
             </Tooltip>,
         );
         const button = screen.getByRole("button");
@@ -174,7 +174,7 @@ describe("a tooltip that has not been used yet", () => {
     it("follows a changed label, trigger and open state", async () => {
         const button = (label: string, open?: boolean): JSX.Element => (
             <Tooltip label={label} open={open}>
-                <button />
+                <button>Icon</button>
             </Tooltip>
         );
         const { rerender } = renderTooltip(button("Mute"));
@@ -191,17 +191,37 @@ describe("a tooltip that has not been used yet", () => {
     it("describes its trigger with the caption from the start", () => {
         renderTooltip(
             <Tooltip label="Search" caption="Ctrl + K">
-                <button />
+                <button>Icon</button>
             </Tooltip>,
         );
         expect(screen.getByRole("button", { name: "Search" })).toHaveAccessibleDescription("Ctrl + K");
+    });
+
+    it("leaves a trigger the name and description it refers to itself, before and after its first use", async () => {
+        const pointer = user();
+        renderTooltip(
+            <>
+                <span id="name">Device name</span>
+                <span id="description">Shown to others</span>
+                <Tooltip label="Rename">
+                    <input aria-labelledby="name" aria-describedby="description" />
+                </Tooltip>
+            </>,
+        );
+        const input = screen.getByRole("textbox", { name: "Device name" });
+        expect(input).toHaveAccessibleDescription("Shown to others");
+        await pointer.hover(input);
+        await settle(500);
+        expect(shown("Rename")).toBeVisible();
+        expect(input).toHaveAccessibleName("Device name");
+        expect(input).toHaveAccessibleDescription("Shown to others");
     });
 
     it("hands the trigger's element to its own ref", () => {
         const ref = React.createRef<HTMLButtonElement>();
         renderTooltip(
             <Tooltip label="Mute">
-                <button ref={ref} />
+                <button ref={ref}>Icon</button>
             </Tooltip>,
         );
         expect(ref.current).toBe(screen.getByRole("button"));
