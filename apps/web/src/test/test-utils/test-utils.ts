@@ -137,6 +137,7 @@ export function createTestClient(): MatrixClient {
             getVerificationRequestsToDeviceInProgress: vi.fn().mockReturnValue([]),
             setDeviceIsolationMode: vi.fn(),
             prepareToEncrypt: vi.fn(),
+            aetherFetchKeys: vi.fn(),
             bootstrapCrossSigning: vi.fn(),
             getActiveSessionBackupVersion: vi.fn().mockResolvedValue(null),
             isKeyBackupTrusted: vi.fn().mockResolvedValue({}),
