@@ -48,6 +48,7 @@ import { SeshatIndexManager } from "./SeshatIndexManager";
 import { IPCManager } from "./IPCManager";
 import { watchWindowControlsTheme } from "./watchWindowControlsTheme";
 import { openMatrixLink } from "./openMatrixLink";
+import { serverVersionsForMedia } from "./serverVersionsForMedia";
 import { _t } from "../../languageHandler";
 import { BadgeOverlayRenderer } from "../../favicon";
 import { GenericToast } from "@element-hq/web-shared-components";
@@ -148,7 +149,7 @@ export default class ElectronPlatform extends BasePlatform {
         // server supports a particular version. This is primarily used to detect authenticated media
         // support. A reply is sent over the same channel.
         this.electron.on("serverSupportedVersions", async () => {
-            this.electron.send("serverSupportedVersions", await MatrixClientPeg.get()?.getVersions());
+            this.electron.send("serverSupportedVersions", await serverVersionsForMedia());
         });
 
         this.electron.on("before-quit", async () => {
