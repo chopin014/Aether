@@ -18,9 +18,9 @@ class FakeElement {
     public readonly style: Record<string, string> = {};
     public readonly children: FakeElement[] = [];
     public parent?: FakeElement;
-    public width = 0;
-    public height = 0;
-    public drawn?: { width: number; height: number; data: Uint8ClampedArray };
+    public src = "";
+    public readonly naturalWidth = 3;
+    public decode = async (): Promise<void> => {};
     public setAttribute(): void {}
     public append(child: FakeElement): void {
         this.children.push(child);
@@ -29,13 +29,11 @@ class FakeElement {
     public remove(): void {
         this.parent?.children.splice(this.parent.children.indexOf(this), 1);
     }
-    public getContext(): unknown {
-        return { putImageData: (image: FakeElement["drawn"]) => (this.drawn = image) };
-    }
 }
 
 describe("the picture of the last screen", () => {
     let body: FakeElement;
+    let bitmap: Blob | undefined;
     const bgra = (...pixels: number[][]): Uint8Array => new Uint8Array(pixels.flat());
     const picture = (): Uint8Array =>
         new Uint8Array(
@@ -55,42 +53,42 @@ describe("the picture of the last screen", () => {
 
     beforeEach(() => {
         body = new FakeElement();
+        bitmap = undefined;
         vi.mocked(ipcRenderer.send).mockClear();
         vi.stubGlobal("document", { body, createElement: () => new FakeElement() });
         vi.stubGlobal("window", { devicePixelRatio: 2 });
         vi.stubGlobal("requestAnimationFrame", (callback: () => void) => callback());
-        vi.stubGlobal(
-            "ImageData",
-            class {
-                public readonly data: Uint8ClampedArray;
-                public constructor(
-                    public readonly width: number,
-                    public readonly height: number,
-                ) {
-                    this.data = new Uint8ClampedArray(width * height * 4);
-                }
-            },
-        );
+        vi.stubGlobal("Image", FakeElement);
+        vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
+            bitmap = blob as Blob;
+            return "blob:picture";
+        });
     });
 
-    afterEach(() => vi.unstubAllGlobals());
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        vi.restoreAllMocks();
+    });
 
     it("covers the page until the app has drawn its first screen", async () => {
         invoke.mockResolvedValue(picture());
         const electron = await load();
         await vi.waitFor(() => expect(ipcRenderer.send).toHaveBeenCalledWith("last-screen-drawn"));
         expect(invoke).toHaveBeenCalledWith("last-screen");
-        const canvas = body.children[0].children[0];
-        expect([canvas.width, canvas.height]).toEqual([3, 2]);
+        const image = body.children[0].children[0];
+        expect(image.src).toBe("blob:picture");
         // One pixel of the picture for each pixel of the screen.
-        expect(canvas.style.cssText).toContain("width:1.5px");
-        expect([...canvas.drawn!.data]).toEqual(
+        expect(image.style.cssText).toContain("width:1.5px");
+        const data = Buffer.from(await bitmap!.arrayBuffer());
+        expect(data.toString("latin1", 0, 2)).toBe("BM");
+        expect([data.readInt32LE(18), data.readInt32LE(22)]).toEqual([3, -2]);
+        expect([...data.subarray(data.readUInt32LE(10))]).toEqual(
             [
-                [3, 2, 1, 255],
-                [3, 2, 1, 255],
-                [3, 2, 1, 255],
-                [6, 5, 4, 255],
-                [9, 8, 7, 255],
+                [1, 2, 3, 255],
+                [1, 2, 3, 255],
+                [1, 2, 3, 255],
+                [4, 5, 6, 255],
+                [7, 8, 9, 255],
                 [9, 9, 9, 255],
             ].flat(),
         );
