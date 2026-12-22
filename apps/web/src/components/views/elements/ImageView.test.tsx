@@ -10,7 +10,7 @@
 
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import React from "react";
-import { render, fireEvent, waitFor } from "test-utils-rtl";
+import { render, createEvent, fireEvent, waitFor } from "test-utils-rtl";
 import fetchMock from "@fetch-mock/vitest";
 import { MatrixEvent } from "matrix-js-sdk/src/matrix";
 import { stubClient } from "test-utils";
@@ -143,6 +143,17 @@ describe("<ImageView />", () => {
             fireEvent.load(image);
         }
 
+        /** Moves the picture with the mouse, and does not let go. */
+        function drag(image: HTMLImageElement, x: number, y: number): void {
+            const at = (event: Event, pageX: number, pageY: number): Event =>
+                Object.defineProperties(event, { pageX: { value: pageX }, pageY: { value: pageY } });
+            fireEvent(image, at(createEvent.mouseDown(image, { button: 0 }), 0, 0));
+            fireEvent(image, at(createEvent.mouseMove(image), x, y));
+        }
+
+        const placeOf = (image: HTMLImageElement): string[] =>
+            [...image.style.transform.matchAll(/translate[XY]\((.*?)\)/g)].map((match) => match[1]);
+
         it("shows it at the size of the picture before the picture arrives", () => {
             const { container } = render(<ImageView {...props} />);
             const { style } = picture(container);
@@ -170,6 +181,19 @@ describe("<ImageView />", () => {
             const { container } = render(<ImageView {...props} />);
             arrive(picture(container), 8000, 6000);
             expect(picture(container).style.transform).toContain("scale(0.2375)");
+        });
+
+        it.each([
+            ["centers a picture of another size again", 800, 600, ["0px", "0px"]],
+            ["leaves the picture where the preview was moved to", 4000, 3000, ["700px", "50px"]],
+        ])("%s", (_name, width, height, place) => {
+            const { container, getByRole } = render(<ImageView {...props} />);
+            fireEvent.click(getByRole("button", { name: "Zoom in" }));
+            drag(picture(container), 700, 50);
+            expect(placeOf(picture(container))).toEqual(["700px", "50px"]);
+
+            arrive(picture(container), width, height);
+            expect(placeOf(picture(container))).toEqual(place);
         });
 
         it.each([

@@ -191,6 +191,8 @@ export default class ImageView extends React.Component<IProps, IState> {
             // The preview is open already, and the person may have zoomed or moved it: only the picture changes.
             const sameSize = width === this.image.current.naturalWidth && height === this.image.current.naturalHeight;
             this.setZoomAndRotation(undefined, !sameSize);
+            // Where the preview was moved to can be outside the view for a picture of another size
+            if (!sameSize) this.setState({ moving: false, translationX: 0, translationY: 0 });
             this.forceUpdate();
             return;
         }
