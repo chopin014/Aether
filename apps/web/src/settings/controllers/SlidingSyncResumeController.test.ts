@@ -33,11 +33,11 @@ describe("SlidingSyncResumeController", () => {
 
     afterEach(() => vi.restoreAllMocks());
 
-    it("is off by default and kept for this device only", () => {
+    it("is on by default and kept for this device only", () => {
         const setting = SETTINGS["feature_sliding_sync_resume"];
-        expect(setting.default).toBe(false);
+        expect(setting.default).toBe(true);
         expect(setting.supportedLevels).toEqual([SettingLevel.DEVICE]);
-        expect(SettingsStore.getValue("feature_sliding_sync_resume")).toBe(false);
+        expect(SettingsStore.getValue("feature_sliding_sync_resume")).toBe(true);
     });
 
     it("fences the saved position, then reloads, when turned off", async () => {

@@ -385,6 +385,7 @@ describe("ResumeSession", () => {
             ["the context cannot be built", eligible(), async () => undefined],
         ])("fences the saved state and syncs ordinarily when %s", async (_, input, resolve) => {
             await session.acquire(() => true);
+            localStorage.setItem(nonceKey, "nonce");
             const cache = new SlidingSyncCache(userId, deviceId);
             const invalidate = vi.spyOn(session, "invalidate").mockResolvedValue(undefined);
             await expect(session.plan(input, true, resolve, cache)).resolves.toEqual({ kind: "ordinary" });
@@ -422,7 +423,20 @@ describe("ResumeSession", () => {
                 return context;
             });
             expect(plan).toEqual({ kind: "ordinary" });
-            expect(invalidate).toHaveBeenCalledTimes(2);
+            expect(invalidate).toHaveBeenCalledTimes(1);
+        });
+
+        it("keeps the rooms an ordinary login saved when a start cannot resume", async () => {
+            await session.acquire(() => true);
+            const invalidate = vi.spyOn(session, "invalidate").mockResolvedValue(undefined);
+            const input = eligible({ lowBandwidth: true });
+            await expect(session.plan(input, true, async () => context)).resolves.toEqual({ kind: "ordinary" });
+            expect(invalidate).not.toHaveBeenCalled();
+
+            // Rows a fence could not delete are not such rooms: deleting them is tried again.
+            vi.spyOn(session, "isOrphaned").mockReturnValue(true);
+            await expect(session.plan(input, true, async () => context)).resolves.toEqual({ kind: "ordinary" });
+            expect(invalidate).toHaveBeenCalledTimes(1);
         });
 
         it("touches nothing for a login that never resumed, in a window that does not own resume", async () => {

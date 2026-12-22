@@ -617,8 +617,8 @@ export const SETTINGS: Settings & { test_setting: IBaseSetting<string> } = {
         supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS,
         displayName: _td("labs|sliding_sync_resume"),
         description: _td("labs|sliding_sync_resume_description"),
-        shouldWarn: true,
-        default: false,
+        // Only used while sliding sync is, and where the saved position can be trusted: see ResumeSession.isEligible.
+        default: true,
         controller: new SlidingSyncResumeController(),
     },
     "feature_element_call_video_rooms": {

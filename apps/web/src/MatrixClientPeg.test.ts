@@ -372,7 +372,7 @@ describe("MatrixClientPeg", () => {
                     expect(order).toEqual(["plan", "discard", "sync"]);
                 });
 
-                it("asks with what the start knows, and does not resume until the flag lands", async () => {
+                it("asks with what the start knows, and does not resume without ownership of the saved state", async () => {
                     vi.spyOn(SlidingSyncManager.instance, "serverOffersSlidingSync").mockResolvedValue(true);
                     vi.spyOn(SlidingSyncManager.instance, "setup").mockResolvedValue(undefined);
                     const plan = vi.spyOn(ResumeSession.instance, "plan");
@@ -381,7 +381,7 @@ describe("MatrixClientPeg", () => {
                     expect(slidingSync).toBe(true);
                     expect(input).toEqual(
                         expect.objectContaining({
-                            enabled: false,
+                            enabled: true,
                             userId: testPeg.safeGet().getUserId(),
                             deviceId: testPeg.safeGet().getDeviceId(),
                             serverOffersSlidingSync: true,
