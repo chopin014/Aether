@@ -67,7 +67,7 @@ import { setupSiteView } from "./site-view.js";
 import { setupDirectShare } from "./direct-share.js";
 import { handleWindowClose, revealMainWindow } from "./window-close.js";
 import { showAtStartup, WindowReveal } from "./window-reveal.js";
-import { LastScreen } from "./last-screen.js";
+import { LastScreen, type LastScreenForPage, type PictureClick, pictureTargets } from "./last-screen.js";
 import { Launcher, type OpenRequest } from "./launcher.js";
 import { type RendererRecovery, setupRendererRecovery } from "./renderer-recovery.js";
 import { getBuildConfig } from "./build-config.js";
@@ -124,6 +124,11 @@ global.appQuitting = false;
 
 // The small program that opens the app on Linux: see launcher.ts.
 const launcher = process.platform === "linux" ? new Launcher(path.join(args.userDataPath, "launcher")) : undefined;
+
+// Clicks on the launcher's cover are for the page, which carries them out once the app is there: see preload.cts.
+const coverClicks: PictureClick[] = [];
+let sendCoverClick = (click: PictureClick): void => void coverClicks.push(click);
+if (launcher) launcher.onClick = (x, y): void => sendCoverClick({ x, y, at: Date.now() });
 
 /** How long the window manager may take to bring the window in, which the launcher's cover hides. */
 const WINDOW_ANIMATION_MS = 400;
@@ -533,18 +538,25 @@ app.on("ready", async () => {
     const isMainFrame = (event: IpcMainEvent | IpcMainInvokeEvent): boolean =>
         event.sender === mainWebContents && event.senderFrame === mainWebContents.mainFrame;
     const onAppContentShown = (event: IpcMainEvent): void => {
-        if (isMainFrame(event)) windowReveal.appContentShown();
+        if (!isMainFrame(event)) return;
+        windowReveal.appContentShown();
     };
     ipcMain.on("app-content-shown", onAppContentShown);
     // The first page gets the picture of the last screen, not one loaded later, such as after a crash.
-    ipcMain.handle("last-screen", async (event) => {
-        // Under the launcher's cover nobody sees the page's own, which would only hold the page up.
-        if (launcher?.isCovering) return undefined;
+    ipcMain.handle("last-screen", async (event): Promise<LastScreenForPage | undefined> => {
         if (!isMainFrame(event) || pageShown) return undefined;
+        // Under the launcher's cover nobody sees the page's own picture, which would only hold the page up.
+        const covered = launcher?.isCovering ?? false;
         const reading = lastPicture;
         lastPicture = undefined;
         const picture = await reading;
-        return pageShown ? undefined : picture;
+        if (pageShown) return undefined;
+        const targets = picture ? pictureTargets(picture) : [];
+        sendCoverClick = (click): void => {
+            if (!mainWebContents.isDestroyed()) mainWebContents.send("last-screen-clicked", click);
+        };
+        if (!picture && !covered) return undefined;
+        return { picture: covered ? undefined : picture, targets, clicks: coverClicks.splice(0) };
     });
     const onLastScreenDrawn = (event: IpcMainEvent): void => {
         if (isMainFrame(event)) windowReveal.pictureReady();

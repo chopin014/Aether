@@ -28,6 +28,9 @@ import type {
     X509Api,
 } from "shared-types" with { "resolution-mode": "import" };
 
+import type { LastScreenForPage, PictureClick, PictureTarget } from "./last-screen.js" with {
+    "resolution-mode": "import",
+};
 import type { ShortcutConfiguration, ShortcutEvent, ShortcutResult } from "./global-shortcuts/types.js" with {
     "resolution-mode": "import",
 };
@@ -63,44 +66,308 @@ const CHANNELS = [
 /** What covers the page until the app has drawn its first screen, or `null` once it is not wanted any more. */
 let lastScreen: HTMLElement | null | undefined;
 
+/** What can be clicked in the picture, and the clicks on it that the app is still to get. */
+let targets: PictureTarget[] = [];
+let clicks: PictureClick[] = [];
+
+/**
+ * Puts text in the message box of the open room, or if it was typed after a click on a room or server, of that one.
+ * `opening` says whether that was just opened.
+ */
+type OnTyped = (text: string, clickedId?: string, opening?: boolean) => void;
+
+/** Whether the app has drawn its first screen. */
+let appReady = false;
+/** The room or server that a click on the picture opened, until its room is drawn. */
+let openingId: string | undefined;
+
+/** Someone who clicked longer ago than this has likely given up on it, so the app should not do it out of nowhere. */
+const MAX_CLICK_AGE_MS = 5000;
+
+/** Takes what is typed while the page cannot, because the app is not there yet. */
+let typingField: HTMLTextAreaElement | undefined;
+
+/** What the typing field had in it, and when the key for it was pressed, which the page may only get to see later. */
+let typing: { at: number; text: string }[] = [];
+
+/** What the app gave the focus to in the meantime. */
+let focusedByApp: HTMLElement | undefined;
+
+/** Take the last screen away. */
 function removeLastScreen(): void {
     lastScreen?.remove();
     lastScreen = null;
 }
 
+/** Take the typing field away. Returns what was typed. */
+function removeTypingField(): string {
+    const field = typingField;
+    typingField = undefined;
+    if (!field) return "";
+    const hadFocus = document.activeElement === field;
+    field.remove();
+    if (hadFocus && focusedByApp) {
+        focusedByApp.focus({ preventScroll: true });
+        // The caret of a message box goes to its start with that, before the draft.
+        if (focusedByApp.isContentEditable) {
+            window.getSelection()?.selectAllChildren(focusedByApp);
+            window.getSelection()?.collapseToEnd();
+        }
+    }
+    focusedByApp = undefined;
+    return field.value;
+}
+
+const CLICKABLE =
+    "button, a[href], input, textarea, [role=button], [role=treeitem], [role=option], [role=tab], [role=link], " +
+    "[contenteditable=true], [data-opens]";
+
+/** What begins the description of something that opens a room or server, with its ID after it. */
+const OPENS = "opens ";
+
+/**
+ * Say what an element is, in the same way for the same thing in another session, wherever it is by then. Rooms and
+ * servers go by their ID: their names and places change, and two can have the same. Anything else also goes by the open
+ * room, as it may act on that: the page's address names it, whatever the room shows, and so does its timeline.
+ */
+function describeElement(element: HTMLElement): string {
+    if (element.dataset.opens) return OPENS + element.dataset.opens;
+    const owner = element.closest<HTMLElement>("[data-opens], [data-event-id]");
+    return JSON.stringify([
+        element.tagName,
+        element.getAttribute("role"),
+        element.getAttribute("aria-label") ?? element.textContent?.trim().slice(0, 100),
+        owner?.dataset.opens ?? owner?.dataset.eventId,
+        document.querySelector<HTMLElement>("main[data-room-id]")?.dataset.roomId,
+        location.hash.split("?")[0],
+    ]);
+}
+
+/** Whether a click in the middle of an element reaches it, rather than something over it. */
+function isReachable(element: HTMLElement): boolean {
+    const { left, top, width, height } = element.getBoundingClientRect();
+    return !!width && element.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+}
+
+/** Everything that can be clicked in the page as it is now, to be kept with a picture of it. */
+function pictureTargets(): PictureTarget[] {
+    const scale = window.devicePixelRatio;
+    return [...document.querySelectorAll<HTMLElement>(CLICKABLE)].filter(isReachable).map((element) => {
+        const { left, top, width, height } = element.getBoundingClientRect();
+        return [left * scale, top * scale, width * scale, height * scale, describeElement(element)];
+    });
+}
+
+/** What was at this place of the picture: the innermost of the things there. */
+function targetAt({ x, y }: PictureClick): string | undefined {
+    let found: PictureTarget | undefined;
+    for (const target of targets) {
+        const [left, top, width, height] = target;
+        if (x < left || y < top || x >= left + width || y >= top + height) continue;
+        if (!found || width * height <= found[2] * found[3]) found = target;
+    }
+    return found?.[4];
+}
+
+/** Find what was in the picture in the page, unless it is gone, covered, or could be one of several things. */
+function findTarget(what: string): HTMLElement | undefined {
+    // The picture itself can still be over the page.
+    if (lastScreen) lastScreen.style.pointerEvents = "none";
+    try {
+        return findInPage(what);
+    } finally {
+        if (lastScreen) lastScreen.style.pointerEvents = "";
+    }
+}
+
+function findInPage(what: string): HTMLElement | undefined {
+    const found = [...document.querySelectorAll<HTMLElement>(CLICKABLE)].filter(
+        (element) => describeElement(element) === what,
+    );
+    // The same room can be in the list twice, and opens the same from either.
+    if (found.length > 1 && !what.startsWith(OPENS)) return undefined;
+    return found.find(isReachable);
+}
+
+/** Click on an element as a mouse does. */
+function press(element: HTMLElement): void {
+    const { left, top, width, height } = element.getBoundingClientRect();
+    const place = { clientX: left + width / 2, clientY: top + height / 2 };
+    const event = { bubbles: true, cancelable: true, composed: true, button: 0, detail: 1, ...place };
+    const pointer = { ...event, detail: 0, pointerType: "mouse", isPrimary: true };
+    element.dispatchEvent(new PointerEvent("pointerdown", { ...pointer, buttons: 1 }));
+    const focuses = element.dispatchEvent(new MouseEvent("mousedown", { ...event, buttons: 1 }));
+    // Without the outline for people who use the keyboard, as with a real click.
+    if (focuses) element.focus({ preventScroll: true, focusVisible: false });
+    element.dispatchEvent(new PointerEvent("pointerup", pointer));
+    element.dispatchEvent(new MouseEvent("mouseup", event));
+    element.dispatchEvent(new MouseEvent("click", event));
+}
+
+/** Click what was clicked in the picture. Returns it if it is there. */
+function pressTarget(what: string, click: PictureClick): HTMLElement | undefined {
+    if (Date.now() - click.at > MAX_CLICK_AGE_MS) return undefined;
+    const element = findTarget(what);
+    if (element) press(element);
+    return element;
+}
+
+/** Someone clicked on the picture, or on the launcher's cover, which can be there a little longer. */
+function pictureClicked(click: PictureClick): void {
+    if (!appReady) {
+        clicks.push(click);
+        return;
+    }
+    const what = targetAt(click);
+    if (what) pressTarget(what, click);
+}
+
+/**
+ * Give the app what was typed and clicked before it was there. Only the last click is carried out, as when someone
+ * changes their mind, or clicks again because nothing happened. Text is for what was clicked before it was typed: a room
+ * gets it even if it is not the one that opens in the end, and text whose place is not known any more is left out
+ * rather than put in another room's message box.
+ *
+ * Returns whether that opens another room than the one that is there. What is typed until that is drawn is for it too:
+ * see {@link handOverRest}.
+ */
+function handOver(onTyped: OnTyped): boolean {
+    let opens = false;
+    const text = removeTypingField();
+    /** How much of the text was there at a time. What was changed since counts from the change on. */
+    const lengthAt = (time: number): number => {
+        const before = [...typing].reverse().find(({ at }) => at <= time)?.text ?? "";
+        let length = 0;
+        while (length < before.length && before[length] === text[length]) length++;
+        return length;
+    };
+    // A click on nothing in particular does nothing in the app either.
+    const steps = clicks.flatMap((click) => {
+        const what = targetAt(click);
+        return what ? [{ click, what }] : [];
+    });
+    clicks = [];
+
+    let from = steps.length > 0 ? lengthAt(steps[0].click.at) : text.length;
+    if (from > 0) onTyped(text.slice(0, from));
+    steps.forEach(({ click, what }, i) => {
+        const next = steps[i + 1];
+        const openRoomId = document.querySelector<HTMLElement>("main[data-room-id]")?.dataset.roomId;
+        const pressed = next ? undefined : pressTarget(what, click);
+        opens = !!pressed && what.startsWith(OPENS) && what.slice(OPENS.length) !== openRoomId;
+        const to = next ? Math.max(from, lengthAt(next.click.at)) : text.length;
+        const typed = text.slice(from, to);
+        from = to;
+        if (opens) openingId = what.slice(OPENS.length);
+        // Also without any text yet, so that the app knows which room a server opened.
+        if (what.startsWith(OPENS) && (typed || opens)) onTyped(typed, what.slice(OPENS.length), !!pressed);
+        if (!typed) return;
+        if (pressed?.matches("input, textarea, [contenteditable=true]") && document.activeElement === pressed)
+            document.execCommand("insertText", false, typed);
+    });
+    typing = [];
+    if (opens) {
+        // The room has no message box yet, which would lose the next keys.
+        focusedByApp = document.activeElement as HTMLElement;
+        catchTyping();
+    }
+    return opens;
+}
+
+/** Give the app what was typed since {@link handOver} for the room that was opening then. */
+function handOverRest(onTyped: OnTyped): void {
+    if (openingId === undefined) return;
+    const id = openingId;
+    openingId = undefined;
+    const text = removeTypingField();
+    typing = [];
+    if (text) onTyped(text, id, false);
+}
+
+/** Resolves once the page has a body. */
+async function bodyReady(): Promise<void> {
+    if (document.body) return;
+    await new Promise<void>((resolve) => {
+        const observer = new MutationObserver(() => {
+            if (!document.body) return;
+            observer.disconnect();
+            resolve();
+        });
+        observer.observe(document, { childList: true, subtree: true });
+    });
+}
+
+/**
+ * Keep what is typed while a picture shows a message box that is not there yet. A text field that is not visible takes
+ * it, so accents and other ways to compose text work, and holds on to the focus until the app has the text.
+ */
+function catchTyping(): void {
+    const field = document.createElement("textarea");
+    field.style.cssText = "position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0;pointer-events:none";
+    let pressedAt = 0;
+    field.addEventListener("keydown", (event) => {
+        pressedAt = event.timeStamp;
+        // Shortcuts are for the app. Typing is not: the app would move the focus to its own message box.
+        if (event.ctrlKey || event.altKey || event.metaKey) return;
+        event.stopPropagation();
+        // The text is not sent before the person sees it in the message box.
+        if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") event.preventDefault();
+    });
+    field.addEventListener("input", () => {
+        typing.push({ at: performance.timeOrigin + pressedAt, text: field.value });
+    });
+    field.addEventListener("blur", ({ relatedTarget }) => {
+        // Without a target the window lost the focus, and the field gets it back with the window. Once the picture is
+        // gone, the person sees what they give the focus to.
+        if (!relatedTarget || typingField !== field || lastScreen === null) return;
+        focusedByApp = relatedTarget as HTMLElement;
+        // Right here rather than in a later task: the page is busy, and the next keys would reach the app first.
+        field.focus({ preventScroll: true });
+    });
+    typingField = field;
+    document.body.append(field);
+    field.focus({ preventScroll: true });
+}
+
 /**
  * Draw the last screen of the session before over the page, which has nothing to show while the app starts. It is one
- * picture, so it also keeps clicks from reaching the loading screen under it. See last-screen.ts.
+ * picture, so it also keeps clicks from reaching the loading screen under it. The app gets the last of them once it is
+ * there. See last-screen.ts.
  */
 async function drawLastScreen(): Promise<void> {
-    const picture: Uint8Array<ArrayBuffer> | undefined = await ipcRenderer.invoke("last-screen");
-    if (!picture) return;
-    const bitmap = decodeLastScreen(picture);
+    const last: LastScreenForPage | undefined = await ipcRenderer.invoke("last-screen");
+    if (!last) return;
+    targets = last.targets;
+    last.clicks.forEach(pictureClicked);
+    const { picture } = last;
+    if (!picture) {
+        await bodyReady();
+        if (lastScreen !== null && !appReady) catchTyping();
+        return;
+    }
+    const bitmap = decodeLastScreen(picture as Uint8Array<ArrayBuffer>);
     if (!bitmap) return;
     // An image rather than a canvas, which waits for the graphics process: that is busy at this point of a start.
     const image = new Image();
     const url = URL.createObjectURL(bitmap);
     image.src = url;
     await image.decode().finally(() => URL.revokeObjectURL(url));
-    if (!document.body) {
-        await new Promise<void>((resolve) => {
-            const observer = new MutationObserver(() => {
-                if (!document.body) return;
-                observer.disconnect();
-                resolve();
-            });
-            observer.observe(document, { childList: true, subtree: true });
-        });
-    }
-    if (lastScreen === null) return;
+    await bodyReady();
+    if (lastScreen === null || appReady) return;
 
     lastScreen = document.createElement("div");
     lastScreen.setAttribute("aria-hidden", "true");
     lastScreen.style.cssText = "position:fixed;inset:0;overflow:hidden;z-index:2147483647;background:#05060c";
     // One pixel of the picture for each pixel of the screen, whatever the zoom.
     image.style.cssText = `position:absolute;left:0;top:0;width:${image.naturalWidth / window.devicePixelRatio}px`;
+    lastScreen.addEventListener("click", ({ isTrusted, clientX, clientY, timeStamp }) => {
+        const scale = window.devicePixelRatio;
+        const at = performance.timeOrigin + timeStamp;
+        if (isTrusted) pictureClicked({ x: clientX * scale, y: clientY * scale, at });
+    });
     lastScreen.append(image);
     document.body.append(lastScreen);
+    catchTyping();
     requestAnimationFrame(() => setTimeout(() => ipcRenderer.send("last-screen-drawn"), 0));
 }
 
@@ -137,7 +404,9 @@ function decodeLastScreen(picture: Uint8Array<ArrayBuffer>): Blob | undefined {
     return new Blob([header, output], { type: "image/bmp" });
 }
 
+// What was typed stays for the app, which may only be late.
 ipcRenderer.on("last-screen-over", removeLastScreen);
+ipcRenderer.on("last-screen-clicked", (_event, click: PictureClick) => pictureClicked(click));
 drawLastScreen().catch((e) => console.warn("Could not draw the last screen", e));
 
 contextBridge.exposeInMainWorld("electron", {
@@ -181,11 +450,23 @@ contextBridge.exposeInMainWorld("electron", {
     async getSettingValue(settingName: string): Promise<any> {
         return ipcRenderer.invoke("getSettingValue", settingName);
     },
-    /** Tell the host the app drew its first screen, so it can show the window. */
-    appContentShown(): void {
+    /**
+     * The app drew its first screen: hand over what the person did until then. Returns whether that opens another room,
+     * which the app draws before it calls appContentShown, so that the picture stays until it is there.
+     */
+    appReady(onTyped: OnTyped): boolean {
+        if (appReady) return false;
+        appReady = true;
+        return handOver(onTyped);
+    },
+    /** The page has its first screen: hand over what was typed since appReady, and tell the host to show the window. */
+    appContentShown(onTyped?: OnTyped): void {
+        if (onTyped) handOverRest(onTyped);
         removeLastScreen();
         ipcRenderer.send("app-content-shown");
     },
+    /** For the host, which keeps them with the picture of the page. */
+    pictureTargets,
 
     desktopAudio:
         process.platform === "win32" || process.platform === "linux"

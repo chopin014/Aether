@@ -27,6 +27,9 @@ const PAGE_VIEW_SCRIPT = `(() => {
     return over.some((element) => element.getClientRects().length > 0) ? "covered" : "chats";
 })()`;
 
+/** Runs in the page, like the one above. */
+const TARGETS_SCRIPT = "window.electron?.pictureTargets?.() ?? []";
+
 /**
  * A picture as it is kept: a header of 32-bit little-endian numbers (this magic number, width, height, flags, and the
  * window's place), and then its BGRA pixels in runs. A run is a count, whose top bit says whether one pixel follows
@@ -38,6 +41,8 @@ const HEADER_NUMBERS = 6;
 const FLAG_MAXIMIZED = 1;
 /** The place in the header is where the window really was. */
 const FLAG_PLACED = 2;
+/** After the pixels follow the picture's targets as JSON, and then its length in bytes. */
+const FLAG_TARGETS = 4;
 const REPEATED = 0x80000000;
 
 /** Where a picture's window was. `x` and `y` are left out if the system does not tell. */
@@ -48,10 +53,46 @@ export interface PicturePlace {
 }
 
 /**
+ * Something in a picture that can be clicked: its left, top, width and height in pixels of the screen from the corner of
+ * the page, and what it is. The preload script makes them and finds the same thing in the page again.
+ */
+export type PictureTarget = [left: number, top: number, width: number, height: number, what: string];
+
+/** A click on a picture: the place in pixels of the screen from the corner of the page, and the time. */
+export interface PictureClick {
+    x: number;
+    y: number;
+    at: number;
+}
+
+/** What the page gets of the last screen. */
+export interface LastScreenForPage {
+    /** Nothing while the launcher shows it. */
+    picture?: Uint8Array;
+    targets: PictureTarget[];
+    /** The clicks on it so far. */
+    clicks: PictureClick[];
+}
+
+/** The targets of a picture that {@link encodePicture} made. */
+export function pictureTargets(picture: Buffer): PictureTarget[] {
+    if (!(picture.readUInt32LE(12) & FLAG_TARGETS)) return [];
+    const end = picture.byteLength - 4;
+    return JSON.parse(picture.toString("utf8", end - picture.readUInt32LE(end), end));
+}
+
+/**
  * Turn pixels into the form they are kept in.
  * @param pixels - BGRA pixels, `width * height` of them.
+ * @param targets - What can be clicked in it.
  */
-export function encodePicture(pixels: Uint8Array, width: number, height: number, place: PicturePlace): Buffer {
+export function encodePicture(
+    pixels: Uint8Array,
+    width: number,
+    height: number,
+    place: PicturePlace,
+    targets: PictureTarget[] = [],
+): Buffer {
     const count = width * height;
     if (pixels.byteLength !== count * 4) throw new Error("The picture does not have the size it says");
     const input =
@@ -64,7 +105,8 @@ export function encodePicture(pixels: Uint8Array, width: number, height: number,
     output[0] = PICTURE_MAGIC;
     output[1] = width;
     output[2] = height;
-    output[3] = (place.maximized ? FLAG_MAXIMIZED : 0) | (placed ? FLAG_PLACED : 0);
+    output[3] =
+        (place.maximized ? FLAG_MAXIMIZED : 0) | (placed ? FLAG_PLACED : 0) | (targets.length > 0 ? FLAG_TARGETS : 0);
     output[4] = placed ? place.x! : 0;
     output[5] = placed ? place.y! : 0;
 
@@ -89,7 +131,12 @@ export function encodePicture(pixels: Uint8Array, width: number, height: number,
         i = next;
     }
     writeDifferent(count);
-    return Buffer.from(output.buffer, 0, end * 4);
+    const picture = Buffer.from(output.buffer, 0, end * 4);
+    if (targets.length === 0) return picture;
+    const json = Buffer.from(JSON.stringify(targets));
+    const length = Buffer.alloc(4);
+    length.writeUInt32LE(json.byteLength);
+    return Buffer.concat([picture, json, length]);
 }
 
 type SecretStore = Pick<Store, "get" | "getSecret" | "setSecret" | "deleteSecret">;
@@ -203,6 +250,7 @@ export class LastScreen {
         const view: PageView = await webContents.executeJavaScript(PAGE_VIEW_SCRIPT);
         if (view === "other") await this.forget();
         if (view !== "chats") return undefined;
+        const targets: PictureTarget[] = await webContents.executeJavaScript(TARGETS_SCRIPT);
 
         const image = await webContents.capturePage();
         if (image.isEmpty()) return undefined;
@@ -216,7 +264,7 @@ export class LastScreen {
             place.x = Math.round(bounds.x * scaleFactor);
             place.y = Math.round(bounds.y * scaleFactor);
         }
-        return encodePicture(pixels, width, height, place);
+        return encodePicture(pixels, width, height, place, targets);
     }
 
     private async write(picture: Buffer, generation: number): Promise<void> {

@@ -50,6 +50,9 @@ export class Launcher {
     /** Called when a launcher covers the window. */
     public onCover?: () => void;
 
+    /** Called when someone clicks on a launcher's cover, with the place in pixels of the screen from its corner. */
+    public onClick?: (x: number, y: number) => void;
+
     /**
      * @param folder - Where the launcher and its files are, in the app's own data folder.
      */
@@ -174,14 +177,24 @@ export class Launcher {
             // Every string of the message ends with a zero byte, and an empty string ends the message.
             const end = received.indexOf("\0\0");
             if (end < 0) return;
-            socket.off("data", onData);
             const [action, workingDirectory, ...args] = received.toString("utf8", 0, end).split("\0");
+            received = received.subarray(end + 2);
+            if (this.covers.has(socket)) {
+                // Clicks are all that a cover has to say after this.
+                const [x, y] = [Number(workingDirectory), Number(args[0])];
+                if (action === "click" && Number.isInteger(x) && Number.isInteger(y)) this.onClick?.(x, y);
+                onData(Buffer.alloc(0));
+                return;
+            }
+            if (action !== "cover") socket.off("data", onData);
             if (action === "cover") {
                 if (this.uncovered) {
                     socket.end();
                 } else {
                     this.covers.add(socket);
                     this.onCover?.();
+                    // Clicks from before the app could be reached come right behind.
+                    onData(Buffer.alloc(0));
                 }
             } else if (action === "open") {
                 socket.end(open({ args, workingDirectory }) ? "ok" : "no");

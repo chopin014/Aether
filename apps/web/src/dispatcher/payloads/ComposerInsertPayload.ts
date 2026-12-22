@@ -27,6 +27,8 @@ interface IComposerInsertMentionPayload extends IBaseComposerInsertPayload {
 
 interface IComposerInsertPlaintextPayload extends IBaseComposerInsertPayload {
     text: string;
+    /** Insert the text after the draft rather than at the caret, for text typed before the composer had one. */
+    atEnd?: boolean;
     /**
      * A custom emoji to insert as one. `text` holds its `:shortcode:` for composers that can only take text.
      */

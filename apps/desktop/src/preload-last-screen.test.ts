@@ -13,6 +13,11 @@ vi.mock("electron", () => ({
     ipcRenderer: { invoke, on: vi.fn(), removeListener: vi.fn(), send: vi.fn(), emit: vi.fn() },
 }));
 
+interface Electron {
+    appReady: (onTyped: (text: string) => void) => boolean;
+    appContentShown: () => void;
+}
+
 /** The few parts of a page that the picture is drawn with. */
 class FakeElement {
     public readonly style: Record<string, string> = {};
@@ -21,7 +26,21 @@ class FakeElement {
     public src = "";
     public readonly naturalWidth = 3;
     public decode = async (): Promise<void> => {};
+    public value = "";
+    public readonly listeners = new Map<string, (event: object) => void>();
     public setAttribute(): void {}
+    public addEventListener(type: string, listener: (event: object) => void): void {
+        this.listeners.set(type, listener);
+    }
+    public focus(): void {
+        const page = document as unknown as { activeElement?: FakeElement };
+        const before = page.activeElement;
+        if (before === this) return;
+        page.activeElement = undefined;
+        before?.listeners.get("blur")?.({ relatedTarget: this });
+        // As in a browser, a focus given while the old one is told about it goes first.
+        page.activeElement ??= this;
+    }
     public append(child: FakeElement): void {
         this.children.push(child);
         child.parent = this;
@@ -44,11 +63,12 @@ describe("the picture of the last screen", () => {
                 { maximized: true },
             ),
         );
-    const load = async (): Promise<{ appContentShown: () => void }> => {
+    const lastScreen = (drawn: Uint8Array): object => ({ picture: drawn, targets: [], clicks: [] });
+    const load = async (): Promise<Electron> => {
         vi.resetModules();
         // @ts-ignore `tsc` complains about needing to enable `allowImportingTsExtensions`, but vitest is happy to import this.
         await import("./preload.cts");
-        return exposed.get("electron") as { appContentShown: () => void };
+        return exposed.get("electron") as Electron;
     };
 
     beforeEach(() => {
@@ -71,7 +91,7 @@ describe("the picture of the last screen", () => {
     });
 
     it("covers the page until the app has drawn its first screen", async () => {
-        invoke.mockResolvedValue(picture());
+        invoke.mockResolvedValue(lastScreen(picture()));
         const electron = await load();
         await vi.waitFor(() => expect(ipcRenderer.send).toHaveBeenCalledWith("last-screen-drawn"));
         expect(invoke).toHaveBeenCalledWith("last-screen");
@@ -93,17 +113,64 @@ describe("the picture of the last screen", () => {
             ].flat(),
         );
 
+        electron.appReady(() => {});
+        expect(body.children).toHaveLength(1);
+        expect(ipcRenderer.send).not.toHaveBeenCalledWith("app-content-shown");
         electron.appContentShown();
         expect(body.children).toEqual([]);
         expect(ipcRenderer.send).toHaveBeenLastCalledWith("app-content-shown");
+    });
+
+    describe.each([
+        ["on it", () => lastScreen(picture()), "last-screen-drawn"],
+        ["on the launcher's cover", () => ({ targets: [], clicks: [] }), undefined],
+    ])("typing %s", (_where, answer, sent) => {
+        let electron: Electron;
+        let field: FakeElement;
+
+        beforeEach(async () => {
+            invoke.mockResolvedValue(answer());
+            electron = await load();
+            await vi.waitFor(() => expect(body.children).toHaveLength(sent ? 2 : 1));
+            if (sent) await vi.waitFor(() => expect(ipcRenderer.send).toHaveBeenCalledWith(sent));
+            field = body.children.at(-1)!;
+        });
+
+        it("is kept for the app, even after the app moved the focus", () => {
+            const messageBox = new FakeElement();
+            expect(document.activeElement).toBe(field);
+            messageBox.focus();
+            expect(document.activeElement).toBe(field);
+            field.value = "olá";
+
+            const onTyped = vi.fn();
+            electron.appReady(onTyped);
+            expect(onTyped.mock.calls).toEqual([["olá"]]);
+            expect(body.children).toHaveLength(sent ? 1 : 0);
+            expect(document.activeElement).toBe(messageBox);
+            electron.appReady(onTyped);
+            expect(onTyped).toHaveBeenCalledTimes(1);
+        });
+
+        it.each([
+            ["a letter", { key: "a" }, true, false],
+            ["Enter", { key: "Enter" }, true, true],
+            ["a new line", { key: "Enter", shiftKey: true }, true, false],
+            ["a shortcut", { key: "k", ctrlKey: true }, false, false],
+        ])("treats %s in the right way", (_what, keys, stops, prevents) => {
+            const event = { ...keys, stopPropagation: vi.fn(), preventDefault: vi.fn() };
+            field.listeners.get("keydown")?.(event);
+            expect(event.stopPropagation).toHaveBeenCalledTimes(stops ? 1 : 0);
+            expect(event.preventDefault).toHaveBeenCalledTimes(prevents ? 1 : 0);
+        });
     });
 
     it("is not drawn once the app has drawn its first screen", async () => {
         const slow = Promise.withResolvers<unknown>();
         invoke.mockReturnValue(slow.promise);
         const electron = await load();
-        electron.appContentShown();
-        slow.resolve(picture());
+        electron.appReady(() => {});
+        slow.resolve(lastScreen(picture()));
         await new Promise((resolve) => setTimeout(resolve, 0));
         expect(body.children).toEqual([]);
         expect(ipcRenderer.send).not.toHaveBeenCalledWith("last-screen-drawn");
@@ -112,7 +179,7 @@ describe("the picture of the last screen", () => {
     it("is left out when there is none or it is damaged", async () => {
         const damaged = picture();
         damaged[24] = 200;
-        for (const answer of [undefined, damaged]) {
+        for (const answer of [undefined, lastScreen(damaged)]) {
             invoke.mockResolvedValue(answer);
             await load();
             await new Promise((resolve) => setTimeout(resolve, 0));

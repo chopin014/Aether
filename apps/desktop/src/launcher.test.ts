@@ -76,6 +76,29 @@ describe.runIf(process.platform === "linux")("Launcher", () => {
         expect(onCover).toHaveBeenCalledTimes(1);
     });
 
+    it("passes clicks on a cover on, but none from others", async () => {
+        const onClick = vi.fn();
+        launcher.onClick = onClick;
+        await launcher.listen(() => true);
+        const cover = await send("cover");
+        const message = (...strings: string[]): string => strings.map((text) => `${text}\0`).join("") + "\0";
+        const [half, rest] = [message("click", "5", "6").slice(0, 7), message("click", "5", "6").slice(7)];
+        cover.write(message("click", "12", "34") + half);
+        await vi.waitFor(() => expect(onClick).toHaveBeenCalledExactlyOnceWith(12, 34));
+        cover.write(rest + message("click", "x", "1") + message("open", "/") + message("click", "7", "8"));
+        await vi.waitFor(() => expect(onClick).toHaveBeenCalledTimes(3));
+        expect(onClick.mock.calls).toEqual([
+            [12, 34],
+            [5, 6],
+            [7, 8],
+        ]);
+        expect(launcher.isCovering).toBe(true);
+
+        await expect(answer(await send("click", "1", "2"))).resolves.toBe("");
+        expect(onClick).toHaveBeenCalledTimes(3);
+        cover.destroy();
+    });
+
     it("takes the place of an app that crashed", async () => {
         await mkdir(folder);
         await writeFile(path.join(folder, "socket"), "");

@@ -10,7 +10,7 @@ Please see LICENSE files in the repository root for full details.
 
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fireEvent, render, waitFor } from "test-utils-rtl";
+import { act, fireEvent, render, waitFor } from "test-utils-rtl";
 import { type MatrixClient, MsgType } from "matrix-js-sdk/src/matrix";
 import userEvent from "@testing-library/user-event";
 import { createTestClient, mkEvent, mkStubRoom, stubClient, mockPlatformPeg } from "test-utils";
@@ -37,6 +37,7 @@ import { UrlPreviewApi } from "../../../modules/UrlPreviewApi.ts";
 import { attachUrlPreviews } from "../../../utils/messages";
 import { ROOM_SWITCH_MARK_PREFIX, type RoomSwitchMarksWindow } from "../../../performance/RoomSwitchPerformance";
 import { composerKeyBuffer } from "../../../performance/ComposerKeyBuffer";
+import { insertTypedText } from "../../../performance/insertTypedText";
 
 vi.mock("../../../utils/local-room", () => ({
     doMaybeLocalRoomAction: vi.fn(),
@@ -267,6 +268,31 @@ describe("<SendMessageComposer/>", () => {
 
                 // The next composer for the room has the draft with them, and does not add them again.
                 expect(getComponent().container.textContent).toBe("Draft hi");
+            });
+
+            it("adds text meant for the end after the draft, wherever the caret is", () => {
+                localStorage.setItem(
+                    "mx_cider_state_myfakeroom",
+                    JSON.stringify({ parts: [{ type: "plain", text: "Draft " }] }),
+                );
+                const { container } = getComponent();
+                const editor = container.querySelector<HTMLElement>(".mx_BasicMessageComposer_input")!;
+                document.getSelection()!.collapse(editor, 0);
+                // The dispatcher is stubbed in these tests, so the payloads go through the real one.
+                spyDispatcher.mockImplementation((payload, sync) =>
+                    Object.getPrototypeOf(defaultDispatcher).dispatch.call(defaultDispatcher, payload, sync),
+                );
+                act(() => insertTypedText("hi"));
+                expect(container.textContent).toBe("Draft hi");
+                expect(document.activeElement).toBe(editor);
+            });
+
+            it("takes text kept for its room while it is there, and none for another room", () => {
+                const { container } = getComponent();
+                act(() => insertTypedText("no", "otherroom"));
+                expect(container.textContent).toBe("");
+                act(() => insertTypedText("hi", "myfakeroom"));
+                expect(container.textContent).toBe("hi");
             });
 
             it("gives each room only its own keys through rapid switches from one room to another and back", () => {

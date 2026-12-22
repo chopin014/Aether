@@ -600,14 +600,31 @@ static bool show_cover(void) {
 
     // The picture is the window's background, so the window has it from its first frame. The window manager leaves an
     // override-redirect window alone: it stays above the app's own window, and comes and goes without an animation.
-    XSetWindowAttributes attributes = {.override_redirect = True, .background_pixmap = pixmap};
+    XSetWindowAttributes attributes = {
+        .override_redirect = True, .background_pixmap = pixmap, .event_mask = ButtonPressMask};
     screen.window = X11(XCreateWindow)(display, root, x, y, width, height, 0, 24, InputOutput,
-                                       DefaultVisual(display, number), CWOverrideRedirect | CWBackPixmap, &attributes);
+                                       DefaultVisual(display, number), CWOverrideRedirect | CWBackPixmap | CWEventMask,
+                                       &attributes);
     X11(XStoreName)(display, screen.window, "Aether");
     X11(XMapRaised)(display, screen.window);
     X11(XSync)(display, False);
     shmdt(shared.shmaddr);
     return screen.window != None;
+}
+
+/** Tell the app what was clicked on the cover, which it does once it is ready. False if the app is gone. */
+static bool pass_clicks_on(int fd) {
+    while (X11(XPending)(screen.display) > 0) {
+        XEvent event;
+        X11(XNextEvent)(screen.display, &event);
+        if (event.type != ButtonPress || event.xbutton.button != Button1) continue;
+        char message[64];
+        int length =
+            snprintf(message, sizeof message, "click%c%d%c%d%c", 0, event.xbutton.x, 0, event.xbutton.y, 0);
+        // The zero byte that ends the string is the empty string that ends the message.
+        if (!write_all(fd, message, (size_t)length + 1)) return false;
+    }
+    return true;
 }
 
 /** Keep the cover until the app says its window shows the same, or is gone. */
@@ -622,9 +639,15 @@ static void wait_for_app(pid_t app) {
         if (fd < 0) usleep(CONNECT_INTERVAL_MS * 1000);
     }
     if (fd < 0 || !write_all(fd, "cover\0", 7)) return;
-    struct pollfd wait = {.fd = fd, .events = POLLIN};
-    long left = end - now_ms();
-    poll(&wait, 1, left > 0 ? (int)left : 0);
+    struct pollfd wait[] = {{.fd = fd, .events = POLLIN},
+                            {.fd = ConnectionNumber(screen.display), .events = POLLIN}};
+    for (long left = end - now_ms(); left > 0; left = end - now_ms()) {
+        // Before waiting, as a click may have been read from the connection along with something else.
+        if (!pass_clicks_on(fd)) return;
+        if (poll(wait, 2, (int)left) < 0 && errno != EINTR) return;
+        if (wait[0].revents || wait[1].revents & (POLLERR | POLLHUP | POLLNVAL)) return;
+        wait[0].revents = wait[1].revents = 0;
+    }
 }
 
 int main(int argc, char **argv) {

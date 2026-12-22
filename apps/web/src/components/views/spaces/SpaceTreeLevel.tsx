@@ -200,6 +200,7 @@ export const SpaceButton = <T extends keyof HTMLElementTagNameMap>({
                 mx_SpaceButton_narrow: isNarrow,
                 mx_SpaceButton_withIcon: Boolean(icon),
             })}
+            data-opens={spaceKey}
             aria-label={label}
             title={!isNarrow || menuDisplayed ? undefined : label}
             caption={

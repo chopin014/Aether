@@ -5,6 +5,7 @@ exports[`SpaceButton > metaspace > should render notificationState if one is pro
   <div
     aria-label="Home"
     class="mx_AccessibleButton mx_SpaceButton mx_SpaceButton_active"
+    data-opens="home-space"
     data-testid="create-space-button"
     role="button"
     tabindex="-1"
@@ -63,6 +64,7 @@ exports[`SpaceItem > should render a space with subspaces 1`] = `
     <div
       aria-label="Root Space"
       class="mx_AccessibleButton mx_SpaceButton"
+      data-opens="!1:example.org"
       role="button"
       tabindex="-1"
     >
@@ -153,6 +155,7 @@ exports[`SpaceItem > should render a space with subspaces 2`] = `
     <div
       aria-label="Root Space"
       class="mx_AccessibleButton mx_SpaceButton"
+      data-opens="!1:example.org"
       role="button"
       tabindex="-1"
     >
@@ -240,6 +243,7 @@ exports[`SpaceItem > should render a space with subspaces 2`] = `
         <div
           aria-label="Subspace"
           class="mx_AccessibleButton mx_SpaceButton"
+          data-opens="!2:example.org"
           role="button"
           tabindex="-1"
         >

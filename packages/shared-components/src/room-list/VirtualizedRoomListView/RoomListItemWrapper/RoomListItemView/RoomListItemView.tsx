@@ -520,6 +520,8 @@ export const RoomListItemView = memo(function RoomListItemView({
                 gap="var(--cpd-space-3x)"
                 align="stretch"
                 type="button"
+                // So that the desktop app knows it from other rows of the same name.
+                data-opens={item.id}
                 aria-label={a11yLabel}
                 // Said after the name, so the room keeps the same name whether or not it is private.
                 aria-description={

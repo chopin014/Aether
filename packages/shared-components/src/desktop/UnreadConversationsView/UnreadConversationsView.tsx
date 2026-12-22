@@ -76,6 +76,7 @@ function UnreadConversationItem({
                     ref={ref}
                     type="button"
                     className={styles.button}
+                    data-opens={conversation.id}
                     aria-label={accessibleName(conversation)}
                     tabIndex={isActive ? 0 : -1}
                     onFocus={onFocus}
