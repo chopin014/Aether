@@ -576,7 +576,7 @@ describe("SlidingSyncManager", () => {
     describe("message retention", () => {
         const RETENTION = ["m.room.retention", ""];
         const UNSTABLE_RETENTION = ["org.matrix.msc1763.retention", ""];
-        const LISTS = ["recent", "spaces", "invites", "favourites", "dms", "untagged"];
+        const LISTS = ["calls", "recent", "spaces", "invites", "favourites", "dms", "untagged"];
 
         function retentionIs(on: boolean): void {
             const getValue = SettingsStore.getValue.bind(SettingsStore);
@@ -622,6 +622,60 @@ describe("SlidingSyncManager", () => {
             for (const name of LISTS) {
                 expect(sync.getListParams(name)?.required_state).not.toContainEqual(RETENTION);
             }
+        });
+    });
+
+    it.each([undefined, "!selected:example.org"])(
+        "asks for the voice channels in the first request of a start that opens %s",
+        async (roomId) => {
+            const calls = (await manager.setup(client, roomId))!.getListParams("calls");
+            expect(calls?.ranges).toEqual([[0, 49]]);
+            expect(calls?.filters?.room_types).toEqual(["org.matrix.msc3417.call", "io.element.video"]);
+            // Who is in each call.
+            expect(calls?.required_state).toContainEqual(["org.matrix.msc3401.call.member", "*"]);
+        },
+    );
+
+    describe("while the first request is under way", () => {
+        const nearby = "!nearby:example.org";
+        let sync: SlidingSync;
+        let answer: (response: MSC3575SlidingSyncResponse) => void;
+
+        beforeEach(async () => {
+            sync = (await manager.setup(client, "!selected:example.org"))!;
+            client.slidingSync = vi.fn(
+                (_request, _baseUrl, signal) =>
+                    new Promise((resolve, reject) => {
+                        answer = resolve;
+                        signal?.addEventListener("abort", () => reject(new DOMException("", "AbortError")));
+                    }),
+            ) as MatrixClient["slidingSync"];
+            void sync.start();
+            await vi.waitFor(() => expect(client.slidingSync).toHaveBeenCalledTimes(1));
+        });
+
+        afterEach(() => sync.stop());
+
+        it("does not cancel it for rooms nobody is waiting for", async () => {
+            const signal = vi.mocked(client.slidingSync).mock.calls[0][2];
+            manager.prefetchRoom(nearby);
+            await new Promise((resolve) => setTimeout(resolve, 250));
+            expect(signal?.aborted).toBe(false);
+            expect(sync.getRoomSubscriptions()).not.toContain(nearby);
+
+            answer({ pos: "one", lists: {}, rooms: {}, extensions: {} });
+            await vi.waitFor(() => expect(client.slidingSync).toHaveBeenCalledTimes(2));
+            const [request] = vi.mocked(client.slidingSync).mock.calls[1];
+            expect(request.room_subscriptions).toHaveProperty([nearby]);
+        });
+
+        it("cancels it for an opened room that has nothing to show yet", async () => {
+            const signal = vi.mocked(client.slidingSync).mock.calls[0][2];
+            void manager.setRoomVisible(nearby);
+            await vi.waitFor(() => expect(client.slidingSync).toHaveBeenCalledTimes(2));
+            expect(signal?.aborted).toBe(true);
+            const [request] = vi.mocked(client.slidingSync).mock.calls[1];
+            expect(request.room_subscriptions).toHaveProperty([nearby]);
         });
     });
 
@@ -938,11 +992,12 @@ describe("SlidingSyncManager", () => {
             ];
 
             for (let i = 1; i < wantWindows.length; ++i) {
-                // each time we emit, it should expand the range of all 5 lists by 10 until
+                // each time we emit, it should expand the range of all 6 lists by 10 until
                 // they all include all the rooms (64), which is 6 emits.
                 slidingSync.emit(SlidingSyncEvent.Lifecycle, SlidingSyncState.Complete, null, undefined);
-                await waitFor(() => expect(slidingSync.getListData).toHaveBeenCalledTimes(i * 5));
-                expect(slidingSync.setListRanges).toHaveBeenCalledTimes(i * 5);
+                await waitFor(() => expect(slidingSync.getListData).toHaveBeenCalledTimes(i * 6));
+                // The voice channels start at 49, so they are all covered after two.
+                expect(slidingSync.setListRanges).toHaveBeenCalledTimes(i * 5 + Math.min(i, 2));
                 expect(slidingSync.setListRanges).toHaveBeenCalledWith("spaces", [wantWindows[i]]);
             }
         });
@@ -957,7 +1012,7 @@ describe("SlidingSyncManager", () => {
             });
             await (manager as any).startSpidering(slidingSync, batchSize, gapMs);
             slidingSync.emit(SlidingSyncEvent.Lifecycle, SlidingSyncState.Complete, null, undefined);
-            await waitFor(() => expect(slidingSync.getListData).toHaveBeenCalledTimes(5));
+            await waitFor(() => expect(slidingSync.getListData).toHaveBeenCalledTimes(6));
             // should not have needed to expand the range
             expect(slidingSync.setListRanges).not.toHaveBeenCalled();
         });
