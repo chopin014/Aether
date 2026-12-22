@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import path from "node:path";
 
@@ -45,6 +45,7 @@ export class Launcher {
     private server?: Server;
     private readonly covers = new Set<Socket>();
     private uncovered = false;
+    private sharing: Promise<void> = Promise.resolve();
 
     /** Called when a launcher covers the window. */
     public onCover?: () => void;
@@ -118,13 +119,44 @@ export class Launcher {
      * @param inKeyring - Whether the app's own secrets are in the desktop's keyring, so that the key can be too. The
      *     launcher otherwise only has it until the computer restarts.
      */
-    public shareKey(key: Buffer | undefined, inKeyring = false): void {
-        const option = key ? (inKeyring ? "--keep-key-in-keyring" : "--keep-key") : "--forget-key";
-        const child = spawn(this.program, [option], { stdio: ["pipe", "ignore", "ignore"] });
-        // It may not be there, such as in a package without it.
-        child.on("error", () => {});
-        child.stdin.on("error", () => {});
-        child.stdin.end(key ?? "");
+    public async shareKey(key: Buffer | undefined, inKeyring = false): Promise<void> {
+        // One at a time, so that a key given after another was taken back is the one that stays.
+        this.sharing = this.sharing
+            .then(async () => {
+                if (!key && inKeyring) await writeFile(this.forgetFile, "", { mode: 0o600 });
+                const option = (key ? "--keep-key" : "--forget-key") + (inKeyring ? "-in-keyring" : "");
+                const done = await this.runProgram(option, key);
+                // A new key in the keyring takes the place of the one there.
+                if (done && inKeyring) await rm(this.forgetFile, { force: true });
+            })
+            .catch((e) => console.warn("Could not share the last screen's key", e));
+        await this.sharing;
+    }
+
+    /** Take the key back that could not be before, such as because the keyring was locked. */
+    public async finishForgetting(): Promise<void> {
+        const unfinished = await stat(this.forgetFile).then(
+            () => true,
+            () => false,
+        );
+        if (unfinished) await this.shareKey(undefined, true);
+    }
+
+    /** There while the keyring may still hold a key that was taken back. */
+    private get forgetFile(): string {
+        return path.join(this.folder, "forget-key");
+    }
+
+    /** Run the launcher. False if it could not do what it was asked. */
+    private runProgram(option: string, input?: Buffer): Promise<boolean> {
+        return new Promise((resolve) => {
+            const child = spawn(this.program, [option], { stdio: ["pipe", "ignore", "ignore"] });
+            // It may not be there, such as in a package without it. Then it has no key either.
+            child.on("error", () => resolve(true));
+            child.on("exit", (code) => resolve(code === 0));
+            child.stdin.on("error", () => {});
+            child.stdin.end(input ?? "");
+        });
     }
 
     public close(): void {

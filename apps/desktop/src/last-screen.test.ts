@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { BrowserWindow } from "electron";
 
-import { encodePicture, KEEP_INTERVAL_MS, LastScreen } from "./last-screen.js";
+import { encodePicture, KEEP_INTERVAL_MS, LastScreen, pictureTargets } from "./last-screen.js";
 
 /** The numbers of a picture, without its header. */
 const runs = (picture: Buffer): number[] => [...new Uint32Array(new Uint8Array(picture).buffer)].slice(6);
@@ -27,6 +27,10 @@ describe("encodePicture", () => {
         const shifted = new Uint8Array(9);
         shifted.set(pixels(5, 6), 1);
         expect(runs(encodePicture(shifted.subarray(1), 2, 1, { maximized: true }))).toEqual([2, 5, 6]);
+    });
+
+    it("goes without targets when there are none", () => {
+        expect(pictureTargets(encodePicture(pixels(1), 1, 1, { maximized: true }))).toEqual([]);
     });
 
     it("refuses pixels of another size", () => {
@@ -60,7 +64,9 @@ describe("LastScreen", () => {
         webContents: {
             isDestroyed: () => false,
             isCrashed: vi.fn(() => false),
-            executeJavaScript: vi.fn(async () => pageView),
+            executeJavaScript: vi.fn(async (script: string) =>
+                script.includes("pictureTargets") ? [[1, 2, 3, 4, "opens !ç:server"]] : pageView,
+            ),
             capturePage: vi.fn(async () => ({
                 isEmpty: () => false,
                 getScaleFactors: () => [1, 2],
@@ -97,7 +103,8 @@ describe("LastScreen", () => {
 
         const picture = await make().read();
         expect([picture!.readUInt32LE(4), picture!.readUInt32LE(8)]).toEqual([2, 2]);
-        expect(runs(picture!)).toEqual([4, 1, 2, 3, 4]);
+        expect(picture!.subarray(24, 44)).toEqual(Buffer.from(pixels(4, 1, 2, 3, 4)));
+        expect(pictureTargets(picture!)).toEqual([[1, 2, 3, 4, "opens !ç:server"]]);
     });
 
     it("has nothing to show when there is no picture, no key or a damaged picture", async () => {
@@ -137,6 +144,7 @@ describe("LastScreen", () => {
         await lastScreen.keep(browserWindow);
         contentProtection = true;
         await expect(lastScreen.read()).resolves.toBeUndefined();
+        await expect(readFile(file())).rejects.toThrow("ENOENT");
         await lastScreen.keep(browserWindow);
         await expect(readFile(file())).rejects.toThrow("ENOENT");
     });

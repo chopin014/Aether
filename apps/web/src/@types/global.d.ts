@@ -157,8 +157,11 @@ declare global {
         // Settings
         setSettingValue(settingName: string, value: any): Promise<void>;
         getSettingValue(settingName: string): Promise<any>;
-        /** Tells the desktop host the app drew its first screen, so it can show its window. */
-        appContentShown?: () => string | void;
+        /**
+         * Tells the desktop host the app drew its first screen, so it can show its window. Calls `onTyped` with what was
+         * typed before that, and the room it was typed for if that is not the open one.
+         */
+        appContentShown?: (onTyped: (text: string, roomId?: string) => void) => void;
         // X.509 hardware key IPC
         x509?: X509Api;
         // Homeserver requests without a CORS preflight before each one

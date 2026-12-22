@@ -9,6 +9,7 @@ import { ipcMain } from "electron";
 
 import * as tray from "./tray.js";
 import Store from "./store.js";
+import { LastScreen } from "./last-screen.js";
 import { AutoLaunch, type AutoLaunchState } from "./auto-launch.js";
 
 interface Setting {
@@ -86,6 +87,7 @@ const Settings: Record<string, Setting> = {
         async write(value: any): Promise<void> {
             global.mainWindow?.setContentProtection(value);
             Store.instance?.set("enableContentProtection", value);
+            if (value) await LastScreen.instance?.forget();
         },
     },
 };

@@ -41,9 +41,13 @@ describe("insertTypedText", () => {
         composerKeyBuffer.reset();
     });
 
-    it.each([undefined, ""])("does nothing when nothing was typed (%j)", (text) => {
+    it("keeps the text for the room it was typed for, also while another is being opened", () => {
         const dispatch = vi.spyOn(defaultDispatcher, "dispatch").mockReturnValue();
-        insertTypedText(text);
+        composerKeyBuffer.expect("!other:server");
+        insertTypedText("olá", "!room:server");
+        expect(composerKeyBuffer.take("!other:server")).toBe("");
+        expect(composerKeyBuffer.take("!room:server")).toBe("olá");
         expect(dispatch).not.toHaveBeenCalled();
+        composerKeyBuffer.reset();
     });
 });

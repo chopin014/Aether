@@ -262,6 +262,8 @@ export class SendMessageComposer extends React.Component<ISendMessageComposerPro
             this.blurIfFocused();
             return;
         }
+        // Text can be kept for this room while its composer is here already.
+        if (!composerKeyBuffer.awaiting) this.insertKeysTypedBeforeMount();
         if (!this.blurredForRoomSwitch) return;
         this.blurredForRoomSwitch = false;
         // Later in the task, as a switch superseded by another one ends its wait just before the next one starts.

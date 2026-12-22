@@ -13,7 +13,7 @@ export class ComposerKeyBuffer {
     private awaitedRoomId: string | null = null;
     /** What was typed per room while its composer was awaited, not yet taken by a composer. */
     private readonly typed = new Map<string, string>();
-    /** Called whenever the awaited room changes; see {@link watch}. */
+    /** Called whenever the awaited room changes or text is kept for a room; see {@link watch}. */
     private readonly listeners = new Set<() => void>();
 
     /** Note that the composer of `roomId` is to be mounted later: printable keys are kept for it until it is. */
@@ -31,7 +31,7 @@ export class ComposerKeyBuffer {
 
     /**
      * Call `listener` whenever the awaited composer changes, so that a room's composer can stop taking input while
-     * another room's is awaited.
+     * another room's is awaited, and whenever there may be text for a composer that is mounted already.
      * @returns A function that stops the calls.
      */
     public watch(listener: () => void): () => void {
@@ -70,6 +70,12 @@ export class ComposerKeyBuffer {
         if (this.awaitedRoomId === null) return false;
         this.typed.set(this.awaitedRoomId, (this.typed.get(this.awaitedRoomId) ?? "") + text);
         return true;
+    }
+
+    /** Keep `text` for the composer of `roomId`, whether it is still to be mounted or there already. */
+    public keep(roomId: string, text: string): void {
+        this.typed.set(roomId, (this.typed.get(roomId) ?? "") + text);
+        for (const listener of this.listeners) listener();
     }
 
     /**

@@ -13,6 +13,10 @@ vi.mock("electron", () => ({
     ipcRenderer: { invoke, on: vi.fn(), removeListener: vi.fn(), send: vi.fn(), emit: vi.fn() },
 }));
 
+interface Electron {
+    appContentShown: (onTyped: (text: string) => void) => void;
+}
+
 /** The few parts of a page that the picture is drawn with. */
 class FakeElement {
     public readonly style: Record<string, string> = {};
@@ -58,11 +62,12 @@ describe("the picture of the last screen", () => {
                 { maximized: true },
             ),
         );
-    const load = async (): Promise<{ appContentShown: () => string }> => {
+    const lastScreen = (drawn: Uint8Array): object => ({ picture: drawn, targets: [], clicks: [] });
+    const load = async (): Promise<Electron> => {
         vi.resetModules();
         // @ts-ignore `tsc` complains about needing to enable `allowImportingTsExtensions`, but vitest is happy to import this.
         await import("./preload.cts");
-        return exposed.get("electron") as { appContentShown: () => string };
+        return exposed.get("electron") as Electron;
     };
 
     beforeEach(() => {
@@ -85,7 +90,7 @@ describe("the picture of the last screen", () => {
     });
 
     it("covers the page until the app has drawn its first screen", async () => {
-        invoke.mockResolvedValue(picture());
+        invoke.mockResolvedValue(lastScreen(picture()));
         const electron = await load();
         await vi.waitFor(() => expect(ipcRenderer.send).toHaveBeenCalledWith("last-screen-drawn"));
         expect(invoke).toHaveBeenCalledWith("last-screen");
@@ -107,31 +112,16 @@ describe("the picture of the last screen", () => {
             ].flat(),
         );
 
-        electron.appContentShown();
+        electron.appContentShown(() => {});
         expect(body.children).toEqual([]);
         expect(ipcRenderer.send).toHaveBeenLastCalledWith("app-content-shown");
     });
 
-    it("tells where it was clicked last when it goes", async () => {
-        invoke.mockResolvedValue(picture());
-        const electron = await load();
-        await vi.waitFor(() => expect(ipcRenderer.send).toHaveBeenCalledWith("last-screen-drawn"));
-        const click = body.children[0].listeners.get("click");
-        click?.({ isTrusted: true, clientX: 1, clientY: 1 });
-        click?.({ isTrusted: true, clientX: 10, clientY: 20.5 });
-        click?.({ isTrusted: false, clientX: 3, clientY: 3 });
-        electron.appContentShown();
-        expect(vi.mocked(ipcRenderer.send).mock.calls.slice(-2)).toEqual([
-            ["last-screen-clicked", 20, 41],
-            ["app-content-shown"],
-        ]);
-    });
-
     describe.each([
-        ["on it", picture, "last-screen-drawn"],
-        ["on the launcher's cover", () => "covered", undefined],
+        ["on it", () => lastScreen(picture()), "last-screen-drawn"],
+        ["on the launcher's cover", () => ({ targets: [], clicks: [] }), undefined],
     ])("typing %s", (_where, answer, sent) => {
-        let electron: { appContentShown: () => string };
+        let electron: Electron;
         let field: FakeElement;
 
         beforeEach(async () => {
@@ -149,10 +139,13 @@ describe("the picture of the last screen", () => {
             expect(document.activeElement).toBe(field);
             field.value = "olá";
 
-            expect(electron.appContentShown()).toBe("olá");
+            const onTyped = vi.fn();
+            electron.appContentShown(onTyped);
+            expect(onTyped.mock.calls).toEqual([["olá"]]);
             expect(body.children).toEqual([]);
             expect(document.activeElement).toBe(messageBox);
-            expect(electron.appContentShown()).toBe("");
+            electron.appContentShown(onTyped);
+            expect(onTyped).toHaveBeenCalledTimes(1);
         });
 
         it.each([
@@ -172,8 +165,8 @@ describe("the picture of the last screen", () => {
         const slow = Promise.withResolvers<unknown>();
         invoke.mockReturnValue(slow.promise);
         const electron = await load();
-        electron.appContentShown();
-        slow.resolve(picture());
+        electron.appContentShown(() => {});
+        slow.resolve(lastScreen(picture()));
         await new Promise((resolve) => setTimeout(resolve, 0));
         expect(body.children).toEqual([]);
         expect(ipcRenderer.send).not.toHaveBeenCalledWith("last-screen-drawn");
@@ -182,7 +175,7 @@ describe("the picture of the last screen", () => {
     it("is left out when there is none or it is damaged", async () => {
         const damaged = picture();
         damaged[24] = 200;
-        for (const answer of [undefined, damaged]) {
+        for (const answer of [undefined, lastScreen(damaged)]) {
             invoke.mockResolvedValue(answer);
             await load();
             await new Promise((resolve) => setTimeout(resolve, 0));

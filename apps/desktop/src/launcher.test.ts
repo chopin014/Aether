@@ -106,6 +106,25 @@ describe.runIf(process.platform === "linux")("Launcher", () => {
         await expect(answer(await send("open", "/"))).resolves.toBe("ok");
     });
 
+    it("takes the key back again later when the keyring was locked", async () => {
+        await mkdir(folder);
+        const log = path.join(folder, "log");
+        const program = (exitCode: number): Promise<void> =>
+            writeFile(launcher.program, `#!/bin/sh\necho "$1 $(cat)" >> "${log}"\nexit ${exitCode}\n`, { mode: 0o755 });
+        const asked = async (): Promise<string[]> => (await readFile(log, "utf8")).trim().split("\n");
+
+        await program(1);
+        await Promise.all([launcher.shareKey(Buffer.from("key"), true), launcher.shareKey(undefined, true)]);
+        await expect(asked()).resolves.toEqual(["--keep-key-in-keyring key", "--forget-key-in-keyring"]);
+
+        await program(0);
+        // Such as after the app was started again.
+        launcher = new Launcher(folder);
+        await launcher.finishForgetting();
+        await launcher.finishForgetting();
+        await expect(asked()).resolves.toHaveLength(3);
+    });
+
     describe("the program", () => {
         const build = (): boolean => {
             try {

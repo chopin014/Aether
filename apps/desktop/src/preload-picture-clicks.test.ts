@@ -1,0 +1,200 @@
+// @vitest-environment happy-dom
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { LastScreenForPage, PictureClick, PictureTarget } from "./last-screen.js";
+
+const { exposed, invoke, listeners } = vi.hoisted(() => ({
+    exposed: new Map<string, unknown>(),
+    invoke: vi.fn<(channel: string) => Promise<unknown>>(),
+    listeners: new Map<string, (event: unknown, ...args: unknown[]) => void>(),
+}));
+
+vi.mock("electron", () => ({
+    contextBridge: { exposeInMainWorld: (key: string, api: unknown) => exposed.set(key, api) },
+    ipcRenderer: {
+        invoke,
+        on: (channel: string, listener: never) => listeners.set(channel, listener),
+        removeListener: vi.fn(),
+        send: vi.fn(),
+        emit: vi.fn(),
+    },
+}));
+
+interface Electron {
+    appContentShown: (onTyped: (text: string, roomId?: string) => void) => void;
+    pictureTargets: () => PictureTarget[];
+}
+
+/** Rows of 100 by 10, one under the other from the top of the page, of rooms unless they say something else. */
+const row = (id: string, name = id): string => `<button data-opens="${id}">${name}</button>`;
+const button = (name: string): string => `<button>${name}</button>`;
+
+describe("clicks and typing on the picture of the last screen", () => {
+    const clicked: string[] = [];
+    const onTyped = vi.fn();
+    let electron: Electron;
+    let now: number;
+
+    const show = (rows: string[]): void => {
+        document.querySelector("main")?.remove();
+        const main = document.createElement("main");
+        main.innerHTML = rows.join("");
+        main.addEventListener("click", ({ target }) => void clicked.push((target as Element).textContent!));
+        document.body.append(main);
+    };
+    const click = (rowNumber: number, at = now): PictureClick => ({ x: 100, y: rowNumber * 20 + 10, at });
+    const field = (): HTMLTextAreaElement => document.querySelector("textarea")!;
+    /** Type one letter after another, each a second after the one before. */
+    const type = (text: string): void => {
+        for (const letter of text) {
+            now += 1000;
+            const key = new KeyboardEvent("keydown", { key: letter });
+            Object.defineProperty(key, "timeStamp", { value: now - performance.timeOrigin });
+            field().dispatchEvent(key);
+            field().value += letter;
+            field().dispatchEvent(new Event("input"));
+        }
+    };
+    const clickCover = (rowNumber: number): void => {
+        now += 1000;
+        listeners.get("last-screen-clicked")!({}, click(rowNumber));
+    };
+
+    /** Start the app after a session that showed `before`, under the launcher's cover. */
+    const start = async (before: string[], clicks: PictureClick[] = []): Promise<void> => {
+        vi.resetModules();
+        const load = async (last?: LastScreenForPage): Promise<Electron> => {
+            invoke.mockResolvedValue(last);
+            // @ts-ignore `tsc` complains about needing to enable `allowImportingTsExtensions`, but vitest is happy to import this.
+            await import("./preload.cts");
+            return exposed.get("electron") as Electron;
+        };
+        show(before);
+        const targets = (await load()).pictureTargets();
+        show([]);
+        vi.resetModules();
+        electron = await load({ targets, clicks });
+        await vi.waitFor(() => expect(field()).not.toBeNull());
+    };
+
+    beforeEach(() => {
+        clicked.length = 0;
+        onTyped.mockClear();
+        now = Date.now();
+        vi.spyOn(Date, "now").mockImplementation(() => now);
+        vi.stubGlobal("devicePixelRatio", 2);
+        vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+            const place = [...(this.parentElement?.children ?? [])].indexOf(this);
+            return new DOMRect(0, place * 10, 100, 10);
+        });
+        document.elementFromPoint = (_x, y) => document.querySelector("main")?.children[Math.floor(y / 10)] ?? null;
+    });
+
+    afterEach(() => {
+        document.body.replaceChildren();
+        vi.unstubAllGlobals();
+        vi.restoreAllMocks();
+    });
+
+    it("clicks the same room wherever it is by then, whatever it is called", async () => {
+        await start([row("!a"), row("!b", "Same"), row("!c", "Same")], [click(2)]);
+        show([row("!c", "Same, 3 unread"), row("!a"), row("!b", "Same")]);
+        electron.appContentShown(onTyped);
+        expect(clicked).toEqual(["Same, 3 unread"]);
+        expect(onTyped).not.toHaveBeenCalled();
+    });
+
+    it("clicks nothing if what was clicked is gone, is covered or could be another thing", async () => {
+        await start([row("!a"), button("Mute")], [click(0)]);
+        show([row("!b"), button("Mute")]);
+        electron.appContentShown(onTyped);
+
+        await start([row("!a"), button("Mute")], [click(0)]);
+        show([row("!a"), button("Mute")]);
+        document.elementFromPoint = () => document.body;
+        electron.appContentShown(onTyped);
+        document.elementFromPoint = (_x, y) => document.querySelector("main")!.children[Math.floor(y / 10)];
+
+        await start([row("!a"), button("Mute")], [click(1)]);
+        show([row("!a"), button("Mute"), button("Mute")]);
+        electron.appContentShown(onTyped);
+        expect(clicked).toEqual([]);
+    });
+
+    it("clicks only the last thing clicked, not one from long ago, and at once when the app is there", async () => {
+        await start([row("!a"), row("!b")]);
+        clickCover(0);
+        clickCover(1);
+        // Next to everything
+        clickCover(5);
+        show([row("!a"), row("!b")]);
+        electron.appContentShown(onTyped);
+        expect(clicked).toEqual(["!b"]);
+        clickCover(0);
+        expect(clicked).toEqual(["!b", "!a"]);
+
+        clicked.length = 0;
+        await start([row("!a")], [click(0, now - 5001)]);
+        show([row("!a")]);
+        electron.appContentShown(onTyped);
+        expect(clicked).toEqual([]);
+    });
+
+    it("gives each room what was typed after it was clicked", async () => {
+        await start([row("!a"), row("!b"), row("!gone")]);
+        type("one");
+        clickCover(1);
+        type("two");
+        clickCover(2);
+        type("six");
+        show([row("!a"), row("!b")]);
+        electron.appContentShown(onTyped);
+        expect(onTyped.mock.calls).toEqual([["one"], ["two", "!b"], ["six", "!gone"]]);
+        expect(field()).toBeNull();
+    });
+
+    it("goes by when a key was pressed, not by when the busy page got to see it", async () => {
+        await start([row("!a")]);
+        type("a");
+        const at = now + 500;
+        type("b");
+        listeners.get("last-screen-clicked")!({}, click(0, at));
+        electron.appContentShown(onTyped);
+        expect(onTyped.mock.calls).toEqual([["a"], ["b", "!a"]]);
+    });
+
+    it("types into the text field that was clicked, and leaves out text for anything else", async () => {
+        const execCommand = vi.fn();
+        document.execCommand = execCommand;
+        await start([`<input aria-label="Search">`, button("Mute")]);
+        clickCover(0);
+        type("cat");
+        show([button("Mute"), `<input aria-label="Search">`]);
+        electron.appContentShown(onTyped);
+        expect(document.activeElement).toBe(document.querySelector("input"));
+        expect(execCommand).toHaveBeenCalledExactlyOnceWith("insertText", false, "cat");
+
+        await start([button("Mute")]);
+        clickCover(0);
+        type("dog");
+        show([button("Mute")]);
+        electron.appContentShown(onTyped);
+        expect(clicked).toEqual(["", "Mute"]);
+        expect(execCommand).toHaveBeenCalledTimes(1);
+        expect(onTyped).not.toHaveBeenCalled();
+    });
+
+    it("keeps what was typed when the picture goes before the app is there", async () => {
+        await start([row("!a")]);
+        type("hi");
+        listeners.get("last-screen-over")!({});
+        // What the page shows by now can have the focus.
+        const input = document.createElement("input");
+        document.body.append(input);
+        input.focus();
+        expect(document.activeElement).toBe(input);
+        electron.appContentShown(onTyped);
+        expect(onTyped.mock.calls).toEqual([["hi"]]);
+    });
+});

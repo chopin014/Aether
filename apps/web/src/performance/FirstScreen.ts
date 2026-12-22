@@ -39,7 +39,7 @@ export class FirstScreen {
     private static internalInstance?: FirstScreen;
 
     public static get instance(): FirstScreen {
-        FirstScreen.internalInstance ??= new FirstScreen(() => insertTypedText(window.electron?.appContentShown?.()));
+        FirstScreen.internalInstance ??= new FirstScreen(() => window.electron?.appContentShown?.(insertTypedText));
         return FirstScreen.internalInstance;
     }
 

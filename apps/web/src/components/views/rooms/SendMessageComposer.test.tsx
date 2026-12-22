@@ -287,6 +287,14 @@ describe("<SendMessageComposer/>", () => {
                 expect(document.activeElement).toBe(editor);
             });
 
+            it("takes text kept for its room while it is there, and none for another room", () => {
+                const { container } = getComponent();
+                act(() => insertTypedText("no", "otherroom"));
+                expect(container.textContent).toBe("");
+                act(() => insertTypedText("hi", "myfakeroom"));
+                expect(container.textContent).toBe("hi");
+            });
+
             it("gives each room only its own keys through rapid switches from one room to another and back", () => {
                 // A is opened and a key typed before its composer appears, then B, then A again.
                 composerKeyBuffer.expect("myfakeroom");
