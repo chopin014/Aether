@@ -1,8 +1,8 @@
 diff --git a/dist/components/Tooltip/Tooltip.cjs b/dist/components/Tooltip/Tooltip.cjs
-index a282d34afb4172398f9433cb257bfb0748b52c44..2453b4bb04d3c60739c2c69b2ba521066770eae5 100644
+index a282d34afb4172398f9433cb257bfb0748b52c44..4180b19a58b3d142dff7203213adaad1cf2da97b 100644
 --- a/dist/components/Tooltip/Tooltip.cjs
 +++ b/dist/components/Tooltip/Tooltip.cjs
-@@ -11,27 +11,118 @@ let _floating_ui_react = require("@floating-ui/react");
+@@ -11,27 +11,128 @@ let _floating_ui_react = require("@floating-ui/react");
  //#region src/components/Tooltip/Tooltip.tsx
  var hasLabel = (props) => "label" in props && !!props.label;
  /**
@@ -27,12 +27,15 @@ index a282d34afb4172398f9433cb257bfb0748b52c44..2453b4bb04d3c60739c2c69b2ba52106
 +	const [referenceProps, setReferenceProps] = (0, react.useState)(void 0);
 +	const triggerRef = (0, react.useRef)(null);
 +	const startRef = (0, react.useRef)(void 0);
++	// Tells a started tooltip which element it belongs to.
++	const setReferenceRef = (0, react.useRef)(void 0);
 +	const onStart = (0, react.useCallback)((event) => {
 +		if (event.type === "pointerleave") {
 +			if (startRef.current?.type === "pointerenter") startRef.current = void 0;
 +			return;
 +		}
-+		if (event.type === "pointerenter" && event.pointerType && event.pointerType !== "mouse") return;
++		// A pen hovers like a mouse: some Linux machines report their mouse as one.
++		if (event.type === "pointerenter" && event.pointerType === "touch") return;
 +		startRef.current = {
 +			type: event.type,
 +			target: event.target,
@@ -45,6 +48,7 @@ index a282d34afb4172398f9433cb257bfb0748b52c44..2453b4bb04d3c60739c2c69b2ba52106
 +		for (const type of STARTING_EVENTS) triggerRef.current?.removeEventListener?.(type, onStart);
 +		triggerRef.current = node;
 +		for (const type of STARTING_EVENTS) node?.addEventListener?.(type, onStart, { passive: true });
++		setReferenceRef.current?.(node);
 +	}, [onStart]);
 +	const ref = (0, _floating_ui_react.useMergeRefs)([setTrigger, children?.ref]);
 +	const label = hasLabel(props) ? props.label : void 0;
@@ -91,6 +95,7 @@ index a282d34afb4172398f9433cb257bfb0748b52c44..2453b4bb04d3c60739c2c69b2ba52106
 -		...props
 +		triggerRef,
 +		startRef,
++		setReferenceRef,
 +		setReferenceProps
 +	}) : null] });
 +}
@@ -98,16 +103,21 @@ index a282d34afb4172398f9433cb257bfb0748b52c44..2453b4bb04d3c60739c2c69b2ba52106
 +* The full tooltip of a trigger, which its {@link Tooltip} renders. It hands the props the trigger needs back up, so that
 +* starting it never replaces the trigger's element.
 +*/
-+var StartedTooltip = (0, react.memo)(function StartedTooltip({ triggerRef, startRef, setReferenceProps, ...props }) {
++var StartedTooltip = (0, react.memo)(function StartedTooltip({ triggerRef, startRef, setReferenceRef, setReferenceProps, ...props }) {
 +	const context = require_useTooltip.useTooltip({
 +		...props,
 +		startRef
-+	});
-+	(0, react.useLayoutEffect)(() => {
-+		// Does nothing for the element it already has.
-+		context.refs.setReference(triggerRef.current);
  	});
 -	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(require_TooltipContext.TooltipContext.Provider, {
++	const { setReference } = context.refs;
++	(0, react.useLayoutEffect)(() => {
++		setReferenceRef.current = setReference;
++		setReference(triggerRef.current);
++	}, [
++		setReference,
++		setReferenceRef,
++		triggerRef
++	]);
 +	(0, react.useLayoutEffect)(() => {
 +		setReferenceProps(() => context.getReferenceProps);
 +	}, [context.getReferenceProps, setReferenceProps]);
@@ -131,7 +141,7 @@ index a282d34afb4172398f9433cb257bfb0748b52c44..2453b4bb04d3c60739c2c69b2ba52106
  function Caption() {
  	const { caption, captionId } = require_TooltipContext.useTooltipContext();
  	if (!caption) return null;
-@@ -53,7 +144,8 @@ function Caption() {
+@@ -53,7 +154,8 @@ function Caption() {
  */
  function TooltipContent({ children }) {
  	const { context: floatingContext, open, arrowRef, purpose, maxWidth, ...rest } = require_TooltipContext.useTooltipContext();
@@ -141,7 +151,7 @@ index a282d34afb4172398f9433cb257bfb0748b52c44..2453b4bb04d3c60739c2c69b2ba52106
  	const escaped = floatingContext.middlewareData?.hide?.escaped ?? false;
  	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_floating_ui_react.FloatingPortal, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
  		ref: rest.refs.setFloating,
-@@ -64,53 +156,16 @@ function TooltipContent({ children }) {
+@@ -64,53 +166,16 @@ function TooltipContent({ children }) {
  		...rest.tooltipProps,
  		...rest.getFloatingProps(),
  		className: (0, classnames.default)(require_Tooltip_module.default.tooltip, { [require_Tooltip_module.default.invisible]: purpose === "label" && !open || escaped }),
@@ -199,10 +209,10 @@ index a282d34afb4172398f9433cb257bfb0748b52c44..2453b4bb04d3c60739c2c69b2ba52106
  exports.Tooltip = Tooltip;
  
 diff --git a/dist/components/Tooltip/Tooltip.js b/dist/components/Tooltip/Tooltip.js
-index fcbf7f4c98383e319f32c8d5e3c91c540bd9e63e..1458269597aa199476565befd4ba8ce1c444c3a5 100644
+index fcbf7f4c98383e319f32c8d5e3c91c540bd9e63e..7195293ef9cb80d10dbfad5f22930d251a339919 100644
 --- a/dist/components/Tooltip/Tooltip.js
 +++ b/dist/components/Tooltip/Tooltip.js
-@@ -2,33 +2,124 @@ import { useTooltip } from "./useTooltip.js";
+@@ -2,33 +2,134 @@ import { useTooltip } from "./useTooltip.js";
  import { TooltipContext, useTooltipContext } from "./TooltipContext.js";
  import Tooltip_module_default from "./Tooltip.module.js";
  import classNames from "classnames";
@@ -235,12 +245,15 @@ index fcbf7f4c98383e319f32c8d5e3c91c540bd9e63e..1458269597aa199476565befd4ba8ce1
 +	const [referenceProps, setReferenceProps] = useState(void 0);
 +	const triggerRef = useRef(null);
 +	const startRef = useRef(void 0);
++	// Tells a started tooltip which element it belongs to.
++	const setReferenceRef = useRef(void 0);
 +	const onStart = useCallback((event) => {
 +		if (event.type === "pointerleave") {
 +			if (startRef.current?.type === "pointerenter") startRef.current = void 0;
 +			return;
 +		}
-+		if (event.type === "pointerenter" && event.pointerType && event.pointerType !== "mouse") return;
++		// A pen hovers like a mouse: some Linux machines report their mouse as one.
++		if (event.type === "pointerenter" && event.pointerType === "touch") return;
 +		startRef.current = {
 +			type: event.type,
 +			target: event.target,
@@ -253,6 +266,7 @@ index fcbf7f4c98383e319f32c8d5e3c91c540bd9e63e..1458269597aa199476565befd4ba8ce1
 +		for (const type of STARTING_EVENTS) triggerRef.current?.removeEventListener?.(type, onStart);
 +		triggerRef.current = node;
 +		for (const type of STARTING_EVENTS) node?.addEventListener?.(type, onStart, { passive: true });
++		setReferenceRef.current?.(node);
 +	}, [onStart]);
 +	const ref = useMergeRefs([setTrigger, children?.ref]);
 +	const label = hasLabel(props) ? props.label : void 0;
@@ -299,6 +313,7 @@ index fcbf7f4c98383e319f32c8d5e3c91c540bd9e63e..1458269597aa199476565befd4ba8ce1
 -		...props
 +		triggerRef,
 +		startRef,
++		setReferenceRef,
 +		setReferenceProps
 +	}) : null] });
 +}
@@ -306,16 +321,21 @@ index fcbf7f4c98383e319f32c8d5e3c91c540bd9e63e..1458269597aa199476565befd4ba8ce1
 +* The full tooltip of a trigger, which its {@link Tooltip} renders. It hands the props the trigger needs back up, so that
 +* starting it never replaces the trigger's element.
 +*/
-+var StartedTooltip = memo(function StartedTooltip({ triggerRef, startRef, setReferenceProps, ...props }) {
++var StartedTooltip = memo(function StartedTooltip({ triggerRef, startRef, setReferenceRef, setReferenceProps, ...props }) {
 +	const context = useTooltip({
 +		...props,
 +		startRef
-+	});
-+	useLayoutEffect(() => {
-+		// Does nothing for the element it already has.
-+		context.refs.setReference(triggerRef.current);
  	});
 -	return /* @__PURE__ */ jsxs(TooltipContext.Provider, {
++	const { setReference } = context.refs;
++	useLayoutEffect(() => {
++		setReferenceRef.current = setReference;
++		setReference(triggerRef.current);
++	}, [
++		setReference,
++		setReferenceRef,
++		triggerRef
++	]);
 +	useLayoutEffect(() => {
 +		setReferenceProps(() => context.getReferenceProps);
 +	}, [context.getReferenceProps, setReferenceProps]);
@@ -339,7 +359,7 @@ index fcbf7f4c98383e319f32c8d5e3c91c540bd9e63e..1458269597aa199476565befd4ba8ce1
  function Caption() {
  	const { caption, captionId } = useTooltipContext();
  	if (!caption) return null;
-@@ -50,7 +141,8 @@ function Caption() {
+@@ -50,7 +151,8 @@ function Caption() {
  */
  function TooltipContent({ children }) {
  	const { context: floatingContext, open, arrowRef, purpose, maxWidth, ...rest } = useTooltipContext();
@@ -349,7 +369,7 @@ index fcbf7f4c98383e319f32c8d5e3c91c540bd9e63e..1458269597aa199476565befd4ba8ce1
  	const escaped = floatingContext.middlewareData?.hide?.escaped ?? false;
  	return /* @__PURE__ */ jsx(FloatingPortal, { children: /* @__PURE__ */ jsxs("div", {
  		ref: rest.refs.setFloating,
-@@ -61,53 +153,16 @@ function TooltipContent({ children }) {
+@@ -61,53 +163,16 @@ function TooltipContent({ children }) {
  		...rest.tooltipProps,
  		...rest.getFloatingProps(),
  		className: classNames(Tooltip_module_default.tooltip, { [Tooltip_module_default.invisible]: purpose === "label" && !open || escaped }),

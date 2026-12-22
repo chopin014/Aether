@@ -91,6 +91,41 @@ describe("a tooltip that has not been used yet", () => {
         expect(shown("Mute")).toBeNull();
     });
 
+    // Some Linux machines report an ordinary mouse as a pen.
+    it.each(["mouse", "pen"])("shows on the first hover with a %s", async (pointerType) => {
+        renderTooltip(
+            <Tooltip label="Mute">
+                <button />
+            </Tooltip>,
+        );
+        const enter = Object.assign(new MouseEvent("pointerenter"), { pointerType });
+        act(() => void screen.getByRole("button").dispatchEvent(enter));
+        await settle(500);
+        expect(shown("Mute")).toBeVisible();
+    });
+
+    it("shows for a new trigger element that replaces one it was used on", async () => {
+        const pointer = user();
+        const button = (key: string): JSX.Element => (
+            <Tooltip label="Mute">
+                <button key={key} />
+            </Tooltip>
+        );
+        const { rerender } = renderTooltip(button("first"));
+        const first = screen.getByRole("button");
+        await pointer.hover(first);
+        await settle(500);
+        await pointer.unhover(first);
+        await settle(500);
+        expect(shown("Mute")).toBeNull();
+
+        rerender(button("second"));
+        expect(screen.getByRole("button")).not.toBe(first);
+        await pointer.hover(screen.getByRole("button"));
+        await settle(500);
+        expect(shown("Mute")).toBeVisible();
+    });
+
     it("shows at once on the first hover of a trigger that is not interactive", async () => {
         renderTooltip(
             <Tooltip description="Verified" isTriggerInteractive={false}>
