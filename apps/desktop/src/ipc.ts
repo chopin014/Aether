@@ -25,9 +25,9 @@ export function appIsShown(): void {
     appShown.resolve();
 }
 
-/** Run something that the first screen does not need once that screen is up. */
-export function onceAppIsShown(callback: () => void): void {
-    void appShown.promise.then(callback);
+/** Settles once the window shows the app, for work that the first screen does not need. */
+export function whenAppIsShown(): Promise<void> {
+    return appShown.promise;
 }
 
 /**

@@ -47,7 +47,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import windowStateKeeper from "electron-window-state";
 import { URL, fileURLToPath } from "node:url";
 
-import { appIsShown, onceAppIsShown } from "./ipc.js";
+import { appIsShown, whenAppIsShown } from "./ipc.js";
 import "./seshat.js";
 import "./settings.js";
 import "./badge.js";
@@ -419,8 +419,13 @@ app.on("ready", async () => {
     console.debug("Ensuring storage is ready");
     const storageReady = store.prepareSafeStorage(global.mainWindow.webContents.session);
     // Giving the launcher the key starts a program, which the first screen does not need.
-    const lastScreen = new LastScreen(path.join(app.getPath("userData"), "last-screen"), store, (key) =>
-        onceAppIsShown(() => launcher?.shareKey(key, store.get("safeStorageBackend") === "gnome_libsecret")),
+    const lastScreen = new LastScreen(
+        path.join(app.getPath("userData"), "last-screen"),
+        store,
+        (key) =>
+            void whenAppIsShown().then(() =>
+                launcher?.shareKey(key, store.get("safeStorageBackend") === "gnome_libsecret"),
+            ),
     );
     // Whatever it asks must not be under the launcher's cover.
     const storageQuestion = setTimeout(() => launcher?.uncover(), STORAGE_QUESTION_MS);
