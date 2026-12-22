@@ -17,12 +17,15 @@ interface SnapshotSource<Snapshot> {
  * @param vm - The view model the view draws.
  * @param isDrawn - Whether a snapshot of `vm` puts the part on screen. Keep it the same function between renders.
  * @param step - A startup step to mark at the same time, if any.
+ * @param isInPage - Whether the page really shows the part, for a view that draws it some frames after its snapshot
+ *     has it. Keep it the same function between renders.
  */
 export function useFirstScreenPart<Snapshot>(
     part: FirstScreenPart,
     vm: SnapshotSource<Snapshot>,
     isDrawn: (snapshot: Snapshot) => boolean,
     step?: StartupStep,
+    isInPage?: () => boolean,
 ): void {
     useEffect(() => {
         if (FirstScreen.instance.shown) return;
@@ -30,10 +33,16 @@ export function useFirstScreenPart<Snapshot>(
         const noteWhenDrawn = (): void => {
             if (frame !== undefined || !isDrawn(vm.getSnapshot())) return;
             unsubscribe();
-            frame = requestAnimationFrame(() => {
-                if (step) markStartup(step);
-                FirstScreen.instance.partDrawn(part);
-            });
+            frame = requestAnimationFrame(noteWhenInPage);
+        };
+        const noteWhenInPage = (): void => {
+            if (FirstScreen.instance.shown) return;
+            if (isInPage && !isInPage()) {
+                frame = requestAnimationFrame(noteWhenInPage);
+                return;
+            }
+            if (step) markStartup(step);
+            FirstScreen.instance.partDrawn(part);
         };
         const unsubscribe = vm.subscribe(noteWhenDrawn);
         noteWhenDrawn();
@@ -41,5 +50,5 @@ export function useFirstScreenPart<Snapshot>(
             unsubscribe();
             if (frame !== undefined) cancelAnimationFrame(frame);
         };
-    }, [part, vm, isDrawn, step]);
+    }, [part, vm, isDrawn, step, isInPage]);
 }
