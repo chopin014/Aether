@@ -129,7 +129,7 @@ describe.runIf(process.platform === "linux")("Launcher", () => {
         const build = (): boolean => {
             try {
                 const source = path.resolve(import.meta.dirname, "../native/aether-launcher.c");
-                execFileSync("cc", ["-O1", source, "-ldl", "-o", launcher.program], { stdio: "pipe" });
+                execFileSync("cc", ["-O1", source, "-ldl", "-lm", "-o", launcher.program], { stdio: "pipe" });
                 return true;
             } catch (e) {
                 // Without a compiler or the headers of X11 there is nothing to test, but broken code must not pass.
