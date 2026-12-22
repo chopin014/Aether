@@ -636,6 +636,49 @@ describe("SlidingSyncManager", () => {
         },
     );
 
+    describe("while the first request is under way", () => {
+        const nearby = "!nearby:example.org";
+        let sync: SlidingSync;
+        let answer: (response: MSC3575SlidingSyncResponse) => void;
+
+        beforeEach(async () => {
+            sync = (await manager.setup(client, "!selected:example.org"))!;
+            client.slidingSync = vi.fn(
+                (_request, _baseUrl, signal) =>
+                    new Promise((resolve, reject) => {
+                        answer = resolve;
+                        signal?.addEventListener("abort", () => reject(new DOMException("", "AbortError")));
+                    }),
+            ) as MatrixClient["slidingSync"];
+            void sync.start();
+            await vi.waitFor(() => expect(client.slidingSync).toHaveBeenCalledTimes(1));
+        });
+
+        afterEach(() => sync.stop());
+
+        it("does not cancel it for rooms nobody is waiting for", async () => {
+            const signal = vi.mocked(client.slidingSync).mock.calls[0][2];
+            manager.prefetchRoom(nearby);
+            await new Promise((resolve) => setTimeout(resolve, 250));
+            expect(signal?.aborted).toBe(false);
+            expect(sync.getRoomSubscriptions()).not.toContain(nearby);
+
+            answer({ pos: "one", lists: {}, rooms: {}, extensions: {} });
+            await vi.waitFor(() => expect(client.slidingSync).toHaveBeenCalledTimes(2));
+            const [request] = vi.mocked(client.slidingSync).mock.calls[1];
+            expect(request.room_subscriptions).toHaveProperty([nearby]);
+        });
+
+        it("cancels it for an opened room that has nothing to show yet", async () => {
+            const signal = vi.mocked(client.slidingSync).mock.calls[0][2];
+            void manager.setRoomVisible(nearby);
+            await vi.waitFor(() => expect(client.slidingSync).toHaveBeenCalledTimes(2));
+            expect(signal?.aborted).toBe(true);
+            const [request] = vi.mocked(client.slidingSync).mock.calls[1];
+            expect(request.room_subscriptions).toHaveProperty([nearby]);
+        });
+    });
+
     it("starts with small lists then restores recent messages after the first response", async () => {
         const sync = await manager.setup(client);
         for (const name of ["spaces", "invites", "favourites", "dms", "untagged"]) {

@@ -382,6 +382,8 @@ export class SlidingSyncManager {
     private readQueue: Array<() => void> = [];
     private flushQueued = false;
     private flushTimer?: ReturnType<typeof setTimeout>;
+    // Whether subscriptions changed while the connection's first request was under way.
+    private flushHeld = false;
     // The Space whose channels are subscribed, the rooms met walking its tree, and the Space asked for before the
     // connection existed.
     private activeSpaceId?: string;
@@ -514,6 +516,7 @@ export class SlidingSyncManager {
         if (this.flushTimer !== undefined) clearTimeout(this.flushTimer);
         this.flushTimer = undefined;
         this.flushQueued = false;
+        this.flushHeld = false;
         // The client applies retention only if the setting was on when it was created, as it is now.
         this.profiles = roomStateProfiles({ retention: SettingsStore.getValue("feature_retention") });
         // create the set of lists we will use.
@@ -717,16 +720,38 @@ export class SlidingSyncManager {
             this.flushQueued = true;
             queueMicrotask(() => {
                 this.flushQueued = false;
-                if (this.slidingSync) this.applySubscriptions(this.slidingSync);
+                this.flush();
             });
             return;
         }
         if (this.flushQueued || this.flushTimer !== undefined) return;
         this.flushTimer = setTimeout(() => {
             this.flushTimer = undefined;
-            if (this.slidingSync) this.applySubscriptions(this.slidingSync);
+            this.flush();
         }, SUBSCRIPTION_BATCH_MS);
     };
+
+    /**
+     * Apply subscription changes, but not while the connection's first request is under way. A change cancels the
+     * request, and the first one brings the whole start: sent again for each change, its answer would come that much
+     * later. Only a room someone opened that has nothing to show yet is worth that.
+     */
+    private flush(): void {
+        const slidingSync = this.slidingSync;
+        if (!slidingSync) return;
+        const opened = this.viewLease?.roomId;
+        const waitingForRoom =
+            !!opened && !this.client?.getRoom(opened) && !slidingSync.getRoomSubscriptions().has(opened);
+        this.flushHeld = slidingSync.aetherAwaitingFirstAnswer && !waitingForRoom;
+        if (!this.flushHeld) this.applySubscriptions(slidingSync);
+    }
+
+    /** Apply the changes held for the first request, now that it was answered or failed. */
+    private releaseHeldFlush(): void {
+        if (!this.flushHeld) return;
+        this.flushHeld = false;
+        if (this.slidingSync) this.applySubscriptions(this.slidingSync);
+    }
 
     /**
      * The subscription a room should have: its profile, from what it is and why it is subscribed, with any demanded
@@ -1520,9 +1545,11 @@ export class SlidingSyncManager {
                     this.notifyArrivals();
                 }
                 this.scheduleSpaceTreeRead();
+                this.releaseHeldFlush();
             }
         } else if (state === SlidingSyncState.Complete) {
             this.applyingSince = undefined;
+            this.releaseHeldFlush();
             this.publishLiveRooms();
             if (response) this.settleDiscoveries(response as MSC3575SlidingSyncResponse);
             if (this.spaceTreeTimer !== undefined) clearTimeout(this.spaceTreeTimer);
