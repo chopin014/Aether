@@ -178,6 +178,11 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         };
     }
 
+    /** The call's remote play while a view of the call has it, without keeping it for one more. */
+    public static of(call: ElementCall): RemotePlayViewModel | null {
+        return this.shared.get(call)?.vm ?? null;
+    }
+
     private readonly control: RemotePlayControl;
     private readonly routes: Routes;
     private readonly guest: RemotePlayGuest;
@@ -458,6 +463,18 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         const video = this.pictureElement;
         const picture = this.guest.directPicture;
         if (video && video.srcObject !== picture) video.srcObject = picture;
+    }
+
+    /**
+     * The game straight from its host, while the user plays the game shared on a device and its picture comes that
+     * way. The call stops sending its own copy of that share meanwhile, so anything else showing the share shows this.
+     *
+     * @param identity - The sharing device's media identity.
+     */
+    public directPictureOf(identity: string): MediaStream | null {
+        const phase = this.guest.phase;
+        if (phase.kind !== "playing" || this.routes.identityOf(phase.host) !== identity) return null;
+        return this.guest.directPicture;
     }
 
     /** Plays the game's sound straight from its host, while it comes that way. */

@@ -74,6 +74,7 @@ import { VoiceStatePublisher } from "./VoiceStatePublisher";
 import { DmCallRinger, DmCallRingerEvent, type DmRingState } from "./DmCallRinger";
 import type { SoundboardTransport } from "../audio/soundboard/SoundboardTransport";
 import type { RemotePlayTransport } from "../activities/remote-play/RemotePlayTransport";
+import { StreamWatching } from "../utils/call/StreamWatching";
 
 export type { CallConnectionStats } from "./CallConnectionStats";
 
@@ -305,6 +306,18 @@ export abstract class Call extends TypedEventEmitter<CallEvent, CallEventHandler
      */
     public get voiceStates(): ReadonlyMap<string, VoiceState> {
         return NO_VOICE_STATES;
+    }
+
+    /**
+     * When a device's current membership in the call began, as a server timestamp, when the call can tell. Anything
+     * the device said about itself before then belongs to an earlier visit, or to a client that crashed.
+     *
+     * @param userId - Whose device it is.
+     * @param deviceId - The device.
+     * @returns The timestamp, or undefined when the device is not in the call or the call cannot tell.
+     */
+    public deviceJoinedAt(_userId: string, _deviceId: string): number | undefined {
+        return undefined;
     }
 
     protected constructor(
@@ -928,7 +941,7 @@ export class ElementCall extends Call {
     private static getRoomIntent(
         client: MatrixClient,
         roomId: string,
-        { voiceOnly }: WidgetGenerationParameters,
+        { voiceOnly, skipLobby: askedToSkipLobby }: WidgetGenerationParameters,
     ): { intent?: ElementCallIntent; returnToLobby?: boolean; skipLobby?: boolean } {
         const room = client.getRoom(roomId);
         if (!room) {
@@ -944,11 +957,12 @@ export class ElementCall extends Call {
                 // Video rooms should always return to lobby.
                 returnToLobby: true,
                 // Selecting a desktop voice channel is the explicit action to join it, unless the user asked to
-                // see their camera in the lobby first.
+                // see their camera in the lobby first. Joining to do something there, such as to watch someone's
+                // stream, still joins straight away.
                 skipLobby:
                     room.isCallRoom() &&
                     SettingsStore.getValue("feature_desktop_shell") &&
-                    !SettingsStore.getValue("desktopAlwaysPreviewVideo"),
+                    (askedToSkipLobby === true || !SettingsStore.getValue("desktopAlwaysPreviewVideo")),
             };
         }
 
@@ -1438,6 +1452,18 @@ export class ElementCall extends Call {
         this.answering = answering === true;
 
         if (ElementCall.usesReactComponent) {
+            // A lobby opened earlier and left without joining keeps the options it was shown with. Asking now to join
+            // without the lobby, as Watch Stream does, decides them afresh and shows the call anew.
+            if (
+                parameters.skipLobby === true &&
+                !this.connected &&
+                !this.joinRequested &&
+                this.frozenComponentOptions !== null &&
+                this.frozenComponentOptions.config.skipLobby !== true
+            ) {
+                this.frozenComponentOptions = null;
+                this.componentNeedsRestart = true;
+            }
             // Starting without a lobby joins straight away: show the call as joining from now on.
             if (SettingsStore.getValue("feature_desktop_shell") && this.componentOptions.config.skipLobby === true) {
                 this.setJoinRequested(true);
@@ -1447,6 +1473,10 @@ export class ElementCall extends Call {
                 this.frozenComponentOptions = null;
                 this._componentGeneration++;
                 this.emit(CallEvent.ComponentRestart);
+            } else if (this.componentNeedsRestart) {
+                // Nothing is mounted, so the component mounted next reads these options; restarting that one on a
+                // later start() would interrupt the join it is making.
+                this.componentNeedsRestart = false;
             }
             // No iframe, no widget messaging: the React component reports readiness via the host bridge.
             await this.waitForReactComponent();
@@ -1557,6 +1587,7 @@ export class ElementCall extends Call {
         this.setConnectionStats(emptyCallConnectionStats("disconnected"));
         this.handleScreenShare(NO_SCREEN_SHARE);
         this.handleVoiceStates([]);
+        this.streamWatching.reset();
         super.close();
         // A voice call in PiP has no CallView to stop presenting it on close
         // (whether the widget asked to close or its messaging just stopped),
@@ -1587,6 +1618,7 @@ export class ElementCall extends Call {
 
         clearTimeout(this.terminationTimer);
         this.terminationTimer = undefined;
+        this.streamWatching.reset();
 
         super.destroy();
     }
@@ -1808,12 +1840,21 @@ export class ElementCall extends Call {
         return this._screenShare;
     }
 
+    public deviceJoinedAt(userId: string, deviceId: string): number | undefined {
+        return this.session.memberships.find((m) => m.sender === userId && m.deviceId === deviceId)?.createdTs();
+    }
+
+    /** Which of the call's streams the user watches; see {@link StreamWatching}. */
+    public readonly streamWatching = new StreamWatching();
+
     /**
      * The component's controls are in the sidebar, so it only floats while someone else's screen is
-     * there to watch. The widget embedding cannot report screen shares and keeps its own controls.
+     * there to watch. The widget embedding cannot report screen shares and keeps its own controls. Aether's
+     * call stage never floats: a stream the user watches floats on its own instead (see `PipContainer`).
      */
     public get floatsOffScreen(): boolean {
-        return !ElementCall.usesReactComponent || this._screenShare.remoteSharerIds.length > 0;
+        if (!ElementCall.usesReactComponent) return true;
+        return !this.streamWatching.presented && this._screenShare.remoteSharerIds.length > 0;
     }
 
     private _sharingComputer = false;

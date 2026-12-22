@@ -171,7 +171,6 @@ function DirectPicture({ vm }: { vm: RemotePlayViewModel }): JSX.Element {
             autoPlay
             muted
             playsInline
-            disablePictureInPicture
             aria-hidden="true"
             data-remote-play-video="direct"
             data-testid="remote-play-picture"

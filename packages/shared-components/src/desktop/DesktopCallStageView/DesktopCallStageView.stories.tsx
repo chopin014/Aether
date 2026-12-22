@@ -37,6 +37,9 @@ const actions: DesktopCallStageViewActions = {
     setLayoutMode: fn(),
     setScreenShareAudioVolume: fn(),
     toggleScreenShareAudioMuted: fn(),
+    watchStream: fn(),
+    stopWatchingStream: fn(),
+    watchStreamOf: fn(),
     openInviteDialog: fn(),
     ringAgain: fn(),
     showRoomChat: fn(),
@@ -330,6 +333,32 @@ export const Sharing: Story = {
                 streamAudioMuted: false,
             },
         ],
+    },
+};
+
+/** Someone else went live: their stream is offered, not shown, until the user chooses to watch it. */
+export const StreamOffered: Story = {
+    args: {
+        screenShares: [{ ...Sharing.args!.screenShares![0], watching: false }],
+    },
+};
+
+/** Watching someone's stream, focused, with its controls shown as when the pointer is on it. */
+export const WatchingStream: Story = {
+    args: { ...Sharing.args, screenShares: [{ ...Sharing.args!.screenShares![0], watching: true }] },
+};
+
+/** The lobby of a call where someone is live: the user can join to watch them. */
+export const LobbyWithLiveStream: Story = {
+    args: {
+        phase: "lobby",
+        connected: false,
+        participants: [],
+        lobbyParticipants: [
+            { userId: "@bob:example.org", displayName: "Bob", initialLetter: "B" },
+            { userId: "@carol:example.org", displayName: "Carol", initialLetter: "C" },
+        ],
+        liveStreamers: [{ userId: "@bob:example.org", displayName: "Bob", initialLetter: "B" }],
     },
 };
 
