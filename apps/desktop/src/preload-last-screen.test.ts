@@ -30,8 +30,11 @@ class FakeElement {
     public focus(): void {
         const page = document as unknown as { activeElement?: FakeElement };
         const before = page.activeElement;
-        page.activeElement = this;
-        if (before !== this) before?.listeners.get("blur")?.({ relatedTarget: this });
+        if (before === this) return;
+        page.activeElement = undefined;
+        before?.listeners.get("blur")?.({ relatedTarget: this });
+        // As in a browser, a focus given while the old one is told about it goes first.
+        page.activeElement ??= this;
     }
     public append(child: FakeElement): void {
         this.children.push(child);
@@ -135,14 +138,15 @@ describe("the picture of the last screen", () => {
             invoke.mockResolvedValue(answer());
             electron = await load();
             await vi.waitFor(() => expect(body.children).toHaveLength(sent ? 2 : 1));
+            if (sent) await vi.waitFor(() => expect(ipcRenderer.send).toHaveBeenCalledWith(sent));
             field = body.children.at(-1)!;
         });
 
-        it("is kept for the app, even after the app moved the focus", async () => {
+        it("is kept for the app, even after the app moved the focus", () => {
             const messageBox = new FakeElement();
             expect(document.activeElement).toBe(field);
             messageBox.focus();
-            await vi.waitFor(() => expect(document.activeElement).toBe(field));
+            expect(document.activeElement).toBe(field);
             field.value = "olá";
 
             expect(electron.appContentShown()).toBe("olá");

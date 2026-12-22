@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { TimelineRenderingType } from "../contexts/RoomContext";
 import { Action } from "../dispatcher/actions";
 import defaultDispatcher from "../dispatcher/dispatcher";
+import { ComposerType } from "../dispatcher/payloads/ComposerInsertPayload";
+import { composerKeyBuffer } from "./ComposerKeyBuffer";
 import { insertTypedText } from "./insertTypedText";
 
 describe("insertTypedText", () => {
@@ -15,10 +17,27 @@ describe("insertTypedText", () => {
     it("focuses the message box and puts the text in it", () => {
         const dispatch = vi.spyOn(defaultDispatcher, "dispatch").mockReturnValue();
         insertTypedText("olá");
-        expect(dispatch.mock.calls.map(([payload]) => payload)).toEqual([
-            { action: Action.FocusSendMessageComposer },
-            { action: Action.ComposerInsert, text: "olá", timelineRenderingType: TimelineRenderingType.Room },
+        expect(dispatch.mock.calls).toEqual([
+            [{ action: Action.FocusSendMessageComposer }, true],
+            [
+                {
+                    action: Action.ComposerInsert,
+                    text: "olá",
+                    timelineRenderingType: TimelineRenderingType.Room,
+                    composerType: ComposerType.Send,
+                },
+                true,
+            ],
         ]);
+    });
+
+    it("leaves the text for a message box that is still to be drawn", () => {
+        const dispatch = vi.spyOn(defaultDispatcher, "dispatch").mockReturnValue();
+        composerKeyBuffer.expect("!room:server");
+        insertTypedText("olá");
+        expect(composerKeyBuffer.take("!room:server")).toBe("olá");
+        expect(dispatch).not.toHaveBeenCalled();
+        composerKeyBuffer.reset();
     });
 
     it.each([undefined, ""])("does nothing when nothing was typed (%j)", (text) => {

@@ -121,9 +121,8 @@ function catchTyping(): void {
         // Without a target the window lost the focus, and the field gets it back with the window.
         if (!relatedTarget || typingField !== field) return;
         focusedByApp = relatedTarget as HTMLElement;
-        setTimeout(() => {
-            if (typingField === field) field.focus({ preventScroll: true });
-        }, 0);
+        // Right here rather than in a later task: the page is busy, and the next keys would reach the app first.
+        field.focus({ preventScroll: true });
     });
     typingField = field;
     document.body.append(field);
