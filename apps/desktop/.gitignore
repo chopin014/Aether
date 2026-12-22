@@ -2,6 +2,7 @@
 /.native-build
 /native-dist
 /native-pad
+/native-launcher
 /lib
 /webapp
 /webapp.asar

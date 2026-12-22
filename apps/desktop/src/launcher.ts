@@ -1,0 +1,150 @@
+import { spawn } from "node:child_process";
+import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { createServer, type Server, type Socket } from "node:net";
+import path from "node:path";
+
+/** How the launcher starts the app the next time. */
+export interface LaunchTarget {
+    /** The program to run, such as the AppImage. */
+    exec: string;
+    args: string[];
+    env: Record<string, string>;
+}
+
+/** What someone who opened the app again asked for. */
+export interface OpenRequest {
+    /** The arguments, such as a link. */
+    args: string[];
+    workingDirectory: string;
+}
+
+/** The longest message taken from the launcher. A link in it can be long, but not this long. */
+const MAX_REQUEST_BYTES = 256 * 1024;
+
+const PROGRAM = "aether-launcher";
+
+/** Write a file beside its place and then move it there, so that nobody finds half of it. */
+async function replaceFile(file: string, content: Buffer | string, mode: number): Promise<void> {
+    const wanted = Buffer.from(content);
+    const existing = await readFile(file).catch(() => undefined);
+    if (existing?.equals(wanted)) return;
+    const partial = `${file}.${process.pid}.new`;
+    await writeFile(partial, wanted, { mode });
+    await chmod(partial, mode);
+    await rename(partial, file);
+}
+
+/**
+ * The app's side of its Linux launcher, native/aether-launcher.c: the small program that desktop entries run. It opens
+ * the app that is running, or else starts it and covers its window with a picture of the last screen until the app
+ * is up.
+ *
+ * It lives in a folder of its own outside the app, because an AppImage takes a while to open and is one file.
+ */
+export class Launcher {
+    private server?: Server;
+    private readonly covers = new Set<Socket>();
+    private uncovered = false;
+
+    /**
+     * @param folder - Where the launcher and its files are, in the app's own data folder.
+     */
+    public constructor(private readonly folder: string) {}
+
+    /** The launcher itself, once {@link install} is done. */
+    public get program(): string {
+        return path.join(this.folder, PROGRAM);
+    }
+
+    /**
+     * Put the launcher in place, or update it.
+     * @param source - The launcher that the app came with.
+     * @param target - How it starts the app from now on.
+     */
+    public async install(source: string, target: LaunchTarget): Promise<void> {
+        const lines = [
+            `exec=${target.exec}`,
+            ...target.args.map((arg) => `arg=${arg}`),
+            ...Object.entries(target.env).map(([name, value]) => `env=${name}=${value}`),
+        ];
+        if (lines.some((line) => line.includes("\n"))) throw new Error("The app's path has a line break in it");
+        await mkdir(this.folder, { recursive: true, mode: 0o700 });
+        await replaceFile(path.join(this.folder, "target"), lines.join("\n") + "\n", 0o600);
+        await replaceFile(this.program, await readFile(source), 0o755);
+    }
+
+    /**
+     * Listen to launchers.
+     * @param open - Shows the window. False if it cannot be done from here, and the launcher should start the app a
+     *     second time instead.
+     */
+    public async listen(open: (request: OpenRequest) => boolean): Promise<void> {
+        await mkdir(this.folder, { recursive: true, mode: 0o700 });
+        const file = path.join(this.folder, "socket");
+        // Only one app runs for each folder, so one that is still there is from an app that crashed.
+        await rm(file, { force: true });
+        const server = createServer((socket) => this.onConnection(socket, open));
+        this.server = server;
+        await new Promise<void>((resolve, reject) => {
+            server.once("error", reject);
+            server.listen(file, resolve);
+        });
+        server.on("error", (e) => console.warn("Lost the launcher's socket", e));
+        // The app does not stay open for it.
+        server.unref();
+        await chmod(file, 0o600);
+    }
+
+    /** Take the cover off the window: it now shows the app. */
+    public uncover(): void {
+        this.uncovered = true;
+        for (const cover of this.covers) cover.end();
+        this.covers.clear();
+    }
+
+    /**
+     * Give the launcher the key of the last screen's picture, or take it back.
+     * @param inKeyring - Whether the app's own secrets are in the desktop's keyring, so that the key can be too. The
+     *     launcher otherwise only has it until the computer restarts.
+     */
+    public shareKey(key: Buffer | undefined, inKeyring = false): void {
+        const option = key ? (inKeyring ? "--keep-key-in-keyring" : "--keep-key") : "--forget-key";
+        const child = spawn(this.program, [option], { stdio: ["pipe", "ignore", "ignore"] });
+        // It may not be there, such as in a package without it.
+        child.on("error", () => {});
+        child.stdin.on("error", () => {});
+        child.stdin.end(key ?? "");
+    }
+
+    public close(): void {
+        this.uncover();
+        this.server?.close();
+    }
+
+    private onConnection(socket: Socket, open: (request: OpenRequest) => boolean): void {
+        let received = Buffer.alloc(0);
+        socket.on("error", () => {});
+        socket.on("close", () => this.covers.delete(socket));
+        const onData = (data: Buffer): void => {
+            received = Buffer.concat([received, data]);
+            if (received.length > MAX_REQUEST_BYTES) {
+                socket.destroy();
+                return;
+            }
+            // Every string of the message ends with a zero byte, and an empty string ends the message.
+            const end = received.indexOf("\0\0");
+            if (end < 0) return;
+            socket.off("data", onData);
+            const [action, workingDirectory, ...args] = received.toString("utf8", 0, end).split("\0");
+            if (action === "cover") {
+                if (this.uncovered) socket.end();
+                else this.covers.add(socket);
+            } else if (action === "open") {
+                socket.end(open({ args, workingDirectory }) ? "ok" : "no");
+            } else {
+                socket.destroy();
+            }
+        };
+        socket.on("data", onData);
+    }
+}

@@ -29,6 +29,8 @@ const MANAGED_KEY = "X-Aether-AppImage";
 export interface AppImageDesktopEntryOptions {
     /** Absolute path of the running AppImage file (the `APPIMAGE` environment variable). */
     appImagePath: string;
+    /** The program to run instead of the AppImage, which starts it. */
+    launcherPath?: string;
     /** Icon inside the mounted AppImage. */
     iconSource: string;
     /** The user's data directory, `$XDG_DATA_HOME` or `~/.local/share`. */
@@ -115,7 +117,7 @@ export async function registerAppImageDesktopEntry(options: AppImageDesktopEntry
         "Type=Application",
         "Name=Aether",
         "Comment=Matrix messaging and calls",
-        `Exec=${desktopQuote(options.appImagePath)} %U`,
+        `Exec=${desktopQuote(options.launcherPath ?? options.appImagePath)} %U`,
         `TryExec=${desktopValue(options.appImagePath)}`,
         `Icon=${desktopValue(iconPath)}`,
         "Terminal=false",
@@ -129,6 +131,29 @@ export async function registerAppImageDesktopEntry(options: AppImageDesktopEntry
     ].join("\n");
     await writeIfChanged(entryPath, Buffer.from(entry));
     return true;
+}
+
+/** The command that the install script used to write. See scripts/install-aether-appimage.ts. */
+const INSTALLED_COMMAND =
+    '#!/bin/sh\nunset ELECTRON_RUN_AS_NODE\nexec "$HOME/.local/opt/aether/Aether.AppImage" "$@"\n';
+
+/**
+ * Makes the command of the install script use the launcher, if it is still as the script wrote it.
+ * @param home The user's home directory.
+ * @param launcherPath The launcher, which starts the AppImage that the command starts.
+ */
+export async function updateInstalledCommand(home: string, launcherPath: string): Promise<void> {
+    const command = path.join(home, ".local/bin/aether");
+    const existing = await readIfExists(command);
+    if (existing?.toString("utf8") !== INSTALLED_COMMAND) return;
+    const launcher = launcherPath.replace(/[\\`"$]/g, "\\$&");
+    const staging = `${command}.${process.pid}.tmp`;
+    await writeFile(
+        staging,
+        INSTALLED_COMMAND.replace("exec ", () => `[ -x "${launcher}" ] && exec "${launcher}" "$@"\nexec `),
+        { mode: 0o755 },
+    );
+    await rename(staging, command);
 }
 
 /**

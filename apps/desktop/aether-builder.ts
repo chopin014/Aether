@@ -43,6 +43,8 @@ const config = {
             { from: "native-dist", to: "native/nvenc" },
             // Remote play's virtual controllers (see src/remote-play-pads.ts).
             { from: "native-pad", to: "native/remote-play" },
+            // Opens the app at once (see src/launcher.ts).
+            { from: "native-launcher", to: "native/launcher" },
         ],
         // Both formats update in the app: the AppImage replaces itself, the .deb installs through the package manager.
         target: ["AppImage", "deb"],

@@ -45,7 +45,8 @@ export function configureMediaAcceleration(
         env.LIBVA_DRIVERS_PATH === driverDirectory &&
         existsSync(path.join(driverDirectory, driverFile));
     // The bundled driver also routes decoding to NVIDIA's VA-API driver, so it can replace a `nvidia` override.
-    const replaceable = !env.LIBVA_DRIVER_NAME || env.LIBVA_DRIVER_NAME === "nvidia";
+    // One from another version of the app, such as before an update, is replaced as well.
+    const replaceable = !env.LIBVA_DRIVER_NAME || ["nvidia", BRIDGE_DRIVER].includes(env.LIBVA_DRIVER_NAME);
     let relaunch = false;
     if ((prepared || replaceable) && existsSync(path.join(bundledDirectory, driverFile))) {
         // Chromium uses VA-API on Linux. NVIDIA's standard VA-API driver only exposes decoding.
@@ -83,6 +84,28 @@ export function configureMediaAcceleration(
     }
     commandLine.appendSwitch("enable-features", [...features].join(","));
     return relaunch;
+}
+
+/** The variables that {@link configureMediaAcceleration} relaunches the app for. */
+const MEDIA_VARIABLES = [
+    "LIBVA_DRIVER_NAME",
+    "LIBVA_DRIVERS_PATH",
+    "__NV_PRIME_RENDER_OFFLOAD",
+    "__GLX_VENDOR_LIBRARY_NAME",
+    "__VK_LAYER_NV_optimus",
+];
+
+/**
+ * The media environment this instance runs with, for a launcher that starts the next one with it, so that it need not
+ * relaunch. Empty where the bundled driver is not used.
+ */
+export function mediaLaunchEnvironment(
+    commandLine: Pick<CommandLine, "hasSwitch">,
+    env: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
+    // Only set for the graphics card that the driver is for.
+    if (env.LIBVA_DRIVER_NAME !== BRIDGE_DRIVER || !commandLine.hasSwitch("render-node-override")) return {};
+    return Object.fromEntries(MEDIA_VARIABLES.flatMap((name) => (env[name] ? [[name, env[name]]] : [])));
 }
 
 /**

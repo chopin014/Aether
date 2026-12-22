@@ -9,7 +9,7 @@ import { expect, describe, it, beforeEach, vi } from "vitest";
 import { fs as memfs, vol } from "memfs";
 import { app } from "electron";
 
-import { type Args, getArgs, getArgsForProtocolRegistration } from "./args.js";
+import { type Args, getArgs, getArgsForProtocolRegistration, isDefaultProfile } from "./args.js";
 import type ProtocolHandler from "./protocol.js";
 
 vi.mock("node:fs", () => ({ default: memfs }));
@@ -30,6 +30,13 @@ beforeEach(() => {
     vol.reset();
     vi.restoreAllMocks();
     vi.clearAllMocks();
+});
+
+describe("isDefaultProfile", () => {
+    it("tells the usual profile from one that was asked for", () => {
+        expect(isDefaultProfile("/Users/name/Library/Application Support/Element")).toBe(true);
+        expect(isDefaultProfile("/Users/name/Library/Application Support/Element-work")).toBe(false);
+    });
 });
 
 describe("getArgsForProtocolRegistration", () => {

@@ -83,6 +83,11 @@ function isRealUserDataDir(d: string): boolean {
     return fs.existsSync(path.join(d, "IndexedDB"));
 }
 
+/** Whether the app runs with the usual profile, so that starting it without arguments gets the same one. */
+export function isDefaultProfile(userDataPath: string): boolean {
+    return userDataPath === defaultUserDataDir;
+}
+
 function getUserDataPath(argv: ParsedArgs, protocolHandler: ProtocolHandler): string {
     // check if we are passed a profile in the SSO callback url
     const userDataPathInProtocol = protocolHandler.getProfileFromDeeplink(argv["_"]);

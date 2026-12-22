@@ -4,6 +4,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 
 import {
     configureMediaAcceleration,
+    mediaLaunchEnvironment,
     mediaRelaunchCommand,
     mediaRelaunchEnvironment,
     mediaRelaunchStdio,
@@ -113,6 +114,40 @@ describe("media acceleration", () => {
             "enable-features",
             "AcceleratedVideoEncoder,AcceleratedVideoDecodeLinuxGL,VaapiOnNvidiaGPUs,VaapiIgnoreDriverChecks",
         );
+    });
+
+    it("gives a launcher the environment that it relaunched for", () => {
+        const media = {
+            LIBVA_DRIVER_NAME: "aether_nvenc",
+            LIBVA_DRIVERS_PATH: "/home/u/.config/Aether/media-drivers/1.0.0",
+            __NV_PRIME_RENDER_OFFLOAD: "1",
+        };
+        const commandLine = { hasSwitch: vi.fn((name: string) => name === "render-node-override") };
+        expect(mediaLaunchEnvironment(commandLine, { ...media, HOME: "/home/u" })).toEqual(media);
+        // Another driver was asked for, or the graphics card that the bundled one is for is gone.
+        expect(mediaLaunchEnvironment(commandLine, { ...media, LIBVA_DRIVER_NAME: "iHD" })).toEqual({});
+        expect(mediaLaunchEnvironment({ hasSwitch: () => false }, media)).toEqual({});
+    });
+
+    it("replaces the bundled driver of another version, which a launcher started it with", () => {
+        const current = "/home/u/.config/Aether/media-drivers/2.0.0";
+        vi.mocked(existsSync).mockReturnValue(true);
+        vi.mocked(readdirSync).mockReturnValue(["renderD129"] as never);
+        vi.mocked(readFileSync).mockReturnValue("DRIVER=nvidia");
+        const install = vi.fn();
+        const commandLine = { getSwitchValue: vi.fn(() => ""), appendSwitch: vi.fn(), hasSwitch: vi.fn(() => false) };
+        const env: NodeJS.ProcessEnv = {
+            LIBVA_DRIVER_NAME: "aether_nvenc",
+            LIBVA_DRIVERS_PATH: "/home/u/.config/Aether/media-drivers/1.0.0",
+        };
+        expect(
+            configureMediaAcceleration(commandLine as unknown as CommandLine, "linux", "/tmp/.mount_B/resources", env, {
+                directory: current,
+                install,
+            }),
+        ).toBe(true);
+        expect(install).toHaveBeenCalledWith("/tmp/.mount_B/resources/native/nvenc", current);
+        expect(env.LIBVA_DRIVERS_PATH).toBe(current);
     });
 
     it("does not relaunch again when a relaunched instance lost the driver environment", () => {

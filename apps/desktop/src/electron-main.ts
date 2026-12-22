@@ -16,6 +16,7 @@ import { setupRemotePlayClipboard } from "./remote-play-clipboard.js";
 import { setupRemotePlayPads } from "./remote-play-pads.js";
 import {
     configureMediaAcceleration,
+    mediaLaunchEnvironment,
     mediaRelaunchCommand,
     mediaRelaunchEnvironment,
     mediaRelaunchStdio,
@@ -67,6 +68,7 @@ import { setupDirectShare } from "./direct-share.js";
 import { handleWindowClose, revealMainWindow } from "./window-close.js";
 import { showAtStartup, WindowReveal } from "./window-reveal.js";
 import { LastScreen } from "./last-screen.js";
+import { Launcher, type OpenRequest } from "./launcher.js";
 import { type RendererRecovery, setupRendererRecovery } from "./renderer-recovery.js";
 import { getBuildConfig } from "./build-config.js";
 import { getAsarPath } from "./asar.js";
@@ -76,8 +78,9 @@ import {
     registerAppImageDesktopEntry,
     registerLinuxSignInHandler,
     removeAppImageDesktopEntry,
+    updateInstalledCommand,
 } from "./appimage-desktop-entry.js";
-import { getArgs } from "./args.js";
+import { getArgs, isDefaultProfile } from "./args.js";
 import { devToolsAllowed } from "./devtools-policy.js";
 import { type ConfigOptions, loadConfig } from "./config.js";
 import { setupGlobalShortcuts } from "./global-shortcuts/setupGlobalShortcuts.js";
@@ -118,6 +121,15 @@ async function configureSentry(): Promise<void> {
 }
 
 global.appQuitting = false;
+
+// The small program that opens the app on Linux: see launcher.ts.
+const launcher = process.platform === "linux" ? new Launcher(path.join(args.userDataPath, "launcher")) : undefined;
+
+/** How long the window manager may take to bring the window in, which the launcher's cover hides. */
+const WINDOW_ANIMATION_MS = 400;
+
+/** Startup only takes this long to get to secret storage's answer when it asks the person something. */
+const STORAGE_QUESTION_MS = 1500;
 
 /** The longest that closing the window waits for its picture to be taken. */
 const CLOSE_PICTURE_TIMEOUT_MS = 150;
@@ -230,8 +242,43 @@ if (store.get("disableHardwareAcceleration")) {
     app.exit();
 }
 
+/**
+ * Put the launcher in place for the next time.
+ * @returns where it is, or nothing if the app has to be started without it.
+ */
+async function installLauncher(appImage: string): Promise<string | undefined> {
+    // It starts the app without arguments, so with the usual profile.
+    if (!launcher || !isDefaultProfile(args.userDataPath)) return undefined;
+    try {
+        await launcher.install(path.join(process.resourcesPath, "native", "launcher", "aether-launcher"), {
+            exec: appImage,
+            args: [],
+            env: mediaLaunchEnvironment(app.commandLine),
+        });
+        return launcher.program;
+    } catch (e) {
+        console.warn("Could not put the launcher in place", e);
+        return undefined;
+    }
+}
+
+/** Open the window for a launcher, as when the app is started a second time. */
+function openForLauncher({ args: launchArgs, workingDirectory }: OpenRequest): boolean {
+    const window = global.mainWindow;
+    if (!window || global.appQuitting) return false;
+    // A sign-in link can be for another profile, which is another app.
+    const profile = protocolHandler.getProfileFromDeeplink(launchArgs);
+    if (profile && profile !== args.userDataPath) return false;
+    // On Wayland, a window that is already there only comes to the front with the permission that the desktop gave the
+    // launcher, which Chromium takes from a second instance.
+    if (window.isVisible() && !window.isFocused() && process.env.XDG_SESSION_TYPE !== "x11") return false;
+    app.emit("second-instance", {}, [process.execPath, ...launchArgs], workingDirectory);
+    return true;
+}
+
 app.on("ready", async () => {
     console.debug("Reached Electron ready state");
+    if (gotLock) launcher?.listen(openForLauncher).catch((e) => console.warn("Could not listen to the launcher", e));
     // Before anything else, so the connection is open by the time the app sends its first homeserver request.
     warmHomeserverConnection(store, session.defaultSession);
 
@@ -373,7 +420,12 @@ app.on("ready", async () => {
     // something about the keyring, or relaunch the app.
     console.debug("Ensuring storage is ready");
     const storageReady = store.prepareSafeStorage(global.mainWindow.webContents.session);
-    const lastScreen = new LastScreen(path.join(app.getPath("userData"), "last-screen"), store);
+    const lastScreen = new LastScreen(path.join(app.getPath("userData"), "last-screen"), store, (key) =>
+        launcher?.shareKey(key, store.get("safeStorageBackend") === "gnome_libsecret"),
+    );
+    // Whatever it asks must not be under the launcher's cover.
+    const storageQuestion = setTimeout(() => launcher?.uncover(), STORAGE_QUESTION_MS);
+    void storageReady.finally(() => clearTimeout(storageQuestion)).catch(() => {});
     const lastPicture = storageReady.then(
         (ready) => (ready && !args.hidden ? lastScreen.read() : undefined),
         () => undefined,
@@ -388,8 +440,11 @@ app.on("ready", async () => {
             const dataHome = getXdgDataHome(process.env, homedir());
             try {
                 if (process.env.APPIMAGE) {
+                    const launcherPath = await installLauncher(process.env.APPIMAGE);
+                    if (launcherPath) await updateInstalledCommand(homedir(), launcherPath);
                     await registerAppImageDesktopEntry({
                         appImagePath: process.env.APPIMAGE,
+                        launcherPath,
                         iconSource: await getIconPath(),
                         dataHome,
                         desktopName: buildConfig.desktopName,
@@ -420,14 +475,18 @@ app.on("ready", async () => {
     // The window is first shown with the app's first screen already drawn, such as the chats from the last session,
     // instead of an empty window and then a loading screen. See WindowReveal for when it is shown anyway.
     let pageShown = false;
+    let windowShownAt = 0;
     const showWindow = (): void => {
         const mainWindow = global.mainWindow;
+        windowShownAt = Date.now();
         if (mainWindow) showAtStartup(mainWindow, !!args.hidden, () => mainWindowState.manage(mainWindow));
     };
     const onPageShown = (): void => {
         pageShown = true;
         // The page has taken the picture away already, unless it never said it was ready.
         global.mainWindow?.webContents.send("last-screen-over");
+        // The page still has to reach the display.
+        setTimeout(() => launcher?.uncover(), Math.max(100, windowShownAt + WINDOW_ANIMATION_MS - Date.now()));
 
         // Registering for links waits on the desktop's settings tools, which can be slow on a busy computer: do it
         // once the window is up instead of while it loads.
@@ -455,6 +514,8 @@ app.on("ready", async () => {
     };
     global.mainWindow.on("blur", () => {
         if (pageShown && global.mainWindow) void lastScreen.keepOccasionally(global.mainWindow);
+        // The person went to another window, which the cover would be over as well.
+        else launcher?.uncover();
     });
     const mainWebContents = global.mainWindow.webContents;
     const isMainFrame = (event: IpcMainEvent | IpcMainInvokeEvent): boolean =>
@@ -517,6 +578,7 @@ app.on("ready", async () => {
 
     global.mainWindow.on("closed", () => {
         windowReveal.cancel();
+        launcher?.uncover();
         ipcMain.removeListener("app-content-shown", onAppContentShown);
         ipcMain.removeListener("last-screen-drawn", onLastScreenDrawn);
         ipcMain.removeHandler("last-screen");
