@@ -459,7 +459,7 @@ static bool show_cover(void) {
     X11(XSetErrorHandler)(ignore_error);
 
     Display *display = screen.display;
-    int number = DefaultScreen(display), x, y;
+    int number = DefaultScreen(display), x = 0, y = 0;
     int depth = DefaultDepth(display, number);
     unsigned int width = picture.header.width, height = picture.header.height;
     if (depth != 24 || !find_place(&picture.header, &x, &y) || !XEXT(XShmQueryExtension)(display)) return false;
