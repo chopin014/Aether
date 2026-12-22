@@ -2760,7 +2760,7 @@ describe("SlidingSyncManager", () => {
         it("shows the calls people were in with the first rooms", async () => {
             await manager.setup(client, undefined, { roomId: "!room" });
             const cache = (manager as unknown as { cache: { adopt(): Promise<unknown> } }).cache;
-            const call = (content: object, age = 0, bump = 1): object => ({
+            const call = (content?: object, age = 0, bump = 1): object => ({
                 bump_stamp: bump,
                 required_state: [
                     { type: "m.room.name", state_key: "", content: {}, origin_server_ts: Date.now() },
@@ -2778,6 +2778,7 @@ describe("SlidingSyncManager", () => {
                     "!room": {},
                     "!older": call(member, 0, 5),
                     "!left": call({}),
+                    "!malformed": call(undefined),
                     "!expired": call(member, 1000 * 60 * 61),
                     "!newer": call(member, 0, 9),
                 },

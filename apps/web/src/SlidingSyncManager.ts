@@ -252,8 +252,9 @@ const FIRST_LISTS = new Set(["calls"]);
 const MAX_CALLS_SHOWN_FIRST = 20;
 
 /** Whether a call membership is of someone who has not left and whose membership has not expired. */
-function isInCall(content: IContent, sentAt: number): boolean {
-    const { application, created_ts: createdTs, expires } = content;
+function isInCall(content: IContent | undefined, sentAt: number): boolean {
+    // Saved events are not checked when they are read, so one may lack its content.
+    const { application, created_ts: createdTs, expires } = content ?? {};
     if (!application) return false;
     return (createdTs ?? sentAt) + (expires ?? DEFAULT_EXPIRE_DURATION) > Date.now();
 }
