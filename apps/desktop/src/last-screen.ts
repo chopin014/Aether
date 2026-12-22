@@ -30,8 +30,8 @@ const PAGE_VIEW_SCRIPT = `(() => {
 /**
  * A picture as it is kept: a header of 32-bit little-endian numbers (this magic number, width, height, flags, and the
  * window's place), and then its BGRA pixels in runs. A run is a count, whose top bit says whether one pixel follows
- * that many times or that many different pixels do. A window is mostly flat colours, so this is small, and it
- * takes a few milliseconds each way.
+ * that many times or that many different pixels do. A window is mostly flat colours, so this is small, and both this
+ * and native/aether-launcher.c, which draws it before the app is up, are done with it in a few milliseconds.
  */
 const PICTURE_MAGIC = 0x31534c41;
 const HEADER_NUMBERS = 6;
@@ -96,7 +96,7 @@ type SecretStore = Pick<Store, "get" | "getSecret" | "setSecret" | "deleteSecret
 
 /**
  * Keeps a picture of the chats as they were last seen, so that the next launch can show it while the app
- * is still starting. The preload script draws it over the page.
+ * is still starting: the launcher at once (see launcher.ts), and the preload script over the page.
  *
  * The picture shows messages, so it is encrypted with a key held in the same place as the access token, and forgotten
  * on sign-out. None is kept while the window is protected from screenshots.
@@ -117,10 +117,12 @@ export class LastScreen {
     /**
      * @param file - Where the picture is kept.
      * @param store - The desktop store, for the key and for whether screenshots are allowed.
+     * @param shareKey - Gives the launcher the key, or takes it back.
      */
     public constructor(
         private readonly file: string,
         private readonly store: SecretStore,
+        private readonly shareKey: (key: Buffer | undefined) => void = () => {},
     ) {
         LastScreen.internalInstance = this;
     }
@@ -169,6 +171,8 @@ export class LastScreen {
             const [data, key] = await Promise.all([readFile(this.file), this.store.getSecret(KEY_NAME)]);
             if (!key) return undefined;
             const keyBytes = Buffer.from(key, "base64");
+            // The launcher's copy does not outlive the computer being restarted.
+            this.shareKey(keyBytes);
             const decipher = createDecipheriv("aes-256-gcm", keyBytes, data.subarray(0, IV_BYTES));
             decipher.setAuthTag(data.subarray(IV_BYTES, IV_BYTES + TAG_BYTES));
             return Buffer.concat([decipher.update(data.subarray(IV_BYTES + TAG_BYTES)), decipher.final()]);
@@ -184,6 +188,7 @@ export class LastScreen {
         this.lastKept = 0;
         await this.writing;
         await rm(this.file, { force: true });
+        this.shareKey(undefined);
         await this.store.deleteSecret(KEY_NAME);
     }
 
@@ -233,6 +238,7 @@ export class LastScreen {
         if (stored) return Buffer.from(stored, "base64");
         const key = randomBytes(KEY_BYTES);
         await this.store.setSecret(KEY_NAME, key.toString("base64"));
+        this.shareKey(key);
         return key;
     }
 }

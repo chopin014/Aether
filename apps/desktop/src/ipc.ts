@@ -17,11 +17,25 @@ import { setDesktopShellTitleBarColors } from "./desktop-shell-titlebar.js";
 import { fetchDiscordTemplate } from "./discord-template.js";
 import type { DesktopUpdater } from "./updater.js";
 
+/** Settled once the window shows the app. */
+const appShown = Promise.withResolvers<void>();
+
+/** The window shows the app: what would have held it up can start now. */
+export function appIsShown(): void {
+    appShown.resolve();
+}
+
+/** Settles once the window shows the app, for work that the first screen does not need. */
+export function whenAppIsShown(): Promise<void> {
+    return appShown.promise;
+}
+
 /**
- * The updater, loaded the first time it is needed: it takes a while to load, and the app's first screen does not
- * wait for it.
+ * The updater, loaded the first time it is needed after the app is up: loading it blocks the host for a while, and the
+ * page asks for its state right at the start.
  */
 async function loadUpdater(): Promise<DesktopUpdater> {
+    await appShown.promise;
     return (await import("./updater.js")).desktopUpdater;
 }
 
@@ -316,10 +330,3 @@ async function handleIpcCall(_ev: IpcMainEvent, payload: any): Promise<void> {
 }
 
 ipcMain.handle("getConfig", getConfig);
-
-const initialisePromiseWithResolvers = Promise.withResolvers<void>();
-export const initialisePromise = initialisePromiseWithResolvers.promise;
-
-ipcMain.once("initialise", () => {
-    initialisePromiseWithResolvers.resolve();
-});

@@ -47,6 +47,28 @@ describe("WindowReveal", () => {
         expect(onPageShown).toHaveBeenCalledTimes(1);
     });
 
+    it("shows the window at once under the launcher's cover, and the page when it is ready", () => {
+        const reveal = vi.fn();
+        const gate = new WindowReveal(reveal, onPageShown, 1000, 3000);
+
+        gate.launcherCovers();
+        expect(reveal).not.toHaveBeenCalled();
+        gate.storageIsReady();
+        expect(reveal).toHaveBeenCalledTimes(1);
+        // The cover is as good as the picture, so a slow app gets the same time.
+        gate.pagePainted();
+        vi.advanceTimersByTime(2999);
+        expect(onPageShown).not.toHaveBeenCalled();
+        gate.appContentShown();
+        expect(onPageShown).toHaveBeenCalledTimes(1);
+
+        const silent = new WindowReveal(vi.fn(), onPageShown, 1000, 3000);
+        silent.storageIsReady();
+        silent.launcherCovers();
+        vi.advanceTimersByTime(3000);
+        expect(onPageShown).toHaveBeenCalledTimes(2);
+    });
+
     it("takes the picture away when the app says nothing or the page fails", () => {
         for (const giveUp of [
             (): unknown => vi.advanceTimersByTime(3000),

@@ -3,7 +3,13 @@ import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/pr
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { getXdgDataHome, registerAppImageDesktopEntry, removeAppImageDesktopEntry } from "./appimage-desktop-entry.js";
+import { installAetherAppImage } from "../scripts/install-aether-appimage.ts";
+import {
+    getXdgDataHome,
+    registerAppImageDesktopEntry,
+    removeAppImageDesktopEntry,
+    updateInstalledCommand,
+} from "./appimage-desktop-entry.js";
 
 describe("registerAppImageDesktopEntry", () => {
     let root: string;
@@ -54,6 +60,20 @@ describe("registerAppImageDesktopEntry", () => {
         const entry = await readFile(entryPath(), "utf8");
         expect(entry).toContain('Exec="/home/user/Apps/Aether-0.1.14-linux-x86_64.AppImage" %U\n');
         expect(entry).not.toContain("0.1.13");
+    });
+
+    it("runs the program that opens the app at once, and still goes away with the AppImage", async () => {
+        await registerAppImageDesktopEntry({
+            appImagePath: "/opt/Aether.AppImage",
+            launcherPath: "/home/user/.config/Aether/launcher/aether-launcher",
+            iconSource,
+            dataHome,
+            desktopName: "aether.desktop",
+            protocols: [],
+        });
+        const entry = await readFile(entryPath(), "utf8");
+        expect(entry).toContain('Exec="/home/user/.config/Aether/launcher/aether-launcher" %U\n');
+        expect(entry).toContain("TryExec=/opt/Aether.AppImage\n");
     });
 
     it("does not rewrite an unchanged launcher", async () => {
@@ -154,5 +174,47 @@ describe("getXdgDataHome", () => {
     it("falls back to ~/.local/share", () => {
         expect(getXdgDataHome({}, "/home/user")).toBe("/home/user/.local/share");
         expect(getXdgDataHome({ XDG_DATA_HOME: "relative" }, "/home/user")).toBe("/home/user/.local/share");
+    });
+});
+
+describe("updateInstalledCommand", () => {
+    let home: string;
+    const command = (): string => path.join(home, ".local/bin/aether");
+
+    beforeEach(async () => {
+        home = await mkdtemp(path.join(tmpdir(), "aether-installed-command-"));
+        const image = path.join(home, "download.AppImage");
+        await writeFile(image, "image");
+        await installAetherAppImage(image, home);
+    });
+
+    afterEach(async () => {
+        await rm(home, { recursive: true, force: true });
+    });
+
+    it("makes the install script's command use the launcher when it is there", async () => {
+        await updateInstalledCommand(home, "/home/user/$config/launcher");
+        const updated = await readFile(command(), "utf8");
+        expect(updated).toBe(
+            [
+                "#!/bin/sh",
+                "unset ELECTRON_RUN_AS_NODE",
+                '[ -x "/home/user/\\$config/launcher" ] && exec "/home/user/\\$config/launcher" "$@"',
+                'exec "$HOME/.local/opt/aether/Aether.AppImage" "$@"',
+                "",
+            ].join("\n"),
+        );
+        expect((await stat(command())).mode & 0o777).toBe(0o755);
+
+        await updateInstalledCommand(home, "/other");
+        await expect(readFile(command(), "utf8")).resolves.toBe(updated);
+    });
+
+    it("leaves a command that someone changed alone", async () => {
+        await writeFile(command(), "#!/bin/sh\nexec something-else\n");
+        await updateInstalledCommand(home, "/launcher");
+        await expect(readFile(command(), "utf8")).resolves.toBe("#!/bin/sh\nexec something-else\n");
+        await rm(command());
+        await expect(updateInstalledCommand(home, "/launcher")).resolves.toBeUndefined();
     });
 });

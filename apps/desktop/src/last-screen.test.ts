@@ -39,6 +39,7 @@ describe("LastScreen", () => {
     let secrets: Map<string, string>;
     let contentProtection: boolean;
     let pageView: string;
+    let shareKey: ReturnType<typeof vi.fn<(key: Buffer | undefined) => void>>;
     const file = (): string => path.join(folder, "last-screen");
 
     const store = {
@@ -47,7 +48,7 @@ describe("LastScreen", () => {
         setSecret: async (name: string, value: string) => void secrets.set(name, value),
         deleteSecret: async (name: string) => void secrets.delete(name),
     };
-    const make = (): LastScreen => new LastScreen(file(), store);
+    const make = (): LastScreen => new LastScreen(file(), store, shareKey);
 
     const window = {
         isDestroyed: vi.fn(() => false),
@@ -75,6 +76,7 @@ describe("LastScreen", () => {
         secrets = new Map();
         contentProtection = false;
         pageView = "chats";
+        shareKey = vi.fn();
         vi.spyOn(console, "warn").mockImplementation(() => {});
     });
 
@@ -91,6 +93,7 @@ describe("LastScreen", () => {
         expect((await stat(file())).mode & 0o777).toBe(0o600);
         const kept = await readFile(file());
         expect(kept.includes(Buffer.from("ALS1"))).toBe(false);
+        expect(shareKey).toHaveBeenLastCalledWith(Buffer.from([...secrets.values()][0], "base64"));
 
         const picture = await make().read();
         expect([picture!.readUInt32LE(4), picture!.readUInt32LE(8)]).toEqual([2, 2]);
@@ -126,6 +129,7 @@ describe("LastScreen", () => {
         await make().keep(browserWindow);
         await expect(readFile(file())).rejects.toThrow("ENOENT");
         expect(secrets.size).toBe(0);
+        expect(shareKey).toHaveBeenLastCalledWith(undefined);
     });
 
     it("neither keeps nor shows a picture while screenshots are not allowed", async () => {
