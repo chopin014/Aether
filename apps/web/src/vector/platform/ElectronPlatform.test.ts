@@ -677,6 +677,16 @@ describe("ElectronPlatform", () => {
         });
     });
 
+    it("starts without a media session, and passes on the one it is given", () => {
+        window.electron = mockElectron;
+        mockElectron.send.mockClear();
+        const platform = new ElectronPlatform();
+        expect(mockElectron.send).toHaveBeenCalledWith("mediaSession", undefined);
+        const session = { homeserverUrl: "https://example.org", accessToken: "token" };
+        platform.setMediaSession(session);
+        expect(mockElectron.send).toHaveBeenLastCalledWith("mediaSession", session);
+    });
+
     describe("settings", () => {
         let platform: ElectronPlatform;
         beforeAll(async () => {

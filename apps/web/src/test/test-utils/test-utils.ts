@@ -406,6 +406,8 @@ export function createStubMatrixRTC(): MatrixRTCSessionManager {
         session.ensureRecalculateSessionMembers = () => Promise.resolve();
         session.getConsensusCallIntent = () => "video";
         session.isJoined = () => false;
+        session.aetherSayBye = vi.fn();
+        session.aetherLeftOnPurpose = () => false;
         return session;
     });
     return {

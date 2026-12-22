@@ -20,7 +20,9 @@ import {
     claimStoredSession,
     RENEW_BEFORE_EXPIRY_MS,
 } from "./tokens/AccessTokenRenewal.ts";
+import { shareMediaSession } from "./mediaSession";
 
+vi.mock("./mediaSession", () => ({ shareMediaSession: vi.fn() }));
 vi.mock("./tokens/tokens.ts", async (importOriginal) => ({
     ...(await importOriginal<typeof import("./tokens/tokens.ts")>()),
     persistTokens: vi.fn().mockResolvedValue(undefined),
@@ -235,6 +237,7 @@ describe("createMatrixClient", () => {
                 const tokens = { accessToken: "new_access", refreshToken: "new_refresh", expiry };
                 await client.http.opts.onTokenRefresh!(tokens);
                 expect(persistTokens).toHaveBeenCalledWith("pickle", tokens, expect.any(Function));
+                expect(shareMediaSession).toHaveBeenCalledWith(client, "new_access");
                 expect(localStorage.setItem).toHaveBeenCalledWith(
                     ACCESS_TOKEN_EXPIRY_STORAGE_KEY,
                     String(expiry.getTime()),
@@ -261,6 +264,7 @@ describe("createMatrixClient", () => {
             // Never claimed, or released since, such as after logging out.
             await client.http.opts.onTokenRefresh!(tokens);
             expect(persistTokens).not.toHaveBeenCalled();
+            expect(shareMediaSession).not.toHaveBeenCalled();
 
             // Released while the tokens are being stored, such as when another session takes over meanwhile.
             claimStoredSession(client);

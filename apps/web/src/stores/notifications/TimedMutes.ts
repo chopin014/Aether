@@ -329,6 +329,11 @@ export class TimedMutes extends TypedEventEmitter<TimedMutesEvent, EventHandlerM
         return content;
     }
 
+    /** Whether this client changed a room's account data and hasn't seen the change in the server's copy yet. */
+    public awaitsAccountData(room: Room, type: string): boolean {
+        return expectation(this.expectedData, dataKey(room.roomId, type)) !== undefined;
+    }
+
     private async sleep(delay: number, generation: number): Promise<void> {
         await new Promise((resolve) => setTimeout(resolve, delay));
         this.checkGeneration(generation);

@@ -153,6 +153,8 @@ export default class SpaceStore extends AsyncStoreWithClient<EmptyObject> {
     private readonly roomUpdateHolds = new Set<object>();
     private roomsStale = false;
     private readonly untoldSpaces = new Set<SpaceKey>();
+    // What waits for the holds to end, each to run once.
+    private readonly afterHolds = new Set<() => void>();
     private stopHoldingForBatches?: () => void;
 
     public constructor(
@@ -187,8 +189,28 @@ export default class SpaceStore extends AsyncStoreWithClient<EmptyObject> {
         this.roomUpdateHolds.add(hold);
         return () => {
             if (!this.roomUpdateHolds.delete(hold)) return;
-            if (this.roomUpdateHolds.size === 0) this.tellHeldRoomUpdates();
+            if (this.roomUpdateHolds.size > 0) return;
+            this.tellHeldRoomUpdates();
+            const waiting = [...this.afterHolds];
+            this.afterHolds.clear();
+            for (const run of waiting) {
+                try {
+                    run();
+                } catch (error) {
+                    logger.error("Failed to follow the rooms that were held", error);
+                }
+            }
         };
+    }
+
+    /**
+     * Run something that looks at every room: now, or while {@link holdRoomUpdates} holds, once the last hold ends.
+     * Looking at every room for each room of a batch would take the square of their number.
+     * @param run - Runs once however often it is given while held, so pass the same function each time.
+     */
+    public whenRoomsApplied(run: () => void): void {
+        if (this.roomUpdateHolds.size === 0) run();
+        else this.afterHolds.add(run);
     }
 
     /** Work out the rooms of every Space if rooms changed while held, so they are current, without telling anyone. */
@@ -301,6 +323,7 @@ export default class SpaceStore extends AsyncStoreWithClient<EmptyObject> {
         let destinationRoomId =
             this.sdkContext.roomViewStore.getRoomId() ?? this.getLastSelectedRoomIdForSpace(space) ?? undefined;
 
+        let view: ViewRoomPayload | ViewHomePagePayload | undefined;
         if (contextSwitch) {
             // A remembered channel sliding sync has not brought yet still opens: the room view shows it once it
             // arrives, rather than quietly opening another channel.
@@ -324,27 +347,27 @@ export default class SpaceStore extends AsyncStoreWithClient<EmptyObject> {
             if (canView(roomId)) {
                 destinationRoomId = roomId;
                 const onItsWay = !this.matrixClient.getRoom(roomId);
-                this.dispatcher.dispatch<ViewRoomPayload>({
+                view = {
                     action: Action.ViewRoom,
                     room_id: roomId,
                     context_switch: true,
                     metricsTrigger: "WebSpaceContextSwitch",
-                });
+                };
                 if (onItsWay) this.followRememberedChannel(space, roomId);
             } else if (cliSpace) {
-                this.dispatcher.dispatch<ViewRoomPayload>({
+                view = {
                     action: Action.ViewRoom,
                     room_id: space,
                     context_switch: true,
                     metricsTrigger: "WebSpaceContextSwitch",
-                });
+                };
             } else if (ModuleApi.instance.extras.spacePanelItems.has(space)) {
                 // module will handle this
             } else {
-                this.dispatcher.dispatch<ViewHomePagePayload>({
+                view = {
                     action: Action.ViewHomePage,
                     context_switch: true,
-                });
+                };
             }
         }
 
@@ -372,6 +395,28 @@ export default class SpaceStore extends AsyncStoreWithClient<EmptyObject> {
                 );
             });
         }
+
+        // Last, and at once where nothing asked for earlier still waits: the space's channel then opens in the same step
+        // as its channel list is drawn, rather than after it. As in RoomListItemViewModel, the click's own user activity
+        // may be overtaken.
+        if (view) {
+            const { dispatcher } = this;
+            dispatcher.dispatch(
+                view,
+                !dispatcher.isDispatching() && !dispatcher.hasQueuedOtherThan(Action.UserActivity),
+            );
+        }
+    }
+
+    /**
+     * Note that someone is likely to switch to a space soon, such as by pointing at its button: the history of the room
+     * it opens is fetched in the background.
+     * @param space - The space they may switch to.
+     */
+    public noteIntentToSwitch(space: SpaceKey): void {
+        if (space === this.activeSpace) return;
+        const roomId = this.getLastSelectedRoomIdForSpace(space);
+        if (roomId) this.sdkContext.slidingSyncManager.prefetchRoom(roomId);
     }
 
     /**
@@ -1450,6 +1495,7 @@ export default class SpaceStore extends AsyncStoreWithClient<EmptyObject> {
         this._invitedSpaces = new Set();
         this._enabledMetaSpaces = [];
         this.roomUpdateHolds.clear();
+        this.afterHolds.clear();
         this.roomsStale = false;
         this.untoldSpaces.clear();
     }

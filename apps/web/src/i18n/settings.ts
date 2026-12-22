@@ -42,24 +42,28 @@ export async function setLanguage(...preferredLangs: string[]): Promise<void> {
         logger.error("Unable to find an appropriate language, preferred: ", preferredLangs);
     }
 
-    const languageData = await getLanguageRetry(availableLanguages[chosenLanguage]);
+    // Fetch the chosen locale and English fallback in parallel so non-English startups avoid a serial waterfall.
+    const [languageData, fallbackLanguageData] = await Promise.all([
+        getLanguageRetry(availableLanguages[chosenLanguage]),
+        chosenLanguage !== "en" ? getLanguageRetry(availableLanguages["en"]) : undefined,
+    ]);
 
     registerTranslations(chosenLanguage, languageData);
+    if (fallbackLanguageData) {
+        registerTranslations("en", fallbackLanguageData);
+    }
     setLocale(chosenLanguage);
     detectedLanguage = chosenLanguage;
 
     // Only explicit choices in settings should override the system language on future launches.
-    await PlatformPeg.get()?.setLanguage([chosenLanguage]);
+    // Syncing the resolved locale to the desktop host (native menus/tray) can finish asynchronously.
+    void Promise.resolve(PlatformPeg.get()?.setLanguage([chosenLanguage])).catch((err) => {
+        logger.warn("Unable to propagate language to platform", err);
+    });
     // Adds a lot of noise to test runs, so disable logging there.
     // oxlint-disable-next-line node/no-process-env
     if (process.env.NODE_ENV !== "test") {
         logger.log("set language to " + chosenLanguage);
-    }
-
-    // Set 'en' as fallback language:
-    if (chosenLanguage !== "en") {
-        const fallbackLanguageData = await getLanguageRetry(availableLanguages["en"]);
-        registerTranslations("en", fallbackLanguageData);
     }
 
     await registerCustomTranslations();

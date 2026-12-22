@@ -36,7 +36,7 @@ import {
 } from "matrix-js-sdk/src/sliding-sync";
 // These tests cover Aether's patch to the SDK's sliding sync, so they use the real implementation.
 // oxlint-disable-next-line no-restricted-imports
-import { SlidingSyncSdk, type SlidingSyncLoopOutcome } from "matrix-js-sdk/src/sliding-sync-sdk";
+import { SAVED_ROOM_STALL_MS, SlidingSyncSdk, type SlidingSyncLoopOutcome } from "matrix-js-sdk/src/sliding-sync-sdk";
 import { MatrixRTCSession, MatrixRTCSessionEvent, MatrixRTCSessionManagerEvents } from "matrix-js-sdk/src/matrixrtc";
 
 import { createClientWithCreds } from "../utils/createMatrixClient";
@@ -1088,6 +1088,7 @@ describe("sliding sync restoring a saved snapshot", () => {
         prepare?: (client: MatrixClient) => void,
         cryptoCallbacks?: SyncCryptoCallbacks,
         opts?: Partial<ConstructorParameters<typeof SlidingSyncSdk>[2]>,
+        resume?: SlidingSyncResume,
     ) {
         const client = makeClient();
         prepare?.(client);
@@ -1118,7 +1119,7 @@ describe("sliding sync restoring a saved snapshot", () => {
         );
         const states: SyncState[] = [];
         client.on(ClientEvent.Sync, (state) => states.push(state));
-        const syncing = api.sync();
+        const syncing = api.sync(resume);
         const timelineIds = (): string[] =>
             client
                 .getRoom(roomId)!
@@ -1506,6 +1507,71 @@ describe("sliding sync restoring a saved snapshot", () => {
             await new Promise((resolve) => setTimeout(resolve, 50));
             // The room, still waiting on the crypto layer when the client stopped, is never shown.
             expect(client.getRoom(id(1))).toBeNull();
+        });
+
+        describe("for a checkpointed loop", () => {
+            const resume = (): SlidingSyncResume => ({
+                pos: "saved",
+                connId: "aether-resume-v1",
+                shape: "v1",
+                checkpoint: vi.fn(async () => {}),
+            });
+            /** Start with room 1's saved data held on the crypto layer, then send live data for it. */
+            const liveForHeldRoom = async (run: ReturnType<typeof setup>): Promise<void> => {
+                await vi.waitFor(() => expect(run.responses).toHaveLength(1));
+                run.responses[0]({
+                    rooms: {
+                        [id(1)]: {
+                            name: id(1),
+                            required_state: [],
+                            timeline: [{ ...message("$live", 100), room_id: id(1) }],
+                        },
+                    },
+                });
+            };
+
+            it("fails, unacknowledged, once a room's saved data is not applied in time", async () => {
+                vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+                try {
+                    const snapshot = many();
+                    snapshot.rooms[id(1)] = encrypted(id(1), 11);
+                    const crypto = holdCrypto(id(1));
+                    const loop = resume();
+                    const run = setup(async () => snapshot, undefined, crypto.callbacks, undefined, loop);
+                    let outcome: unknown;
+                    run.syncing.then(
+                        () => (outcome = "ended"),
+                        (error) => (outcome = error),
+                    );
+                    await liveForHeldRoom(run);
+                    await vi.advanceTimersByTimeAsync(SAVED_ROOM_STALL_MS - 1000);
+                    expect(crypto.reached()).toBe(true);
+                    expect(outcome).toBeUndefined();
+                    await vi.advanceTimersByTimeAsync(2000);
+                    expect(outcome).toBeInstanceOf(Error);
+                    expect((outcome as Error).message).toMatch(`saved room ${id(1)} was not applied`);
+                    expect(loop.checkpoint).not.toHaveBeenCalled();
+                    expect(run.responses).toHaveLength(1);
+                    run.api.stop();
+                } finally {
+                    vi.useRealTimers();
+                }
+            });
+
+            it("stops waiting for a room's saved data once the client stops", async () => {
+                const snapshot = many();
+                snapshot.rooms[id(1)] = encrypted(id(1), 11);
+                const crypto = holdCrypto(id(1));
+                const loop = resume();
+                const run = setup(async () => snapshot, undefined, crypto.callbacks, undefined, loop);
+                await liveForHeldRoom(run);
+                await vi.waitFor(() => expect(crypto.reached()).toBe(true));
+                run.api.stop();
+                // The restore never settles, yet the loop ends at once and acknowledges nothing.
+                await expect(run.syncing).resolves.toBeUndefined();
+                expect(loop.checkpoint).not.toHaveBeenCalled();
+                expect(run.client.getRoom(id(1))).toBeNull();
+            });
         });
 
         it("adds live events to the notifications while saved rooms are still being applied", async () => {
@@ -2744,6 +2810,43 @@ describe("a checkpointed loop started by the client", () => {
         await expect(run.ended).resolves.toEqual({ stopped: false, error: failure });
         expect(run.requests).toHaveLength(1);
         run.client.stopClient();
+    });
+
+    it.each([
+        ["a server error", () => new MatrixError({ errcode: "M_UNKNOWN", error: "Server unwell" }, 500)],
+        ["rate limiting", () => new MatrixError({ errcode: "M_LIMIT_EXCEEDED", error: "Slow down" }, 429)],
+        ["a lost connection", () => new ConnectionError("offline")],
+    ])("retries after %s from the committed position, keeping the loop and its inbox cursor", async (_, failure) => {
+        const run = setup({});
+        const toDevice = (request: SyncRequest): unknown =>
+            (request.body.extensions as Record<string, { since?: string }>).to_device?.since;
+        // The loop waits before retrying: up to 5 seconds, without a server's retry delay.
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const failAndRetry = async (count: number): Promise<SyncRequest> => {
+            (await run.nextRequest(count)).fail(failure());
+            await vi.advanceTimersByTimeAsync(5_000);
+            return run.nextRequest(count + 1);
+        };
+        try {
+            // Neither a rejected position nor an acknowledgement: the saved position is asked again, with no cursor.
+            const retry = await failAndRetry(1);
+            expect(retry.qps.pos).toBe("saved");
+            expect(toDevice(retry)).toBeUndefined();
+            expect(run.checkpoint).not.toHaveBeenCalled();
+            retry.reply({ pos: "answer", extensions: { to_device: { events: [], next_batch: "inbox" } } });
+            await vi.waitFor(() => expect(run.checkpoint).toHaveBeenCalledTimes(1));
+
+            // Once a position is committed, a failure retries from it, acknowledging the inbox up to it only.
+            const again = await failAndRetry(3);
+            expect(again.qps.pos).toBe("answer");
+            expect(toDevice(again)).toBe("inbox");
+            expect(run.checkpoint).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.useRealTimers();
+        }
+        expect(await endedSoon(run.ended)).toBe("still running");
+        run.client.stopClient();
+        await expect(run.ended).resolves.toEqual({ stopped: true });
     });
 
     it("runs an ordinary sliding sync loop as before, and says when it was stopped", async () => {

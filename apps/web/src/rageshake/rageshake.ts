@@ -211,15 +211,17 @@ export class IndexedDBLogStore {
                 // this is the 3rd+ time we've called flush() : return the same promise.
                 return this.flushAgainPromise;
             }
-            // queue up a flush to occur immediately after the pending one completes.
-            this.flushAgainPromise = this.flushPromise
+            // queue up a flush to occur immediately after the pending one completes, whether or not it succeeded.
+            const queued: Promise<void> = this.flushPromise
+                .catch(() => {})
                 .then(() => {
+                    // Another flush may have started since the pending one ended. Stop handing this one out first,
+                    // so that the flush below queues behind that one instead of waiting for itself.
+                    if (this.flushAgainPromise === queued) this.flushAgainPromise = null;
                     return this.flush();
-                })
-                .then(() => {
-                    this.flushAgainPromise = null;
                 });
-            return this.flushAgainPromise;
+            this.flushAgainPromise = queued;
+            return queued;
         }
         // there is no flush promise or there was but it has finished, so do
         // a brand new one, destroying the chain which may have been built up.
@@ -246,7 +248,8 @@ export class IndexedDBLogStore {
             objStore.add(this.generateLogEntry(lines));
             const lastModStore = txn.objectStore("logslastmod");
             lastModStore.put(this.generateLastModifiedTime());
-        }).then(() => {
+        }).finally(() => {
+            // A failed flush, such as one before the database is connected, must not stop later ones.
             this.flushPromise = null;
         });
         return this.flushPromise;
@@ -583,9 +586,16 @@ export async function getLogsForReport(): Promise<{ lines: string; id: string }[
     if (!global.mx_rage_logger) {
         throw new Error("No console logger, did you forget to call init()?");
     }
-    // If in incognito mode, store is null, but we still want bug report
+    // The store may still be connecting, as the app does not wait for it: logs are kept in memory until then.
+    const storeConnected = global.mx_rage_initStoragePromise
+        ? await global.mx_rage_initStoragePromise.then(
+              () => true,
+              () => false,
+          )
+        : true;
+    // If in incognito mode, or the store could not connect, we still want bug report
     // sending to work going off the in-memory console logs.
-    if (global.mx_rage_store) {
+    if (global.mx_rage_store && storeConnected) {
         // flush most recent logs
         await global.mx_rage_store.flush();
         return global.mx_rage_store.consume();

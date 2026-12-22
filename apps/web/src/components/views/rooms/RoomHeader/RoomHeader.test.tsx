@@ -392,7 +392,7 @@ describe("RoomHeader", () => {
         expect(container).toHaveTextContent("4");
         expect(memberLists.calls).toBeGreaterThan(0);
 
-        const facePile = getByLabelText(document.body, "4 members");
+        const facePile = screen.getByRole("button", { name: "People" });
         expect(facePile).toHaveTextContent("4");
 
         await user.click(facePile);
@@ -671,7 +671,7 @@ describe("RoomHeader", () => {
                 {} as MatrixCall,
             );
             const { container } = render(<RoomHeader room={room} />, getWrapper());
-            for (const button of getAllByLabelText(container, "Ongoing call")) {
+            for (const button of getAllByLabelText(container, "Ongoing call", { selector: "button" })) {
                 expect(button).toHaveAttribute("aria-disabled", "true");
             }
         });
@@ -797,7 +797,7 @@ describe("RoomHeader", () => {
                 {} as MatrixCall,
             );
             const { container } = render(<RoomHeader room={room} />, getWrapper());
-            for (const button of getAllByLabelText(container, "Ongoing call")) {
+            for (const button of getAllByLabelText(container, "Ongoing call", { selector: "button" })) {
                 expect(button).toHaveAttribute("aria-disabled", "true");
             }
         });

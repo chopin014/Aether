@@ -33,6 +33,7 @@ import { getCachedRoomIdForAlias, storeRoomAliasInCache } from "../RoomAliasCach
 import { prefetchAliasSummary, takeAliasLookup } from "../performance/AliasRoomSummary";
 import { Action } from "../dispatcher/actions";
 import { retry } from "../utils/promise";
+import { joinRoomOnce } from "../utils/room/joinRoomOnce";
 import { TimelineRenderingType } from "../contexts/RoomContext";
 import { type ViewRoomPayload } from "../dispatcher/payloads/ViewRoomPayload";
 import DMRoomMap from "../utils/DMRoomMap";
@@ -606,7 +607,13 @@ export class RoomViewStore extends EventEmitter {
                     viaServers: payload.via_servers,
                     wasContextSwitch: payload.context_switch,
                     viewingCall,
+                    // Set again below when this room is joined; a join of the room left is not this one's.
+                    joining: false,
                 });
+                // A room opened to be joined is joined straight away: the join needs nothing the subscription
+                // brings, and for a room the user is not in yet, the subscription usually only finds that the server
+                // has nothing to send. Waiting for it first would put a whole sync round trip before the join.
+                if (payload.auto_join) this.joinViewedRoom({ ...payload, room_id: payload.room_id });
                 // set this room as the room subscription. We need to await for it as this will fetch
                 // all room state for this room, which is required before we get the state below.
                 const visibility = await this.stores.slidingSyncManager.setRoomVisible(payload.room_id);
@@ -622,11 +629,17 @@ export class RoomViewStore extends EventEmitter {
                 // Re-fire the payload: we won't re-process it because the prev room ID == payload room ID now
                 this.dis.dispatch<ViewRoomPayload>({
                     ...payload,
+                    // Joined above already.
+                    auto_join: false,
                     sliding_sync_loaded: true,
                 });
                 return;
             }
 
+            // A join started while the room's subscription was set up is under way or over: the room view keeps
+            // showing it rather than a preview of the room.
+            const joinedMeanwhile =
+                payload.sliding_sync_loaded === true && this.state.roomId === payload.room_id && this.state.joining;
             const newState: Partial<State> = {
                 roomId: payload.room_id,
                 roomAlias: payload.room_alias ?? null,
@@ -636,9 +649,9 @@ export class RoomViewStore extends EventEmitter {
                 roomLoading: false,
                 roomLoadError: null,
                 // should peek by default
-                shouldPeek: payload.should_peek === undefined ? true : payload.should_peek,
+                shouldPeek: joinedMeanwhile ? false : payload.should_peek === undefined ? true : payload.should_peek,
                 // have we sent a join request for this room and are waiting for a response?
-                joining: payload.joining || false,
+                joining: payload.joining || joinedMeanwhile,
                 // Reset replyingToEvent because we don't want cross-room because bad UX
                 replyingToEvent: null,
                 viaServers: payload.via_servers ?? [],
@@ -658,23 +671,7 @@ export class RoomViewStore extends EventEmitter {
 
             this.setState(newState);
 
-            if (payload.auto_join) {
-                const joinPayload: JoinRoomPayload = {
-                    ...payload,
-                    action: Action.JoinRoom,
-                    roomId: payload.room_id,
-                    metricsTrigger: payload.metricsTrigger as JoinRoomPayload["metricsTrigger"],
-                    canAskToJoin: SettingsStore.getValue("feature_ask_to_join"),
-                };
-                // Explicitly pass viaServers in case state doesn't contain the same due to
-                // some race issues.
-                if (payload.via_servers) {
-                    joinPayload.opts = {
-                        viaServers: payload.via_servers,
-                    };
-                }
-                this.dis.dispatch<JoinRoomPayload>(joinPayload);
-            }
+            if (payload.auto_join) this.joinViewedRoom({ ...payload, room_id: payload.room_id });
 
             if (room) {
                 await setMarkedUnreadState(room, MatrixClientPeg.safeGet(), false);
@@ -754,6 +751,25 @@ export class RoomViewStore extends EventEmitter {
         });
     }
 
+    /** Join the room a view request opened to be joined. */
+    private joinViewedRoom(payload: ViewRoomPayload & { room_id: string }): void {
+        const joinPayload: JoinRoomPayload = {
+            ...payload,
+            action: Action.JoinRoom,
+            roomId: payload.room_id,
+            metricsTrigger: payload.metricsTrigger as JoinRoomPayload["metricsTrigger"],
+            canAskToJoin: SettingsStore.getValue("feature_ask_to_join"),
+        };
+        // Explicitly pass viaServers in case state doesn't contain the same due to
+        // some race issues.
+        if (payload.via_servers) {
+            joinPayload.opts = {
+                viaServers: payload.via_servers,
+            };
+        }
+        this.dis.dispatch<JoinRoomPayload>(joinPayload);
+    }
+
     private async joinRoom(payload: JoinRoomPayload): Promise<void> {
         this.setState({
             joining: true,
@@ -787,10 +803,22 @@ export class RoomViewStore extends EventEmitter {
         };
         // Joining a server joins its current channels through the join flow below, so they are not new channels.
         if (roomId) NewChannelJoiner.instance.expectJoin(roomId);
+        const desktopShell = SettingsStore.getValue("feature_desktop_shell");
+        // Joining a server joins its channels too. Loaded lazily: the flow opens dialogs whose view models depend on
+        // this store.
+        const serverJoining = desktopShell ? import("../utils/servers/joinServer") : undefined;
         try {
             const cli = MatrixClientPeg.safeGet();
+            if (roomId && serverJoining) {
+                // Looked up alongside the join, so a server's channels are known once it is joined.
+                void serverJoining
+                    .then(({ lookUpWhileJoining }) => lookUpWhileJoining(cli, roomId, payload.oob_data))
+                    .catch(() => {});
+            }
             const joinedRoom = await retry<Room, MatrixError>(
-                () => cli.joinRoom(address, joinOpts),
+                // Shares a join of the same room already under way, such as a server's channel joined in the
+                // background, rather than sending a second one.
+                () => joinRoomOnce(cli, address, joinOpts),
                 NUM_JOIN_RETRY,
                 (err) => {
                     // if we received a Gateway timeout or Cloudflare timeout then retry
@@ -807,15 +835,18 @@ export class RoomViewStore extends EventEmitter {
                 metricsTrigger: payload.metricsTrigger,
             });
 
-            if (SettingsStore.getValue("feature_desktop_shell")) {
-                // Joining a server also joins its channels, as on Discord. Loaded lazily: the flow opens dialogs
-                // whose view models depend on this store.
-                void import("../utils/servers/joinServer")
+            if (serverJoining) {
+                // Joining a server also joins its channels, as on Discord.
+                void serverJoining
                     .then(({ onServerJoined }) => onServerJoined(cli, joinedRoom.roomId))
                     .catch((error) => logger.warn("Could not join the channels of a joined server", error));
             }
         } catch (err) {
             logger.error("Error thrown while handling joinRoom", err);
+            if (roomId && serverJoining) {
+                // A server shown as being joined leaves the rail again.
+                void serverJoining.then(({ onServerJoinFailed }) => onServerJoinFailed(roomId)).catch(() => {});
+            }
             this.dis.dispatch<JoinRoomErrorPayload>({
                 action: Action.JoinRoomError,
                 roomId,

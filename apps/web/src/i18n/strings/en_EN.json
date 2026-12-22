@@ -1514,6 +1514,8 @@
         "error_loading_user_profile": "Could not load user profile",
         "forget_room_failed": "Failed to forget room %(errCode)s"
     },
+    "error_sliding_sync_fence_description": "%(brand)s could not reset where this device last synced, so it stopped syncing to keep your messages accurate. Reload to try again. If this keeps happening, your browser's storage for this site may be full or blocked.",
+    "error_sliding_sync_fence_title": "Syncing stopped",
     "error_user_not_logged_in": "User is not logged in",
     "event_preview": {
         "m.call.answer": {
@@ -1914,8 +1916,13 @@
         "render_reaction_images_description": "Sometimes referred to as \"custom emojis\".",
         "retained_room_timeline": "Room timeline host experiment",
         "retained_room_timeline_description": "Draw the room's timeline through a host that later versions can keep across room switches. In this first version the timeline is still recreated whenever you open another room.",
+        "sliced_room_switch": "Split room switching into smaller steps",
+        "sliced_room_switch_description": "Open rooms in several short steps instead of one long one, so the app keeps answering on slower computers.",
         "sliding_sync": "Sliding Sync mode",
         "sliding_sync_description": "Used where your server offers it. Turning it off reloads the app, which catches up with regular sync.",
+        "sliding_sync_resume": "Resume sliding sync",
+        "sliding_sync_resume_description": "Continue from where this device last synced instead of starting afresh, which makes opening the app faster. Applies after a reload.",
+        "sliding_sync_resume_needs_sliding_sync": "Needs Sliding Sync mode",
         "sliding_sync_server_no_support": "Your server lacks support",
         "unrealiable_e2e": "Unreliable in encrypted rooms",
         "url_preview_bundle": "URL Preview Bundle (MSC4095)",
