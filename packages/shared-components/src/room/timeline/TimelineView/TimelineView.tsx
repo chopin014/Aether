@@ -8,6 +8,7 @@
 import React, {
     memo,
     useCallback,
+    useDeferredValue,
     useEffect,
     useLayoutEffect,
     useRef,
@@ -211,8 +212,16 @@ export function TimelineView({
     onItemsPainted,
     paddingBlock = 0,
     execution,
+    settleAfterPaint = false,
+    deferFirstRows = false,
 }: TimelineViewProps): JSX.Element {
-    const snapshot = useViewModel(vm);
+    const published = useViewModel(vm);
+    // With `deferFirstRows`, the snapshot that brings the first rows is drawn by a render React can split into short
+    // tasks: a published snapshot is otherwise drawn in one go, in the task that published it. Once rows are drawn,
+    // every snapshot is drawn as published, so that the scroll anchoring sees each change as it happens.
+    const deferred = useDeferredValue(published);
+    const rowsDrawnRef = useRef(false);
+    const snapshot = deferFirstRows && !rowsDrawnRef.current ? deferred : published;
 
     // Whether the view is suspended; see `TimelineViewExecution.suspended`. The ref is for the callbacks below, which
     // can learn of a suspension before React renders again; the state draws the rows kept from before it.
@@ -265,6 +274,16 @@ export function TimelineView({
     // happens once per room, as the panel is recreated when the room changes.
     const [revealed, setRevealed] = useState(false);
     const revealedRef = useRef(false);
+    // With `settleAfterPaint`, whether what follows the first placement is done; see the reveal below. Until then the
+    // buttons over the timeline are not drawn. The frame and task that will do it, so they can be cancelled.
+    const [settled, setSettled] = useState(!settleAfterPaint);
+    const settleRef = useRef<{ frame?: number; task?: ReturnType<typeof setTimeout> }>({});
+    const cancelSettle = useCallback((): void => {
+        if (settleRef.current.frame !== undefined) cancelAnimationFrame(settleRef.current.frame);
+        clearTimeout(settleRef.current.task);
+        settleRef.current = {};
+    }, []);
+    useEffect(() => cancelSettle, [cancelSettle]);
     const measuredElementsRef = useRef(new WeakSet<Element>());
     // The message the view last scrolled to for a pending anchor; see the later-jump effect.
     const lastPlacedAnchorKeyRef = useRef<string | null>(null);
@@ -757,13 +776,36 @@ export function TimelineView({
             phaseRef.current = "live";
             // The later-jump effect can run in the same commit, with this render's anchor: it is already placed.
             lastPlacedAnchorKeyRef.current = anchor?.targetKey ?? null;
-            if (!revealedRef.current) {
+            const firstReveal = !revealedRef.current;
+            if (firstReveal) {
                 revealedRef.current = true;
                 setRevealed(true);
             }
             // Only the anchor this placement was for has settled. One set meanwhile, such as a message navigated
             // to while the first one was placed, is placed once the list is shown.
-            vm.onAnchorReached(anchor?.targetKey ?? null);
+            const settle = (): void => {
+                setSettled(true);
+                vm.onAnchorReached(anchor?.targetKey ?? null);
+            };
+            if (!settleAfterPaint || !firstReveal) {
+                // A placement made before the first one settled stands in for it.
+                cancelSettle();
+                settle();
+                return;
+            }
+            // In a task after the frame that first shows the rows: a frame callback runs just before that frame is
+            // drawn, and the task it queues runs after it. The view model is not told if the view may no longer act by
+            // then: a view allowed to act again places its rows afresh, and tells it then.
+            cancelSettle();
+            settleRef.current.frame = requestAnimationFrame(() => {
+                // Cleared by `cancelSettle`, which runs on unmount and before the next placement settles.
+                // oxlint-disable-next-line react-web-api/no-leaked-timeout
+                settleRef.current.task = setTimeout(() => {
+                    settleRef.current = {};
+                    if (mayAct(revision)) settle();
+                    else setSettled(true);
+                }, 0);
+            });
         };
         // Usually the list can be placed before the browser first paints it; see the effect below. The frames
         // that follow settle it otherwise, such as while rows are still changing height.
@@ -819,7 +861,17 @@ export function TimelineView({
             coldRafRef.current = requestAnimationFrame(tick);
         };
         coldRafRef.current = requestAnimationFrame(tick);
-    }, [items.length, virtualizer, vm, mayAct, execution, snapshot.visit?.rowsReady, frozen]);
+    }, [
+        items.length,
+        virtualizer,
+        vm,
+        mayAct,
+        execution,
+        snapshot.visit?.rowsReady,
+        frozen,
+        settleAfterPaint,
+        cancelSettle,
+    ]);
 
     // ─── First load before the first paint ─────────────────────────────────
     // The rows that end up on screen are usually already mounted: the first render starts near the target (see
@@ -914,6 +966,7 @@ export function TimelineView({
     // this very commit, such as by a row it drew, as those rows are what the page now holds.
     useLayoutEffect(() => {
         if (drawn) drawnRef.current = drawn;
+        if (items.length > 0) rowsDrawnRef.current = true;
     });
 
     return (
@@ -948,7 +1001,9 @@ export function TimelineView({
                     <InlineSpinner size={32} />
                 </div>
             )}
-            {revealed && !frozen && <TimelineOverlayButtons snapshot={snapshot} vm={vm} scrollNow={scrollNow} />}
+            {revealed && settled && !frozen && (
+                <TimelineOverlayButtons snapshot={snapshot} vm={vm} scrollNow={scrollNow} />
+            )}
         </div>
     );
 }

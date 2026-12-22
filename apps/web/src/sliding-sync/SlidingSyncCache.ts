@@ -67,6 +67,16 @@ const ROOMS_WITH_HISTORY = 300;
 const QUIET_ROOM_COUNT_EVENTS = 30;
 /** How long changes are held before being written together. */
 const WRITE_DELAY_MS = 1500;
+/** How long a deletion waits for other windows to close the database before failing. */
+const BLOCKED_DELETION_MS = 5000;
+
+/** What a session saved, read in one transaction before anything is checked against the current session. */
+export interface SavedRows {
+    rooms: CachedRoom[];
+    accountData: IMinimalEvent[] | undefined;
+    resume: ResumeCheckpoint | undefined;
+    profiles: Map<string, SyncUserProfile> | undefined;
+}
 
 function stateKeyOf(event: RoomEventJson): string | undefined {
     return "state_key" in event && typeof event.state_key === "string"
@@ -76,6 +86,7 @@ function stateKeyOf(event: RoomEventJson): string | undefined {
 
 function validRoom(room: CachedRoom): boolean {
     return (
+        !!room &&
         typeof room.roomId === "string" &&
         !!room.state &&
         !!room.accountData &&
@@ -126,6 +137,25 @@ function applyRedactions(room: CachedRoom, events: RoomEventJson[]): void {
         room.timeline = room.timeline.map(redact);
         for (const [key, state] of Object.entries(room.state)) room.state[key] = redact(state);
     }
+}
+
+/** Delete a database, failing if other windows keep it open for too long. */
+function deleteDatabase(name: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+        const request = indexedDB.deleteDatabase(name);
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        request.onsuccess = (): void => {
+            clearTimeout(timer);
+            resolve();
+        };
+        request.onerror = (): void => {
+            clearTimeout(timer);
+            reject(request.error);
+        };
+        request.onblocked = (): void => {
+            timer ??= setTimeout(() => reject(new Error(`Deleting ${name} is blocked`)), BLOCKED_DELETION_MS);
+        };
+    });
 }
 
 function requestToPromise<T>(request: IDBRequest<T>): Promise<T> {
@@ -199,18 +229,28 @@ export class SlidingSyncCache {
     // that exist when a deletion starts are stopped by it instead, so they never wait for it.
     private deletionUnderWay?: Promise<void>;
 
+    // The saved rows as first read, before they are adopted for this session.
+    private savedRows?: Promise<SavedRows | null>;
+    private adopted = false;
+
     /**
      * @param userId - Whose session this is.
      * @param deviceId - The session's device.
-     * @param context - Only supplied by the exclusive session owner when checkpointing.
+     * @param context - Only supplied by the exclusive session owner when checkpointing. Can also be given once, on
+     *     {@link adopt}, after the rows were read.
      */
     public constructor(
         private readonly userId: string,
         private readonly deviceId: string,
-        private readonly context?: ResumeContext,
+        private context?: ResumeContext,
     ) {
         SlidingSyncCache.live.add(this);
         this.deletionUnderWay = SlidingSyncCache.deletion;
+    }
+
+    /** Whether this cache keeps the given session's rooms. */
+    public belongsTo(userId: string, deviceId: string): boolean {
+        return this.userId === userId && this.deviceId === deviceId;
     }
 
     /** The database name for a session. */
@@ -241,12 +281,41 @@ export class SlidingSyncCache {
         return deletion;
     }
 
+    /**
+     * Delete one session's saved data, such as when its resume state is fenced with no cache open. Its caches in
+     * use in this window stop first, dropping what they had yet to write.
+     * @throws if the database could not be deleted, such as when another window keeps it open.
+     */
+    public static deleteSession(userId: string, deviceId: string): Promise<void> {
+        const name = SlidingSyncCache.databaseName(userId, deviceId);
+        const live = [...SlidingSyncCache.live].filter(
+            (cache) => SlidingSyncCache.databaseName(cache.userId, cache.deviceId) === name,
+        );
+        const stopping = Promise.all(live.map((cache) => cache.invalidate()));
+        const deletion = (SlidingSyncCache.deletion ?? Promise.resolve()).then(async () => {
+            await stopping;
+            if (typeof indexedDB === "undefined") return;
+            await deleteDatabase(name);
+        });
+        const finished = deletion.catch(() => undefined);
+        SlidingSyncCache.deletion = finished;
+        void finished.then(() => {
+            if (SlidingSyncCache.deletion === finished) SlidingSyncCache.deletion = undefined;
+        });
+        return deletion;
+    }
+
     private static async deleteDatabases(names: Set<string>): Promise<void> {
         if (typeof indexedDB === "undefined") return;
-        for (const { name } of (await indexedDB.databases?.()) ?? []) {
-            if (name?.startsWith(DATABASE_PREFIX)) names.add(name);
+        try {
+            for (const { name } of (await indexedDB.databases?.()) ?? []) {
+                if (name?.startsWith(DATABASE_PREFIX)) names.add(name);
+            }
+        } catch (error) {
+            // Without enumeration, the databases known in this window are still deleted.
+            logger.warn("SlidingSyncCache: could not list saved databases", error);
         }
-        await Promise.all([...names].map((name) => requestToPromise(indexedDB.deleteDatabase(name))));
+        await Promise.all([...names].map((name) => deleteDatabase(name)));
     }
 
     /**
@@ -254,24 +323,70 @@ export class SlidingSyncCache {
      * @returns The saved rooms and account data, or null when nothing usable is saved.
      */
     public async load(): Promise<SlidingSyncSnapshot | null> {
+        return this.adopt(this.context);
+    }
+
+    /**
+     * Read everything the last session saved in one transaction, without checking it against this session yet, so
+     * the read can start before crypto is ready. Read once: later calls share it.
+     * @returns The rows, or null when nothing could be read.
+     */
+    public read(): Promise<SavedRows | null> {
+        this.savedRows ??= this.readRows();
+        return this.savedRows;
+    }
+
+    /**
+     * Whether the rows read early hold rooms to show, as an ordinary start would show them. Checked without any session
+     * context: a resuming start checks them again when it adopts them.
+     */
+    public async hasUsableRows(): Promise<boolean> {
+        const rows = await this.read().catch(() => null);
+        return !this.disposed && !!rows && rows.rooms.length > 0;
+    }
+
+    private async readRows(): Promise<SavedRows | null> {
+        const database = await this.open();
+        if (!database || this.disposed) return null;
+        const transaction = database.transaction([ROOMS, META], "readonly");
+        const [rooms, accountData, resume, profiles] = await Promise.all([
+            requestToPromise(transaction.objectStore(ROOMS).getAll() as IDBRequest<CachedRoom[]>),
+            requestToPromise(transaction.objectStore(META).get("accountData") as IDBRequest<IMinimalEvent[]>),
+            requestToPromise(transaction.objectStore(META).get("resume") as IDBRequest<ResumeCheckpoint | undefined>),
+            requestToPromise(
+                transaction.objectStore(META).get("profiles") as IDBRequest<Map<string, SyncUserProfile> | undefined>,
+            ),
+        ]);
+        return { rooms, accountData, resume, profiles };
+    }
+
+    /**
+     * Take the rows read by {@link read} for this session, checked against its context. Rows that do not match a
+     * checkpointing session are deleted, every store, and nothing is shown. Without a context the rows are only
+     * shown, as an ordinary presentation cache, and never become a checkpoint. Adopted once.
+     * @param context - The owner's frozen context, when this session checkpoints.
+     * @returns The snapshot to show, or null when nothing usable is saved.
+     */
+    public async adopt(context: ResumeContext | undefined): Promise<SlidingSyncSnapshot | null> {
+        if (this.adopted) throw new Error("Saved rows were already adopted");
+        this.adopted = true;
+        if (context && this.context && context !== this.context) throw new Error("Cache context mismatch");
+        this.context = context;
         const generation = this.generation;
+        let rows: SavedRows | null;
+        try {
+            rows = await this.read();
+        } catch (error) {
+            if (this.context) await this.clearResume();
+            logger.warn("SlidingSyncCache: could not read saved rooms", error);
+            return null;
+        }
+        if (!rows || this.disposed || generation !== this.generation) return null;
         const database = await this.open();
         if (!database || this.disposed) return null;
         try {
-            const transaction = database.transaction([ROOMS, META], "readonly");
-            const [rooms, meta, resume, profiles] = await Promise.all([
-                requestToPromise(transaction.objectStore(ROOMS).getAll() as IDBRequest<CachedRoom[]>),
-                requestToPromise(transaction.objectStore(META).get("accountData") as IDBRequest<IMinimalEvent[]>),
-                this.context &&
-                    requestToPromise(
-                        transaction.objectStore(META).get("resume") as IDBRequest<ResumeCheckpoint | undefined>,
-                    ),
-                this.context &&
-                    requestToPromise(
-                        transaction.objectStore(META).get("profiles") as IDBRequest<Map<string, SyncUserProfile>>,
-                    ),
-            ]);
-            if (this.disposed || generation !== this.generation) return null;
+            const { rooms, resume, profiles } = rows;
+            const meta = rows.accountData;
             if (this.context && resume !== undefined) {
                 const ids = new Set(rooms.map((room) => room.roomId));
                 if (
@@ -293,6 +408,7 @@ export class SlidingSyncCache {
                     return null;
                 }
             }
+            if (this.disposed || generation !== this.generation) return null;
             for (const room of rooms) if (!this.rooms.has(room.roomId)) this.rooms.set(room.roomId, room);
             for (const event of meta ?? [])
                 if (!this.accountData.has(event.type)) this.accountData.set(event.type, event);
@@ -533,6 +649,11 @@ export class SlidingSyncCache {
         this.scheduleWrite();
     }
 
+    /** The rooms whose rows are kept now, joined ones and any still waiting to be confirmed or dropped. */
+    public get roomIds(): ReadonlySet<string> {
+        return new Set(this.rooms.keys());
+    }
+
     /** The position validated with the loaded rows, or the last successfully committed position. */
     public get checkpoint(): ResumeCheckpoint | undefined {
         return this.resume;
@@ -753,10 +874,11 @@ export class SlidingSyncCache {
     }
 
     /**
-     * Stop for good without writing anything more: the saved data is being deleted. Pending changes are dropped and
-     * a write already under way is waited for, so it cannot land after the deletion.
+     * Stop for good without writing anything more, such as when the saved data is being deleted or the rooms
+     * applied so far must be discarded. Pending changes are dropped and a write already under way is waited for,
+     * so it cannot land after the deletion.
      */
-    private async invalidate(): Promise<void> {
+    public async invalidate(): Promise<void> {
         this.resume = undefined;
         this.generation++;
         this.disposed = true;
@@ -796,15 +918,23 @@ export class SlidingSyncCache {
             if (accountData.length > 0) snapshot.roomAccountData[room.roomId] = accountData;
             const receipts = Object.values(room.receipts);
             if (receipts.length > 0) {
-                const content: Record<string, Record<string, Record<string, { ts: number; thread_id?: string }>>> = {};
+                // Receipts of one reader on one event and type in different threads, such as unthreaded and `main`,
+                // would overwrite each other in one event: each further one goes in an event of its own.
+                const contents: Record<string, Record<string, Record<string, { ts: number; thread_id?: string }>>>[] = [
+                    {},
+                ];
                 for (const { eventId, type, threadId, ts, reader } of receipts) {
                     if (reader && !this.context) continue;
-                    ((content[eventId] ??= {})[type] ??= {})[reader ?? this.userId] = {
+                    const user = reader ?? this.userId;
+                    let content = contents.find((free) => !free[eventId]?.[type]?.[user]);
+                    if (!content) contents.push((content = {}));
+                    ((content[eventId] ??= {})[type] ??= {})[user] = {
                         ts,
                         ...(threadId ? { thread_id: threadId } : {}),
                     };
                 }
-                snapshot.receipts[room.roomId] = { type: EventType.Receipt, content };
+                const events = contents.map((content) => ({ type: EventType.Receipt, content }));
+                snapshot.receipts[room.roomId] = events.length === 1 ? events[0] : events;
             }
         }
         return snapshot;

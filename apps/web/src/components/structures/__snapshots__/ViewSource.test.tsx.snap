@@ -32,7 +32,7 @@ exports[`ViewSource > should be able to edit a message 1`] = `
       >
         Room ID: !roomId:example.org
         <button
-          aria-labelledby="react-use-id-1"
+          aria-label="Copy"
           class="_icon-button mx_CopyableText_copyButton"
           data-kind="primary"
           role="button"
@@ -65,7 +65,7 @@ exports[`ViewSource > should be able to edit a message 1`] = `
       >
         Event ID: $event2:example.org
         <button
-          aria-labelledby="react-use-id-2"
+          aria-label="Copy"
           class="_icon-button mx_CopyableText_copyButton"
           data-kind="primary"
           role="button"
@@ -224,7 +224,7 @@ exports[`ViewSource > should render 1`] = `
       >
         Room ID: !roomId:example.org
         <button
-          aria-labelledby="react-use-id-1"
+          aria-label="Copy"
           class="_icon-button mx_CopyableText_copyButton"
           data-kind="primary"
           role="button"
@@ -257,7 +257,7 @@ exports[`ViewSource > should render 1`] = `
       >
         Event ID: $event1:example.org
         <button
-          aria-labelledby="react-use-id-2"
+          aria-label="Copy"
           class="_icon-button mx_CopyableText_copyButton"
           data-kind="primary"
           role="button"
@@ -311,7 +311,7 @@ exports[`ViewSource > should render 1`] = `
 }
       </pre>
       <button
-        aria-labelledby="react-use-id-3"
+        aria-label="Copy"
         class="_icon-button mx_CopyableText_copyButton"
         data-kind="primary"
         role="button"

@@ -35,6 +35,7 @@ vi.mock("../../../stores/spaces/SpaceStore", async () => {
     class MockSpaceStore extends EventEmitter {
         activeSpace: SpaceKey = "!space1";
         setActiveSpace = vi.fn();
+        noteIntentToSwitch = vi.fn();
         getChildSpaces = vi.fn();
         getNotificationState = vi.fn();
         start = vi.fn();
@@ -84,6 +85,19 @@ describe("SpaceButton", () => {
             expect(SDKContextClass.instance.spaceStore.setActiveSpace).toHaveBeenCalledTimes(1);
             await user.pointer({ keys: "[/MouseLeft]", target: button });
             expect(SDKContextClass.instance.spaceStore.setActiveSpace).toHaveBeenCalledTimes(1);
+        });
+
+        it("says so when someone points at it, before they press", async () => {
+            const user = userEvent.setup();
+            const { container } = render(
+                <SpaceButton space={space} selected={false} label="My space" data-testid="space" size="32px" />,
+                clientAndSDKContextRenderOptions(cli, SDKContextClass.instance),
+            );
+            await user.hover(getByTestId(container, "space"));
+            expect(SDKContextClass.instance.spaceStore.noteIntentToSwitch).toHaveBeenCalledExactlyOnceWith(
+                space.roomId,
+            );
+            expect(SDKContextClass.instance.spaceStore.setActiveSpace).not.toHaveBeenCalled();
         });
 
         it("waits for the click when opening on press is off", async () => {

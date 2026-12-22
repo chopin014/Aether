@@ -203,11 +203,14 @@ const HomeButton: React.FC<MetaSpaceButtonProps> = ({ selected, isPanelCollapsed
     const updateNotificationState = useCallback(() => {
         setNotificationState(getHomeNotificationState(sdkContext));
     }, [sdkContext]);
+    const updateOnceRoomsApplied = useCallback(() => {
+        sdkContext.spaceStore.whenRoomsApplied(updateNotificationState);
+    }, [sdkContext, updateNotificationState]);
     useEffect(updateNotificationState, [updateNotificationState, allRoomsInHome]);
     useEventEmitter(sdkContext.roomNotificationStateStore, UPDATE_STATUS_INDICATOR, updateNotificationState);
     // Invitations arriving, answered or moving between Home and a server.
     useEventEmitter(sdkContext.spaceStore, MetaSpace.Home, updateNotificationState);
-    useEventEmitter(sdkContext.client, RoomEvent.MyMembership, updateNotificationState);
+    useEventEmitter(sdkContext.client, RoomEvent.MyMembership, updateOnceRoomsApplied);
     // In the desktop shell, Home is where friends and direct messages live, so it carries the Aether mark
     const desktopShellEnabled = useSettingValue("feature_desktop_shell");
 

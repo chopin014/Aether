@@ -17,7 +17,9 @@ import { shouldPolyfill as shouldPolyFillIntlSegmenter } from "@formatjs/intl-se
 import { parseAppUrl } from "./url_utils";
 import "./modernizr.cjs";
 import { polyfillTouchEvent } from "../@types/polyfill";
+import { preloadStartupFiles } from "../performance/StartupFiles";
 import { markStartup } from "../performance/StartupTimings";
+import { preconnectHomeserver } from "./preconnectHomeserver";
 
 import "../../res/css/_index.pcss";
 // Require common CSS here; this will make webpack process it into bundle.css.
@@ -125,6 +127,8 @@ function preloadCryptoForSavedSession(): void {
 
 async function start(): Promise<void> {
     markStartup("boot");
+    preloadStartupFiles();
+    preconnectHomeserver();
     preloadCryptoForSavedSession();
     if (shouldPolyFillIntlSegmenter()) {
         await import(/* webpackChunkName: "intl-segmenter-polyfill" */ "@formatjs/intl-segmenter/polyfill-force.js");
@@ -138,6 +142,7 @@ async function start(): Promise<void> {
         loadConfig,
         loadLanguage,
         loadTheme,
+        preloadApp,
         loadApp,
         loadPlugins,
         showError,
@@ -168,8 +173,16 @@ async function start(): Promise<void> {
         await settled(loadConfigPromise); // wait for it to settle
         // keep initialising so that we can show any possible error with as many features (theme, i18n) as possible
 
-        // now that the config is ready, try to persist logs
-        const persistLogsPromise = setupLogStorage();
+        // Now that the config is ready, try to persist logs. Logs are kept in memory until then, so nothing waits for it.
+        void setupLogStorage().catch((e) => logger.error(e));
+
+        let acceptBrowser = supportedBrowser;
+        if (!acceptBrowser && window.localStorage) {
+            acceptBrowser = Boolean(window.localStorage.getItem("mx_accepts_unsupported_browser"));
+        }
+        // The app's code is the largest part to fetch and evaluate: start it now, alongside the language, theme and
+        // plugins, rather than after them. A failure shows when loadApp waits for the same import below.
+        if (acceptBrowser) void preloadApp().catch(() => {});
 
         // Load language after loading config.json so that settingsDefaults.language can be applied
         const loadLanguagePromise = loadLanguage();
@@ -180,11 +193,6 @@ async function start(): Promise<void> {
 
         const loadPluginsPromise = loadPlugins();
         await settled(loadPluginsPromise);
-
-        let acceptBrowser = supportedBrowser;
-        if (!acceptBrowser && window.localStorage) {
-            acceptBrowser = Boolean(window.localStorage.getItem("mx_accepts_unsupported_browser"));
-        }
 
         // ##########################
         // error handling begins here
@@ -227,11 +235,6 @@ async function start(): Promise<void> {
         await loadPluginsPromise;
         await loadThemePromise;
         await loadLanguagePromise;
-
-        // We don't care if the log persistence made it through successfully, but we do want to
-        // make sure it had a chance to load before we move on. It's prepared much higher up in
-        // the process, making this the first time we check that it did something.
-        await settled(persistLogsPromise);
 
         // Finally, load the app. All of the other react-sdk imports are in this file which causes the skinner to
         // run on the components.

@@ -383,7 +383,6 @@ exports[`FileBodyView > matches snapshot for openable-info story 1`] = `
       >
         <button
           aria-label="Download file"
-          aria-labelledby="react-use-id-1"
           class="_icon-button_1215g_8"
           data-kind="secondary"
           role="button"
@@ -409,7 +408,6 @@ exports[`FileBodyView > matches snapshot for openable-info story 1`] = `
         </button>
         <button
           aria-label="Open PDF"
-          aria-labelledby="react-use-id-2"
           class="_icon-button_1215g_8"
           data-kind="secondary"
           role="button"
@@ -477,7 +475,6 @@ exports[`FileBodyView > matches snapshot for openable-long-filename-info story 1
       >
         <button
           aria-label="Download file"
-          aria-labelledby="react-use-id-1"
           class="_icon-button_1215g_8"
           data-kind="secondary"
           role="button"
@@ -503,7 +500,6 @@ exports[`FileBodyView > matches snapshot for openable-long-filename-info story 1
         </button>
         <button
           aria-label="Open PDF"
-          aria-labelledby="react-use-id-2"
           class="_icon-button_1215g_8"
           data-kind="secondary"
           role="button"

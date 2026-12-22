@@ -15,7 +15,7 @@ exports[`<RoomSummaryCard /> > has button to edit topic 1`] = `
         class="mx_BaseCard_header_spacer"
       />
       <button
-        aria-labelledby="react-use-id-1"
+        aria-label="Close"
         class="_icon-button"
         data-kind="secondary"
         data-testid="base-card-close-button"
@@ -235,7 +235,7 @@ exports[`<RoomSummaryCard /> > has button to edit topic 1`] = `
             <input
               aria-hidden="true"
               class="_input"
-              id="react-use-id-2"
+              id="react-use-id-1"
               role="switch"
               tabindex="-1"
               type="checkbox"
@@ -754,7 +754,7 @@ exports[`<RoomSummaryCard /> > renders the room summary 1`] = `
         class="mx_BaseCard_header_spacer"
       />
       <button
-        aria-labelledby="react-use-id-1"
+        aria-label="Close"
         class="_icon-button"
         data-kind="secondary"
         data-testid="base-card-close-button"
@@ -932,7 +932,7 @@ exports[`<RoomSummaryCard /> > renders the room summary 1`] = `
             <input
               aria-hidden="true"
               class="_input"
-              id="react-use-id-2"
+              id="react-use-id-1"
               role="switch"
               tabindex="-1"
               type="checkbox"
@@ -1451,7 +1451,7 @@ exports[`<RoomSummaryCard /> > renders the room topic in the summary 1`] = `
         class="mx_BaseCard_header_spacer"
       />
       <button
-        aria-labelledby="react-use-id-1"
+        aria-label="Close"
         class="_icon-button"
         data-kind="secondary"
         data-testid="base-card-close-button"
@@ -1671,7 +1671,7 @@ exports[`<RoomSummaryCard /> > renders the room topic in the summary 1`] = `
             <input
               aria-hidden="true"
               class="_input"
-              id="react-use-id-2"
+              id="react-use-id-1"
               role="switch"
               tabindex="-1"
               type="checkbox"

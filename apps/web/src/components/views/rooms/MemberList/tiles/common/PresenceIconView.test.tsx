@@ -10,7 +10,7 @@ Please see LICENSE files in the repository root for full details.
 
 import React from "react";
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
-import { render, waitFor } from "test-utils-rtl";
+import { render, screen } from "test-utils-rtl";
 import userEvent from "@testing-library/user-event";
 
 import AvatarPresenceIconView from "./PresenceIconView";
@@ -55,12 +55,7 @@ describe("<PresenceIconView/>", () => {
         await user.hover(presence!);
 
         // wait for the tooltip to open
-        const tooltip = await waitFor(() => {
-            const tooltip = document.getElementById(presence.getAttribute("aria-labelledby")!);
-            expect(tooltip).toBeVisible();
-            return tooltip;
-        });
-        expect(tooltip).toHaveTextContent("Busy");
+        expect(await screen.findByText("Busy")).toBeVisible();
 
         expect(asFragment()).toMatchSnapshot();
     });

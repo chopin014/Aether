@@ -10,6 +10,29 @@ import type { BaseViewModel } from "./BaseViewModel";
 
 type VmCreator<B extends BaseViewModel<unknown, unknown>> = () => B;
 
+/** How long a view-model may wait for the render that created it to be committed before it is disposed. */
+const UNCOMMITTED_TIMEOUT_MS = 5000;
+/** View-models created by a render not yet committed, with when they were created. */
+const uncommitted = new Map<BaseViewModel<unknown, unknown>, number>();
+let sweepTimer: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * Dispose the view-models whose render was never committed. React may throw a render away without committing it,
+ * such as a transition interrupted by a more urgent update, or the extra render of strict mode. A view-model created
+ * there is never disposed by an effect, yet may listen to stores and clients. Disposing one whose render is merely
+ * slow to commit is safe: the effect below creates a fresh one when it finds it disposed.
+ */
+function sweepUncommitted(): void {
+    sweepTimer = undefined;
+    const now = Date.now();
+    for (const [vm, createdAt] of uncommitted) {
+        if (now - createdAt < UNCOMMITTED_TIMEOUT_MS) continue;
+        uncommitted.delete(vm);
+        vm.dispose();
+    }
+    if (uncommitted.size > 0) sweepTimer = setTimeout(sweepUncommitted, UNCOMMITTED_TIMEOUT_MS);
+}
+
 /**
  * Instantiate a view-model that gets disposed when the calling react component unmounts.
  * In other words, this hook ties the lifecycle of a view-model to the lifecycle of a
@@ -26,7 +49,12 @@ export function useCreateAutoDisposedViewModel<B extends BaseViewModel<unknown, 
      * We want to be sure that whichever react component called this hook gets re-rendered
      * when this happens, hence the state.
      */
-    const [viewModel, setViewModel] = useState<B>(vmCreator);
+    const [viewModel, setViewModel] = useState<B>(() => {
+        const created = vmCreator();
+        uncommitted.set(created, Date.now());
+        sweepTimer ??= setTimeout(sweepUncommitted, UNCOMMITTED_TIMEOUT_MS);
+        return created;
+    });
 
     /**
      * Our intention here is to ensure that the dispose method of the view-model gets called
@@ -34,6 +62,7 @@ export function useCreateAutoDisposedViewModel<B extends BaseViewModel<unknown, 
      * We can do that by combining a useEffect cleanup with an empty dependency array.
      */
     useEffect(() => {
+        uncommitted.delete(viewModel);
         let toDispose = viewModel;
 
         /**

@@ -221,6 +221,11 @@ export const SpaceButton = <T extends keyof HTMLElementTagNameMap>({
             }
             onClick={onButtonClick}
             onPointerDown={onPointerDown}
+            onPointerEnter={(ev: PointerEvent<HTMLElement>) => {
+                const wrapperPointerEnter: PointerEventHandler<HTMLElement> | undefined = props.onPointerEnter;
+                wrapperPointerEnter?.(ev);
+                if (spaceKey && !props.onClick) sdkContext.spaceStore.noteIntentToSwitch(spaceKey);
+            }}
             // Without a menu of its own, a wrapping menu such as the desktop server menu handles right-clicks.
             onContextMenu={ContextMenuComponent ? openMenu : props.onContextMenu}
             ref={ref}

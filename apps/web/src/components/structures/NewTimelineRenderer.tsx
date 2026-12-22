@@ -10,6 +10,7 @@ import React, {
     useCallback,
     useEffect,
     useImperativeHandle,
+    useLayoutEffect,
     useMemo,
     useRef,
     useState,
@@ -39,6 +40,7 @@ import {
 } from "matrix-js-sdk/src/matrix";
 import { currentRoomEntryVisit, notifyRoomEntryReady, onRoomEntryVisit } from "../../performance/RoomEntryReady";
 import { markRoomSwitch } from "../../performance/RoomSwitchPerformance";
+import { isSlicedRoomSwitch } from "../../performance/SlicedRoomSwitch";
 import type { RoomTimelineViewModel } from "../../viewmodels/room/timeline/RoomTimelineViewModel";
 import { createTimelineVisitBinding } from "../../viewmodels/room/timeline/TimelineVisitBinding";
 import { sendStateOf } from "../../viewmodels/room/timeline/sendState";
@@ -133,6 +135,8 @@ interface RenderItemContext {
      * receipt moving to a newer message can animate from its old row to its new one.
      */
     readReceiptMap: { [userId: string]: IReadReceiptPosition };
+    /** Whether the timeline is being removed or hidden; see `LegacyEventTileAdapterProps.checkUnmounting`. */
+    checkUnmounting: () => boolean;
     /** The message showing a "Sent" tick in place of read receipts, if any. */
     lastSuccessfulEventId: string | null;
     /** The newest event drawn, whose tile always shows its time, as in the old timeline. */
@@ -309,6 +313,7 @@ function renderTimelineItem(item: TimelineItem, ctx: RenderItemContext, tileAs: 
                     sendState={item.sendState}
                     readReceipts={ctx.readReceiptsByEvent.get(item.key)}
                     readReceiptMap={ctx.readReceiptMap}
+                    checkUnmounting={ctx.checkUnmounting}
                     showReadReceipts={ctx.showReadReceipts}
                     getRelationsForEvent={ctx.getRelationsForEvent}
                     permalinkCreator={ctx.permalinkCreator}
@@ -540,6 +545,16 @@ export function NewTimelineRenderer({
     // Where each user's receipt avatar was last drawn; see RenderItemContext. Lives as long as
     // the panel, which is recreated per room, just like MessagePanel's copy.
     const readReceiptMap = useRef<{ [userId: string]: IReadReceiptPosition }>({});
+    // Set as the timeline is removed or hidden. React runs this cleanup before it unmounts the tiles inside, so
+    // their receipt avatars see it and skip measuring themselves one by one, as MessagePanel's do.
+    const unmounting = useRef(false);
+    useLayoutEffect(() => {
+        unmounting.current = false;
+        return () => {
+            unmounting.current = true;
+        };
+    }, []);
+    const checkUnmounting = useCallback((): boolean => unmounting.current, []);
 
     const renderItem = useCallback(
         (item: TimelineItem): ReactNode =>
@@ -554,6 +569,7 @@ export function NewTimelineRenderer({
                 showReadReceipts,
                 readReceiptsByEvent,
                 readReceiptMap: readReceiptMap.current,
+                checkUnmounting,
                 lastSuccessfulEventId,
                 lastEventId,
                 isTwelveHour,
@@ -571,6 +587,7 @@ export function NewTimelineRenderer({
             showReactions,
             showReadReceipts,
             readReceiptsByEvent,
+            checkUnmounting,
             lastSuccessfulEventId,
             lastEventId,
             isTwelveHour,
@@ -597,6 +614,8 @@ export function NewTimelineRenderer({
                 onItemsPainted={entryPainted ? undefined : onItemsPainted}
                 paddingBlock={LIST_PADDING_PX}
                 execution={lent?.placing}
+                settleAfterPaint={isSlicedRoomSwitch()}
+                deferFirstRows={isSlicedRoomSwitch()}
             />
         </div>
     );
