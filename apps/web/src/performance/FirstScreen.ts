@@ -1,5 +1,7 @@
 import { logger } from "matrix-js-sdk/src/logger";
 
+import UIStore from "../stores/UIStore";
+
 /** A part of the first screen of someone signed in that is drawn on its own. */
 export type FirstScreenPart = "chats" | "room" | "members";
 
@@ -20,7 +22,7 @@ function loadingImages(): HTMLImageElement[] {
     return [...document.querySelectorAll("img")].filter((image) => {
         if (image.complete) return false;
         const { top, bottom, left, right } = image.getBoundingClientRect();
-        return bottom > 0 && right > 0 && top < window.innerHeight && left < window.innerWidth;
+        return bottom > 0 && right > 0 && top < UIStore.instance.windowHeight && left < UIStore.instance.windowWidth;
     });
 }
 
