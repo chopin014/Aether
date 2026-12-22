@@ -760,7 +760,7 @@ index b86d7113e3e8332462fae7c9e009799676d83e67..bb9e0a41b8d37a86d53d9855b0a5ff5a
      protected syncLeftRoomsPromise?: Promise<Room[]>;
      protected syncedLeftRooms = false;
      protected clientOpts?: IStoredClientOpts;
-@@ -1537,20 +1670,42 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -1537,20 +1670,49 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
              this.syncApi.stop();
          }
  
@@ -781,7 +781,14 @@ index b86d7113e3e8332462fae7c9e009799676d83e67..bb9e0a41b8d37a86d53d9855b0a5ff5a
 +        const lastVersions = opts?.lastServerVersions;
 +        if (lastVersions) {
 +            // The current answer may already be in, and then wins.
-+            if (!this.canSupport.size) this.canSupport = await buildFeatureSupportMap(lastVersions);
++            if (!this.canSupport.size) {
++                this.canSupport = await buildFeatureSupportMap(lastVersions);
++                // The sync filter is built once, from this. A server that has learned to count unread threads since
++                // would otherwise not be asked for them until the next start; one that has not ignores the question.
++                if (this.canSupport.get(Feature.ThreadUnreadNotifications) === ServerSupport.Unsupported) {
++                    this.canSupport.delete(Feature.ThreadUnreadNotifications);
++                }
++            }
 +            applyThreadSupport(threadSupportIn(lastVersions));
 +        }
 +
@@ -817,7 +824,7 @@ index b86d7113e3e8332462fae7c9e009799676d83e67..bb9e0a41b8d37a86d53d9855b0a5ff5a
          }
  
          this.clientOpts = opts ?? {};
-@@ -1565,7 +1720,19 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -1565,7 +1727,19 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
              this.syncApi = new SyncApi(this, this.clientOpts, this.buildSyncApiOptions());
          }
  
@@ -838,7 +845,7 @@ index b86d7113e3e8332462fae7c9e009799676d83e67..bb9e0a41b8d37a86d53d9855b0a5ff5a
  
          // Only poll the client well-known when a poll period was configured: leaving
          // `clientWellKnownPollPeriod` undefined disables the lookups entirely.
-@@ -2934,8 +3101,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -2934,8 +3108,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
          queryDict?: QueryDict,
      ): Promise<ISendEventResponse>;
      /**
@@ -848,7 +855,7 @@ index b86d7113e3e8332462fae7c9e009799676d83e67..bb9e0a41b8d37a86d53d9855b0a5ff5a
       * @deprecated Support for {@link SendDelayedEventRequestOpts} has been dropped. Use a numeric delay duration instead.
       * @param delayOpts - Properties of the delay for this event.
       * @returns returns a promise which resolves with the result of the delayed send request
-@@ -2947,8 +3113,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -2947,8 +3120,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
          queryDict?: QueryDict,
      ): Promise<SendDelayedEventResponse>;
      /**
@@ -858,7 +865,7 @@ index b86d7113e3e8332462fae7c9e009799676d83e67..bb9e0a41b8d37a86d53d9855b0a5ff5a
       * @experimental based on MSC4140
       * @param delayMs - A positive non-zero integer of milliseconds the homeserver should wait before sending the event.
       * @returns returns a promise which resolves with the result of the delayed send request
-@@ -2966,6 +3131,13 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -2966,6 +3138,13 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
          queryDict?: QueryDict,
      ): Promise<ISendEventResponse | SendDelayedEventResponse> {
          if (this.isDelayMsOrOpts(delayOrQueryDict)) {
@@ -872,7 +879,7 @@ index b86d7113e3e8332462fae7c9e009799676d83e67..bb9e0a41b8d37a86d53d9855b0a5ff5a
              return this.sendEventHttpRequest(event, this.getDelayMsFromArg(delayOrQueryDict), queryDict);
          }
          queryDict = delayOrQueryDict;
-@@ -3032,7 +3204,12 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -3032,7 +3211,12 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
          }
      }
  
@@ -886,7 +893,7 @@ index b86d7113e3e8332462fae7c9e009799676d83e67..bb9e0a41b8d37a86d53d9855b0a5ff5a
          // If the room is unknown, we cannot encrypt for it
          if (!room) return;
  
-@@ -3049,7 +3226,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -3049,7 +3233,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
              throw new Error("This room is configured to use encryption, but your client does not support encryption.");
          }
  
@@ -895,7 +902,7 @@ index b86d7113e3e8332462fae7c9e009799676d83e67..bb9e0a41b8d37a86d53d9855b0a5ff5a
          await this.cryptoBackend.encryptEvent(event, room);
      }
  
-@@ -4417,6 +4594,50 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -4417,6 +4601,50 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
       * Useful when an event just got decrypted
       * @returns A dict of actions to perform.
       */
@@ -946,7 +953,7 @@ index b86d7113e3e8332462fae7c9e009799676d83e67..bb9e0a41b8d37a86d53d9855b0a5ff5a
      public getPushActionsForEvent(event: MatrixEvent, forceRecalculate = false): IActionsObject | null {
          if (!event.getPushActions() || forceRecalculate) {
              const { actions, rule } = this.pushProcessor.actionsAndRuleForEvent(event);
-@@ -5265,7 +5486,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -5265,7 +5493,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
                          await thread?.processEvent(event);
                          const sender = event.getSender()!;
                          if (!backwards || thread?.getEventReadUpTo(sender) === null) {
@@ -955,7 +962,7 @@ index b86d7113e3e8332462fae7c9e009799676d83e67..bb9e0a41b8d37a86d53d9855b0a5ff5a
                          }
                      }
  
-@@ -5315,6 +5536,21 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -5315,6 +5543,21 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
                      const matrixEvents = res.chunk.filter(noUnsafeEventProps).map(this.getEventMapper());
  
                      const timelineSet = eventTimeline.getTimelineSet();
@@ -977,7 +984,7 @@ index b86d7113e3e8332462fae7c9e009799676d83e67..bb9e0a41b8d37a86d53d9855b0a5ff5a
                      const [timelineEvents, , unknownRelations] = room.partitionThreadedEvents(matrixEvents);
                      timelineSet.addEventsToTimeline(timelineEvents, backwards, false, eventTimeline, token);
                      this.processAggregatedTimelineEvents(room, timelineEvents);
-@@ -6037,7 +6273,9 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -6037,7 +6280,9 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
       * we have on record matches.
       */
      private fixupRoomNotifications = (): void => {
@@ -988,7 +995,7 @@ index b86d7113e3e8332462fae7c9e009799676d83e67..bb9e0a41b8d37a86d53d9855b0a5ff5a
              const unreadRooms = (this.getRooms() ?? []).filter((room) => {
                  return room.getUnreadNotificationCount(NotificationCountType.Total) > 0;
              });
-@@ -6497,42 +6735,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -6497,42 +6742,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
          return unstableFeatures && !!unstableFeatures[`io.element.e2ee_forced.${versionsPresetName}`];
      }
  
@@ -1033,7 +1040,7 @@ index b86d7113e3e8332462fae7c9e009799676d83e67..bb9e0a41b8d37a86d53d9855b0a5ff5a
      }
  
      /**
-@@ -8712,6 +8916,28 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -8712,6 +8923,28 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
          await this.queueToDevice(batch);
      }
  
@@ -1062,7 +1069,7 @@ index b86d7113e3e8332462fae7c9e009799676d83e67..bb9e0a41b8d37a86d53d9855b0a5ff5a
      /**
       * Sends events directly to specific devices using Matrix's to-device
       * messaging system. The batch will be split up into appropriately sized
-@@ -8975,6 +9201,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -8975,6 +9208,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
              baseUrl: proxyBaseUrl,
              localTimeoutMs: clientTimeout,
              abortSignal,
@@ -1070,7 +1077,7 @@ index b86d7113e3e8332462fae7c9e009799676d83e67..bb9e0a41b8d37a86d53d9855b0a5ff5a
          });
      }
  
-@@ -9153,6 +9380,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -9153,6 +9387,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
   * accurate notification_count
   */
  export function fixNotificationCountOnDecryption(cli: MatrixClient, event: MatrixEvent): void {

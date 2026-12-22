@@ -2112,7 +2112,30 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
                 await this.firstSyncPromise.promise;
             }
             this.onShowPostLoginScreen();
+            this.recheckVerification(cli).catch((e) => logger.error("Could not check verification again", e));
         }
+    }
+
+    /**
+     * Asks again whether the user must verify this device, once the server's first sync has brought what changed
+     * while the app was closed. The device may have been let in by what it knew before that, and the user may have
+     * reset their identity elsewhere since.
+     */
+    private async recheckVerification(cli: MatrixClient): Promise<void> {
+        if (cli.getSyncState() !== SyncState.Syncing) {
+            await new Promise<void>((resolve) => {
+                const onSync = (state: SyncState): void => {
+                    if (state !== SyncState.Syncing) return;
+                    cli.off(ClientEvent.Sync, onSync);
+                    resolve();
+                };
+                cli.on(ClientEvent.Sync, onSync);
+            });
+        }
+        if (MatrixClientPeg.get() !== cli || !(await this.shouldForceVerification())) return;
+        // The user may have signed out while the answer was on its way
+        if (MatrixClientPeg.get() !== cli || this.state.view !== Views.LOGGED_IN) return;
+        this.setStateForNewView({ view: Views.COMPLETE_SECURITY });
     }
 
     /**

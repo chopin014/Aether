@@ -20,7 +20,7 @@ exports[`<UserInfo /> > with crypto enabled > renders <BasicUserInfo /> 1`] = `
         </p>
       </div>
       <button
-        aria-labelledby="react-use-id-1"
+        aria-label="Close"
         class="_icon-button"
         data-kind="secondary"
         data-testid="base-card-close-button"
@@ -105,7 +105,7 @@ exports[`<UserInfo /> > with crypto enabled > renders <BasicUserInfo /> 1`] = `
             >
               @user:example.com
               <button
-                aria-labelledby="react-use-id-2"
+                aria-label="Copy"
                 class="_icon-button mx_CopyableText_copyButton"
                 data-kind="primary"
                 role="button"
@@ -330,7 +330,7 @@ exports[`<UserInfo /> > with crypto enabled > should render a deactivate button 
         </p>
       </div>
       <button
-        aria-labelledby="react-use-id-1"
+        aria-label="Close"
         class="_icon-button"
         data-kind="secondary"
         data-testid="base-card-close-button"
@@ -415,7 +415,7 @@ exports[`<UserInfo /> > with crypto enabled > should render a deactivate button 
             >
               @user:example.com
               <button
-                aria-labelledby="react-use-id-2"
+                aria-label="Copy"
                 class="_icon-button mx_CopyableText_copyButton"
                 data-kind="primary"
                 role="button"

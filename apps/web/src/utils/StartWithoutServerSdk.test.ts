@@ -54,6 +54,12 @@ describe("starting a client from the server's last versions", () => {
         expect(client.canSupport.get(Feature.RelationsRecursion)).toBe(ServerSupport.Stable);
     });
 
+    it("asks for the unread threads of a server that did not count them before", async () => {
+        const { sync } = start({ lastServerVersions: { versions: ["v1.3"], unstable_features: {} } });
+        await vi.waitFor(() => expect(sync).toHaveBeenCalled());
+        expect(client.canSupport.get(Feature.ThreadUnreadNotifications)).toBeUndefined();
+    });
+
     it("waits for the server when it has not answered on this device before", async () => {
         const { answer, sync } = start({});
         await new Promise((resolve) => setTimeout(resolve, 20));

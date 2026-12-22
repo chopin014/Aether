@@ -17,6 +17,7 @@ import { shouldPolyfill as shouldPolyFillIntlSegmenter } from "@formatjs/intl-se
 import { parseAppUrl } from "./url_utils";
 import "./modernizr.cjs";
 import { polyfillTouchEvent } from "../@types/polyfill";
+import { preloadStartupFiles } from "../performance/StartupFiles";
 import { markStartup } from "../performance/StartupTimings";
 import { preconnectHomeserver } from "./preconnectHomeserver";
 
@@ -126,6 +127,7 @@ function preloadCryptoForSavedSession(): void {
 
 async function start(): Promise<void> {
     markStartup("boot");
+    preloadStartupFiles();
     preconnectHomeserver();
     preloadCryptoForSavedSession();
     if (shouldPolyFillIntlSegmenter()) {
