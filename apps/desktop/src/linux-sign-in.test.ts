@@ -37,7 +37,7 @@ describe.skipIf(process.platform !== "linux")("Linux sign-in handler", () => {
         const appImagePath = path.join(home, "Aether test.AppImage");
         await writeFile(appImagePath, '#!/bin/sh\nprintf "%s\\n" "$@" > "$HOME/received"\n', { mode: 0o755 });
         await registerAppImageDesktopEntry({
-            appImagePath,
+            appPath: appImagePath,
             iconSource: appImagePath,
             dataHome: path.join(home, "share"),
             desktopName: "aether.desktop",
