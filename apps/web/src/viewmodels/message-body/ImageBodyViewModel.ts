@@ -34,6 +34,7 @@ import { BLURHASH_FIELD, createThumbnail } from "../../utils/image-media";
 import { isMimeTypeAllowed } from "../../utils/blobs";
 import ImageView from "../../components/views/elements/ImageView";
 import { LruCache } from "../../utils/LruCache";
+import { drawnPicture } from "../../utils/drawnPicture";
 import defaultDispatcher from "../../dispatcher/dispatcher";
 import { Action } from "../../dispatcher/actions";
 
@@ -550,6 +551,7 @@ export class ImageBodyViewModel
                 positionX: clientRect.x,
                 positionY: clientRect.y,
             };
+            params.preview = drawnPicture(this.props.imageRef.current);
         }
 
         Modal.createDialog(ImageView, params, "mx_Dialog_lightbox", undefined, true);
