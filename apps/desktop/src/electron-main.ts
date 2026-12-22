@@ -430,7 +430,8 @@ app.on("ready", async () => {
     // Whatever it asks must not be under the launcher's cover.
     const storageQuestion = setTimeout(() => launcher?.uncover(), STORAGE_QUESTION_MS);
     void storageReady.finally(() => clearTimeout(storageQuestion)).catch(() => {});
-    const lastPicture = storageReady.then(
+    // Dropped once the page has it or no longer needs it, so that it does not stay in memory after a sign-out.
+    let lastPicture: Promise<Buffer | undefined> | undefined = storageReady.then(
         (ready) => (ready && !args.hidden ? lastScreen.read() : undefined),
         () => undefined,
     );
@@ -488,6 +489,7 @@ app.on("ready", async () => {
     const onPageShown = (): void => {
         pageShown = true;
         appIsShown();
+        lastPicture = undefined;
         // The page has taken the picture away already, unless it never said it was ready.
         global.mainWindow?.webContents.send("last-screen-over");
         // The page still has to reach the display.
@@ -537,7 +539,10 @@ app.on("ready", async () => {
     ipcMain.handle("last-screen", async (event) => {
         // Under the launcher's cover nobody sees the page's own, which would only hold the page up.
         if (launcher?.isCovering) return undefined;
-        const picture = isMainFrame(event) && !pageShown ? await lastPicture : undefined;
+        if (!isMainFrame(event) || pageShown) return undefined;
+        const reading = lastPicture;
+        lastPicture = undefined;
+        const picture = await reading;
         return pageShown ? undefined : picture;
     });
     const onLastScreenDrawn = (event: IpcMainEvent): void => {

@@ -163,7 +163,10 @@ export class LastScreen {
 
     /** The picture kept last, as {@link encodePicture} made it, or nothing if there is none that can be read. */
     public async read(): Promise<Buffer | undefined> {
-        if (this.store.get("enableContentProtection")) return undefined;
+        if (this.store.get("enableContentProtection")) {
+            await this.forget().catch((e) => console.warn("Could not forget the last screen", e));
+            return undefined;
+        }
         try {
             const [data, key] = await Promise.all([readFile(this.file), this.store.getSecret(KEY_NAME)]);
             if (!key) return undefined;
