@@ -65,6 +65,7 @@ import {
     type SlidingSyncSnapshot,
 } from "matrix-js-sdk/src/sliding-sync";
 import { logger } from "matrix-js-sdk/src/logger";
+import { DEFAULT_EXPIRE_DURATION } from "matrix-js-sdk/src/matrixrtc";
 import { sleep } from "matrix-js-sdk/src/utils";
 
 import SettingsStore from "./settings/SettingsStore";
@@ -104,6 +105,10 @@ const SLIDING_SYNC_TIMEOUT_MS = 20 * 1000;
 // Most rooms are listed with only their latest event: enough for the room list, and small enough to list every room
 // quickly. The rooms someone is most likely to open next get more, through the "recent" lists and subscriptions.
 const LIST_TIMELINE_LIMIT = 1;
+
+// The last events of a voice channel are mostly people joining and leaving its call. The server sends the member of each
+// event's sender along, without whom someone in the call is not shown.
+const CALLS_TIMELINE_LIMIT = 10;
 
 // The most recently active rooms are listed with enough history to open them before a subscription returns.
 const RECENT_TIMELINE_LIMIT = 20;
@@ -171,7 +176,7 @@ const sssLists: Record<string, MSC3575List> = {
     // and a voice channel seldom has one, so the other lists reach them last while people wait to see who is in a call.
     calls: {
         ranges: [[0, 49]],
-        timeline_limit: LIST_TIMELINE_LIMIT,
+        timeline_limit: CALLS_TIMELINE_LIMIT,
         required_state: CATALOG_STATE,
         filters: {
             is_invite: false,
@@ -241,6 +246,13 @@ const FIXED_LISTS = new Set(["recent"]);
 
 /** Lists whose whole first page is part of the first request, even of a start that opens a room. */
 const FIRST_LISTS = new Set(["calls"]);
+
+/** Whether a call membership is of someone who has not left and whose membership has not expired. */
+function isInCall(membership: MatrixEvent): boolean {
+    const { application, created_ts: createdTs, expires } = membership.getContent();
+    if (!application) return false;
+    return (createdTs ?? membership.getTs()) + (expires ?? DEFAULT_EXPIRE_DURATION) > Date.now();
+}
 
 export type PartialSlidingSyncRequest = {
     filters?: MSC3575Filter;
@@ -382,7 +394,7 @@ export class SlidingSyncManager {
     private readQueue: Array<() => void> = [];
     private flushQueued = false;
     private flushTimer?: ReturnType<typeof setTimeout>;
-    // Whether subscriptions changed while the connection's first request was under way.
+    // Whether subscriptions changed while the server was working out an answer; see flush.
     private flushHeld = false;
     // The Space whose channels are subscribed, the rooms met walking its tree, and the Space asked for before the
     // connection existed.
@@ -732,21 +744,24 @@ export class SlidingSyncManager {
     };
 
     /**
-     * Apply subscription changes, but not while the connection's first request is under way. A change cancels the
-     * request, and the first one brings the whole start: sent again for each change, its answer would come that much
-     * later. Only a room someone opened that has nothing to show yet is worth that.
+     * Apply subscription changes, but not while the server is working out an answer. A change cancels the request, so
+     * changes that follow each other, as at the start, would keep putting its answer off. They go with the next request
+     * instead, unless someone waits for a room that has no subscription yet. The first request brings the whole start,
+     * so only an opened room with nothing to show is worth sending that again.
      */
     private flush(): void {
         const slidingSync = this.slidingSync;
         if (!slidingSync) return;
-        const opened = this.viewLease?.roomId;
-        const waitingForRoom =
-            !!opened && !this.client?.getRoom(opened) && !slidingSync.getRoomSubscriptions().has(opened);
-        this.flushHeld = slidingSync.aetherAwaitingFirstAnswer && !waitingForRoom;
+        const subscribed = slidingSync.aetherAnswerDue ? slidingSync.getRoomSubscriptions() : undefined;
+        const waitedFor = [this.viewLease?.roomId, ...this.callLeases.keys()].some(
+            (roomId) =>
+                roomId && !subscribed?.has(roomId) && (this.answeredConnection || !this.client?.getRoom(roomId)),
+        );
+        this.flushHeld = !!subscribed && !waitedFor;
         if (!this.flushHeld) this.applySubscriptions(slidingSync);
     }
 
-    /** Apply the changes held for the first request, now that it was answered or failed. */
+    /** Apply the changes held while the server worked out an answer, now that it came or failed. */
     private releaseHeldFlush(): void {
         if (!this.flushHeld) return;
         this.flushHeld = false;
@@ -1517,6 +1532,31 @@ export class SlidingSyncManager {
         for (const listener of this.arrivalListeners) listener();
     }
 
+    /**
+     * Ask for the members of a call who are not known yet. The server says who is in each call, but only sends the
+     * members behind a room's latest events, and nobody is shown in a call before they are known to be in its room.
+     */
+    private readUnknownCallers(response: MSC3575SlidingSyncResponse): void {
+        const client = this.client;
+        if (!client) return;
+        for (const [roomId, data] of Object.entries(response.rooms ?? {})) {
+            const events = [...(data.required_state ?? []), ...(data.timeline ?? [])];
+            if (!events.some((event) => event.type === EventType.GroupCallMemberPrefix)) continue;
+            const room = client.getRoom(roomId);
+            if (!room) continue;
+            const unknown = new Set<string>();
+            for (const event of room.currentState.getStateEvents(EventType.GroupCallMemberPrefix)) {
+                const sender = event.getSender();
+                if (sender && !room.getMember(sender) && isInCall(event)) unknown.add(sender);
+            }
+            for (const stateKey of unknown) {
+                this.readRoomState(client, roomId, { type: EventType.RoomMember, stateKey }).catch((error) =>
+                    logger.warn(`SlidingSync: could not read who is in the call in ${roomId}`, error),
+                );
+            }
+        }
+    }
+
     /** Redacting a child event, even locally, or cancelling a local redaction, changes it in place. */
     private readonly onSpaceRedaction = (_redaction: MatrixEvent, room: Room): void => {
         this.sortedChildren.delete(room.roomId);
@@ -1551,7 +1591,10 @@ export class SlidingSyncManager {
             this.applyingSince = undefined;
             this.releaseHeldFlush();
             this.publishLiveRooms();
-            if (response) this.settleDiscoveries(response as MSC3575SlidingSyncResponse);
+            if (response) {
+                this.settleDiscoveries(response as MSC3575SlidingSyncResponse);
+                this.readUnknownCallers(response as MSC3575SlidingSyncResponse);
+            }
             if (this.spaceTreeTimer !== undefined) clearTimeout(this.spaceTreeTimer);
             this.spaceTreeTimer = undefined;
             if (this.listsCoverAccount && this.slidingSync && this.listsOutgrown(this.slidingSync)) {

@@ -636,7 +636,47 @@ describe("SlidingSyncManager", () => {
         },
     );
 
-    describe("while the first request is under way", () => {
+    it("asks who the people in a call are, unless they are known, left or their membership expired", async () => {
+        const sync = (await manager.setup(client))!;
+        const roomId = "!voice:example.org";
+        const room = mkStubRoom(roomId, "Voice", client);
+        vi.mocked(client.getRoom).mockImplementation((id) => (id === roomId ? room : null));
+        const membership = (user: string, content: object, age = 0): MatrixEvent =>
+            new MatrixEvent({
+                type: EventType.GroupCallMemberPrefix,
+                state_key: `_${user}_DEVICE`,
+                sender: user,
+                room_id: roomId,
+                origin_server_ts: Date.now() - age,
+                content,
+            });
+        const inCall = { application: "m.call", expires: 60_000 };
+        const memberships = [
+            membership("@known:example.org", inCall),
+            membership("@unknown:example.org", inCall),
+            membership("@left:example.org", {}),
+            membership("@expired:example.org", inCall, 120_000),
+        ];
+        vi.mocked(room.currentState.getStateEvents).mockReturnValue(memberships as any);
+        vi.mocked(room.getMember).mockImplementation((user) => (user === "@known:example.org" ? ({} as any) : null));
+        const read = vi.spyOn(manager, "readRoomState").mockRejectedValue(new Error("offline"));
+        const answer = (events: MatrixEvent[]): MSC3575SlidingSyncResponse =>
+            ({
+                pos: "one",
+                lists: {},
+                extensions: {},
+                rooms: { [roomId]: { required_state: events.map((event) => event.event), timeline: [] } },
+            }) as unknown as MSC3575SlidingSyncResponse;
+
+        sync.emit(SlidingSyncEvent.Lifecycle, SlidingSyncState.Complete, answer([]));
+        expect(read).not.toHaveBeenCalled();
+        sync.emit(SlidingSyncEvent.Lifecycle, SlidingSyncState.Complete, answer(memberships));
+        expect(read.mock.calls).toEqual([
+            [client, roomId, { type: EventType.RoomMember, stateKey: "@unknown:example.org" }],
+        ]);
+    });
+
+    describe("while the server works out an answer", () => {
         const nearby = "!nearby:example.org";
         let sync: SlidingSync;
         let answer: (response: MSC3575SlidingSyncResponse) => void;
@@ -656,7 +696,7 @@ describe("SlidingSyncManager", () => {
 
         afterEach(() => sync.stop());
 
-        it("does not cancel it for rooms nobody is waiting for", async () => {
+        it("does not cancel the first request for rooms nobody is waiting for", async () => {
             const signal = vi.mocked(client.slidingSync).mock.calls[0][2];
             manager.prefetchRoom(nearby);
             await new Promise((resolve) => setTimeout(resolve, 250));
@@ -669,7 +709,30 @@ describe("SlidingSyncManager", () => {
             expect(request.room_subscriptions).toHaveProperty([nearby]);
         });
 
-        it("cancels it for an opened room that has nothing to show yet", async () => {
+        it("does not put off a later answer either, except for an opened room without a subscription", async () => {
+            const requests = vi.mocked(client.slidingSync).mock.calls;
+            const other = "!other:example.org";
+            vi.mocked(client.getRoom).mockImplementation((id) => mkStubRoom(id!, id!, client));
+            manager.prefetchRoom(nearby);
+            await new Promise((resolve) => setTimeout(resolve, 250));
+            answer({ pos: "one", lists: {}, rooms: {}, extensions: {} });
+            // The lists grow a moment after the answer, which is another change to be answered at once.
+            await vi.waitFor(() => expect(requests).toHaveLength(3));
+            expect(requests[2][0].timeout).toBe(0);
+            manager.prefetchRoom(other);
+            await new Promise((resolve) => setTimeout(resolve, 250));
+            expect(requests).toHaveLength(3);
+            expect(requests[2][2]?.aborted).toBe(false);
+
+            void manager.setRoomVisible("!opened:example.org");
+            await vi.waitFor(() => expect(requests).toHaveLength(4));
+            expect(requests[2][2]?.aborted).toBe(true);
+            expect(Object.keys(requests[3][0].room_subscriptions!)).toEqual(
+                expect.arrayContaining(["!opened:example.org", nearby, other]),
+            );
+        });
+
+        it("cancels the first request for an opened room that has nothing to show yet", async () => {
             const signal = vi.mocked(client.slidingSync).mock.calls[0][2];
             void manager.setRoomVisible(nearby);
             await vi.waitFor(() => expect(client.slidingSync).toHaveBeenCalledTimes(2));

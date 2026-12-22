@@ -5041,7 +5041,7 @@ index c5ecde3..1f4abb1 100644
  
  // Helper functions which set up JS SDK structs are below and are identical to the sync v2 counterparts,
 diff --git a/src/sliding-sync.ts b/src/sliding-sync.ts
-index 0968abf..231dfa0 100644
+index 0968abf..34dfc02 100644
 --- a/src/sliding-sync.ts
 +++ b/src/sliding-sync.ts
 @@ -16,10 +16,10 @@ limitations under the License.
@@ -5231,7 +5231,7 @@ index 0968abf..231dfa0 100644
  /**
   * SlidingSync is a high-level data structure which controls the majority of sliding sync.
   * It has no hooks into JS SDK except for needing a MatrixClient to perform the HTTP request.
-@@ -317,13 +440,33 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -317,13 +440,32 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
      private lists: Map<string, SlidingList>;
      private listModifiedCount = 0;
      private terminated = false;
@@ -5244,9 +5244,8 @@ index 0968abf..231dfa0 100644
 +    private readonly stopped = Promise.withResolvers<void>();
      // flag set when resend() is called because we cannot rely on detecting AbortError in JS SDK :(
      private needsResend = false;
-+    // Aether: whether the first request of this object is out, and whether any was answered.
-+    private aetherFirstRequestOut = false;
-+    private aetherAnswered = false;
++    // Aether: whether a request the server answers at once is out.
++    private aetherImmediateRequestOut = false;
 +    // Set when the next request differs from the last one the server answered. Such a request asks for an
 +    // immediate response: the server has new rooms or subscriptions to report, or must say it has none.
 +    private requestChanged = true;
@@ -5266,7 +5265,7 @@ index 0968abf..231dfa0 100644
  
      // map of custom subscription name to the subscription
      private customSubscriptions: Map<string, MSC3575RoomSubscription> = new Map();
-@@ -332,6 +475,8 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -332,6 +474,8 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
  
      private pendingReq?: Promise<MSC3575SlidingSyncResponse>;
      private abortController?: AbortController;
@@ -5275,7 +5274,7 @@ index 0968abf..231dfa0 100644
  
      /**
       * Create a new sliding sync instance
-@@ -363,11 +508,29 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -363,11 +507,29 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
       * @param sub - The subscription information.
       */
      public addCustomSubscription(name: string, sub: MSC3575RoomSubscription): void {
@@ -5309,7 +5308,7 @@ index 0968abf..231dfa0 100644
      }
  
      /**
-@@ -378,14 +541,22 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -378,14 +540,22 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
       * will be used.
       */
      public useCustomSubscription(roomId: string, name: string): void {
@@ -5339,7 +5338,7 @@ index 0968abf..231dfa0 100644
      }
  
      /**
-@@ -465,6 +636,54 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -465,6 +635,54 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
          return new Set(Array.from(this.desiredRoomSubscriptions));
      }
  
@@ -5394,7 +5393,7 @@ index 0968abf..231dfa0 100644
      /**
       * Modify the room subscriptions for the sync API. Calling this function will interrupt the
       * /sync request to resend new subscriptions. If the /sync stream has not started, this will
-@@ -472,7 +691,18 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -472,7 +690,18 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
       * @param s - The new desired room subscriptions.
       */
      public modifyRoomSubscriptions(s: Set<string>): void {
@@ -5414,7 +5413,7 @@ index 0968abf..231dfa0 100644
          this.resend();
      }
  
-@@ -482,8 +712,11 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -482,8 +711,11 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
       * @param rs - The new room subscription fields to fetch.
       */
      public modifyRoomSubscriptionInfo(rs: MSC3575RoomSubscription): void {
@@ -5427,7 +5426,7 @@ index 0968abf..231dfa0 100644
          this.resend();
      }
  
-@@ -535,6 +768,22 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -535,6 +767,22 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
          }
      }
  
@@ -5450,7 +5449,7 @@ index 0968abf..231dfa0 100644
      /**
       * Invoke all attached room data listeners.
       * @param roomId - The room which received some data.
-@@ -547,7 +796,17 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -547,7 +795,17 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
          if (!roomData.timeline) {
              roomData.timeline = [];
          }
@@ -5469,16 +5468,16 @@ index 0968abf..231dfa0 100644
      }
  
      /**
-@@ -564,11 +823,20 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -564,11 +822,20 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
          this.emit(SlidingSyncEvent.Lifecycle, state, resp, err);
      }
  
 +    /**
-+     * Aether: whether the first request is waiting for its answer. A change to the lists or subscriptions would cancel
-+     * it, and the server would work out the whole start again.
++     * Aether: whether the server is working out an answer, rather than waiting for something to happen. A change to the
++     * lists or subscriptions would cancel that answer, and the server would begin again.
 +     */
-+    public get aetherAwaitingFirstAnswer(): boolean {
-+        return this.aetherFirstRequestOut;
++    public get aetherAnswerDue(): boolean {
++        return this.aetherImmediateRequestOut;
 +    }
 +
      /**
@@ -5490,7 +5489,7 @@ index 0968abf..231dfa0 100644
          this.abortController?.abort();
          this.abortController = new AbortController();
      }
-@@ -578,12 +846,21 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -578,12 +845,21 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
       */
      public stop(): void {
          this.terminated = true;
@@ -5512,7 +5511,7 @@ index 0968abf..231dfa0 100644
      /**
       * Re-setup this connection e.g in the event of an expired session.
       */
-@@ -593,60 +870,113 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -593,60 +869,112 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
          this.lists.forEach((l) => {
              l.setModified(true);
          });
@@ -5615,7 +5614,7 @@ index 0968abf..231dfa0 100644
 +                };
 +                requestSent = true;
 +                const signal = this.abortController.signal;
-+                this.aetherFirstRequestOut = !this.aetherAnswered;
++                this.aetherImmediateRequestOut = timeoutMS === 0;
 +                this.pendingReq = this.client.slidingSync(reqBody, this.proxyBaseUrl, signal);
                  resp = await this.pendingReq;
 -                currentPos = resp.pos;
@@ -5637,8 +5636,7 @@ index 0968abf..231dfa0 100644
                  }
 -                for (const roomId of unsubscriptions) {
 -                    this.confirmedRoomSubscriptions.delete(roomId);
-+                this.aetherFirstRequestOut = false;
-+                this.aetherAnswered = true;
++                this.aetherImmediateRequestOut = false;
 +                if (!resume) currentPos = resp.pos;
 +                // The server has answered these subscriptions. A room unsubscribed meanwhile, subscribed afresh or
 +                // given another subscription is not confirmed by it.
@@ -5654,12 +5652,12 @@ index 0968abf..231dfa0 100644
                  // mark all these lists as having been sent as sticky so we don't keep sending sticky params
                  this.lists.forEach((l) => {
                      l.setModified(false);
-@@ -664,42 +994,105 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
+@@ -664,42 +992,105 @@ export class SlidingSync extends TypedEventEmitter<SlidingSyncEvent, SlidingSync
                  });
                  this.invokeLifecycleListeners(SlidingSyncState.RequestFinished, resp);
              } catch (err) {
 -                if ((<HTTPError>err).httpStatus) {
-+                this.aetherFirstRequestOut = false;
++                this.aetherImmediateRequestOut = false;
 +                // Failures while processing a received response must never be retried as transport errors.
 +                if (resume && (resp || !requestSent)) throw err;
 +                if (resume && currentPos !== undefined &&
