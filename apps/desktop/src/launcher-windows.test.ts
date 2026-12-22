@@ -39,6 +39,13 @@ describe.runIf(process.platform === "win32")("Windows launcher", () => {
     afterEach(async () => {
         launcher.close();
         for (const child of children.splice(0)) child.kill();
+        // Its folder cannot be removed while the app's stand-in runs in it.
+        const app = await readFile(path.join(folder, "pid"), "utf8").catch(() => undefined);
+        try {
+            if (app) process.kill(Number(app));
+        } catch {
+            // It ended by itself.
+        }
         await rm(path.dirname(folder), { recursive: true, force: true, maxRetries: 5 });
     });
 
@@ -54,6 +61,7 @@ describe.runIf(process.platform === "win32")("Windows launcher", () => {
         await writeFile(
             script,
             `import { writeFileSync } from "node:fs";
+            writeFileSync(${JSON.stringify(path.join(folder, "pid"))}, String(process.pid));
             writeFileSync(${JSON.stringify(result)}, JSON.stringify(process.argv.slice(2)));
             setTimeout(() => {}, ${staysMs});`,
         );
@@ -128,7 +136,7 @@ describe.runIf(process.platform === "win32")("Windows launcher", () => {
             if (forget) await launcher.shareKey(undefined);
             // It would stay as long as the app if it covered the window.
             await expect(start(script)).resolves.toBe(0);
-            await vi.waitFor(() => readFile(result), 5000);
+            await vi.waitFor(async () => expect(await readFile(result, "utf8")).toBe("[]"), 5000);
         },
         10_000,
     );
