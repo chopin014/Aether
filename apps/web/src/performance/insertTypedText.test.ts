@@ -23,6 +23,7 @@ describe("insertTypedText", () => {
                 {
                     action: Action.ComposerInsert,
                     text: "olá",
+                    atEnd: true,
                     timelineRenderingType: TimelineRenderingType.Room,
                     composerType: ComposerType.Send,
                 },

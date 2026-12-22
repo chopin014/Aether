@@ -5,7 +5,7 @@ import { type ComposerInsertPayload, ComposerType } from "../dispatcher/payloads
 import { composerKeyBuffer } from "./ComposerKeyBuffer";
 
 /**
- * Put what someone typed while the app was starting in the message box of the open room, and the focus with it, so
+ * Put what someone typed while the app was starting in the message box of the open room, after its draft, and the focus with it, so
  * they can go on typing.
  *
  * It is there when this returns: the next keys reach the message box directly, and must come after the text.
@@ -19,6 +19,7 @@ export function insertTypedText(text: string | void): void {
         {
             action: Action.ComposerInsert,
             text,
+            atEnd: true,
             timelineRenderingType: TimelineRenderingType.Room,
             // Without the type the room passes it on to the right message box, later. Nothing is being edited yet.
             composerType: ComposerType.Send,

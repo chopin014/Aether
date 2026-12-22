@@ -208,14 +208,18 @@ export class SendMessageComposer extends React.Component<ISendMessageComposerPro
         }
     }
 
-    /** Add what was typed for this room while its composer was still to be drawn, after the draft, caret at the end. */
+    /** Add what was typed for this room while its composer was still to be drawn. */
     private insertKeysTypedBeforeMount(): void {
         const typed = composerKeyBuffer.take(this.props.room.roomId);
-        if (!typed) return;
+        if (typed) this.insertAtEnd(typed);
+    }
+
+    /** Add `text` after the draft, and put the caret after it. */
+    private insertAtEnd(text: string): void {
         const model = this.model;
         const { partCreator } = model;
         // Pasted text may hold line breaks, which the editor keeps as parts of their own.
-        const parts = typed
+        const parts = text
             .split(/\r\n|\r|\n/)
             .flatMap((line, i) => [...(i > 0 ? [partCreator.newline()] : []), ...partCreator.plainWithEmoji(line)]);
         void model.transform(() => {
@@ -743,6 +747,8 @@ export class SendMessageComposer extends React.Component<ISendMessageComposerPro
                     this.editorRef.current?.insertQuotedMessage(payload.event);
                 } else if (payload.customEmoji) {
                     this.editorRef.current?.insertCustomEmoji(payload.customEmoji.shortcode, payload.customEmoji.url);
+                } else if (payload.text && payload.atEnd) {
+                    this.insertAtEnd(payload.text);
                 } else if (payload.text) {
                     this.editorRef.current?.insertPlaintext(payload.text);
                 }
