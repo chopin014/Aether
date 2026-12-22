@@ -323,6 +323,7 @@ export default class SpaceStore extends AsyncStoreWithClient<EmptyObject> {
         let destinationRoomId =
             this.sdkContext.roomViewStore.getRoomId() ?? this.getLastSelectedRoomIdForSpace(space) ?? undefined;
 
+        let view: ViewRoomPayload | ViewHomePagePayload | undefined;
         if (contextSwitch) {
             // A remembered channel sliding sync has not brought yet still opens: the room view shows it once it
             // arrives, rather than quietly opening another channel.
@@ -346,27 +347,27 @@ export default class SpaceStore extends AsyncStoreWithClient<EmptyObject> {
             if (canView(roomId)) {
                 destinationRoomId = roomId;
                 const onItsWay = !this.matrixClient.getRoom(roomId);
-                this.dispatcher.dispatch<ViewRoomPayload>({
+                view = {
                     action: Action.ViewRoom,
                     room_id: roomId,
                     context_switch: true,
                     metricsTrigger: "WebSpaceContextSwitch",
-                });
+                };
                 if (onItsWay) this.followRememberedChannel(space, roomId);
             } else if (cliSpace) {
-                this.dispatcher.dispatch<ViewRoomPayload>({
+                view = {
                     action: Action.ViewRoom,
                     room_id: space,
                     context_switch: true,
                     metricsTrigger: "WebSpaceContextSwitch",
-                });
+                };
             } else if (ModuleApi.instance.extras.spacePanelItems.has(space)) {
                 // module will handle this
             } else {
-                this.dispatcher.dispatch<ViewHomePagePayload>({
+                view = {
                     action: Action.ViewHomePage,
                     context_switch: true,
-                });
+                };
             }
         }
 
@@ -394,6 +395,28 @@ export default class SpaceStore extends AsyncStoreWithClient<EmptyObject> {
                 );
             });
         }
+
+        // Last, and at once where nothing asked for earlier still waits: the space's channel then opens in the same step
+        // as its channel list is drawn, rather than after it. As in RoomListItemViewModel, the click's own user activity
+        // may be overtaken.
+        if (view) {
+            const { dispatcher } = this;
+            dispatcher.dispatch(
+                view,
+                !dispatcher.isDispatching() && !dispatcher.hasQueuedOtherThan(Action.UserActivity),
+            );
+        }
+    }
+
+    /**
+     * Note that someone is likely to switch to a space soon, such as by pointing at its button: the history of the room
+     * it opens is fetched in the background.
+     * @param space - The space they may switch to.
+     */
+    public noteIntentToSwitch(space: SpaceKey): void {
+        if (space === this.activeSpace) return;
+        const roomId = this.getLastSelectedRoomIdForSpace(space);
+        if (roomId) this.sdkContext.slidingSyncManager.prefetchRoom(roomId);
     }
 
     /**
