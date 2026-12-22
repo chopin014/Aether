@@ -67,7 +67,13 @@ import { setupSiteView } from "./site-view.js";
 import { setupDirectShare } from "./direct-share.js";
 import { handleWindowClose, revealMainWindow } from "./window-close.js";
 import { showAtStartup, WindowReveal } from "./window-reveal.js";
-import { LastScreen, type LastScreenForPage, type PictureClick, pictureTargets } from "./last-screen.js";
+import {
+    LastScreen,
+    type LastScreenForPage,
+    type PictureClick,
+    type PictureTarget,
+    pictureTargets,
+} from "./last-screen.js";
 import { Launcher, type OpenRequest } from "./launcher.js";
 import { type RendererRecovery, setupRendererRecovery } from "./renderer-recovery.js";
 import { getBuildConfig } from "./build-config.js";
@@ -84,6 +90,8 @@ import { getArgs, isDefaultProfile } from "./args.js";
 import { devToolsAllowed } from "./devtools-policy.js";
 import { type ConfigOptions, loadConfig } from "./config.js";
 import { setupGlobalShortcuts } from "./global-shortcuts/setupGlobalShortcuts.js";
+import { PictureButtons } from "./picture-buttons.js";
+import { isWindowButton, windowButtonAt } from "./window-buttons.js";
 import { getDesktopShellTitleBarColors, getDesktopShellTitleBarOptions } from "./desktop-shell-titlebar.js";
 import { setupGracefulQuit } from "./graceful-quit.js";
 import { useLauncherInShortcuts } from "./windows-shortcuts.js";
@@ -135,7 +143,30 @@ if (process.platform === "win32") {
 // Clicks on the launcher's cover are for the page, which carries them out once the app is there: see preload.cts.
 const coverClicks: PictureClick[] = [];
 let sendCoverClick = (click: PictureClick): void => void coverClicks.push(click);
-if (launcher) launcher.onClick = (x, y): void => sendCoverClick({ x, y, at: Date.now() });
+
+// The window's buttons in the cover's picture are not in the page, so their clicks are for the window.
+const pictureWindowButtons = Promise.withResolvers<PictureTarget[]>();
+const pictureButtons = new PictureButtons(
+    {
+        minimize: () => global.mainWindow?.minimize(),
+        maximize: () => {
+            if (global.mainWindow?.isMaximized()) global.mainWindow.unmaximize();
+            else global.mainWindow?.maximize();
+        },
+        close: () => global.mainWindow?.close(),
+    },
+    () => launcher?.uncover(),
+);
+if (launcher) {
+    launcher.onClick = (x, y): void => {
+        const click = { x, y, at: Date.now() };
+        void pictureWindowButtons.promise.then((targets) => {
+            const button = windowButtonAt(targets, click);
+            if (button) pictureButtons.press(button);
+            else sendCoverClick(click);
+        });
+    };
+}
 
 /** How long the window manager may take to bring the window in, which the launcher's cover hides. */
 const WINDOW_ANIMATION_MS = 400;
@@ -453,6 +484,9 @@ app.on("ready", async () => {
         (ready) => (ready && !args.hidden ? lastScreen.read() : undefined),
         () => undefined,
     );
+    void lastPicture.then((picture) =>
+        pictureWindowButtons.resolve(picture ? pictureTargets(picture).filter(isWindowButton) : []),
+    );
 
     // A downloaded AppImage has no launcher, so without one the browser cannot hand sign-in links back to the app.
     // It must exist before the protocol handler registers it as the default for the app's links.
@@ -502,7 +536,9 @@ app.on("ready", async () => {
     const showWindow = (): void => {
         const mainWindow = global.mainWindow;
         windowShownAt = Date.now();
-        if (mainWindow) showAtStartup(mainWindow, !!args.hidden, () => mainWindowState.manage(mainWindow));
+        const hidden = !!args.hidden || pictureButtons.keepHidden;
+        if (mainWindow) showAtStartup(mainWindow, hidden, () => mainWindowState.manage(mainWindow));
+        pictureButtons.reach("window");
     };
     const onPageShown = (): void => {
         pageShown = true;
@@ -511,7 +547,13 @@ app.on("ready", async () => {
         // The page has taken the picture away already, unless it never said it was ready.
         global.mainWindow?.webContents.send("last-screen-over");
         // The page still has to reach the display.
-        setTimeout(() => launcher?.uncover(), Math.max(100, windowShownAt + WINDOW_ANIMATION_MS - Date.now()));
+        setTimeout(
+            () => {
+                launcher?.uncover();
+                pictureButtons.reach("page");
+            },
+            Math.max(100, windowShownAt + WINDOW_ANIMATION_MS - Date.now()),
+        );
 
         // Registering for links waits on the desktop's settings tools, which can be slow on a busy computer: do it
         // once the window is up instead of while it loads.
@@ -568,7 +610,7 @@ app.on("ready", async () => {
         lastPicture = undefined;
         const picture = await reading;
         if (pageShown) return undefined;
-        const targets = picture ? pictureTargets(picture) : [];
+        const targets = picture ? pictureTargets(picture).filter((target) => !isWindowButton(target)) : [];
         sendCoverClick = (click): void => {
             if (!mainWebContents.isDestroyed()) mainWebContents.send("last-screen-clicked", click);
         };
@@ -739,6 +781,7 @@ app.on("ready", async () => {
             console.error("Could not create the tray icon", e);
         }
     }
+    pictureButtons.reach("tray");
 });
 
 app.on("window-all-closed", () => {
