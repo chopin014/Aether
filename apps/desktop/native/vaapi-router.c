@@ -1,16 +1,64 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <pthread.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <va/va_backend.h>
+
+#include "vaapi-answers.h"
+
 // NVENC resources use the high bit so their IDs and embedded H.264 references cannot alias NVDEC resources.
 #define ENCODER_ID_BIT 0x80000000U
+// Decoder configurations get IDs of our own, as they can be made before the decoder has started.
+#define CONFIG_ID_BIT 0x40000000U
+#define MAX_ITEMS 128
+#define MAX_CONFIGS 256
+// How long loading the decoder waits for the app to finish starting, unless a video needs it sooner.
+#define DECODER_LOAD_DELAY_SECONDS 5
+
+enum question_kind { LIMITS, PROFILES, ENTRYPOINTS, ATTRIBUTES, CREATE_CONFIG, CONFIG_ATTRIBUTES, SURFACE_ATTRIBUTES };
+struct question {
+    int32_t kind, profile, entrypoint, count;
+    VAConfigAttrib attributes[MAX_ITEMS];
+};
+struct limits {
+    int version_major, version_minor;
+    int max_profiles, max_entrypoints, max_attributes;
+    int max_image_formats, max_subpic_formats, max_display_attributes;
+};
+struct reply {
+    int32_t status, count;
+    union {
+        struct limits limits;
+        VAProfile profiles[MAX_ITEMS];
+        VAEntrypoint entrypoints[MAX_ITEMS];
+        VAConfigAttrib attributes[MAX_ITEMS];
+        VASurfaceAttrib surfaces[MAX_ITEMS];
+    };
+};
+struct config {
+    // What the configuration was made with; its kind is CREATE_CONFIG.
+    struct question request;
+    // The decoder's own ID, or VA_INVALID_ID until the decoder has to know the configuration.
+    VAConfigID real;
+};
+
 struct route {
     VADriverContextP owner;
-    struct VADriverContext encode;
-    struct VADriverVTable decode;
+    struct VADriverContext encode, decode;
+    struct VADriverVTable encode_table, decode_table;
+    // Guards the answers and configurations. Taken before start_lock.
+    pthread_mutex_t lock;
+    struct answers answers;
+    struct config *configs[MAX_CONFIGS];
+    // Guards the decoder's start.
+    pthread_mutex_t start_lock;
+    int started;
+    VAStatus (*start)(VADriverContextP ctx);
+    // What the decoder said about itself when it last started.
+    struct limits limits;
     struct route *next;
 };
 static struct route *routes;
@@ -62,22 +110,169 @@ static void *open_nvenc(void) {
         return NULL;
     return open_backend(path, &nvenc_library);
 }
+static const char *nvdec_paths[] = {"/usr/lib/dri/nvidia_drv_video.so", "/usr/lib64/dri/nvidia_drv_video.so",
+                                    "/usr/lib/x86_64-linux-gnu/dri/nvidia_drv_video.so",
+                                    "/usr/lib/aarch64-linux-gnu/dri/nvidia_drv_video.so"};
+#define NVDEC_PATHS (sizeof(nvdec_paths) / sizeof(nvdec_paths[0]))
+static const char *find_nvdec(void) {
+    for (size_t i = 0; i < NVDEC_PATHS; i++)
+        if (!access(nvdec_paths[i], R_OK))
+            return nvdec_paths[i];
+    return NULL;
+}
 static void *open_nvdec(void) {
-    const char *paths[] = {"/usr/lib/dri/nvidia_drv_video.so", "/usr/lib64/dri/nvidia_drv_video.so",
-                           "/usr/lib/x86_64-linux-gnu/dri/nvidia_drv_video.so",
-                           "/usr/lib/aarch64-linux-gnu/dri/nvidia_drv_video.so"};
-    for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
-        void *library = open_backend(paths[i], &nvdec_library);
+    for (size_t i = 0; i < NVDEC_PATHS; i++) {
+        void *library = open_backend(nvdec_paths[i], &nvdec_library);
         if (library)
             return library;
     }
     return NULL;
 }
+static VAStatus start_nvdec(VADriverContextP ctx) { return initialize(ctx, open_nvdec()); }
+static struct limits limits_of(VADriverContextP ctx) {
+    return (struct limits){ctx->version_major,      ctx->version_minor,         ctx->max_profiles,
+                           ctx->max_entrypoints,    ctx->max_attributes,        ctx->max_image_formats,
+                           ctx->max_subpic_formats, ctx->max_display_attributes};
+}
+static int limits_fit(const struct limits *limits) {
+    return limits->max_profiles <= MAX_ITEMS && limits->max_entrypoints <= MAX_ITEMS &&
+           limits->max_attributes <= MAX_ITEMS;
+}
+static VAStatus start_decoder(struct route *r) {
+    VAStatus s = r->start(&r->decode);
+    // An empty table makes every later call fail, which sends the app to its software decoder.
+    if (s)
+        memset(&r->decode_table, 0, sizeof(r->decode_table));
+    r->started = 1;
+    return s;
+}
+/** The decoder's functions. Starts it if it has not been yet. */
+static struct VADriverVTable *decoder(struct route *r) {
+    pthread_mutex_lock(&r->start_lock);
+    if (!r->started) {
+        VAStatus s = start_decoder(r);
+        struct limits now = limits_of(&r->decode);
+        // The kept answers no longer hold: the next start has to ask again.
+        if (s || memcmp(&now, &r->limits, sizeof(now)))
+            unlink(r->answers.path);
+    }
+    pthread_mutex_unlock(&r->start_lock);
+    return &r->decode_table;
+}
+/** Loads the decoder once the app has started, so that the first video does not wait for that. */
+static void *load_later(void *unused) {
+    (void)unused;
+    sleep(DECODER_LOAD_DELAY_SECONDS);
+    open_nvdec();
+    for (;;)
+        pause();
+    return NULL;
+}
+static void start_loader(void) {
+    // libva closes this driver together with the display, and the thread goes on.
+    Dl_info location;
+    if (!dladdr((void *)start_loader, &location) || !dlopen(location.dli_fname, RTLD_NOW | RTLD_NODELETE))
+        return;
+    pthread_t loader;
+    if (!pthread_create(&loader, NULL, load_later, NULL))
+        pthread_detach(loader);
+}
+static struct config *config_of(struct route *r, VAConfigID id) {
+    VAConfigID index = id & ~CONFIG_ID_BIT;
+    return (id & CONFIG_ID_BIT) && index < MAX_CONFIGS ? r->configs[index] : NULL;
+}
+/** Makes the configuration in the decoder itself, if it has not been yet. */
+static VAStatus make_config(struct route *r, struct config *config) {
+    if (config->real != VA_INVALID_ID)
+        return VA_STATUS_SUCCESS;
+    struct VADriverVTable *table = decoder(r);
+    if (!table->vaCreateConfig)
+        return VA_STATUS_ERROR_OPERATION_FAILED;
+    struct question *q = &config->request;
+    return table->vaCreateConfig(&r->decode, q->profile, q->entrypoint, q->attributes, q->count, &config->real);
+}
+/** Asks the decoder itself. The configuration is the one that the question is about or that it makes. */
+static size_t ask_decoder(struct route *r, struct question *q, struct config *config, struct reply *a) {
+    struct VADriverVTable *table = decoder(r);
+    VADriverContextP ctx = &r->decode;
+    a->status = VA_STATUS_ERROR_OPERATION_FAILED;
+    if (!table->vaQueryConfigProfiles)
+        return 0;
+    switch (q->kind) {
+    case PROFILES:
+        a->status = table->vaQueryConfigProfiles(ctx, a->profiles, &a->count);
+        return a->count * sizeof(a->profiles[0]);
+    case ENTRYPOINTS:
+        a->status = table->vaQueryConfigEntrypoints(ctx, q->profile, a->entrypoints, &a->count);
+        return a->count * sizeof(a->entrypoints[0]);
+    case ATTRIBUTES:
+        a->count = q->count;
+        memcpy(a->attributes, q->attributes, q->count * sizeof(q->attributes[0]));
+        a->status = table->vaGetConfigAttributes(ctx, q->profile, q->entrypoint, a->attributes, a->count);
+        return a->count * sizeof(a->attributes[0]);
+    case CREATE_CONFIG:
+        a->status = make_config(r, config);
+        return 0;
+    case CONFIG_ATTRIBUTES: {
+        VAProfile profile;
+        VAEntrypoint entrypoint;
+        a->status = make_config(r, config);
+        if (!a->status)
+            a->status =
+                table->vaQueryConfigAttributes(ctx, config->real, &profile, &entrypoint, a->attributes, &a->count);
+        return a->count * sizeof(a->attributes[0]);
+    }
+    case SURFACE_ATTRIBUTES: {
+        unsigned int count = MAX_ITEMS;
+        a->status = make_config(r, config);
+        if (!a->status)
+            a->status = table->vaQuerySurfaceAttributes(ctx, config->real, a->surfaces, &count);
+        a->count = a->status ? 0 : (int32_t)count;
+        return a->count * sizeof(a->surfaces[0]);
+    }
+    }
+    return 0;
+}
+/** Whether an answer stays the same from start to start. */
+static int lasting(const struct question *q, const struct reply *a) {
+    if (q->kind == SURFACE_ATTRIBUTES)
+        for (int i = 0; i < a->count; i++)
+            if (a->surfaces[i].value.type != VAGenericValueTypeInteger &&
+                a->surfaces[i].value.type != VAGenericValueTypeFloat && a->surfaces[i].value.value.p)
+                return 0;
+    return a->status == VA_STATUS_SUCCESS || a->status == VA_STATUS_ERROR_UNSUPPORTED_PROFILE ||
+           a->status == VA_STATUS_ERROR_UNSUPPORTED_ENTRYPOINT || a->status == VA_STATUS_ERROR_ATTR_NOT_SUPPORTED ||
+           a->status == VA_STATUS_ERROR_UNSUPPORTED_RT_FORMAT;
+}
+#define REPLY_HEADER offsetof(struct reply, limits)
+static uint32_t question_size(const struct question *q) {
+    return (uint32_t)(offsetof(struct question, attributes) + q->count * sizeof(q->attributes[0]));
+}
+/** Answers a question about the decoder from an earlier answer if there is one. Called with the lock held. */
+static VAStatus ask(struct route *r, struct question *q, struct config *config, struct reply *a) {
+    memset(a, 0, sizeof(*a));
+    if (answers_find(&r->answers, q, question_size(q), a, sizeof(*a)) >= REPLY_HEADER)
+        return a->status;
+    size_t size = ask_decoder(r, q, config, a);
+    if (lasting(q, a))
+        answers_add(&r->answers, q, question_size(q), a, (uint32_t)(REPLY_HEADER + size));
+    return a->status;
+}
+static VAStatus ask_locked(struct route *r, struct question *q, struct reply *a) {
+    pthread_mutex_lock(&r->lock);
+    VAStatus s = ask(r, q, NULL, a);
+    pthread_mutex_unlock(&r->lock);
+    return s;
+}
 static VAStatus profiles(VADriverContextP ctx, VAProfile *p, int *n) {
     struct route *r = find(ctx);
-    VAStatus s = r->decode.vaQueryConfigProfiles(ctx, p, n);
+    struct question q = {.kind = PROFILES};
+    struct reply a;
+    VAStatus s = ask_locked(r, &q, &a);
     if (s)
         return s;
+    memcpy(p, a.profiles, a.count * sizeof(*p));
+    *n = a.count;
     VAProfile enc[8];
     int count = 0;
     s = r->encode.vtable->vaQueryConfigProfiles(&r->encode, enc, &count);
@@ -95,9 +290,11 @@ static VAStatus profiles(VADriverContextP ctx, VAProfile *p, int *n) {
 }
 static VAStatus entrypoints(VADriverContextP ctx, VAProfile p, VAEntrypoint *e, int *n) {
     struct route *r = find(ctx);
-    VAStatus s = r->decode.vaQueryConfigEntrypoints(ctx, p, e, n);
-    if (s)
-        *n = 0;
+    struct question q = {.kind = ENTRYPOINTS, .profile = p};
+    struct reply a;
+    VAStatus s = ask_locked(r, &q, &a);
+    *n = s ? 0 : a.count;
+    memcpy(e, a.entrypoints, *n * sizeof(*e));
     VAEntrypoint enc[4];
     int count = 0;
     VAStatus es = r->encode.vtable->vaQueryConfigEntrypoints(&r->encode, p, enc, &count);
@@ -116,36 +313,136 @@ static VAStatus entrypoints(VADriverContextP ctx, VAProfile p, VAEntrypoint *e, 
 }
 static VAStatus get_attrs(VADriverContextP ctx, VAProfile p, VAEntrypoint e, VAConfigAttrib *a, int n) {
     struct route *r = find(ctx);
-    return e == VAEntrypointEncSlice ? r->encode.vtable->vaGetConfigAttributes(&r->encode, p, e, a, n)
-                                     : r->decode.vaGetConfigAttributes(ctx, p, e, a, n);
+    if (e == VAEntrypointEncSlice)
+        return r->encode.vtable->vaGetConfigAttributes(&r->encode, p, e, a, n);
+    if (n < 0 || n > MAX_ITEMS)
+        return VA_STATUS_ERROR_MAX_NUM_EXCEEDED;
+    // Only the types are asked about: the values are still unset, and the decoder leaves the ones that it does not
+    // know.
+    struct question q = {.kind = ATTRIBUTES, .profile = p, .entrypoint = e, .count = n};
+    for (int i = 0; i < n; i++)
+        q.attributes[i] = (VAConfigAttrib){a[i].type, VA_ATTRIB_NOT_SUPPORTED};
+    struct reply reply;
+    VAStatus s = ask_locked(r, &q, &reply);
+    if (!s)
+        memcpy(a, reply.attributes, n * sizeof(*a));
+    return s;
 }
 static VAStatus create_config(VADriverContextP ctx, VAProfile p, VAEntrypoint e, VAConfigAttrib *a, int n,
                               VAConfigID *c) {
     struct route *r = find(ctx);
-    if (e != VAEntrypointEncSlice)
-        return r->decode.vaCreateConfig(ctx, p, e, a, n, c);
-    return r->encode.vtable->vaCreateConfig(&r->encode, p, e, a, n, c);
+    if (e == VAEntrypointEncSlice)
+        return r->encode.vtable->vaCreateConfig(&r->encode, p, e, a, n, c);
+    if (n < 0 || n > MAX_ITEMS)
+        return VA_STATUS_ERROR_MAX_NUM_EXCEEDED;
+    struct config *config = calloc(1, sizeof(*config));
+    if (!config)
+        return VA_STATUS_ERROR_ALLOCATION_FAILED;
+    config->request = (struct question){.kind = CREATE_CONFIG, .profile = p, .entrypoint = e, .count = n};
+    if (n)
+        memcpy(config->request.attributes, a, n * sizeof(*a));
+    config->real = VA_INVALID_ID;
+    pthread_mutex_lock(&r->lock);
+    VAConfigID index = 0;
+    while (index < MAX_CONFIGS && r->configs[index])
+        index++;
+    struct reply reply;
+    VAStatus s = index < MAX_CONFIGS ? ask(r, &config->request, config, &reply) : VA_STATUS_ERROR_MAX_NUM_EXCEEDED;
+    if (!s) {
+        r->configs[index] = config;
+        *c = CONFIG_ID_BIT | index;
+    }
+    pthread_mutex_unlock(&r->lock);
+    if (s)
+        free(config);
+    return s;
 }
 static VAStatus destroy_config(VADriverContextP ctx, VAConfigID c) {
     struct route *r = find(ctx);
-    return (c & ENCODER_ID_BIT) ? r->encode.vtable->vaDestroyConfig(&r->encode, c) : r->decode.vaDestroyConfig(ctx, c);
+    if (c & ENCODER_ID_BIT)
+        return r->encode.vtable->vaDestroyConfig(&r->encode, c);
+    pthread_mutex_lock(&r->lock);
+    struct config *config = config_of(r, c);
+    VAStatus s = config ? VA_STATUS_SUCCESS : VA_STATUS_ERROR_INVALID_CONFIG;
+    if (config) {
+        if (config->real != VA_INVALID_ID)
+            s = decoder(r)->vaDestroyConfig(&r->decode, config->real);
+        r->configs[c & ~CONFIG_ID_BIT] = NULL;
+        free(config);
+    }
+    pthread_mutex_unlock(&r->lock);
+    return s;
+}
+/** The decoder's own ID of a configuration, made now if it has to be. */
+static VAStatus real_config(struct route *r, VAConfigID c, VAConfigID *real) {
+    pthread_mutex_lock(&r->lock);
+    struct config *config = config_of(r, c);
+    VAStatus s = config ? make_config(r, config) : VA_STATUS_ERROR_INVALID_CONFIG;
+    if (!s)
+        *real = config->real;
+    pthread_mutex_unlock(&r->lock);
+    return s;
+}
+/** Asks about a configuration, and gives the question that was asked. */
+static VAStatus ask_about_config(struct route *r, int32_t kind, VAConfigID c, struct question *q, struct reply *a) {
+    pthread_mutex_lock(&r->lock);
+    struct config *config = config_of(r, c);
+    VAStatus s = VA_STATUS_ERROR_INVALID_CONFIG;
+    if (config) {
+        *q = config->request;
+        q->kind = kind;
+        s = ask(r, q, config, a);
+    }
+    pthread_mutex_unlock(&r->lock);
+    return s;
 }
 static VAStatus query_config(VADriverContextP ctx, VAConfigID c, VAProfile *p, VAEntrypoint *e, VAConfigAttrib *a,
                              int *n) {
     struct route *r = find(ctx);
-    return (c & ENCODER_ID_BIT) ? r->encode.vtable->vaQueryConfigAttributes(&r->encode, c, p, e, a, n)
-                                : r->decode.vaQueryConfigAttributes(ctx, c, p, e, a, n);
+    if (c & ENCODER_ID_BIT)
+        return r->encode.vtable->vaQueryConfigAttributes(&r->encode, c, p, e, a, n);
+    struct question q;
+    struct reply reply;
+    VAStatus s = ask_about_config(r, CONFIG_ATTRIBUTES, c, &q, &reply);
+    if (s)
+        return s;
+    *p = q.profile;
+    *e = q.entrypoint;
+    *n = reply.count;
+    memcpy(a, reply.attributes, reply.count * sizeof(*a));
+    return VA_STATUS_SUCCESS;
 }
 static VAStatus query_surfaces(VADriverContextP ctx, VAConfigID c, VASurfaceAttrib *a, unsigned int *n) {
     struct route *r = find(ctx);
-    return (c & ENCODER_ID_BIT) ? r->encode.vtable->vaQuerySurfaceAttributes(&r->encode, c, a, n)
-                                : r->decode.vaQuerySurfaceAttributes(ctx, c, a, n);
+    if (c & ENCODER_ID_BIT)
+        return r->encode.vtable->vaQuerySurfaceAttributes(&r->encode, c, a, n);
+    struct question q;
+    struct reply reply;
+    VAStatus s = ask_about_config(r, SURFACE_ATTRIBUTES, c, &q, &reply);
+    if (s)
+        return s;
+    unsigned int room = *n;
+    *n = (unsigned int)reply.count;
+    if (!a)
+        return VA_STATUS_SUCCESS;
+    if (room < *n)
+        return VA_STATUS_ERROR_MAX_NUM_EXCEEDED;
+    memcpy(a, reply.surfaces, *n * sizeof(*a));
+    return VA_STATUS_SUCCESS;
+}
+static void free_route(struct route *r) {
+    for (int i = 0; i < MAX_CONFIGS; i++)
+        free(r->configs[i]);
+    answers_free(&r->answers);
+    pthread_mutex_destroy(&r->lock);
+    pthread_mutex_destroy(&r->start_lock);
+    free(r);
 }
 static VAStatus terminate(VADriverContextP ctx) {
     struct route *r = find(ctx);
-    VAStatus s = r->decode.vaTerminate(ctx);
+    // Missing when the decoder never started.
+    VAStatus s = r->decode_table.vaTerminate ? r->decode_table.vaTerminate(&r->decode) : VA_STATUS_SUCCESS;
     r->encode.vtable->vaTerminate(&r->encode);
-    free(r->encode.vtable);
     pthread_mutex_lock(&route_lock);
     struct route **p = &routes;
     while (*p && *p != r)
@@ -153,7 +450,7 @@ static VAStatus terminate(VADriverContextP ctx) {
     if (*p)
         *p = r->next;
     pthread_mutex_unlock(&route_lock);
-    free(r);
+    free_route(r);
     return s;
 }
 // Resource IDs retain their namespace inside parameter buffers, so dispatch never rewrites H.264 references.
@@ -161,15 +458,24 @@ static VAStatus terminate(VADriverContextP ctx) {
     static VAStatus route_##name parameters {                                                                          \
         struct route *r = find(ctx);                                                                                   \
         int encoding = ((id) & ENCODER_ID_BIT) != 0;                                                                   \
-        VADriverContextP driver = encoding ? &r->encode : ctx;                                                         \
-        struct VADriverVTable *table = encoding ? r->encode.vtable : &r->decode;                                       \
+        VADriverContextP driver = encoding ? &r->encode : &r->decode;                                                  \
+        struct VADriverVTable *table = encoding ? r->encode.vtable : decoder(r);                                       \
         return table->name ? table->name arguments : VA_STATUS_ERROR_UNIMPLEMENTED;                                    \
     }
 
-ROUTE_RESOURCE(vaCreateContext, config_id,
-               (VADriverContextP ctx, VAConfigID config_id, int picture_width, int picture_height, int flag,
-                VASurfaceID *render_targets, int num_render_targets, VAContextID *context),
-               (driver, config_id, picture_width, picture_height, flag, render_targets, num_render_targets, context))
+static VAStatus route_vaCreateContext(VADriverContextP ctx, VAConfigID config_id, int picture_width, int picture_height,
+                                      int flag, VASurfaceID *render_targets, int num_render_targets,
+                                      VAContextID *context) {
+    struct route *r = find(ctx);
+    if (config_id & ENCODER_ID_BIT)
+        return r->encode.vtable->vaCreateContext(&r->encode, config_id, picture_width, picture_height, flag,
+                                                 render_targets, num_render_targets, context);
+    VAConfigID real;
+    VAStatus s = real_config(r, config_id, &real);
+    return s ? s
+             : r->decode_table.vaCreateContext(&r->decode, real, picture_width, picture_height, flag, render_targets,
+                                               num_render_targets, context);
+}
 
 ROUTE_RESOURCE(vaDestroyContext, context, (VADriverContextP ctx, VAContextID context), (driver, context))
 
@@ -188,9 +494,10 @@ static VAStatus route_vaMapBuffer(VADriverContextP ctx, VABufferID buf_id, void 
             return VA_STATUS_ERROR_UNIMPLEMENTED;
         return r->encode.vtable->vaMapBuffer(&r->encode, buf_id, pbuf);
     }
-    if (!r->decode.vaMapBuffer)
-        return r->decode.vaMapBuffer2 ? r->decode.vaMapBuffer2(ctx, buf_id, pbuf, 0) : VA_STATUS_ERROR_UNIMPLEMENTED;
-    return r->decode.vaMapBuffer(ctx, buf_id, pbuf);
+    struct VADriverVTable *table = decoder(r);
+    if (!table->vaMapBuffer)
+        return table->vaMapBuffer2 ? table->vaMapBuffer2(&r->decode, buf_id, pbuf, 0) : VA_STATUS_ERROR_UNIMPLEMENTED;
+    return table->vaMapBuffer(&r->decode, buf_id, pbuf);
 }
 
 static VAStatus route_vaMapBuffer2(VADriverContextP ctx, VABufferID buf_id, void **pbuf, uint32_t flags) {
@@ -200,9 +507,10 @@ static VAStatus route_vaMapBuffer2(VADriverContextP ctx, VABufferID buf_id, void
             return VA_STATUS_ERROR_UNIMPLEMENTED;
         return r->encode.vtable->vaMapBuffer2(&r->encode, buf_id, pbuf, flags);
     }
-    if (!r->decode.vaMapBuffer2)
-        return r->decode.vaMapBuffer ? r->decode.vaMapBuffer(ctx, buf_id, pbuf) : VA_STATUS_ERROR_UNIMPLEMENTED;
-    return r->decode.vaMapBuffer2(ctx, buf_id, pbuf, flags);
+    struct VADriverVTable *table = decoder(r);
+    if (!table->vaMapBuffer2)
+        return table->vaMapBuffer ? table->vaMapBuffer(&r->decode, buf_id, pbuf) : VA_STATUS_ERROR_UNIMPLEMENTED;
+    return table->vaMapBuffer2(&r->decode, buf_id, pbuf, flags);
 }
 
 ROUTE_RESOURCE(vaUnmapBuffer, buf_id, (VADriverContextP ctx, VABufferID buf_id), (driver, buf_id))
@@ -232,9 +540,10 @@ static VAStatus route_vaSyncSurface2(VADriverContextP ctx, VASurfaceID surface, 
             return VA_STATUS_ERROR_UNIMPLEMENTED;
         return r->encode.vtable->vaSyncSurface2(&r->encode, surface, timeout_ns);
     }
-    if (!r->decode.vaSyncSurface2)
-        return r->decode.vaSyncSurface ? r->decode.vaSyncSurface(ctx, surface) : VA_STATUS_ERROR_UNIMPLEMENTED;
-    return r->decode.vaSyncSurface2(ctx, surface, timeout_ns);
+    struct VADriverVTable *table = decoder(r);
+    if (!table->vaSyncSurface2)
+        return table->vaSyncSurface ? table->vaSyncSurface(&r->decode, surface) : VA_STATUS_ERROR_UNIMPLEMENTED;
+    return table->vaSyncSurface2(&r->decode, surface, timeout_ns);
 }
 
 ROUTE_RESOURCE(vaSyncBuffer, buf_id, (VADriverContextP ctx, VABufferID buf_id, uint64_t timeout_ns),
@@ -278,9 +587,10 @@ static VAStatus route_vaDestroySurfaces(VADriverContextP ctx, VASurfaceID *surfa
             return VA_STATUS_ERROR_UNIMPLEMENTED;
         return r->encode.vtable->vaDestroySurfaces(&r->encode, surface_list, num_surfaces);
     }
-    if (!r->decode.vaDestroySurfaces)
+    struct VADriverVTable *table = decoder(r);
+    if (!table->vaDestroySurfaces)
         return VA_STATUS_ERROR_UNIMPLEMENTED;
-    return r->decode.vaDestroySurfaces(ctx, surface_list, num_surfaces);
+    return table->vaDestroySurfaces(&r->decode, surface_list, num_surfaces);
 }
 
 ROUTE_RESOURCE(vaExportSurfaceHandle, surface_id,
@@ -303,83 +613,224 @@ static VAStatus route_vaCreateSurfaces2(VADriverContextP ctx, unsigned int forma
     if (usage & VA_SURFACE_ATTRIB_USAGE_HINT_ENCODER)
         return r->encode.vtable->vaCreateSurfaces2(&r->encode, format, width, height, surfaces, count, attrs,
                                                    num_attrs);
-    return r->decode.vaCreateSurfaces2(ctx, format, width, height, surfaces, count, attrs, num_attrs);
+    struct VADriverVTable *table = decoder(r);
+    if (!table->vaCreateSurfaces2)
+        return VA_STATUS_ERROR_OPERATION_FAILED;
+    return table->vaCreateSurfaces2(&r->decode, format, width, height, surfaces, count, attrs, num_attrs);
 }
+// Everything else only concerns the decoder.
+#define FORWARD(name, parameters, arguments)                                                                           \
+    static VAStatus forward_##name parameters {                                                                        \
+        struct route *r = find(ctx);                                                                                   \
+        struct VADriverVTable *table = decoder(r);                                                                     \
+        return table->name ? table->name arguments : VA_STATUS_ERROR_UNIMPLEMENTED;                                    \
+    }
+
+FORWARD(vaCreateSurfaces,
+        (VADriverContextP ctx, int width, int height, int format, int num_surfaces, VASurfaceID *surfaces),
+        (&r->decode, width, height, format, num_surfaces, surfaces))
+
+FORWARD(vaQuerySurfaceError, (VADriverContextP ctx, VASurfaceID surface, VAStatus status, void **info),
+        (&r->decode, surface, status, info))
+
+FORWARD(vaPutSurface,
+        (VADriverContextP ctx, VASurfaceID surface, void *draw, short srcx, short srcy, unsigned short srcw,
+         unsigned short srch, short destx, short desty, unsigned short destw, unsigned short desth, VARectangle *clips,
+         unsigned int num_clips, unsigned int flags),
+        (&r->decode, surface, draw, srcx, srcy, srcw, srch, destx, desty, destw, desth, clips, num_clips, flags))
+
+FORWARD(vaQueryImageFormats, (VADriverContextP ctx, VAImageFormat *formats, int *num_formats),
+        (&r->decode, formats, num_formats))
+
+FORWARD(vaQuerySubpictureFormats,
+        (VADriverContextP ctx, VAImageFormat *formats, unsigned int *flags, unsigned int *num_formats),
+        (&r->decode, formats, flags, num_formats))
+
+FORWARD(vaCreateSubpicture, (VADriverContextP ctx, VAImageID image, VASubpictureID *subpicture),
+        (&r->decode, image, subpicture))
+
+FORWARD(vaDestroySubpicture, (VADriverContextP ctx, VASubpictureID subpicture), (&r->decode, subpicture))
+
+FORWARD(vaSetSubpictureImage, (VADriverContextP ctx, VASubpictureID subpicture, VAImageID image),
+        (&r->decode, subpicture, image))
+
+FORWARD(vaSetSubpictureChromakey,
+        (VADriverContextP ctx, VASubpictureID subpicture, unsigned int min, unsigned int max, unsigned int mask),
+        (&r->decode, subpicture, min, max, mask))
+
+FORWARD(vaSetSubpictureGlobalAlpha, (VADriverContextP ctx, VASubpictureID subpicture, float alpha),
+        (&r->decode, subpicture, alpha))
+
+FORWARD(vaAssociateSubpicture,
+        (VADriverContextP ctx, VASubpictureID subpicture, VASurfaceID *surfaces, int num_surfaces, short src_x,
+         short src_y, unsigned short src_width, unsigned short src_height, short dest_x, short dest_y,
+         unsigned short dest_width, unsigned short dest_height, unsigned int flags),
+        (&r->decode, subpicture, surfaces, num_surfaces, src_x, src_y, src_width, src_height, dest_x, dest_y,
+         dest_width, dest_height, flags))
+
+FORWARD(vaDeassociateSubpicture,
+        (VADriverContextP ctx, VASubpictureID subpicture, VASurfaceID *surfaces, int num_surfaces),
+        (&r->decode, subpicture, surfaces, num_surfaces))
+
+FORWARD(vaQueryDisplayAttributes, (VADriverContextP ctx, VADisplayAttribute *attributes, int *num_attributes),
+        (&r->decode, attributes, num_attributes))
+
+FORWARD(vaGetDisplayAttributes, (VADriverContextP ctx, VADisplayAttribute *attributes, int num_attributes),
+        (&r->decode, attributes, num_attributes))
+
+FORWARD(vaSetDisplayAttributes, (VADriverContextP ctx, VADisplayAttribute *attributes, int num_attributes),
+        (&r->decode, attributes, num_attributes))
+
+FORWARD(vaLockSurface,
+        (VADriverContextP ctx, VASurfaceID surface, unsigned int *fourcc, unsigned int *luma_stride,
+         unsigned int *u_stride, unsigned int *v_stride, unsigned int *luma_offset, unsigned int *u_offset,
+         unsigned int *v_offset, unsigned int *name, void **buffer),
+        (&r->decode, surface, fourcc, luma_stride, u_stride, v_stride, luma_offset, u_offset, v_offset, name, buffer))
+
+FORWARD(vaUnlockSurface, (VADriverContextP ctx, VASurfaceID surface), (&r->decode, surface))
+
+FORWARD(vaCopy, (VADriverContextP ctx, VACopyObject *dst, VACopyObject *src, VACopyOption option),
+        (&r->decode, dst, src, option))
+
+static const struct VADriverVTable route_table = {
+    .vaTerminate = terminate,
+    .vaQueryConfigProfiles = profiles,
+    .vaQueryConfigEntrypoints = entrypoints,
+    .vaGetConfigAttributes = get_attrs,
+    .vaCreateConfig = create_config,
+    .vaDestroyConfig = destroy_config,
+    .vaQueryConfigAttributes = query_config,
+    .vaQuerySurfaceAttributes = query_surfaces,
+    .vaCreateContext = route_vaCreateContext,
+    .vaDestroyContext = route_vaDestroyContext,
+    .vaCreateBuffer = route_vaCreateBuffer,
+    .vaBufferSetNumElements = route_vaBufferSetNumElements,
+    .vaMapBuffer = route_vaMapBuffer,
+    .vaMapBuffer2 = route_vaMapBuffer2,
+    .vaUnmapBuffer = route_vaUnmapBuffer,
+    .vaDestroyBuffer = route_vaDestroyBuffer,
+    .vaBufferInfo = route_vaBufferInfo,
+    .vaBeginPicture = route_vaBeginPicture,
+    .vaRenderPicture = route_vaRenderPicture,
+    .vaEndPicture = route_vaEndPicture,
+    .vaSyncSurface = route_vaSyncSurface,
+    .vaSyncSurface2 = route_vaSyncSurface2,
+    .vaSyncBuffer = route_vaSyncBuffer,
+    .vaQuerySurfaceStatus = route_vaQuerySurfaceStatus,
+    .vaDeriveImage = route_vaDeriveImage,
+    .vaCreateImage = route_vaCreateImage,
+    .vaDestroyImage = route_vaDestroyImage,
+    .vaSetImagePalette = route_vaSetImagePalette,
+    .vaGetImage = route_vaGetImage,
+    .vaPutImage = route_vaPutImage,
+    .vaDestroySurfaces = route_vaDestroySurfaces,
+    .vaExportSurfaceHandle = route_vaExportSurfaceHandle,
+    .vaAcquireBufferHandle = route_vaAcquireBufferHandle,
+    .vaReleaseBufferHandle = route_vaReleaseBufferHandle,
+    .vaCreateSurfaces2 = route_vaCreateSurfaces2,
+    .vaCreateSurfaces = forward_vaCreateSurfaces,
+    .vaQuerySurfaceError = forward_vaQuerySurfaceError,
+    .vaPutSurface = forward_vaPutSurface,
+    .vaQueryImageFormats = forward_vaQueryImageFormats,
+    .vaQuerySubpictureFormats = forward_vaQuerySubpictureFormats,
+    .vaCreateSubpicture = forward_vaCreateSubpicture,
+    .vaDestroySubpicture = forward_vaDestroySubpicture,
+    .vaSetSubpictureImage = forward_vaSetSubpictureImage,
+    .vaSetSubpictureChromakey = forward_vaSetSubpictureChromakey,
+    .vaSetSubpictureGlobalAlpha = forward_vaSetSubpictureGlobalAlpha,
+    .vaAssociateSubpicture = forward_vaAssociateSubpicture,
+    .vaDeassociateSubpicture = forward_vaDeassociateSubpicture,
+    .vaQueryDisplayAttributes = forward_vaQueryDisplayAttributes,
+    .vaGetDisplayAttributes = forward_vaGetDisplayAttributes,
+    .vaSetDisplayAttributes = forward_vaSetDisplayAttributes,
+    .vaLockSurface = forward_vaLockSurface,
+    .vaUnlockSurface = forward_vaUnlockSurface,
+    .vaCopy = forward_vaCopy,
+};
+
+static void answers_path(char *path, size_t size) {
+    const char *cache = getenv("XDG_CACHE_HOME"), *home = getenv("HOME");
+    path[0] = 0;
+    if (cache && cache[0] == '/')
+        snprintf(path, size, "%s/aether", cache);
+    else if (home && home[0] == '/')
+        snprintf(path, size, "%s/.cache/aether", home);
+    if (!path[0] || (mkdir(path, 0700) && errno != EEXIST))
+        path[0] = 0;
+    else
+        strncat(path, "/video-decoder", size - strlen(path) - 1);
+}
+/** Starts the decoder, unless an earlier start left its answers. Returns whether it can be used. */
+static int prepare_decoder(struct route *r) {
+    struct question q = {.kind = LIMITS};
+    struct reply a = {0};
+    if (answers_find(&r->answers, &q, question_size(&q), &a, sizeof(a)) == REPLY_HEADER + sizeof(a.limits)) {
+        r->limits = a.limits;
+        return 1;
+    }
+    if (start_decoder(r))
+        return 0;
+    r->limits = a.limits = limits_of(&r->decode);
+    if (!limits_fit(&r->limits)) {
+        r->decode_table.vaTerminate(&r->decode);
+        return 0;
+    }
+    answers_add(&r->answers, &q, question_size(&q), &a, (uint32_t)(REPLY_HEADER + sizeof(a.limits)));
+    return 1;
+}
+static pthread_once_t loader_once = PTHREAD_ONCE_INIT;
 // Combine the installed NVDEC backend with bundled NVENC encoding on one VA display.
 __attribute__((visibility("default"))) VAStatus __vaDriverInit_1_0(VADriverContextP ctx) {
     void *encoder = open_nvenc();
     if (!encoder)
         return VA_STATUS_ERROR_OPERATION_FAILED;
-    void *decoder = open_nvdec();
-    if (!decoder)
-        return initialize(ctx, encoder);
-    VAStatus s = initialize(ctx, decoder);
-    if (s)
+    const char *nvdec = find_nvdec();
+    if (!nvdec)
         return initialize(ctx, encoder);
     struct route *r = calloc(1, sizeof(*r));
-    if (!r) {
-        ctx->vtable->vaTerminate(ctx);
+    if (!r)
         return VA_STATUS_ERROR_ALLOCATION_FAILED;
-    }
+    pthread_mutex_init(&r->lock, NULL);
+    pthread_mutex_init(&r->start_lock, NULL);
     r->owner = ctx;
-    r->decode = *ctx->vtable;
-    r->encode = *ctx;
-    r->encode.pDriverData = NULL;
-    r->encode.vtable = calloc(1, sizeof(struct VADriverVTable));
-    if (!r->encode.vtable) {
-        ctx->vtable->vaTerminate(ctx);
-        free(r);
-        return VA_STATUS_ERROR_ALLOCATION_FAILED;
+    r->start = start_nvdec;
+    r->encode = r->decode = *ctx;
+    r->encode.vtable = &r->encode_table;
+    r->decode.vtable = &r->decode_table;
+    if (initialize(&r->encode, encoder)) {
+        free_route(r);
+        return start_nvdec(ctx);
     }
-    s = initialize(&r->encode, encoder);
-    if (s) {
-        free(r->encode.vtable);
-        free(r);
-        return VA_STATUS_SUCCESS;
+    char path[1024], description[4096];
+    answers_path(path, sizeof(path));
+    describe_decoder(nvdec, description, sizeof(description));
+    if (path[0])
+        answers_load(&r->answers, path, description);
+    if (!prepare_decoder(r)) {
+        answers_forget(&r->answers);
+        r->encode.vtable->vaTerminate(&r->encode);
+        free_route(r);
+        return initialize(ctx, encoder);
     }
-    ctx->max_profiles += r->encode.max_profiles;
-    ctx->max_entrypoints += r->encode.max_entrypoints;
+    // Chromium only closes the GPU process's sandbox while the process has a single thread, and asks its questions
+    // before that. The decoder opens its devices for each video, so a thread has to stay, as the decoder's own ones
+    // did.
+    pthread_once(&loader_once, start_loader);
+    ctx->version_major = r->limits.version_major;
+    ctx->version_minor = r->limits.version_minor;
+    ctx->max_profiles = r->limits.max_profiles + r->encode.max_profiles;
+    ctx->max_entrypoints = r->limits.max_entrypoints + r->encode.max_entrypoints;
+    ctx->max_attributes = r->limits.max_attributes;
     if (ctx->max_attributes < r->encode.max_attributes)
         ctx->max_attributes = r->encode.max_attributes;
+    ctx->max_image_formats = r->limits.max_image_formats;
+    ctx->max_subpic_formats = r->limits.max_subpic_formats;
+    ctx->max_display_attributes = r->limits.max_display_attributes;
     ctx->str_vendor = "Aether NVIDIA VAAPI";
+    *ctx->vtable = route_table;
     pthread_mutex_lock(&route_lock);
     r->next = routes;
     routes = r;
     pthread_mutex_unlock(&route_lock);
-    ctx->vtable->vaQueryConfigProfiles = profiles;
-    ctx->vtable->vaQueryConfigEntrypoints = entrypoints;
-    ctx->vtable->vaGetConfigAttributes = get_attrs;
-    ctx->vtable->vaCreateConfig = create_config;
-    ctx->vtable->vaDestroyConfig = destroy_config;
-    ctx->vtable->vaQueryConfigAttributes = query_config;
-    ctx->vtable->vaQuerySurfaceAttributes = query_surfaces;
-    ctx->vtable->vaTerminate = terminate;
-    ctx->vtable->vaCreateContext = route_vaCreateContext;
-    ctx->vtable->vaDestroyContext = route_vaDestroyContext;
-    ctx->vtable->vaCreateBuffer = route_vaCreateBuffer;
-    ctx->vtable->vaBufferSetNumElements = route_vaBufferSetNumElements;
-    ctx->vtable->vaMapBuffer = route_vaMapBuffer;
-    ctx->vtable->vaMapBuffer2 = route_vaMapBuffer2;
-    ctx->vtable->vaUnmapBuffer = route_vaUnmapBuffer;
-    ctx->vtable->vaDestroyBuffer = route_vaDestroyBuffer;
-    ctx->vtable->vaBufferInfo = route_vaBufferInfo;
-    ctx->vtable->vaBeginPicture = route_vaBeginPicture;
-    ctx->vtable->vaRenderPicture = route_vaRenderPicture;
-    ctx->vtable->vaEndPicture = route_vaEndPicture;
-    ctx->vtable->vaSyncSurface = route_vaSyncSurface;
-    ctx->vtable->vaSyncSurface2 = route_vaSyncSurface2;
-    ctx->vtable->vaSyncBuffer = route_vaSyncBuffer;
-    ctx->vtable->vaQuerySurfaceStatus = route_vaQuerySurfaceStatus;
-    ctx->vtable->vaDeriveImage = route_vaDeriveImage;
-    ctx->vtable->vaCreateImage = route_vaCreateImage;
-    ctx->vtable->vaDestroyImage = route_vaDestroyImage;
-    ctx->vtable->vaSetImagePalette = route_vaSetImagePalette;
-    ctx->vtable->vaGetImage = route_vaGetImage;
-    ctx->vtable->vaPutImage = route_vaPutImage;
-    ctx->vtable->vaDestroySurfaces = route_vaDestroySurfaces;
-    ctx->vtable->vaExportSurfaceHandle = route_vaExportSurfaceHandle;
-    ctx->vtable->vaAcquireBufferHandle = route_vaAcquireBufferHandle;
-    ctx->vtable->vaReleaseBufferHandle = route_vaReleaseBufferHandle;
-    ctx->vtable->vaCreateSurfaces2 = route_vaCreateSurfaces2;
     return VA_STATUS_SUCCESS;
 }
