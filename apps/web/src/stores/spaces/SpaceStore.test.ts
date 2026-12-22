@@ -8,7 +8,18 @@ Please see LICENSE files in the repository root for full details.
 
 // @vitest-environment happy-dom
 
-import { vi, describe, it, expect, beforeAll, beforeEach, afterEach, type Mock, type MockInstance } from "vitest";
+import {
+    vi,
+    describe,
+    it,
+    expect,
+    beforeAll,
+    beforeEach,
+    afterEach,
+    onTestFinished,
+    type Mock,
+    type MockInstance,
+} from "vitest";
 import { type EventEmitter } from "node:events";
 import { createElement } from "react";
 import { fireEvent, render, screen } from "test-utils-rtl";
@@ -1241,6 +1252,33 @@ describe("SpaceStore", () => {
             viewRoom(room2);
             store.setActiveSpace(space1);
             expect(getCurrentRoom()).toBe(room2);
+        });
+
+        it("opens the room at once, after telling the space list, unless something asked for earlier waits", () => {
+            store.setActiveSpace(space1);
+            viewRoom(room1);
+            store.setActiveSpace(space2);
+
+            const order: string[] = [];
+            const selected = (): void => void order.push("selected");
+            store.on(UPDATE_SELECTED_SPACE, selected);
+            const ref = defaultDispatcher.register((payload) => {
+                if (payload.action === Action.ViewRoom) order.push("view");
+            });
+            onTestFinished(() => {
+                store.off(UPDATE_SELECTED_SPACE, selected);
+                defaultDispatcher.unregister(ref);
+            });
+            vi.runOnlyPendingTimers();
+            store.setActiveSpace(space1);
+            expect(order).toEqual(["selected", "view"]);
+            expect(currentRoom).toBe(room1);
+
+            // Asked for before the switch, so it must still come first.
+            defaultDispatcher.dispatch({ action: Action.ViewRoom, room_id: orphan1, context_switch: true });
+            store.setActiveSpace(space2);
+            expect(currentRoom).toBe(room1);
+            expect(getCurrentRoom()).toBe(space2);
         });
 
         it("last viewed room in target space is in the current space", async () => {
