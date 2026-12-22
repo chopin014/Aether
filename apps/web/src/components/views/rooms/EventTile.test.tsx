@@ -1565,7 +1565,7 @@ describe("EventTile", () => {
             <WrappedEventTile roomContext={getRoomContext(room, { numUnreadMessages: 4, isRoomEncrypted: true })} />,
         );
         expect(draws.mock.calls.length).toBeGreaterThan(drawn);
-        await waitFor(() => expect(screen.getByText("Not encrypted")).toBeInTheDocument());
+        await waitFor(() => expect(screen.getByLabelText("Not encrypted")).toBeInTheDocument());
     });
 
     it("should display the not encrypted status for an unencrypted event when the room becomes encrypted", async () => {
@@ -1577,7 +1577,7 @@ describe("EventTile", () => {
         const { rerender } = getComponent();
         await flushPromises();
         // The room and the event are unencrypted, the tile should not show the not encrypted status
-        expect(screen.queryByText("Not encrypted")).toBeNull();
+        expect(screen.queryByLabelText("Not encrypted")).toBeNull();
 
         // The room is now encrypted
         rerender(
@@ -1589,7 +1589,7 @@ describe("EventTile", () => {
         );
 
         // The event tile should now show the not encrypted status
-        await waitFor(() => expect(screen.getByText("Not encrypted")).toBeInTheDocument());
+        await waitFor(() => expect(screen.getByLabelText("Not encrypted")).toBeInTheDocument());
     });
 
     it.each([

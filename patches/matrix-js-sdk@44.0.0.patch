@@ -558,7 +558,7 @@ index f2c46a1..f07f4df 100644
  
          this.logger?.info(`creating new outbound key index:${newOutboundKey.keyId}`);
 diff --git a/src/client.ts b/src/client.ts
-index b86d711..a6fdd27 100644
+index b86d7113e3e8332462fae7c9e009799676d83e67..bb9e0a41b8d37a86d53d9855b0a5ff5a0ac4f11f 100644
 --- a/src/client.ts
 +++ b/src/client.ts
 @@ -19,7 +19,14 @@ limitations under the License.
@@ -603,16 +603,47 @@ index b86d711..a6fdd27 100644
  import {
      determineFeatureSupport,
      FeatureSupport,
-@@ -265,6 +280,8 @@ export type ResetTimelineCallback = (roomId: string) => boolean;
+@@ -265,6 +280,39 @@ export type ResetTimelineCallback = (roomId: string) => boolean;
  const SCROLLBACK_DELAY_MS = 3000;
  
  const TURN_CHECK_INTERVAL = 10 * 60 * 1000; // poll for turn credentials every 10 minutes
 +/** How long starting the client waits for the server's versions before syncing without them. */
 +const SERVER_SUPPORT_WAIT_MS = 5000;
++
++/** How far a homeserver supports threads, as {@link MatrixClient.doesServerSupportThread} answers. */
++interface ThreadSupport {
++    threads: FeatureSupport;
++    list: FeatureSupport;
++    fwdPagination: FeatureSupport;
++}
++
++/** Read how far a homeserver supports threads from its versions. */
++function threadSupportIn(response: IServerVersions): ThreadSupport {
++    if (response.versions?.includes("v1.4")) {
++        return {
++            threads: FeatureSupport.Stable,
++            list: FeatureSupport.Stable,
++            fwdPagination: FeatureSupport.Stable,
++        };
++    }
++    const offers = (feature: string): boolean => !!response.unstable_features?.[feature];
++    return {
++        threads: determineFeatureSupport(offers("org.matrix.msc3440.stable"), offers("org.matrix.msc3440")),
++        list: determineFeatureSupport(offers("org.matrix.msc3856.stable"), offers("org.matrix.msc3856")),
++        fwdPagination: determineFeatureSupport(offers("org.matrix.msc3715.stable"), offers("org.matrix.msc3715")),
++    };
++}
++
++/** Have threads use what the homeserver supports. */
++function applyThreadSupport({ threads, list, fwdPagination }: ThreadSupport): void {
++    Thread.setServerSideSupport(threads);
++    Thread.setServerSideListSupport(list);
++    Thread.setServerSideFwdPaginationSupport(fwdPagination);
++}
  
  export interface IKeysUploadResponse {
      one_time_key_counts: {
-@@ -501,12 +518,50 @@ export enum PendingEventOrdering {
+@@ -501,12 +549,50 @@ export enum PendingEventOrdering {
      Detached = "detached",
  }
  
@@ -663,7 +694,19 @@ index b86d711..a6fdd27 100644
      /**
       * True to put `archived=true</code> on the <code>/initialSync` request. Default: false.
       */
-@@ -567,6 +622,44 @@ export interface IStartClientOpts {
+@@ -562,11 +648,56 @@ export interface IStartClientOpts {
+      */
+     threadSupport?: boolean;
+ 
++    /**
++     * What the homeserver answered the last time this device asked for its versions. Sync then starts from it at
++     * once rather than after a round trip, and the current answer applies once it arrives.
++     * @experimental
++     */
++    lastServerVersions?: IServerVersions;
++
+     /**
+      * @experimental
       */
      slidingSync?: SlidingSync;
  
@@ -708,7 +751,7 @@ index b86d711..a6fdd27 100644
      /**
       * Include user profiles in sync responses.
       * Will only work if the server supports MSC4429.
-@@ -1317,6 +1410,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -1317,6 +1448,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
      protected syncApi?: SlidingSyncSdk | SyncApi;
      public roomNameGenerator?: ICreateClientOpts["roomNameGenerator"];
      public pushRules?: IPushRules;
@@ -717,7 +760,7 @@ index b86d711..a6fdd27 100644
      protected syncLeftRoomsPromise?: Promise<Room[]>;
      protected syncedLeftRooms = false;
      protected clientOpts?: IStoredClientOpts;
-@@ -1537,20 +1632,36 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -1537,20 +1670,49 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
              this.syncApi.stop();
          }
  
@@ -735,16 +778,27 @@ index b86d711..a6fdd27 100644
 -                "Can't fetch server versions, continuing to initialise sync, this will be retried later",
 -                e,
 -            );
++        const lastVersions = opts?.lastServerVersions;
++        if (lastVersions) {
++            // The current answer may already be in, and then wins.
++            if (!this.canSupport.size) {
++                this.canSupport = await buildFeatureSupportMap(lastVersions);
++                // The sync filter is built once, from this. A server that has learned to count unread threads since
++                // would otherwise not be asked for them until the next start; one that has not ignores the question.
++                if (this.canSupport.get(Feature.ThreadUnreadNotifications) === ServerSupport.Unsupported) {
++                    this.canSupport.delete(Feature.ThreadUnreadNotifications);
++                }
++            }
++            applyThreadSupport(threadSupportIn(lastVersions));
++        }
++
 +        const serverSupport = (async (): Promise<void> => {
 +            try {
 +                await this.getVersions();
 +
 +                // This should be done with `canSupport`
 +                // TODO: https://github.com/vector-im/element-web/issues/23643
-+                const { threads, list, fwdPagination } = await this.doesServerSupportThread();
-+                Thread.setServerSideSupport(threads);
-+                Thread.setServerSideListSupport(list);
-+                Thread.setServerSideFwdPaginationSupport(fwdPagination);
++                applyThreadSupport(await this.doesServerSupportThread());
 +            } catch (e) {
 +                this.logger.error(
 +                    "Can't fetch server versions, continuing to initialise sync, this will be retried later",
@@ -755,20 +809,22 @@ index b86d711..a6fdd27 100644
 +        // A connection that hangs instead of failing would otherwise hold sync back, and with it the rooms saved on
 +        // this device, for as long as the request waits. Sync starts without the answer, as it does when the request
 +        // fails; the answer still applies once it arrives.
-+        let serverSupportTimer: ReturnType<typeof setTimeout> | undefined;
-+        const answeredInTime = await Promise.race([
-+            serverSupport.then(() => true),
-+            new Promise<boolean>((resolve) => {
-+                serverSupportTimer = setTimeout(() => resolve(false), SERVER_SUPPORT_WAIT_MS);
-+            }),
-+        ]);
-+        clearTimeout(serverSupportTimer);
-+        if (!answeredInTime) {
-+            this.logger.warn("The server's versions are slow to arrive: starting sync without them");
++        if (!lastVersions) {
++            let serverSupportTimer: ReturnType<typeof setTimeout> | undefined;
++            const answeredInTime = await Promise.race([
++                serverSupport.then(() => true),
++                new Promise<boolean>((resolve) => {
++                    serverSupportTimer = setTimeout(() => resolve(false), SERVER_SUPPORT_WAIT_MS);
++                }),
++            ]);
++            clearTimeout(serverSupportTimer);
++            if (!answeredInTime) {
++                this.logger.warn("The server's versions are slow to arrive: starting sync without them");
++            }
          }
  
          this.clientOpts = opts ?? {};
-@@ -1565,7 +1676,19 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -1565,7 +1727,19 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
              this.syncApi = new SyncApi(this, this.clientOpts, this.buildSyncApiOptions());
          }
  
@@ -789,7 +845,7 @@ index b86d711..a6fdd27 100644
  
          // Only poll the client well-known when a poll period was configured: leaving
          // `clientWellKnownPollPeriod` undefined disables the lookups entirely.
-@@ -2934,8 +3057,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -2934,8 +3108,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
          queryDict?: QueryDict,
      ): Promise<ISendEventResponse>;
      /**
@@ -799,7 +855,7 @@ index b86d711..a6fdd27 100644
       * @deprecated Support for {@link SendDelayedEventRequestOpts} has been dropped. Use a numeric delay duration instead.
       * @param delayOpts - Properties of the delay for this event.
       * @returns returns a promise which resolves with the result of the delayed send request
-@@ -2947,8 +3069,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -2947,8 +3120,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
          queryDict?: QueryDict,
      ): Promise<SendDelayedEventResponse>;
      /**
@@ -809,7 +865,7 @@ index b86d711..a6fdd27 100644
       * @experimental based on MSC4140
       * @param delayMs - A positive non-zero integer of milliseconds the homeserver should wait before sending the event.
       * @returns returns a promise which resolves with the result of the delayed send request
-@@ -2966,6 +3087,13 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -2966,6 +3138,13 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
          queryDict?: QueryDict,
      ): Promise<ISendEventResponse | SendDelayedEventResponse> {
          if (this.isDelayMsOrOpts(delayOrQueryDict)) {
@@ -823,7 +879,7 @@ index b86d711..a6fdd27 100644
              return this.sendEventHttpRequest(event, this.getDelayMsFromArg(delayOrQueryDict), queryDict);
          }
          queryDict = delayOrQueryDict;
-@@ -3032,7 +3160,12 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -3032,7 +3211,12 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
          }
      }
  
@@ -837,7 +893,7 @@ index b86d711..a6fdd27 100644
          // If the room is unknown, we cannot encrypt for it
          if (!room) return;
  
-@@ -3049,7 +3182,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -3049,7 +3233,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
              throw new Error("This room is configured to use encryption, but your client does not support encryption.");
          }
  
@@ -846,7 +902,7 @@ index b86d711..a6fdd27 100644
          await this.cryptoBackend.encryptEvent(event, room);
      }
  
-@@ -4417,6 +4550,50 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -4417,6 +4601,50 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
       * Useful when an event just got decrypted
       * @returns A dict of actions to perform.
       */
@@ -897,7 +953,7 @@ index b86d711..a6fdd27 100644
      public getPushActionsForEvent(event: MatrixEvent, forceRecalculate = false): IActionsObject | null {
          if (!event.getPushActions() || forceRecalculate) {
              const { actions, rule } = this.pushProcessor.actionsAndRuleForEvent(event);
-@@ -5265,7 +5442,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -5265,7 +5493,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
                          await thread?.processEvent(event);
                          const sender = event.getSender()!;
                          if (!backwards || thread?.getEventReadUpTo(sender) === null) {
@@ -906,7 +962,7 @@ index b86d711..a6fdd27 100644
                          }
                      }
  
-@@ -5315,6 +5492,21 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -5315,6 +5543,21 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
                      const matrixEvents = res.chunk.filter(noUnsafeEventProps).map(this.getEventMapper());
  
                      const timelineSet = eventTimeline.getTimelineSet();
@@ -928,7 +984,7 @@ index b86d711..a6fdd27 100644
                      const [timelineEvents, , unknownRelations] = room.partitionThreadedEvents(matrixEvents);
                      timelineSet.addEventsToTimeline(timelineEvents, backwards, false, eventTimeline, token);
                      this.processAggregatedTimelineEvents(room, timelineEvents);
-@@ -6037,7 +6229,9 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -6037,7 +6280,9 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
       * we have on record matches.
       */
      private fixupRoomNotifications = (): void => {
@@ -939,7 +995,52 @@ index b86d711..a6fdd27 100644
              const unreadRooms = (this.getRooms() ?? []).filter((room) => {
                  return room.getUnreadNotificationCount(NotificationCountType.Total) > 0;
              });
-@@ -8712,6 +8906,28 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -6497,42 +6742,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+         return unstableFeatures && !!unstableFeatures[`io.element.e2ee_forced.${versionsPresetName}`];
+     }
+ 
+-    public async doesServerSupportThread(): Promise<{
+-        threads: FeatureSupport;
+-        list: FeatureSupport;
+-        fwdPagination: FeatureSupport;
+-    }> {
+-        if (await this.isVersionSupported("v1.4")) {
+-            return {
+-                threads: FeatureSupport.Stable,
+-                list: FeatureSupport.Stable,
+-                fwdPagination: FeatureSupport.Stable,
+-            };
+-        }
+-
+-        try {
+-            const [threadUnstable, threadStable, listUnstable, listStable, fwdPaginationUnstable, fwdPaginationStable] =
+-                await Promise.all([
+-                    this.doesServerSupportUnstableFeature("org.matrix.msc3440"),
+-                    this.doesServerSupportUnstableFeature("org.matrix.msc3440.stable"),
+-                    this.doesServerSupportUnstableFeature("org.matrix.msc3856"),
+-                    this.doesServerSupportUnstableFeature("org.matrix.msc3856.stable"),
+-                    this.doesServerSupportUnstableFeature("org.matrix.msc3715"),
+-                    this.doesServerSupportUnstableFeature("org.matrix.msc3715.stable"),
+-                ]);
+-
+-            return {
+-                threads: determineFeatureSupport(threadStable, threadUnstable),
+-                list: determineFeatureSupport(listStable, listUnstable),
+-                fwdPagination: determineFeatureSupport(fwdPaginationStable, fwdPaginationUnstable),
+-            };
+-        } catch {
+-            return {
+-                threads: FeatureSupport.None,
+-                list: FeatureSupport.None,
+-                fwdPagination: FeatureSupport.None,
+-            };
+-        }
++    public async doesServerSupportThread(): Promise<ThreadSupport> {
++        return threadSupportIn(await this.getVersions());
+     }
+ 
+     /**
+@@ -8712,6 +8923,28 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
          await this.queueToDevice(batch);
      }
  
@@ -968,7 +1069,7 @@ index b86d711..a6fdd27 100644
      /**
       * Sends events directly to specific devices using Matrix's to-device
       * messaging system. The batch will be split up into appropriately sized
-@@ -8975,6 +9191,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -8975,6 +9208,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
              baseUrl: proxyBaseUrl,
              localTimeoutMs: clientTimeout,
              abortSignal,
@@ -976,7 +1077,7 @@ index b86d711..a6fdd27 100644
          });
      }
  
-@@ -9153,6 +9370,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -9153,6 +9387,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
   * accurate notification_count
   */
  export function fixNotificationCountOnDecryption(cli: MatrixClient, event: MatrixEvent): void {
@@ -4451,10 +4552,38 @@ index ea7edf0..851e57d 100644
 +    join?: string;
 +}
 diff --git a/src/rust-crypto/rust-crypto.ts b/src/rust-crypto/rust-crypto.ts
-index 3904a9d..1082668 100644
+index 3904a9d55cbed0c2cbadab2a30bfa1ed186694b7..602bc20948c79fe65b348c22d7ecbe5ee0db7c1c 100644
 --- a/src/rust-crypto/rust-crypto.ts
 +++ b/src/rust-crypto/rust-crypto.ts
-@@ -1566,6 +1566,16 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+@@ -824,19 +824,18 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+      * Implementation of {@link CryptoApi#isCrossSigningReady}
+      */
+     public async isCrossSigningReady(): Promise<boolean> {
+-        const { privateKeysInSecretStorage, privateKeysCachedLocally } = await this.getCrossSigningStatus();
+-        const hasKeysInCache =
+-            Boolean(privateKeysCachedLocally.masterKey) &&
+-            Boolean(privateKeysCachedLocally.selfSigningKey) &&
+-            Boolean(privateKeysCachedLocally.userSigningKey);
+-
++        // Cross-signing is ready if the public identity is trusted, and the private keys
++        // are either cached, or accessible via secret-storage.
+         const identity = await this.getOwnIdentity();
+         const identityVerified = !!identity?.isVerified();
+         identity?.free();
++        if (!identityVerified) return false;
+ 
+-        // Cross-signing is ready if the public identity is trusted, and the private keys
+-        // are either cached, or accessible via secret-storage.
+-        return identityVerified && (hasKeysInCache || privateKeysInSecretStorage);
++        // Secret storage is read from the server until the first sync, so only look there for keys not cached here.
++        const cached = await this.getOlmMachineOrThrow().crossSigningStatus();
++        const hasKeysInCache = !!cached && cached.hasMaster && cached.hasSelfSigning && cached.hasUserSigning;
++        cached?.free();
++        return hasKeysInCache || secretStorageContainsCrossSigningKeys(this.secretStorage);
+     }
+ 
+     /**
+@@ -1566,6 +1565,16 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
          return secrets;
      }
  
@@ -4471,7 +4600,7 @@ index 3904a9d..1082668 100644
      /**
       * Implementation of {@link CryptoApi#encryptToDeviceMessages}.
       */
-@@ -1725,7 +1735,18 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+@@ -1725,7 +1734,18 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
       * Passes all of the encryption-relevant data from a sync response to the OlmMachine in a single call, and
       * post-processes the resulting to-device messages.
       */
@@ -4491,7 +4620,7 @@ index 3904a9d..1082668 100644
          toDeviceEvents,
          deviceLists,
          oneTimeKeysCounts,
-@@ -1998,11 +2019,44 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+@@ -1998,11 +2018,44 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
              event.getStateKey()! !== this.olmMachine.userId.toString() &&
              event.getContent().membership !== KnownMembership.Join
          ) {

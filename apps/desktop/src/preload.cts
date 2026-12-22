@@ -57,6 +57,7 @@ const CHANNELS = [
     "userAccessToken",
     "homeserverUrl",
     "serverSupportedVersions",
+    "mediaSession",
     "showToast",
 ];
 

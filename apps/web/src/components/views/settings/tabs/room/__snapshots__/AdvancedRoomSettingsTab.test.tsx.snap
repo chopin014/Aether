@@ -43,7 +43,7 @@ exports[`AdvancedRoomSettingsTab > should render as expected 1`] = `
                 >
                   !room:example.com
                   <button
-                    aria-labelledby="react-use-id-1"
+                    aria-label="Copy"
                     class="_icon-button mx_CopyableText_copyButton"
                     data-kind="primary"
                     role="button"

@@ -62,7 +62,7 @@ exports[`RoomHeader > dm > does not show the face pile for DMs 1`] = `
         style="--cpd-icon-button-size: 100%;"
       >
         <svg
-          aria-labelledby="react-use-id-2"
+          aria-label="Video call"
           fill="currentColor"
           height="1em"
           viewBox="0 0 24 24"
@@ -83,7 +83,7 @@ exports[`RoomHeader > dm > does not show the face pile for DMs 1`] = `
       class="_icon-button"
       data-kind="primary"
       data-state="closed"
-      id="radix-react-use-id-3"
+      id="radix-react-use-id-2"
       role="button"
       style="--cpd-icon-button-size: 32px;"
       tabindex="0"
@@ -94,7 +94,7 @@ exports[`RoomHeader > dm > does not show the face pile for DMs 1`] = `
         style="--cpd-icon-button-size: 100%;"
       >
         <svg
-          aria-labelledby="react-use-id-4"
+          aria-label="Voice call"
           fill="currentColor"
           height="1em"
           viewBox="0 0 24 24"
@@ -109,7 +109,6 @@ exports[`RoomHeader > dm > does not show the face pile for DMs 1`] = `
     </button>
     <button
       aria-label="Threads"
-      aria-labelledby="react-use-id-5"
       class="_icon-button"
       data-kind="primary"
       role="button"
@@ -136,7 +135,6 @@ exports[`RoomHeader > dm > does not show the face pile for DMs 1`] = `
     </button>
     <button
       aria-label="Room info"
-      aria-labelledby="react-use-id-6"
       class="_icon-button"
       data-kind="primary"
       role="button"

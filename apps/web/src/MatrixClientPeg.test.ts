@@ -8,8 +8,9 @@ Please see LICENSE files in the repository root for full details.
 
 // @vitest-environment happy-dom
 
-import { vi, describe, it, expect, beforeEach, afterEach } from "vitest";
+import { vi, describe, it, expect, beforeEach, afterEach, type Mock } from "vitest";
 import { logger } from "matrix-js-sdk/src/logger";
+import { type CryptoApi } from "matrix-js-sdk/src/crypto-api";
 import {
     ClientEvent,
     type IPushRules,
@@ -529,14 +530,20 @@ describe("MatrixClientPeg", () => {
                         expect(order).toEqual([]);
                     });
 
-                    it("fences a rejected position and reloads once into a fresh start", async () => {
+                    it("fences a rejected position and reloads into a fresh start, which saves a new one the first time only", async () => {
+                        const client = testPeg.safeGet();
+                        const bypassed = (): boolean =>
+                            ResumeSession.instance.consumeFreshStartBypass(client.getUserId()!, client.getDeviceId()!);
                         (await start())({ stopped: false, rejected: new Error("M_UNKNOWN_POS") });
                         await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
                         expect(order).toEqual(["fence", "reload"]);
-                        const client = testPeg.safeGet();
-                        expect(
-                            ResumeSession.instance.consumeFreshStartBypass(client.getUserId()!, client.getDeviceId()!),
-                        ).toBe(true);
+                        expect(bypassed()).toBe(false);
+
+                        // A server that refuses the new connection as well must not make the app reload for ever.
+                        (await start())({ stopped: false, rejected: new Error("M_UNKNOWN_POS") });
+                        await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(2));
+                        expect(order).toEqual(["fence", "reload", "fence", "reload"]);
+                        expect(bypassed()).toBe(true);
                     });
 
                     it("fences a saved base missing joined rooms and reloads into a fresh start, as for a rejection", async () => {
@@ -558,7 +565,7 @@ describe("MatrixClientPeg", () => {
                         );
                         expect(
                             ResumeSession.instance.consumeFreshStartBypass(client.getUserId()!, client.getDeviceId()!),
-                        ).toBe(true);
+                        ).toBe(false);
                     });
 
                     it("reloads after a failure once per session, then shows the sync error", async () => {
@@ -756,6 +763,27 @@ describe("MatrixClientPeg", () => {
             expect(client.startClient).toHaveBeenCalled();
         });
 
+        it("starts from what the server answered last time, and keeps its answer for the next start", async () => {
+            const client = testPeg.safeGet();
+            const first = { versions: ["v1.11"], unstable_features: {} };
+            const second = { versions: ["v1.12"], unstable_features: {} };
+            const getVersions = vi.spyOn(client, "getVersions").mockResolvedValue(first);
+            await testPeg.start();
+            expect(client.startClient).toHaveBeenLastCalledWith(
+                expect.objectContaining({ lastServerVersions: undefined }),
+            );
+
+            getVersions.mockResolvedValue(second);
+            await testPeg.start();
+            expect(client.startClient).toHaveBeenLastCalledWith(expect.objectContaining({ lastServerVersions: first }));
+
+            getVersions.mockReturnValue(new Promise(() => {}));
+            await testPeg.start();
+            expect(client.startClient).toHaveBeenLastCalledWith(
+                expect.objectContaining({ lastServerVersions: second }),
+            );
+        });
+
         it("renews an expired access token before the first requests, while the local store opens", async () => {
             const client = testPeg.safeGet();
             const store = Promise.withResolvers<void>();
@@ -879,6 +907,50 @@ describe("MatrixClientPeg", () => {
 
             await testPeg.start();
             expect(mockInitRustCrypto).toHaveBeenCalledTimes(1);
+        });
+
+        describe("whether cross-signing was ready before syncing", () => {
+            let isCrossSigningReady: Mock<() => Promise<boolean>>;
+
+            beforeEach(() => {
+                const client = testPeg.safeGet();
+                vi.spyOn(client, "initRustCrypto").mockResolvedValue(undefined);
+                isCrossSigningReady = vi.fn(async () => {
+                    expect(client.startClient).not.toHaveBeenCalled();
+                    return true;
+                });
+                vi.spyOn(client, "getCrypto").mockReturnValue({
+                    isCrossSigningReady,
+                    isDehydrationSupported: vi.fn().mockResolvedValue(false),
+                    setDeviceIsolationMode: vi.fn(),
+                } as unknown as CryptoApi);
+                SdkConfig.put({ force_verification: true });
+                localStorage.setItem("force_verification_on_at_login", "true");
+            });
+
+            afterEach(() => {
+                SdkConfig.reset();
+                localStorage.removeItem("force_verification_on_at_login");
+            });
+
+            it("is asked as crypto starts", async () => {
+                await expect(testPeg.crossSigningReadyBeforeSync()).resolves.toBe(false);
+                await testPeg.start();
+                await expect(testPeg.crossSigningReadyBeforeSync()).resolves.toBe(true);
+                expect(isCrossSigningReady).toHaveBeenCalledTimes(1);
+            });
+
+            it("is no when it cannot be told", async () => {
+                isCrossSigningReady.mockRejectedValue(new Error("Offline"));
+                await testPeg.start();
+                await expect(testPeg.crossSigningReadyBeforeSync()).resolves.toBe(false);
+            });
+
+            it("is not asked on a device that need not be verified", async () => {
+                localStorage.removeItem("force_verification_on_at_login");
+                await testPeg.start();
+                expect(isCrossSigningReady).not.toHaveBeenCalled();
+            });
         });
 
         it("should refuse to start a session which still has an unmigrated legacy crypto store", async () => {

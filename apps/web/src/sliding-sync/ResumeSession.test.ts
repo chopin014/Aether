@@ -295,6 +295,13 @@ describe("ResumeSession", () => {
         expect(session.takeRecoveryRetry("@bob:example.org", deviceId)).toBe(true);
     });
 
+    it("answers a refused position with a new one once per browser session and login, apart from other recoveries", () => {
+        expect(session.takeRebuild(userId, deviceId)).toBe(true);
+        expect(session.takeRebuild(userId, deviceId)).toBe(false);
+        expect(session.takeRebuild("@bob:example.org", deviceId)).toBe(true);
+        expect(session.takeRecoveryRetry(userId, deviceId)).toBe(true);
+    });
+
     it("allows no automatic recovery when spending it cannot be recorded, so it never loops", () => {
         const spy = vi.spyOn(sessionStorage, "setItem").mockImplementation(() => {});
         onTestFinished(() => spy.mockRestore());

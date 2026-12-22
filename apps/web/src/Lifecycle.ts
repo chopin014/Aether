@@ -49,6 +49,7 @@ import { NewChannelJoiner } from "./stores/spaces/NewChannelJoiner";
 import Modal from "./Modal";
 import ActiveWidgetStore from "./stores/ActiveWidgetStore";
 import PlatformPeg from "./PlatformPeg";
+import { endMediaSession, shareMediaSession } from "./utils/mediaSession";
 import { sendLoginRequest } from "./Login";
 import * as StorageManager from "./utils/StorageManager";
 import { LegacyCryptoStoreError } from "./utils/LegacyCryptoStoreError.ts";
@@ -1009,6 +1010,7 @@ async function doSetLoggedIn(
 
     MatrixClientPeg.set(createClientWithCreds(credentials, oauthClientId));
     const client = MatrixClientPeg.safeGet();
+    shareMediaSession(client);
 
     setSentryUser(credentials.userId);
 
@@ -1466,6 +1468,7 @@ async function stopMatrixClientAndStores(
         RichProfileStore.endSession(cli);
         // Its session stops being the stored one, so tokens it refreshes later are not stored.
         AccessTokenRenewal.release(cli);
+        endMediaSession();
         cli.stopClient();
         cli.removeAllListeners();
 
