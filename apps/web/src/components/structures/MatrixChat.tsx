@@ -102,6 +102,11 @@ import ErrorBoundary from "../views/elements/ErrorBoundary";
 import VerificationRequestToast from "../views/toasts/VerificationRequestToast";
 import PerformanceMonitor, { PerformanceEntryNames } from "../../performance";
 import { markStartup } from "../../performance/StartupTimings";
+import {
+    applyCheckedServerConfig,
+    isServerConfigCheckPending,
+    serverConfigChecked,
+} from "../../utils/ServerConfigCheck";
 import { prefetchAliasPreview } from "../../performance/AliasRoomSummary";
 import { slicesRoomComposer } from "../../performance/SlicedRoomSwitch";
 import { composerKeyBuffer } from "../../performance/ComposerKeyBuffer";
@@ -219,6 +224,11 @@ interface IState {
     hideToSRUsers: boolean;
     syncError: Error | null;
     serverConfig?: ValidatedServerConfig;
+    /**
+     * The default server's configuration is still being checked in the background (see {@link serverConfigChecked}).
+     * Screens that sign in or register wait for it, as they offer what the server supports.
+     */
+    serverConfigPending: boolean;
 
     /** Has our MatrixClient started? */
     ready: boolean;
@@ -287,9 +297,12 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
 
             syncError: null, // If the current syncing status is ERROR, the error object, otherwise null.
             ready: false,
+            serverConfigPending: isServerConfigCheckPending(),
         };
 
         SdkConfig.put(this.props.config);
+        // The config was taken before the default server was checked: keep what the check found, if it has finished.
+        applyCheckedServerConfig();
 
         // Back from signing in through the browser, which reloads the app: carry the arrival on from where it was.
         const arrivalSession = this.props.urlParams?.oauth2 && isArrivalEnabled() ? loadArrivalSession() : null;
@@ -532,6 +545,12 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
         window.addEventListener("resize", this.onWindowResized);
         InitialCryptoSetupStore.sharedInstance().on("update", this.onInitialCryptoSetupUpdate);
 
+        if (this.state.serverConfigPending) {
+            // Show the sign-in screens, and anything else reading the default server's configuration, with what the
+            // check found.
+            void serverConfigChecked().then(() => this.setState({ serverConfigPending: false }));
+        }
+
         // Once we start loading the MatrixClient, we can't stop, even if MatrixChat gets unmounted (as it does
         // in React's Strict Mode). So, start loading the session now, but only if this MatrixChat was not previously
         // mounted.
@@ -652,7 +671,8 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
         const { arrival, view } = this.state;
         markArrivalOnBody(!!arrival);
         if (!arrival) {
-            if (view === Views.WELCOME && isArrivalEnabled()) {
+            // The arrival offers to sign in with what the default server supports, so it waits for the check.
+            if (view === Views.WELCOME && isArrivalEnabled() && !this.state.serverConfigPending) {
                 this.setState({ arrival: this.createArrival("welcome") });
             }
             return;
@@ -1173,6 +1193,7 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
             );
 
             // If the hs url matches then take the hs name we know locally as it is likely prettier
+            await serverConfigChecked();
             const defaultConfig = SdkConfig.get("validated_server_config");
             if (defaultConfig && defaultConfig.hsUrl === newState.serverConfig.hsUrl) {
                 newState.serverConfig.hsName = defaultConfig.hsName;
@@ -2257,17 +2278,21 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
         } else if (screen === "discover") {
             dis.fire(Action.ViewDiscover);
         } else if (screen === "start_sso" || screen === "start_cas") {
-            let cli = MatrixClientPeg.get();
-            if (!cli) {
-                const { hsUrl, isUrl } = this.getServerProperties().serverConfig;
-                cli = createClient({
-                    baseUrl: hsUrl,
-                    idBaseUrl: isUrl,
-                });
-            }
-
             const type = screen === "start_sso" ? "sso" : "cas";
-            PlatformPeg.get()?.startSingleSignOn(cli, type, this.getFragmentAfterLogin());
+            const startSingleSignOn = (): void => {
+                let cli = MatrixClientPeg.get();
+                if (!cli) {
+                    const { hsUrl, isUrl } = this.getServerProperties().serverConfig;
+                    cli = createClient({
+                        baseUrl: hsUrl,
+                        idBaseUrl: isUrl,
+                    });
+                }
+                PlatformPeg.get()?.startSingleSignOn(cli, type, this.getFragmentAfterLogin());
+            };
+            // Without a client, single sign-on goes to the default server, once it is checked.
+            if (isServerConfigCheckPending()) void serverConfigChecked().then(startSingleSignOn);
+            else startSingleSignOn();
         } else if (screen.indexOf("room/") === 0) {
             // Rooms can have the following formats:
             // #room_alias:domain or !opaque_id:domain
@@ -2542,6 +2567,19 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
     private getView(): JSX.Element {
         const fragmentAfterLogin = this.getFragmentAfterLogin();
 
+        // However the app got to a screen that signs in or registers, it shows what the default server supports, so
+        // it waits until the server is checked.
+        if (this.state.serverConfigPending && SERVER_CONFIG_VIEWS.has(this.state.view)) {
+            if (this.state.view === Views.WELCOME && isArrivalEnabled()) {
+                return <div className="mx_MatrixChat_arrivalVoid" />;
+            }
+            return (
+                <div className="mx_MatrixChat_splash">
+                    <Spinner />
+                </div>
+            );
+        }
+
         switch (this.state.view) {
             case Views.LOADING:
                 // Someone opening Aether for the first time sees the arrival next: keep its dark sky, not a spinner.
@@ -2689,6 +2727,9 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
         );
     }
 }
+
+/** The screens that offer to sign in or register on the default server, with what it supports. */
+const SERVER_CONFIG_VIEWS = new Set<Views>([Views.WELCOME, Views.LOGIN, Views.REGISTER, Views.FORGOT_PASSWORD]);
 
 /** Aether's arrival replaces the welcome and the sign-in hand-off in the desktop shell. */
 function isArrivalEnabled(): boolean {
