@@ -1202,7 +1202,7 @@ describe("RoomView", () => {
             expect(ref.current!.state.isRoomEncrypted).toBe(true);
             expect(ref.current!.state.showUrlPreview).toBe(false);
             expect(container.querySelector(".mx_RoomView_messagePanel")).not.toBeNull();
-            expect(ask).toHaveBeenCalledTimes(1);
+            expect(ask).not.toHaveBeenCalled();
         });
 
         it("shows the room as encrypted when it is encrypted while a check waits", async () => {
