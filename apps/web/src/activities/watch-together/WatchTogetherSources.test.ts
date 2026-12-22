@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
     fetchMetadata,
     parsePlayableLink,
+    parsePlaylistLink,
     PlayableLinkRefusedError,
     sourceUrl,
     thumbnailUrl,
@@ -22,6 +23,20 @@ describe("parsePlayableLink", () => {
         ["  https://youtu.be/aqz-KE-bpKQ  ", "aqz-KE-bpKQ", undefined],
     ])("reads %s", (text, ref, start) => {
         expect(parsePlayableLink(text)).toEqual({ source: "youtube", ref, ...(start ? { start } : {}) });
+    });
+
+    it.each(["604801", "168h0m1s", "999999999999999999999", "0"])(
+        "drops a start time the others in the call would refuse: t=%s",
+        (t) => {
+            expect(parsePlayableLink(`https://youtu.be/aqz-KE-bpKQ?t=${t}`)).toEqual({
+                source: "youtube",
+                ref: "aqz-KE-bpKQ",
+            });
+        },
+    );
+
+    it("keeps a start time of exactly a week", () => {
+        expect(parsePlayableLink("https://youtu.be/aqz-KE-bpKQ?t=604800")?.start).toBe(604800);
     });
 
     it("accepts https links to media files and drops their fragment", () => {
@@ -72,6 +87,76 @@ describe("parsePlayableLink", () => {
         expect(sourceUrl({ source: "youtube", ref: "aqz-KE-bpKQ" })).toBe(
             "https://www.youtube.com/watch?v=aqz-KE-bpKQ",
         );
+    });
+});
+
+describe("parsePlaylistLink", () => {
+    const list = "PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI";
+
+    it.each([
+        [`https://www.youtube.com/playlist?list=${list}`, list],
+        [`https://youtube.com/playlist?list=${list}&si=abc`, list],
+        [`https://m.youtube.com/playlist?list=${list}`, list],
+        [`https://music.youtube.com/playlist?list=${list}`, list],
+        [`www.youtube.com/playlist?list=${list}`, list],
+        [`https://www.youtube.com/watch?list=${list}`, list],
+        [`https://www.youtube.com/embed/videoseries?list=${list}`, list],
+        [`https://www.youtube.com/embed?listType=playlist&list=${list}`, list],
+        [`https://www.youtube-nocookie.com/embed?list=${list}&listType=playlist&index=2`, list],
+        [`https://www.youtube.com/embed/?list=${list}`, list],
+        [
+            "https://music.youtube.com/playlist?list=RDCLAK5uy_kmPRjHDECIcuVwnKsx2Ng7fyNgFKWNJFs",
+            "RDCLAK5uy_kmPRjHDECIcuVwnKsx2Ng7fyNgFKWNJFs",
+        ],
+    ])("reads the playlist %s", (text, id) => {
+        expect(parsePlaylistLink(text)).toEqual({ list: id, mix: false });
+    });
+
+    it.each([
+        [`https://www.youtube.com/watch?v=aqz-KE-bpKQ&list=${list}&index=3`, undefined, 3],
+        [`https://youtu.be/aqz-KE-bpKQ?list=${list}&t=90`, 90, undefined],
+        [`https://music.youtube.com/watch?v=aqz-KE-bpKQ&list=${list}`, undefined, undefined],
+        [`https://m.youtube.com/watch?v=aqz-KE-bpKQ&list=${list}&index=0`, undefined, undefined],
+        [`https://m.youtube.com/watch?v=aqz-KE-bpKQ&list=${list}&index=two`, undefined, undefined],
+    ])("reads a video inside a playlist from %s", (text, start, index) => {
+        expect(parsePlaylistLink(text)).toEqual({
+            list,
+            mix: false,
+            video: { source: "youtube", ref: "aqz-KE-bpKQ", ...(start ? { start } : {}) },
+            ...(index ? { index } : {}),
+        });
+    });
+
+    it("marks automatic mixes, which cannot be shared as a list", () => {
+        expect(parsePlaylistLink("https://www.youtube.com/watch?v=aqz-KE-bpKQ&list=RDaqz-KE-bpKQ")).toMatchObject({
+            mix: true,
+            video: { ref: "aqz-KE-bpKQ" },
+        });
+        expect(parsePlaylistLink("https://www.youtube.com/playlist?list=RDMMaqz-KE-bpKQ")?.mix).toBe(true);
+        expect(parsePlaylistLink("https://music.youtube.com/watch?v=aqz-KE-bpKQ&list=RDAMVMaqz-KE-bpKQ")?.mix).toBe(
+            true,
+        );
+    });
+
+    it.each([
+        "https://youtu.be/aqz-KE-bpKQ",
+        "https://www.youtube.com/watch?v=aqz-KE-bpKQ",
+        "https://www.youtube.com/playlist",
+        "https://www.youtube.com/playlist?list=bad%20id",
+        "https://example.org/playlist?list=PL123",
+        "https://www.youtube.com/watch?v=short&list=PL123",
+        "https://www.youtube.com/embed?listType=user_uploads&list=SomeChannel",
+        "https://www.youtube.com/embed?listType=search&list=cats",
+        "check https://www.youtube.com/playlist?list=PL123",
+    ])("is not a playlist: %s", (text) => {
+        expect(parsePlaylistLink(text)).toBeUndefined();
+    });
+
+    it("leaves single-video parsing alone for a video inside a playlist", () => {
+        expect(parsePlayableLink(`https://www.youtube.com/watch?v=aqz-KE-bpKQ&list=${list}`)).toEqual({
+            source: "youtube",
+            ref: "aqz-KE-bpKQ",
+        });
     });
 });
 

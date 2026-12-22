@@ -3,6 +3,7 @@ import { logger } from "matrix-js-sdk/src/logger";
 
 import {
     WatchQueueFullError,
+    WatchStateRejectedError,
     WatchTogetherSession,
     WatchTogetherSessionEvent,
     type WatchTransport,
@@ -11,6 +12,7 @@ import {
     encodeMessage,
     parseMessage,
     WATCH_MAX_ITEMS,
+    WATCH_MAX_POSITION,
     WATCH_START_LEAD_SECONDS,
     WATCH_STATE,
     WATCH_SYNC_REQUEST,
@@ -229,6 +231,39 @@ describe("WatchTogetherSession", () => {
         expect(alice.position()).toBe(90);
     });
 
+    it("refuses a change the others would reject instead of playing it alone", async () => {
+        const alice = join("alice");
+        const bob = join("bob");
+        alice.start([item("i1")]);
+        await vi.advanceTimersByTimeAsync(call.latency);
+        const sent = call.sent.length;
+        expect(() => alice.enqueue([item("late", { start: 7 * 24 * 3600 + 1 })])).toThrow(WatchStateRejectedError);
+        expect(() => alice.playNow([item("bad", { ref: "bad id" })])).toThrow(WatchStateRejectedError);
+        expect(alice.state?.items.map((i) => i.id)).toEqual(["i1"]);
+        expect(call.sent.length).toBe(sent);
+        await vi.advanceTimersByTimeAsync(call.latency);
+        expect(bob.state).toEqual(alice.state);
+    });
+
+    it("never sends a position past the limit, even once playback has moved on", async () => {
+        const alice = join("alice");
+        const bob = join("bob");
+        alice.start([item("i1", { start: WATCH_MAX_POSITION })]);
+        await vi.advanceTimersByTimeAsync(call.latency);
+        expect(bob.state?.items.map((i) => i.id)).toEqual(["i1"]);
+        // Playback has moved past the limit by the time anyone pauses, seeks or asks to catch up.
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(() => alice.setPlaying(false)).not.toThrow();
+        expect(() => alice.seek(WATCH_MAX_POSITION + 60)).not.toThrow();
+        await vi.advanceTimersByTimeAsync(call.latency);
+        const positions = call.sent
+            .map(({ payload }) => parseMessage(payload))
+            .flatMap((message) => (message?.type === WATCH_STATE ? [message.state.position] : []));
+        expect(positions.length).toBeGreaterThan(0);
+        expect(Math.max(...positions)).toBeLessThanOrEqual(WATCH_MAX_POSITION);
+        expect(bob.state).toMatchObject({ playing: false, position: WATCH_MAX_POSITION });
+    });
+
     it("replays a finished queue from the start of the last item", () => {
         const alice = join("alice");
         alice.start([item("i1")]);
@@ -321,6 +356,62 @@ describe("WatchTogetherSession", () => {
         }).toThrow(WatchQueueFullError);
         const sizes = call.sent.map((m) => m.payload.byteLength);
         expect(Math.max(...sizes)).toBeLessThanOrEqual(8000);
+    });
+
+    it("works out how many items fit, and sends a batch as one message everyone accepts", async () => {
+        const alice = join("alice");
+        const bob = join("bob");
+        const batch = (count: number, title?: string): WatchItem[] =>
+            Array.from({ length: count }, (_, i) => item(`p${i}`, title ? { title } : {}));
+
+        // Short items: only the item limit applies, and an empty queue has all of it free.
+        expect(alice.capacityFor(batch(80))).toBe(WATCH_MAX_ITEMS);
+        alice.start([item("first")]);
+        expect(alice.capacityFor(batch(80))).toBe(WATCH_MAX_ITEMS - 1);
+
+        // Long titles: the message size runs out first.
+        const long = batch(WATCH_MAX_ITEMS - 1, "t".repeat(120));
+        const fits = alice.capacityFor(long);
+        expect(fits).toBeGreaterThan(10);
+        expect(fits).toBeLessThan(WATCH_MAX_ITEMS - 1);
+        // A few more items take more than the room kept free for later changes.
+        expect(() => alice.enqueue(long.slice(0, fits + 4))).toThrow(WatchQueueFullError);
+
+        const before = call.sent.length;
+        alice.enqueue(long.slice(0, fits));
+        expect(call.sent.length).toBe(before + 1);
+        expect(call.sent.at(-1)!.payload.byteLength).toBeLessThanOrEqual(8000);
+        await vi.advanceTimersByTimeAsync(call.latency);
+        expect(bob.state?.items).toHaveLength(fits + 1);
+
+        // The full queue still has room for ordinary changes.
+        await vi.advanceTimersByTimeAsync(123_456);
+        alice.seek(1234.5678);
+        alice.setPlaying(false);
+        alice.setRate(1.75);
+        expect(alice.capacityFor([item("more", { title: "t".repeat(120) })])).toBe(0);
+    });
+
+    it("leaves room for anyone in the call to change a queue filled to capacity", async () => {
+        const alice = join("alice");
+        // The longest user ID Matrix allows: "@" + name + ":example.org" is 255 characters.
+        const longName = "b".repeat(255 - "@:example.org".length);
+        const bob = join(longName);
+        const long = Array.from({ length: WATCH_MAX_ITEMS }, (_, i) =>
+            item(`p${i}`, { title: `${i} ${"t".repeat(110)}`, channel: "c".repeat(60) }),
+        );
+        alice.start(long.slice(0, alice.capacityFor(long)));
+        await vi.advanceTimersByTimeAsync(call.latency);
+        expect(bob.state?.items.length).toBe(alice.state?.items.length);
+
+        await vi.advanceTimersByTimeAsync(123_456);
+        bob.seek(1234.5678);
+        bob.setPlaying(false);
+        bob.setRate(1.75);
+        bob.setPlaying(true);
+        await vi.advanceTimersByTimeAsync(call.latency);
+        expect(alice.state?.author).toBe(`@${longName}:example.org`);
+        expect(alice.state?.rate).toBe(1.75);
     });
 
     it("forgets the activity locally on leaving, without telling anyone", async () => {
