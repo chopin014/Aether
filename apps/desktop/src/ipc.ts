@@ -332,7 +332,7 @@ async function handleIpcCall(_ev: IpcMainEvent, payload: any): Promise<void> {
 ipcMain.handle("getConfig", getConfig);
 
 const initialisePromiseWithResolvers = Promise.withResolvers<void>();
-export const initialisePromise = initialisePromiseWithResolvers.promise;
+const initialisePromise = initialisePromiseWithResolvers.promise;
 
 ipcMain.once("initialise", () => {
     initialisePromiseWithResolvers.resolve();
