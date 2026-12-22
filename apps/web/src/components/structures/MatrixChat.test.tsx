@@ -1409,6 +1409,9 @@ describe("<MatrixChat />", () => {
                         it("should launch a confirmation modal", async () => {
                             dispatchAction();
                             const dialog = await screen.findByRole("dialog");
+                            // The button's tooltip is set up when it gets the focus
+                            const close = screen.getByRole("button", { name: "Close dialog" });
+                            await waitFor(() => expect(close).toHaveAttribute("aria-describedby"));
                             expect(dialog).toMatchSnapshot();
                         });
                         it("should warn when room has only one joined member", async () => {
@@ -1505,6 +1508,9 @@ describe("<MatrixChat />", () => {
                         it("should launch a confirmation modal", async () => {
                             dispatchAction();
                             const dialog = await screen.findByRole("dialog");
+                            // The button's tooltip is set up when it gets the focus
+                            const close = screen.getByRole("button", { name: "Close dialog" });
+                            await waitFor(() => expect(close).toHaveAttribute("aria-describedby"));
                             expect(dialog).toMatchSnapshot();
                         });
                         it("should warn when space is not public", async () => {
@@ -1814,7 +1820,13 @@ describe("<MatrixChat />", () => {
             it("asks a device it let in to verify when the server says it is no longer ready", async () => {
                 vi.spyOn(MatrixClientPeg, "crossSigningReadyBeforeSync").mockResolvedValue(true);
                 const crypto = createMockCrypto();
-                vi.mocked(crypto.isCrossSigningReady).mockResolvedValue(false);
+                // The device goes by its old identity until the user's keys are fetched, however long that takes
+                const keys = Promise.withResolvers<boolean>();
+                crypto.userHasCrossSigningKeys = vi
+                    .fn()
+                    .mockRejectedValueOnce(new Error("offline"))
+                    .mockReturnValueOnce(keys.promise);
+                vi.mocked(crypto.isCrossSigningReady).mockResolvedValue(true);
                 mockClient.getCrypto.mockReturnValue(crypto);
 
                 getComponent();
@@ -1822,9 +1834,17 @@ describe("<MatrixChat />", () => {
                 // What this device had saved says nothing new
                 mockClient.emit(ClientEvent.Sync, SyncState.Prepared, null, { fromCache: true });
                 await expect(screen.findByLabelText("User menu")).resolves.toBeVisible();
-                expect(screen.queryByRole("heading", { name: "Confirm your digital identity" })).toBeNull();
+                expect(crypto.userHasCrossSigningKeys).not.toHaveBeenCalled();
 
                 mockClient.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Prepared);
+                await flushPromises();
+                mockClient.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Syncing);
+                await flushPromises();
+                expect(crypto.userHasCrossSigningKeys).toHaveBeenCalledTimes(2);
+                expect(screen.getByLabelText("User menu")).toBeVisible();
+
+                vi.mocked(crypto.isCrossSigningReady).mockResolvedValue(false);
+                keys.resolve(true);
                 await expect(
                     screen.findByRole("heading", { name: "Confirm your digital identity", level: 2 }),
                 ).resolves.toBeVisible();

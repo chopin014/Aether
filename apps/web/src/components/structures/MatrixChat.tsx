@@ -1620,18 +1620,23 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
      * @returns true if the user must verify
      */
     private async shouldForceVerification(starting = false): Promise<boolean> {
-        if (!SdkConfig.get("force_verification")) return false;
-        const mustVerifyFlag = localStorage.getItem("force_verification_on_at_login");
-        if (!mustVerifyFlag) return false;
-
         const client = MatrixClientPeg.safeGet();
-        if (client.isGuest()) return false;
+        if (!this.mayForceVerification(client)) return false;
         if (starting && (await MatrixClientPeg.crossSigningReadyBeforeSync())) return false;
 
         const crypto = client.getCrypto();
         const crossSigningReady = await crypto?.isCrossSigningReady();
 
         return !crossSigningReady;
+    }
+
+    /** Whether the user has to verify this device if it is not verified. */
+    private mayForceVerification(client: MatrixClient): boolean {
+        return (
+            !!SdkConfig.get("force_verification") &&
+            !!localStorage.getItem("force_verification_on_at_login") &&
+            !client.isGuest()
+        );
     }
 
     /**
@@ -2117,13 +2122,16 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
     }
 
     /**
-     * Asks again whether the user must verify this device, once the server's first sync has brought what changed
-     * while the app was closed. The device may have been let in by what it knew before that, and the user may have
-     * reset their identity elsewhere since.
+     * Asks again whether the user must verify this device, once the server has said what changed while the app was
+     * closed. The device may have been let in by what it knew before that, and the user may have reset their identity
+     * elsewhere since.
      */
     private async recheckVerification(cli: MatrixClient): Promise<void> {
-        if (cli.getSyncState() !== SyncState.Syncing) {
-            await new Promise<void>((resolve) => {
+        const crypto = cli.getCrypto();
+        if (!crypto || !this.mayForceVerification(cli)) return;
+
+        const nextSync = (): Promise<void> =>
+            new Promise((resolve) => {
                 const onSync = (state: SyncState): void => {
                     if (state !== SyncState.Syncing) return;
                     cli.off(ClientEvent.Sync, onSync);
@@ -2131,9 +2139,20 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
                 };
                 cli.on(ClientEvent.Sync, onSync);
             });
+        if (cli.getSyncState() !== SyncState.Syncing) await nextSync();
+        for (let fetched = false; !fetched;) {
+            try {
+                // Fetches the user's own keys. Asking whether the device is ready does not wait long enough for them.
+                await crypto.userHasCrossSigningKeys();
+                fetched = true;
+            } catch (e) {
+                logger.warn("Could not fetch the user's identity, trying again with the next sync", e);
+                await nextSync();
+            }
         }
+
+        // The user may have signed out in the meantime
         if (MatrixClientPeg.get() !== cli || !(await this.shouldForceVerification())) return;
-        // The user may have signed out while the answer was on its way
         if (MatrixClientPeg.get() !== cli || this.state.view !== Views.LOGGED_IN) return;
         this.setStateForNewView({ view: Views.COMPLETE_SECURITY });
     }
