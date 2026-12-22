@@ -28,6 +28,7 @@ if (process.platform === "linux") {
             "-Wl,-z,relro,-z,now",
             path.resolve(desktop, "native/aether-launcher.c"),
             "-ldl",
+            "-lm",
             "-o",
             path.resolve(output, "aether-launcher"),
         ],

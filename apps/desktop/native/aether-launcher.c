@@ -13,6 +13,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <linux/keyctl.h>
+#include <math.h>
 #include <poll.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -361,9 +362,85 @@ static bool load_picture(struct picture *picture) {
     return h->magic == MAGIC && h->width > 0 && h->height > 0 && h->width <= 16384 && h->height <= 8640;
 }
 
-/** How far the picture has been written out. All zero but for `in` and `end` at the start. */
+// --- Its colours ---
+
+/** GNOME answers in well under a millisecond. */
+#define COMPOSITOR_TIMEOUT_US 50000
+
+/** Whether the Wayland compositor offers all of `names`, asked with the protocol itself rather than its library. */
+static bool compositor_offers(const char *const *names, size_t names_count) {
+    const char *display = getenv("WAYLAND_DISPLAY"), *runtime = getenv("XDG_RUNTIME_DIR");
+    struct sockaddr_un address = {.sun_family = AF_UNIX};
+    int length = !display ? -1
+                 : *display == '/'
+                     ? snprintf(address.sun_path, sizeof address.sun_path, "%s", display)
+                     : snprintf(address.sun_path, sizeof address.sun_path, "%s/%s", runtime ? runtime : "", display);
+    if (length <= 0 || (size_t)length >= sizeof address.sun_path) return false;
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return false;
+    struct timeval timeout = {.tv_usec = COMPOSITOR_TIMEOUT_US};
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+    // Object 1 is the display. Its registry becomes object 2, which lists everything, and object 3 says that it has.
+    const uint32_t ask[] = {1, 12u << 16 | 1, 2, 1, 12u << 16 | 0, 3};
+    size_t found = 0, size = 0;
+    bool done = connect(fd, (struct sockaddr *)&address, sizeof address) != 0 ||
+                !write_all(fd, (const char *)ask, sizeof ask);
+    _Alignas(4) char buffer[8192];
+    while (!done) {
+        ssize_t got = read(fd, buffer + size, sizeof buffer - size);
+        if (got <= 0) break;
+        size += (size_t)got;
+        size_t at = 0;
+        while (size - at >= 8) {
+            uint32_t head[4] = {0};
+            memcpy(head, buffer + at, 8);
+            size_t bytes = head[1] >> 16;
+            if (bytes < 8 || bytes > sizeof buffer) done = true;
+            if (done || size - at < bytes) break;
+            if (head[0] != 2) done = true;
+            // A number, then the name's length with the zero at its end, then the name.
+            if (head[0] == 2 && bytes > 16) {
+                memcpy(head + 2, buffer + at + 8, 8);
+                for (size_t i = 0; i < names_count && head[3] <= bytes - 16; i++) {
+                    if (head[3] == strlen(names[i]) + 1 && !memcmp(buffer + at + 16, names[i], head[3])) found++;
+                }
+            }
+            at += bytes;
+        }
+        memmove(buffer, buffer + at, size - at);
+        size -= at;
+    }
+    close(fd);
+    return found == names_count;
+}
+
+/**
+ * GNOME puts the app's window through its colour management: the colours are sRGB, whose dark tones are lighter than on
+ * the display it assumes, one with a plain gamma of 2.2. The cover is an X11 window, which GNOME takes to be made for
+ * that display. This gives the cover the colours that the window is about to have, instead of slightly darker ones.
+ */
+static bool find_shown_levels(uint8_t levels[256]) {
+    // The second one is GNOME's own. Others show both kinds of windows alike.
+    const char *const names[] = {"wp_color_manager_v1", "gtk_shell1"};
+    if (!compositor_offers(names, 2)) return false;
+    for (int i = 0; i < 256; i++) {
+        double level = i / 255.0;
+        double light = level <= 0.04045 ? level / 12.92 : pow((level + 0.055) / 1.055, 2.4);
+        levels[i] = (uint8_t)lround(255 * pow(light, 1 / 2.2));
+    }
+    return true;
+}
+
+static uint32_t shown_pixel(uint32_t pixel, const uint8_t levels[256]) {
+    return (uint32_t)levels[pixel & 255] | (uint32_t)levels[pixel >> 8 & 255] << 8 |
+           (uint32_t)levels[pixel >> 16 & 255] << 16 | (pixel & 0xff000000u);
+}
+
+/** How far the picture has been written out. All zero but for `in`, `end` and `levels` at the start. */
 struct drawing {
     const uint8_t *in, *end;
+    /** The level to show each level of a colour with, if they are not the same. */
+    const uint8_t *levels;
     /** What is left of the run that the last pixels were from. */
     uint32_t left_in_run;
     bool repeated;
@@ -386,6 +463,7 @@ static bool draw(struct drawing *from, uint32_t *out, size_t left) {
             if (from->left_in_run == 0) return false;
             if (from->repeated) {
                 memcpy(&from->pixel, from->in, 4);
+                if (from->levels) from->pixel = shown_pixel(from->pixel, from->levels);
                 from->in += 4;
             } else if ((size_t)(from->end - from->in) / 4 < from->left_in_run) {
                 return false;
@@ -396,6 +474,7 @@ static bool draw(struct drawing *from, uint32_t *out, size_t left) {
             for (uint32_t i = 0; i < count; i++) out[i] = from->pixel;
         } else {
             memcpy(out, from->in, (size_t)count * 4);
+            for (uint32_t i = 0; from->levels && i < count; i++) out[i] = shown_pixel(out[i], from->levels);
             from->in += (size_t)count * 4;
         }
         out += count;
@@ -503,7 +582,10 @@ static bool show_cover(void) {
     // In strips, so that the X server takes one, which is slower than drawing it, while the next is drawn.
     Window root = RootWindow(display, number);
     Pixmap pixmap = X11(XCreatePixmap)(display, root, width, height, 24);
-    struct drawing drawing = {.in = picture.runs, .end = picture.runs + picture.runs_size};
+    uint8_t levels[256];
+    struct drawing drawing = {.in = picture.runs,
+                              .end = picture.runs + picture.runs_size,
+                              .levels = find_shown_levels(levels) ? levels : NULL};
     for (unsigned int top = 0, lines; top < height; top += lines) {
         lines = height - top < STRIP_LINES ? height - top : STRIP_LINES;
         uint32_t *strip = (uint32_t *)shared.shmaddr + (size_t)top * width;
