@@ -84,7 +84,7 @@ import { getArgs, isDefaultProfile } from "./args.js";
 import { devToolsAllowed } from "./devtools-policy.js";
 import { type ConfigOptions, loadConfig } from "./config.js";
 import { setupGlobalShortcuts } from "./global-shortcuts/setupGlobalShortcuts.js";
-import { getDesktopShellTitleBarOptions } from "./desktop-shell-titlebar.js";
+import { getDesktopShellTitleBarColors, getDesktopShellTitleBarOptions } from "./desktop-shell-titlebar.js";
 import { setupGracefulQuit } from "./graceful-quit.js";
 import { useLauncherInShortcuts } from "./windows-shortcuts.js";
 
@@ -442,6 +442,7 @@ app.on("ready", async () => {
             void whenAppIsShown().then(() =>
                 launcher?.shareKey(key, store.get("safeStorageBackend") === "gnome_libsecret"),
             ),
+        () => getDesktopShellTitleBarColors(config, process.platform),
     );
     void whenAppIsShown().then(() => launcher?.finishForgetting());
     // Whatever it asks must not be under the launcher's cover.
