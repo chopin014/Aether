@@ -374,7 +374,8 @@ app.on("ready", async () => {
     console.debug("Ensuring storage is ready");
     const storageReady = store.prepareSafeStorage(global.mainWindow.webContents.session);
     const lastScreen = new LastScreen(path.join(app.getPath("userData"), "last-screen"), store);
-    const lastPicture = storageReady.then(
+    // Dropped once the page has it or no longer needs it, so that it does not stay in memory after a sign-out.
+    let lastPicture: Promise<Buffer | undefined> | undefined = storageReady.then(
         (ready) => (ready && !args.hidden ? lastScreen.read() : undefined),
         () => undefined,
     );
@@ -426,6 +427,7 @@ app.on("ready", async () => {
     };
     const onPageShown = (): void => {
         pageShown = true;
+        lastPicture = undefined;
         // The page has taken the picture away already, unless it never said it was ready.
         global.mainWindow?.webContents.send("last-screen-over");
 
@@ -465,7 +467,10 @@ app.on("ready", async () => {
     ipcMain.on("app-content-shown", onAppContentShown);
     // The first page gets the picture of the last screen, not one loaded later, such as after a crash.
     ipcMain.handle("last-screen", async (event) => {
-        const picture = isMainFrame(event) && !pageShown ? await lastPicture : undefined;
+        if (!isMainFrame(event) || pageShown) return undefined;
+        const reading = lastPicture;
+        lastPicture = undefined;
+        const picture = await reading;
         return pageShown ? undefined : picture;
     });
     const onLastScreenDrawn = (event: IpcMainEvent): void => {

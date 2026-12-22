@@ -133,6 +133,7 @@ describe("LastScreen", () => {
         await lastScreen.keep(browserWindow);
         contentProtection = true;
         await expect(lastScreen.read()).resolves.toBeUndefined();
+        await expect(readFile(file())).rejects.toThrow("ENOENT");
         await lastScreen.keep(browserWindow);
         await expect(readFile(file())).rejects.toThrow("ENOENT");
     });
