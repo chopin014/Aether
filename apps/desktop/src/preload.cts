@@ -75,8 +75,13 @@ function removeLastScreen(): void {
 async function drawLastScreen(): Promise<void> {
     const picture: Uint8Array<ArrayBuffer> | undefined = await ipcRenderer.invoke("last-screen");
     if (!picture) return;
-    const canvas = decodeLastScreen(picture);
-    if (!canvas) return;
+    const bitmap = decodeLastScreen(picture);
+    if (!bitmap) return;
+    // An image rather than a canvas, which waits for the graphics process: that is busy at this point of a start.
+    const image = new Image();
+    const url = URL.createObjectURL(bitmap);
+    image.src = url;
+    await image.decode().finally(() => URL.revokeObjectURL(url));
     if (!document.body) {
         await new Promise<void>((resolve) => {
             const observer = new MutationObserver(() => {
@@ -93,41 +98,43 @@ async function drawLastScreen(): Promise<void> {
     lastScreen.setAttribute("aria-hidden", "true");
     lastScreen.style.cssText = "position:fixed;inset:0;overflow:hidden;z-index:2147483647;background:#05060c";
     // One pixel of the picture for each pixel of the screen, whatever the zoom.
-    canvas.style.cssText = `position:absolute;left:0;top:0;width:${canvas.width / window.devicePixelRatio}px`;
-    lastScreen.append(canvas);
+    image.style.cssText = `position:absolute;left:0;top:0;width:${image.naturalWidth / window.devicePixelRatio}px`;
+    lastScreen.append(image);
     document.body.append(lastScreen);
     requestAnimationFrame(() => setTimeout(() => ipcRenderer.send("last-screen-drawn"), 0));
 }
 
-/** Draw a picture in the form that encodePicture in last-screen.ts makes. */
-function decodeLastScreen(picture: Uint8Array<ArrayBuffer>): HTMLCanvasElement | undefined {
+/** Turn a picture in the form that encodePicture in last-screen.ts makes into a BMP, whose pixels are the same. */
+function decodeLastScreen(picture: Uint8Array<ArrayBuffer>): Blob | undefined {
     const input = new Uint32Array(
         picture.byteOffset % 4 === 0 ? picture.buffer : picture.slice().buffer,
         picture.byteOffset % 4 === 0 ? picture.byteOffset : 0,
         picture.byteLength >> 2,
     );
     const [, width, height] = input;
-    const image = new ImageData(width, height);
-    const output = new Uint32Array(image.data.buffer);
-    // From BGRA to RGBA.
-    const swap = (pixel: number): number => (pixel & 0xff00ff00) | ((pixel & 0xff) << 16) | ((pixel >>> 16) & 0xff);
+    const output = new Uint32Array(width * height);
     for (let from = 6, to = 0; to < output.length;) {
         const count = input[from] & 0x7fffffff;
         if (!count || count > output.length - to) return undefined;
         if (input[from] >>> 31) {
-            output.fill(swap(input[from + 1]), to, to + count);
+            output.fill(input[from + 1], to, to + count);
             from += 2;
         } else {
-            for (let i = 0; i < count; i++) output[to + i] = swap(input[from + 1 + i]);
+            output.set(input.subarray(from + 1, from + 1 + count), to);
             from += 1 + count;
         }
         to += count;
     }
-    const canvas = document.createElement("canvas");
-    canvas.width = width;
-    canvas.height = height;
-    canvas.getContext("2d")!.putImageData(image, 0, 0);
-    return canvas;
+    const header = new DataView(new ArrayBuffer(54));
+    header.setUint16(0, 0x424d); // "BM"
+    header.setUint32(2, 54 + output.byteLength, true);
+    header.setUint32(10, 54, true); // where the pixels start
+    header.setUint32(14, 40, true); // the size of the rest of the header
+    header.setInt32(18, width, true);
+    header.setInt32(22, -height, true); // negative: the first row is the top one
+    header.setUint16(26, 1, true);
+    header.setUint16(28, 32, true); // bits of a pixel
+    return new Blob([header, output], { type: "image/bmp" });
 }
 
 ipcRenderer.on("last-screen-over", removeLastScreen);
