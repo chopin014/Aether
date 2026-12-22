@@ -10,6 +10,21 @@ export type FirstScreenPart = "chats" | "room" | "members";
 export const FIRST_SCREEN_PARTS_TIMEOUT_MS = 1500;
 
 /**
+ * How long the screen then waits for the pictures in view. The ones that were seen before are on this device and take a
+ * few frames; the others are not waited for much longer than that.
+ */
+export const FIRST_SCREEN_IMAGES_TIMEOUT_MS = 300;
+
+/** The pictures in view that have not loaded yet. */
+function loadingImages(): HTMLImageElement[] {
+    return [...document.querySelectorAll("img")].filter((image) => {
+        if (image.complete) return false;
+        const { top, bottom, left, right } = image.getBoundingClientRect();
+        return bottom > 0 && right > 0 && top < window.innerHeight && left < window.innerWidth;
+    });
+}
+
+/**
  * Tells the desktop host when the app's first screen is drawn, so it can show its window with that screen in it
  * rather than an empty window and then a loading screen. The host shows the window anyway after a while, so this is
  * only about when.
@@ -26,6 +41,7 @@ export class FirstScreen {
     }
 
     private told = false;
+    private waitingForImages = false;
     private waitingFor?: Set<FirstScreenPart>;
     private drawn = new Set<FirstScreenPart>();
     private readonly loading = new Set<FirstScreenPart>();
@@ -86,7 +102,19 @@ export class FirstScreen {
     private check(): void {
         if (!this.waitingFor || this.loading.size > 0 || [...this.waitingFor].some((part) => !this.drawn.has(part)))
             return;
-        this.afterPaint();
+        if (this.told || this.waitingForImages) return;
+        this.waitingForImages = true;
+        this.afterImages(performance.now() + FIRST_SCREEN_IMAGES_TIMEOUT_MS);
+    }
+
+    /** Count the screen as drawn once the pictures in view are there, so that none of them pops in. */
+    private afterImages(until: number): void {
+        // In the next frame, as the parts add their pictures in the one they are drawn in.
+        requestAnimationFrame(() => {
+            if (this.told) return;
+            if (performance.now() < until && loadingImages().length > 0) this.afterImages(until);
+            else this.afterPaint();
+        });
     }
 
     /** Tell the host once the screen as it is now has reached the display: after the next frame is drawn. */
