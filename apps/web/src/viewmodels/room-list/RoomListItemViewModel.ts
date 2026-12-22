@@ -197,6 +197,11 @@ export class RoomListItemViewModel
         // Moderators mute people in the server's state, not the channel's.
         if (initialItem.channelKind === "voice") {
             this.disposables.track(onServerVoiceMutesChanged(props.client, this.onVoiceActivityChanged));
+            // Who is in the channel is confirmed once the server sends the room, and again after a new connection.
+            const stopWatchingArrivals = SlidingSyncManager.instance.onArrivalChange(this.onCallPresenceMaybeConfirmed);
+            this.disposables.track(() => {
+                stopWatchingArrivals();
+            });
         }
 
         // Rebuild the available sections when their order changes or when one is created/renamed/removed
@@ -273,6 +278,13 @@ export class RoomListItemViewModel
         if (presence === this.ownCallPresence) return;
         this.ownCallPresence = presence;
         this.updateItem();
+    };
+
+    private readonly onCallPresenceMaybeConfirmed = (): void => {
+        if (this.snapshot.current.channelKind !== "voice") return;
+        const pending = RoomListItemViewModel.callPresencePending(this.props.room, this.props.client, this.currentCall);
+        // Confirmed people replace the last ones known: read them afresh, with the flag.
+        if (pending !== this.snapshot.current.callPresencePending) this.updateItem();
     };
 
     private onCallParticipantsChanged = (): void => {
@@ -368,6 +380,11 @@ export class RoomListItemViewModel
                 this.callDisposables.trackListener(call, CallEvent.SpeakingUsers, this.onVoiceActivityChanged);
                 this.callDisposables.trackListener(call, CallEvent.SoundboardUsers, this.onVoiceActivityChanged);
                 this.callDisposables.trackListener(call, CallEvent.VoiceStates, this.onVoiceActivityChanged);
+                this.callDisposables.trackListener(
+                    call,
+                    CallEvent.ParticipantsKnown,
+                    this.onCallPresenceMaybeConfirmed,
+                );
                 // The user is listed while joining, dimmed until their media connects.
                 this.callDisposables.trackListener(call, CallEvent.JoinRequested, this.onOwnCallPresenceChanged);
                 this.callDisposables.trackListener(call, CallEvent.ConnectionState, this.onOwnCallPresenceChanged);
@@ -617,6 +634,17 @@ export class RoomListItemViewModel
             .sort((a, b) => a.name.localeCompare(b.name) || a.userId.localeCompare(b.userId));
     }
 
+    /**
+     * Whether who is in a voice channel's call is not confirmed yet: the server has not sent the room on this
+     * connection, so what is shown was saved by an earlier session, or the call is still working out or fetching
+     * who is in it.
+     */
+    private static callPresencePending(room: Room, client: MatrixClient, call: Call | null): boolean {
+        if (call?.participantsKnown === false) return true;
+        const slidingSync = SlidingSyncManager.instance;
+        return slidingSync.isActiveFor(client) && !slidingSync.hasLiveData(room.roomId);
+    }
+
     private static generateItemSync(
         room: Room,
         client: MatrixClient,
@@ -757,6 +785,8 @@ export class RoomListItemViewModel
             isPrivateChannel,
             mentionCount,
             callParticipants,
+            callPresencePending:
+                channelKind === "voice" ? RoomListItemViewModel.callPresencePending(room, client, call) : undefined,
             canMoveCallParticipants,
             callStartedAt: callParticipants?.length
                 ? getCallSessionStart(room, client.matrixRTC.getRoomSession(room).memberships)

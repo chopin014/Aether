@@ -191,9 +191,14 @@ export function setUpClientRoomAndStores(): {
 
     const roomSession = new MockEventEmitter({
         memberships: [],
+        aetherInitialMembershipKnown: true,
+        initialMembershipCalculated: Promise.resolve(),
+        ensureRecalculateSessionMembers: vi.fn().mockResolvedValue(undefined),
         getConsensusCallIntent: vi.fn().mockReturnValue(undefined),
         isJoined: vi.fn().mockReturnValue(false),
         leave: vi.fn().mockResolvedValue(true),
+        aetherSayBye: vi.fn(),
+        aetherLeftOnPurpose: vi.fn().mockReturnValue(false),
         room,
     }) as unknown as Mocked<MatrixRTCSession>;
 

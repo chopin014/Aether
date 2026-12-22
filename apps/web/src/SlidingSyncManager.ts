@@ -1118,6 +1118,17 @@ export class SlidingSyncManager {
     }
 
     /**
+     * How many more selectors the state demanded of a room may add to its subscription before that state no longer
+     * fits, counting what open demands and state still asked for after release already add. A reader that needs more
+     * asks for it a part at a time, as earlier parts are let go.
+     * @param roomId - The room.
+     */
+    public demandedSelectorsLeft(roomId: string): number {
+        const used = this.demandedAdditions(roomId, this.profileNameFor(roomId)).size;
+        return Math.max(0, MAX_DEMANDED_SELECTORS_PER_ROOM - used);
+    }
+
+    /**
      * Read some of a room's current state, asking the server for it first when sliding sync has not sent it. An
      * empty answer means the room has no such state.
      * @param client - The client to read from. Without sliding sync for it, its state is read as it is.
@@ -1528,13 +1539,23 @@ export class SlidingSyncManager {
      * The channels to subscribe, of a Space's: those the lists do not keep up to date. A known channel holds a
      * subscription until the lists cover the account, other than one the user is invited to or knocked on, which
      * the invites list has. A channel nobody has seen is asked about once, a few at a time, as sliding sync serves
-     * no room the user has never been in. At most {@link MAX_CHANNEL_INTERESTS}, in the Space's order.
+     * no room the user has never been in. At most {@link MAX_CHANNEL_INTERESTS}: voice channels first, then the rest,
+     * each in the Space's order.
      * @param candidates - The Space's channels, in its order.
      */
     private channelInterests(candidates: Iterable<string>): Set<string> {
+        // Known voice channels come first, so that in a Space with more channels than are subscribed, who is in its
+        // calls is confirmed as it opens rather than once the lists reach those channels.
+        const voice: string[] = [];
+        const others: string[] = [];
+        for (const roomId of candidates) {
+            const room = this.client?.getRoom(roomId);
+            if (room?.isCallRoom() || room?.isElementVideoRoom()) voice.push(roomId);
+            else others.push(roomId);
+        }
         const interests = new Set<string>();
         let discovering = 0;
-        for (const roomId of candidates) {
+        for (const roomId of [...voice, ...others]) {
             if (interests.size >= MAX_CHANNEL_INTERESTS) break;
             const room = this.client?.getRoom(roomId);
             if (room) {

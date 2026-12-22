@@ -1814,6 +1814,7 @@
             "participants": "People in %(roomName)s",
             "ping_history": "Recent ping",
             "ping_value": "%(value)s ms",
+            "presence_pending": "Checking who is here",
             "reconnecting": "Reconnecting…",
             "server_deafened": "Deafened by a moderator",
             "server_muted": "Muted by a moderator",

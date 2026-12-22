@@ -402,8 +402,12 @@ export function createStubMatrixRTC(): MatrixRTCSessionManager {
     mockGetRoomSession.mockImplementation((roomId) => {
         const session = new EventEmitter() as MatrixRTCSession;
         session.memberships = [];
+        Object.assign(session, { aetherInitialMembershipKnown: true, initialMembershipCalculated: Promise.resolve() });
+        session.ensureRecalculateSessionMembers = () => Promise.resolve();
         session.getConsensusCallIntent = () => "video";
         session.isJoined = () => false;
+        session.aetherSayBye = vi.fn();
+        session.aetherLeftOnPurpose = () => false;
         return session;
     });
     return {

@@ -37,7 +37,7 @@ import {
 // These tests cover Aether's patch to the SDK's sliding sync, so they use the real implementation.
 // oxlint-disable-next-line no-restricted-imports
 import { SAVED_ROOM_STALL_MS, SlidingSyncSdk, type SlidingSyncLoopOutcome } from "matrix-js-sdk/src/sliding-sync-sdk";
-import { MatrixRTCSession } from "matrix-js-sdk/src/matrixrtc";
+import { MatrixRTCSession, MatrixRTCSessionEvent, MatrixRTCSessionManagerEvents } from "matrix-js-sdk/src/matrixrtc";
 
 import { createClientWithCreds } from "../utils/createMatrixClient";
 
@@ -1820,6 +1820,114 @@ describe("calls under sliding sync", () => {
         expect(session.memberships).toEqual([]);
         expect(debug).not.toHaveBeenCalled();
         await session.stop();
+    });
+
+    /** A room with a join for each user and a call membership for each `[userId, deviceId, ageMs, expiresMs]`. */
+    function callRoom(
+        client: MatrixClient,
+        members: [string, string, number, number][],
+        transport: Record<string, unknown> = { livekit_service_url: "https://lk.example.org", livekit_alias: roomId },
+    ): Room {
+        const room = new Room(roomId, client, userId);
+        const now = Date.now();
+        room.currentState.setStateEvents([
+            new MatrixEvent({
+                type: EventType.RoomCreate,
+                room_id: roomId,
+                sender: userId,
+                state_key: "",
+                event_id: "$create",
+                origin_server_ts: now - 60_000,
+                content: {},
+            }),
+            ...members.map(
+                ([user], i) =>
+                    new MatrixEvent({
+                        type: EventType.RoomMember,
+                        room_id: roomId,
+                        sender: user,
+                        state_key: user,
+                        event_id: `$join${i}`,
+                        origin_server_ts: now - 60_000,
+                        content: { membership: "join" },
+                    }),
+            ),
+            ...members.map(
+                ([user, device, age, expires], i) =>
+                    new MatrixEvent({
+                        type: EventType.GroupCallMemberPrefix,
+                        room_id: roomId,
+                        sender: user,
+                        state_key: `_${user}_${device}_m.call`,
+                        event_id: `$call${i}`,
+                        origin_server_ts: now - age,
+                        content: {
+                            application: "m.call",
+                            call_id: "",
+                            scope: "m.room",
+                            device_id: device,
+                            expires,
+                            focus_active: { type: "livekit", focus_selection: "oldest_membership" },
+                            foci_preferred: [{ type: "livekit", ...transport }],
+                        },
+                    }),
+            ),
+        ]);
+        return room;
+    }
+
+    it("knows who is in a call as its session is made, leaving out expired memberships", async () => {
+        const client = makeClient();
+        const room = callRoom(client, [
+            [userId, "ALICE", 10_000, 600_000],
+            // Left behind by a client that crashed: it expired long ago.
+            ["@bob:example.org", "BOB", 1_200_000, 300_000],
+        ]);
+
+        const session = MatrixRTCSession.sessionForSlot(client, room, { application: "m.call", id: "ROOM" });
+
+        expect(session.aetherInitialMembershipKnown).toBe(true);
+        expect(session.memberships.map((m) => m.userId)).toEqual([userId]);
+        const changed = vi.fn();
+        session.on(MatrixRTCSessionEvent.MembershipsChanged, changed);
+        await session.initialMembershipCalculated;
+        // The usual calculation finds the same memberships, so nobody is told of a change.
+        expect(changed).not.toHaveBeenCalled();
+        expect(session.memberships.map((m) => m.userId)).toEqual([userId]);
+        await session.stop();
+    });
+
+    it("says who is in a call only once a membership whose identity is hashed has been read", async () => {
+        const client = makeClient();
+        const room = callRoom(client, [[userId, "ALICE", 5_000, 600_000]], { url: "wss://lk.example.org" });
+
+        const session = MatrixRTCSession.sessionForSlot(client, room, { application: "m.call", id: "ROOM" });
+
+        expect(session.aetherInitialMembershipKnown).toBe(false);
+        expect(session.memberships).toEqual([]);
+        await session.initialMembershipCalculated;
+        expect(session.aetherInitialMembershipKnown).toBe(true);
+        expect(session.memberships.map((m) => m.userId)).toEqual([userId]);
+        await session.stop();
+    });
+
+    it("announces calls already going on when it starts, making no session for rooms without one", async () => {
+        const client = makeClient();
+        const quiet = new Room("!quiet:example.org", client, userId);
+        const room = callRoom(client, [[userId, "ALICE", 5_000, 600_000]]);
+        client.store.storeRoom(quiet);
+        client.store.storeRoom(room);
+        const started = vi.fn();
+        client.matrixRTC.on(MatrixRTCSessionManagerEvents.SessionStarted, started);
+
+        client.matrixRTC.start();
+
+        await vi.waitFor(() => expect(started).toHaveBeenCalledWith(roomId, expect.anything()));
+        expect(client.matrixRTC.getActiveRoomSession(room)?.memberships.map((m) => m.userId)).toEqual([userId]);
+        expect(client.matrixRTC.getActiveRoomSession(quiet)).toBeUndefined();
+        // No session listens to a room it was not made for.
+        expect(quiet.listenerCount(RoomStateEvent.Members)).toBe(0);
+        client.matrixRTC.stop();
     });
 });
 

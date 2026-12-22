@@ -482,14 +482,22 @@ export class DesktopVoiceControlsViewModel
                 this.pendingLeaves.delete(id);
             } else joined = true;
         }
+        let leftOnPurpose = false;
         for (const id of before) {
             if (now.has(id) || this.pendingLeaves.has(id)) continue;
+            // Someone whose device said it is leaving will not be back: the cue plays as they disappear.
+            if (this.call.leftOnPurpose(id)) {
+                leftOnPurpose = true;
+                continue;
+            }
             this.pendingLeaves.set(
                 id,
                 window.setTimeout(() => this.announceLeave(id), PARTICIPANT_LEAVE_GRACE_MS),
             );
         }
         if (joined) void playDesktopVoiceSound("userJoined");
+        // Others still within their grace period may yet come back, so their cue is not folded into this one.
+        if (leftOnPurpose) void playDesktopVoiceSound("userLeft");
     };
 
     /** Plays the leave cue for somebody who is still gone once the grace period ends. */
@@ -497,7 +505,11 @@ export class DesktopVoiceControlsViewModel
         this.pendingLeaves.delete(id);
         if (this.participantIds.has(id) || !this.call || this.call.locallyLeaving) return;
         if (this.snapshot.current.deafened || !this.announcesParticipants) return;
-        // Several people leaving together get one cue.
+        this.playLeaveCue();
+    }
+
+    /** Plays the leave cue, for everyone gone at this moment: several people leaving together get one cue. */
+    private playLeaveCue(): void {
         for (const [other, timer] of this.pendingLeaves) {
             if (this.participantIds.has(other)) continue;
             window.clearTimeout(timer);

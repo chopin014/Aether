@@ -76,6 +76,35 @@
     opacity: 0.6;
 }
 
+/*
+ * Who is in a voice channel is not confirmed yet, such as while the app starts: the people shown are the last ones
+ * known. They are dimmed, and the channel's symbol pulses, until the server confirms them.
+ */
+.participantsPending .callParticipant {
+    opacity: 0.6;
+}
+
+.presencePending .channelIcon {
+    animation: presencePending 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes presencePending {
+    from {
+        opacity: 1;
+    }
+
+    to {
+        opacity: 0.35;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .presencePending .channelIcon {
+        animation: none;
+        opacity: 0.5;
+    }
+}
+
 .callParticipant {
     display: flex;
     align-items: center;

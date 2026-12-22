@@ -2082,6 +2082,21 @@ describe("SlidingSyncManager", () => {
             expect(sync.getRoomSubscriptions()).toEqual(new Set(["!server", ...[...channels].sort().slice(0, 32)]));
         });
 
+        it("subscribes a big Space's voice channels before its other channels", async () => {
+            const space = knownRoom("!server", "space");
+            const channels = Array.from({ length: 50 }, (_, i) => `!channel${String(i).padStart(2, "0")}`);
+            // The last channels in the Space's order are voice channels.
+            const voice = channels.slice(-3);
+            for (const roomId of channels) {
+                const room = knownRoom(roomId);
+                if (voice.includes(roomId)) vi.spyOn(room, "isCallRoom").mockReturnValue(true);
+            }
+            addChildren(space, channels);
+            manager.setActiveSpace("!server");
+            await tick();
+            expect(sync.getRoomSubscriptions()).toEqual(new Set(["!server", ...voice, ...channels.slice(0, 29)]));
+        });
+
         it("holds back the Space's channels that would make a request too large, but not the open room", async () => {
             const space = knownRoom("!server", "space");
             const channels = Array.from({ length: 10 }, (_, i) => `!channel${i}`);
@@ -2375,6 +2390,25 @@ describe("SlidingSyncManager", () => {
                 await expect(
                     manager.readRoomState(client, "!open", { type: "org.example.read" }),
                 ).rejects.toMatchObject({ reason: "capacity" });
+            });
+
+            it("says how many more selectors may be demanded of a room, counting state still asked for", async () => {
+                vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+                knownRoom("!open");
+                await manager.setRoomVisible("!open");
+                const selectors = (prefix: string): { type: string }[] =>
+                    Array.from({ length: 16 }, (_, i) => ({ type: `org.example.${prefix}.${i}` }));
+                expect(manager.demandedSelectorsLeft("!open")).toBe(MAX_DEMANDED_SELECTORS_PER_ROOM);
+                const first = manager.demandRoomState("!open", selectors("first"), "read");
+                expect(manager.demandedSelectorsLeft("!open")).toBe(MAX_DEMANDED_SELECTORS_PER_ROOM - 16);
+                // Let go, its state is still asked for a while.
+                first.release();
+                expect(manager.demandedSelectorsLeft("!open")).toBe(MAX_DEMANDED_SELECTORS_PER_ROOM - 16);
+                const second = manager.demandRoomState("!open", selectors("second"), "read");
+                expect(manager.demandedSelectorsLeft("!open")).toBe(MAX_DEMANDED_SELECTORS_PER_ROOM - 32);
+                second.release();
+                await vi.advanceTimersByTimeAsync(DEMAND_LINGER_MS + 200);
+                expect(manager.demandedSelectorsLeft("!open")).toBe(MAX_DEMANDED_SELECTORS_PER_ROOM);
             });
 
             it("counts the bytes demanded state adds to a room subscribed anyway", async () => {
