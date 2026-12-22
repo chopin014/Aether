@@ -394,8 +394,11 @@ export class ResumeSession {
             const context = await resolveContext();
             if (context && this.isCurrent(generation) && this.isOwner) return { kind: "resume", context };
         }
-        // Not resuming: no saved position from before may be used later, whatever changed meanwhile.
-        if (userId && deviceId && (this.readNonce(userId, deviceId) || this.isOwner || bypass)) {
+        // Not resuming: no saved position from before may be used later, whatever changed meanwhile. A login without a
+        // nonce has none, and keeps the rooms it saved: they still show while an ordinary start waits for the server.
+        const mayHavePosition =
+            userId && deviceId && (!!this.readNonce(userId, deviceId) || this.isOrphaned(userId, deviceId));
+        if (userId && deviceId && (mayHavePosition || bypass)) {
             await this.invalidate(userId, deviceId, cache);
         }
         return { kind: slidingSync ? "ordinary" : "regular" };
