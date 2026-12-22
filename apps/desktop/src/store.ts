@@ -20,6 +20,7 @@ import { app, safeStorage, dialog, type SafeStorage, type Session } from "electr
 import { _t } from "./language-helper.js";
 import { getConfig } from "./config.js";
 import { forgetHomeserverOrigin } from "./homeserver-preconnect.js";
+import { LastScreen } from "./last-screen.js";
 
 /**
  * String union type representing all the safeStorage backends.
@@ -78,6 +79,7 @@ export async function clearData(electronSession: Session): Promise<void> {
     // https://github.com/element-hq/element-web/issues/34838 for the detailed
     // investigation.
     if (Store.instance) forgetHomeserverOrigin(Store.instance);
+    await LastScreen.instance?.forget().catch((e) => console.warn("Could not forget the last screen", e));
     Store.instance?.clear();
     electronSession.flushStorageData();
     await electronSession.clearStorageData();

@@ -10,6 +10,7 @@ import { expect, describe, it, beforeAll, beforeEach, vi } from "vitest";
 import { app, dialog, safeStorage } from "electron";
 
 import Store, { SafeStorageDecryptionError, clearData } from "./store.js";
+import { LastScreen } from "./last-screen.js";
 import { rememberHomeserverOrigin } from "./homeserver-preconnect.js";
 
 // In-memory ElectronStore replacement so the tests don't touch the filesystem or real config.
@@ -207,6 +208,26 @@ describe("Store secret encryption (safeStorage)", () => {
 
             expect(backing.size).toBe(0);
             expect(electronSession.flushStorageData).toHaveBeenCalled();
+            expect(electronSession.clearStorageData).toHaveBeenCalled();
+        });
+
+        it("forgets the picture of the last screen before the store is cleared", async () => {
+            backing.set("fakeDataItem", false);
+            const forget = vi.fn(async () => {
+                expect(backing.size).toBe(1);
+                throw new Error("EIO");
+            });
+            vi.spyOn(LastScreen, "instance", "get").mockReturnValue({ forget } as unknown as LastScreen);
+            const electronSession = {
+                flushStorageData: vi.fn(),
+                clearStorageData: vi.fn(),
+            } as unknown as Electron.Session;
+
+            await clearData(electronSession);
+
+            // The data goes even when the picture could not be removed.
+            expect(forget).toHaveBeenCalled();
+            expect(backing.size).toBe(0);
             expect(electronSession.clearStorageData).toHaveBeenCalled();
         });
 

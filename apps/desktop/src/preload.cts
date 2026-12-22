@@ -60,6 +60,79 @@ const CHANNELS = [
     "showToast",
 ];
 
+/** What covers the page until the app has drawn its first screen, or `null` once it is not wanted any more. */
+let lastScreen: HTMLElement | null | undefined;
+
+function removeLastScreen(): void {
+    lastScreen?.remove();
+    lastScreen = null;
+}
+
+/**
+ * Draw the last screen of the session before over the page, which has nothing to show while the app starts. It is one
+ * picture, so it also keeps clicks from reaching the loading screen under it. See last-screen.ts.
+ */
+async function drawLastScreen(): Promise<void> {
+    const picture: Uint8Array<ArrayBuffer> | undefined = await ipcRenderer.invoke("last-screen");
+    if (!picture) return;
+    const canvas = decodeLastScreen(picture);
+    if (!canvas) return;
+    if (!document.body) {
+        await new Promise<void>((resolve) => {
+            const observer = new MutationObserver(() => {
+                if (!document.body) return;
+                observer.disconnect();
+                resolve();
+            });
+            observer.observe(document, { childList: true, subtree: true });
+        });
+    }
+    if (lastScreen === null) return;
+
+    lastScreen = document.createElement("div");
+    lastScreen.setAttribute("aria-hidden", "true");
+    lastScreen.style.cssText = "position:fixed;inset:0;overflow:hidden;z-index:2147483647;background:#05060c";
+    // One pixel of the picture for each pixel of the screen, whatever the zoom.
+    canvas.style.cssText = `position:absolute;left:0;top:0;width:${canvas.width / window.devicePixelRatio}px`;
+    lastScreen.append(canvas);
+    document.body.append(lastScreen);
+    requestAnimationFrame(() => setTimeout(() => ipcRenderer.send("last-screen-drawn"), 0));
+}
+
+/** Draw a picture in the form that encodePicture in last-screen.ts makes. */
+function decodeLastScreen(picture: Uint8Array<ArrayBuffer>): HTMLCanvasElement | undefined {
+    const input = new Uint32Array(
+        picture.byteOffset % 4 === 0 ? picture.buffer : picture.slice().buffer,
+        picture.byteOffset % 4 === 0 ? picture.byteOffset : 0,
+        picture.byteLength >> 2,
+    );
+    const [, width, height] = input;
+    const image = new ImageData(width, height);
+    const output = new Uint32Array(image.data.buffer);
+    // From BGRA to RGBA.
+    const swap = (pixel: number): number => (pixel & 0xff00ff00) | ((pixel & 0xff) << 16) | ((pixel >>> 16) & 0xff);
+    for (let from = 6, to = 0; to < output.length;) {
+        const count = input[from] & 0x7fffffff;
+        if (!count || count > output.length - to) return undefined;
+        if (input[from] >>> 31) {
+            output.fill(swap(input[from + 1]), to, to + count);
+            from += 2;
+        } else {
+            for (let i = 0; i < count; i++) output[to + i] = swap(input[from + 1 + i]);
+            from += 1 + count;
+        }
+        to += count;
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    canvas.getContext("2d")!.putImageData(image, 0, 0);
+    return canvas;
+}
+
+ipcRenderer.on("last-screen-over", removeLastScreen);
+drawLastScreen().catch((e) => console.warn("Could not draw the last screen", e));
+
 contextBridge.exposeInMainWorld("electron", {
     on(channel: string, listener: (event: IpcRendererEvent, ...args: any[]) => void): void {
         if (!CHANNELS.includes(channel)) {
@@ -103,6 +176,7 @@ contextBridge.exposeInMainWorld("electron", {
     },
     /** Tell the host the app drew its first screen, so it can show the window. */
     appContentShown(): void {
+        removeLastScreen();
         ipcRenderer.send("app-content-shown");
     },
 
