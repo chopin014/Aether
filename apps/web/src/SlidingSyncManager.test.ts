@@ -2757,6 +2757,35 @@ describe("SlidingSyncManager", () => {
             });
         });
 
+        it("shows the calls people were in with the first rooms", async () => {
+            await manager.setup(client, undefined, { roomId: "!room" });
+            const cache = (manager as unknown as { cache: { adopt(): Promise<unknown> } }).cache;
+            const call = (content: object, age = 0, bump = 1): object => ({
+                bump_stamp: bump,
+                required_state: [
+                    { type: "m.room.name", state_key: "", content: {}, origin_server_ts: Date.now() },
+                    {
+                        type: "org.matrix.msc3401.call.member",
+                        state_key: "@alice:server",
+                        content,
+                        origin_server_ts: Date.now() - age,
+                    },
+                ],
+            });
+            const member = { application: "m.call", expires: 1000 * 60 * 60 };
+            vi.spyOn(cache, "adopt").mockResolvedValue({
+                rooms: {
+                    "!room": {},
+                    "!older": call(member, 0, 5),
+                    "!left": call({}),
+                    "!expired": call(member, 1000 * 60 * 61),
+                    "!newer": call(member, 0, 9),
+                },
+            });
+            const snapshot = await manager.snapshotLoader(client)!();
+            expect(snapshot?.priorityRoomIds).toEqual(["!room", "!newer", "!older"]);
+        });
+
         it("starts reading the saved rooms before set-up, and uses that cache and read once", async () => {
             const read = vi.spyOn(SlidingSyncCache.prototype, "read").mockResolvedValue(null);
             const adopt = vi.spyOn(SlidingSyncCache.prototype, "adopt").mockResolvedValue({ rooms: {} });

@@ -38,6 +38,7 @@ Please see LICENSE files in the repository root for full details.
 
 import {
     type MatrixClient,
+    type IContent,
     type MatrixEvent,
     ClientEvent,
     EventType,
@@ -247,11 +248,28 @@ const FIXED_LISTS = new Set(["recent"]);
 /** Lists whose whole first page is part of the first request, even of a start that opens a room. */
 const FIRST_LISTS = new Set(["calls"]);
 
+/** The most rooms with an ongoing call shown with the first ones saved: each takes time from the first drawing. */
+const MAX_CALLS_SHOWN_FIRST = 20;
+
 /** Whether a call membership is of someone who has not left and whose membership has not expired. */
-function isInCall(membership: MatrixEvent): boolean {
-    const { application, created_ts: createdTs, expires } = membership.getContent();
+function isInCall(content: IContent, sentAt: number): boolean {
+    const { application, created_ts: createdTs, expires } = content;
     if (!application) return false;
-    return (createdTs ?? membership.getTs()) + (expires ?? DEFAULT_EXPIRE_DURATION) > Date.now();
+    return (createdTs ?? sentAt) + (expires ?? DEFAULT_EXPIRE_DURATION) > Date.now();
+}
+
+/** The saved rooms with someone in a call as far as this device knows, the most recently active first. */
+function roomsInCall(rooms: Record<string, MSC3575RoomData>): string[] {
+    return Object.entries(rooms)
+        .filter(([, data]) =>
+            data.required_state?.some(
+                (event) =>
+                    event.type === EventType.GroupCallMemberPrefix && isInCall(event.content, event.origin_server_ts),
+            ),
+        )
+        .sort(([, a], [, b]) => (b.bump_stamp ?? 0) - (a.bump_stamp ?? 0))
+        .slice(0, MAX_CALLS_SHOWN_FIRST)
+        .map(([roomId]) => roomId);
 }
 
 export type PartialSlidingSyncRequest = {
@@ -1554,7 +1572,8 @@ export class SlidingSyncManager {
             const unknown = new Set<string>();
             for (const event of room.currentState.getStateEvents(EventType.GroupCallMemberPrefix)) {
                 const sender = event.getSender();
-                if (sender && !room.getMember(sender) && isInCall(event)) unknown.add(sender);
+                if (sender && !room.getMember(sender) && isInCall(event.getContent(), event.getTs()))
+                    unknown.add(sender);
             }
             for (const stateKey of unknown) {
                 this.readRoomState(client, roomId, { type: EventType.RoomMember, stateKey }).catch((error) =>
@@ -2030,8 +2049,9 @@ export class SlidingSyncManager {
             if (adoption && cache.restoredProfiles.size > 0) {
                 await client.store.storeUserProfiles(new Map(cache.restoredProfiles));
             }
-            // The room and Space the app opens at start are shown before the rest.
-            if (snapshot) snapshot.priorityRoomIds = [...this.roomsShownFirst];
+            // The room and Space the app opens at start are shown before the rest, then the calls people are in, so a
+            // voice channel does not look empty until its turn comes.
+            if (snapshot) snapshot.priorityRoomIds = [...this.roomsShownFirst, ...roomsInCall(snapshot.rooms)];
             return snapshot;
         };
     }
