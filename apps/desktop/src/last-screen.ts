@@ -1,8 +1,10 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { readFile, rename, rm, writeFile } from "node:fs/promises";
-import type { BrowserWindow } from "electron";
+import { screen, type BrowserWindow } from "electron";
 
 import type Store from "./store.js";
+import { DESKTOP_SHELL_CONTROLS_HEIGHT_PX } from "./desktop-shell-titlebar.js";
+import { drawWindowButtons, windowButtonTargets, type WindowButtonColors } from "./window-buttons.js";
 
 /** The secret that the picture is encrypted with. */
 const KEY_NAME = "last-screen-key";
@@ -34,7 +36,7 @@ const TARGETS_SCRIPT = "window.electron?.pictureTargets?.() ?? []";
  * A picture as it is kept: a header of 32-bit little-endian numbers (this magic number, width, height, flags, and the
  * window's place), and then its BGRA pixels in runs. A run is a count, whose top bit says whether one pixel follows
  * that many times or that many different pixels do. A window is mostly flat colours, so this is small, and both this
- * and native/aether-launcher.c, which draws it before the app is up, are done with it in a few milliseconds.
+ * and native/aether-picture.h, which draws it before the app is up, are done with it in a few milliseconds.
  */
 const PICTURE_MAGIC = 0x31534c41;
 const HEADER_NUMBERS = 6;
@@ -165,11 +167,13 @@ export class LastScreen {
      * @param file - Where the picture is kept.
      * @param store - The desktop store, for the key and for whether screenshots are allowed.
      * @param shareKey - Gives the launcher the key, or takes it back.
+     * @param buttonColors - The colours of the buttons that the system draws over the page, if it does.
      */
     public constructor(
         private readonly file: string,
         private readonly store: SecretStore,
         private readonly shareKey: (key: Buffer | undefined) => void = () => {},
+        private readonly buttonColors: () => WindowButtonColors | undefined = () => undefined,
     ) {
         LastScreen.internalInstance = this;
     }
@@ -263,6 +267,17 @@ export class LastScreen {
             const bounds = window.getContentBounds();
             place.x = Math.round(bounds.x * scaleFactor);
             place.y = Math.round(bounds.y * scaleFactor);
+        }
+        if (process.platform === "win32") {
+            const { x, y } = screen.dipToScreenRect(window, window.getContentBounds());
+            place.x = x;
+            place.y = y;
+            const colors = window.isFullScreen() ? undefined : this.buttonColors();
+            if (colors) {
+                const height = DESKTOP_SHELL_CONTROLS_HEIGHT_PX;
+                drawWindowButtons(pixels, width, scaleFactor, height, window.isMaximized(), colors);
+                targets.push(...windowButtonTargets(width, scaleFactor, height));
+            }
         }
         return encodePicture(pixels, width, height, place, targets);
     }

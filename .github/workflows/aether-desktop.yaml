@@ -172,6 +172,9 @@ jobs:
             - name: Test the Windows controller helper's protocol
               if: matrix.platform == 'win'
               run: pnpm --dir apps/desktop exec vitest run src/remote-play-pads.test.ts
+            - name: Test the Windows launcher
+              if: matrix.platform == 'win'
+              run: pnpm --dir apps/desktop exec vitest run src/launcher-windows.test.ts
             - name: Fetch the game list for activity detection
               # Off until the repository variables are set; the build then ships without a list.
               env:

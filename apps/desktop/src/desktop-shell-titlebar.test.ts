@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
     DESKTOP_SHELL_CONTROLS_HEIGHT_PX,
+    getDesktopShellTitleBarColors,
     getDesktopShellTitleBarOptions,
     setDesktopShellTitleBarColors,
 } from "./desktop-shell-titlebar.js";
@@ -38,6 +39,20 @@ describe("setDesktopShellTitleBarColors", () => {
             color: "rgb(255, 255, 255)",
             symbolColor: "rgb(76, 80, 112)",
         });
+    });
+    it("remembers the colours in use, for as long as the window is there", () => {
+        const { titleBarOverlay } = getDesktopShellTitleBarOptions(shell, "win32");
+        expect(titleBarOverlay).toMatchObject(getDesktopShellTitleBarColors(shell, "win32")!);
+        setDesktopShellTitleBarColors({ setTitleBarOverlay: vi.fn() }, shell, "win32", "#ffffff", "#4c5070");
+        expect(getDesktopShellTitleBarColors(shell, "win32")).toEqual({ color: "#ffffff", symbolColor: "#4c5070" });
+        getDesktopShellTitleBarOptions(shell, "win32");
+        expect(titleBarOverlay).toMatchObject(getDesktopShellTitleBarColors(shell, "win32")!);
+    });
+    it.each([
+        [{}, "win32"],
+        [shell, "darwin"],
+    ] as const)("has no colours where the shell draws no controls", (config, platform) => {
+        expect(getDesktopShellTitleBarColors(config, platform)).toBeUndefined();
     });
     it.each([
         [{}, "linux"],

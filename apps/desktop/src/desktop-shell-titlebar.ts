@@ -1,12 +1,28 @@
 import type { BrowserWindow, BrowserWindowConstructorOptions } from "electron";
 
 import type { ConfigOptions } from "./config.js";
+import type { WindowButtonColors } from "./window-buttons.js";
 
 /**
  * Height of the window controls, matching the desktop shell's header row (`--mx-desktop-shell-header-height`
  * less its 1px border) so the controls sit inside it.
  */
 export const DESKTOP_SHELL_CONTROLS_HEIGHT_PX = 48;
+
+/** Aether's dark header surface and muted text (Órbita and Lunar), the shell's default theme. */
+const DEFAULT_COLORS: WindowButtonColors = { color: "#12142a", symbolColor: "#9a9cc0" };
+
+/** The colours that the window's controls have now. */
+let currentColors = DEFAULT_COLORS;
+
+/** The colours of the window's controls, or nothing if the shell does not draw them. */
+export function getDesktopShellTitleBarColors(
+    config: Pick<ConfigOptions, "features">,
+    platform: NodeJS.Platform,
+): WindowButtonColors | undefined {
+    if (!config.features?.feature_desktop_shell || (platform !== "linux" && platform !== "win32")) return undefined;
+    return currentColors;
+}
 
 /**
  * Window options for the desktop shell on Linux and Windows. It replaces the system title bar with Electron's
@@ -18,10 +34,10 @@ export function getDesktopShellTitleBarOptions(
     platform: NodeJS.Platform,
 ): Pick<BrowserWindowConstructorOptions, "titleBarStyle" | "titleBarOverlay"> {
     if (!config.features?.feature_desktop_shell || (platform !== "linux" && platform !== "win32")) return {};
+    currentColors = DEFAULT_COLORS;
     return {
         titleBarStyle: "hidden",
-        // Aether's dark header surface and muted text (Órbita and Lunar), the shell's default theme.
-        titleBarOverlay: { color: "#12142a", symbolColor: "#9a9cc0", height: DESKTOP_SHELL_CONTROLS_HEIGHT_PX },
+        titleBarOverlay: { ...DEFAULT_COLORS, height: DESKTOP_SHELL_CONTROLS_HEIGHT_PX },
     };
 }
 
@@ -42,5 +58,6 @@ export function setDesktopShellTitleBarColors(
         return !!rgb && rgb.slice(1).every((channel) => Number(channel) <= 255);
     };
     if (!isColor(color) || !isColor(symbolColor)) return;
-    window.setTitleBarOverlay({ color, symbolColor });
+    currentColors = { color, symbolColor };
+    window.setTitleBarOverlay(currentColors);
 }

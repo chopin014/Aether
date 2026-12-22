@@ -67,7 +67,13 @@ import { setupSiteView } from "./site-view.js";
 import { setupDirectShare } from "./direct-share.js";
 import { handleWindowClose, revealMainWindow } from "./window-close.js";
 import { showAtStartup, WindowReveal } from "./window-reveal.js";
-import { LastScreen, type LastScreenForPage, type PictureClick, pictureTargets } from "./last-screen.js";
+import {
+    LastScreen,
+    type LastScreenForPage,
+    type PictureClick,
+    type PictureTarget,
+    pictureTargets,
+} from "./last-screen.js";
 import { Launcher, type OpenRequest } from "./launcher.js";
 import { type RendererRecovery, setupRendererRecovery } from "./renderer-recovery.js";
 import { getBuildConfig } from "./build-config.js";
@@ -84,8 +90,11 @@ import { getArgs, isDefaultProfile } from "./args.js";
 import { devToolsAllowed } from "./devtools-policy.js";
 import { type ConfigOptions, loadConfig } from "./config.js";
 import { setupGlobalShortcuts } from "./global-shortcuts/setupGlobalShortcuts.js";
-import { getDesktopShellTitleBarOptions } from "./desktop-shell-titlebar.js";
+import { PictureButtons } from "./picture-buttons.js";
+import { isWindowButton, windowButtonAt } from "./window-buttons.js";
+import { getDesktopShellTitleBarColors, getDesktopShellTitleBarOptions } from "./desktop-shell-titlebar.js";
 import { setupGracefulQuit } from "./graceful-quit.js";
+import { useLauncherInShortcuts } from "./windows-shortcuts.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -122,13 +131,42 @@ async function configureSentry(): Promise<void> {
 
 global.appQuitting = false;
 
-// The small program that opens the app on Linux: see launcher.ts.
-const launcher = process.platform === "linux" ? new Launcher(path.join(args.userDataPath, "launcher")) : undefined;
+// The small program that opens the app on Linux and Windows: see launcher.ts.
+const launcherFolder = path.join(args.userDataPath, "launcher");
+let launcher: Launcher | undefined;
+if (process.platform === "linux") launcher = new Launcher(launcherFolder);
+if (process.platform === "win32") {
+    const program = path.join(process.resourcesPath, "native", "launcher", "aether-launcher.exe");
+    launcher = new Launcher(launcherFolder, program);
+}
 
 // Clicks on the launcher's cover are for the page, which carries them out once the app is there: see preload.cts.
 const coverClicks: PictureClick[] = [];
 let sendCoverClick = (click: PictureClick): void => void coverClicks.push(click);
-if (launcher) launcher.onClick = (x, y): void => sendCoverClick({ x, y, at: Date.now() });
+
+// The window's buttons in the cover's picture are not in the page, so their clicks are for the window.
+const pictureWindowButtons = Promise.withResolvers<PictureTarget[]>();
+const pictureButtons = new PictureButtons(
+    {
+        minimize: () => global.mainWindow?.minimize(),
+        maximize: () => {
+            if (global.mainWindow?.isMaximized()) global.mainWindow.unmaximize();
+            else global.mainWindow?.maximize();
+        },
+        close: () => global.mainWindow?.close(),
+    },
+    () => launcher?.uncover(),
+);
+if (launcher) {
+    launcher.onClick = (x, y): void => {
+        const click = { x, y, at: Date.now() };
+        void pictureWindowButtons.promise.then((targets) => {
+            const button = windowButtonAt(targets, click);
+            if (button) pictureButtons.press(button);
+            else sendCoverClick(click);
+        });
+    };
+}
 
 /** How long the window manager may take to bring the window in, which the launcher's cover hides. */
 const WINDOW_ANIMATION_MS = 400;
@@ -141,6 +179,9 @@ const CLOSE_PICTURE_TIMEOUT_MS = 150;
 
 /** How long after the window is ready the app registers itself as the handler for its links. */
 const PROTOCOL_REGISTRATION_DELAY_MS = 5000;
+
+/** The same for looking at its shortcuts on Windows. */
+const SHORTCUTS_DELAY_MS = 6000;
 
 const exitShortcuts: Array<(input: Input, platform: string) => boolean> = [
     (input, platform): boolean => platform !== "darwin" && input.alt && input.key.toUpperCase() === "F4",
@@ -275,8 +316,9 @@ function openForLauncher({ args: launchArgs, workingDirectory }: OpenRequest): b
     const profile = protocolHandler.getProfileFromDeeplink(launchArgs);
     if (profile && profile !== args.userDataPath) return false;
     // On Wayland, a window that is already there only comes to the front with the permission that the desktop gave the
-    // launcher, which Chromium takes from a second instance.
-    if (window.isVisible() && !window.isFocused() && process.env.XDG_SESSION_TYPE !== "x11") return false;
+    // launcher, which Chromium takes from a second instance. On Windows the launcher passes its permission on itself.
+    const wayland = process.platform === "linux" && process.env.XDG_SESSION_TYPE !== "x11";
+    if (wayland && window.isVisible() && !window.isFocused()) return false;
     app.emit("second-instance", {}, [process.execPath, ...launchArgs], workingDirectory);
     return true;
 }
@@ -431,6 +473,7 @@ app.on("ready", async () => {
             void whenAppIsShown().then(() =>
                 launcher?.shareKey(key, store.get("safeStorageBackend") === "gnome_libsecret"),
             ),
+        () => getDesktopShellTitleBarColors(config, process.platform),
     );
     void whenAppIsShown().then(() => launcher?.finishForgetting());
     // Whatever it asks must not be under the launcher's cover.
@@ -440,6 +483,9 @@ app.on("ready", async () => {
     let lastPicture: Promise<Buffer | undefined> | undefined = storageReady.then(
         (ready) => (ready && !args.hidden ? lastScreen.read() : undefined),
         () => undefined,
+    );
+    void lastPicture.then((picture) =>
+        pictureWindowButtons.resolve(picture ? pictureTargets(picture).filter(isWindowButton) : []),
     );
 
     // A downloaded AppImage has no launcher, so without one the browser cannot hand sign-in links back to the app.
@@ -490,7 +536,9 @@ app.on("ready", async () => {
     const showWindow = (): void => {
         const mainWindow = global.mainWindow;
         windowShownAt = Date.now();
-        if (mainWindow) showAtStartup(mainWindow, !!args.hidden, () => mainWindowState.manage(mainWindow));
+        const hidden = !!args.hidden || pictureButtons.keepHidden;
+        if (mainWindow) showAtStartup(mainWindow, hidden, () => mainWindowState.manage(mainWindow));
+        pictureButtons.reach("window");
     };
     const onPageShown = (): void => {
         pageShown = true;
@@ -499,7 +547,13 @@ app.on("ready", async () => {
         // The page has taken the picture away already, unless it never said it was ready.
         global.mainWindow?.webContents.send("last-screen-over");
         // The page still has to reach the display.
-        setTimeout(() => launcher?.uncover(), Math.max(100, windowShownAt + WINDOW_ANIMATION_MS - Date.now()));
+        setTimeout(
+            () => {
+                launcher?.uncover();
+                pictureButtons.reach("page");
+            },
+            Math.max(100, windowShownAt + WINDOW_ANIMATION_MS - Date.now()),
+        );
 
         // Registering for links waits on the desktop's settings tools, which can be slow on a busy computer: do it
         // once the window is up instead of while it loads.
@@ -512,6 +566,11 @@ app.on("ready", async () => {
                 }
             }, PROTOCOL_REGISTRATION_DELAY_MS),
         );
+
+        if (launcher && process.platform === "win32" && app.isPackaged && isDefaultProfile(args.userDataPath)) {
+            const { program } = launcher;
+            setTimeout(() => useLauncherInShortcuts(program), SHORTCUTS_DELAY_MS);
+        }
 
         // Updates are looked for once the app is up: the updater takes a while to load, and nothing on the first
         // screen needs it.
@@ -551,7 +610,7 @@ app.on("ready", async () => {
         lastPicture = undefined;
         const picture = await reading;
         if (pageShown) return undefined;
-        const targets = picture ? pictureTargets(picture) : [];
+        const targets = picture ? pictureTargets(picture).filter((target) => !isWindowButton(target)) : [];
         sendCoverClick = (click): void => {
             if (!mainWebContents.isDestroyed()) mainWebContents.send("last-screen-clicked", click);
         };
@@ -722,6 +781,7 @@ app.on("ready", async () => {
             console.error("Could not create the tray icon", e);
         }
     }
+    pictureButtons.reach("tray");
 });
 
 app.on("window-all-closed", () => {

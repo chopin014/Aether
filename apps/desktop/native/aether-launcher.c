@@ -34,10 +34,8 @@
 #include <X11/Xutil.h>
 #include <X11/extensions/XShm.h>
 
-#define KEY_BYTES 32
-#define IV_BYTES 12
-#define TAG_BYTES 16
-#define MAX_PIXELS (16384u * 8640u)
+#include "aether-picture.h"
+
 /** The app starts and takes over long before these, unless something is wrong. */
 #define START_TIMEOUT_MS 10000
 #define COVER_TIMEOUT_MS 12000
@@ -45,21 +43,6 @@
 #define PICTURE_TIMEOUT_MS 1500
 #define CONNECT_INTERVAL_MS 15
 #define STRIP_LINES 88
-
-/** What the picture starts with. The same as PictureHeader in src/last-screen.ts. */
-struct header {
-    uint32_t magic, width, height, flags;
-    int32_t x, y;
-};
-#define MAGIC 0x31534c41u // "ALS1"
-#define FLAG_MAXIMIZED 1u
-#define FLAG_PLACED 2u // x and y are where the window was, which only X11 tells
-
-struct picture {
-    struct header header;
-    const uint8_t *runs;
-    size_t runs_size;
-};
 
 static char folder[PATH_MAX];
 
@@ -350,16 +333,10 @@ static bool load_picture(struct picture *picture) {
     if (!read_key(key)) return false;
     size_t size = 0;
     uint8_t *data = read_file("../last-screen", &size);
-    bool ready = data && size > IV_BYTES + TAG_BYTES + sizeof(struct header) && decrypt(data, size, key);
+    bool ready = data && size > IV_BYTES + TAG_BYTES && decrypt(data, size, key);
     explicit_bzero(key, sizeof key);
     if (!ready) return false;
-    data += IV_BYTES + TAG_BYTES;
-    size -= IV_BYTES + TAG_BYTES;
-    memcpy(&picture->header, data, sizeof picture->header);
-    picture->runs = data + sizeof picture->header;
-    picture->runs_size = size - sizeof picture->header;
-    const struct header *h = &picture->header;
-    return h->magic == MAGIC && h->width > 0 && h->height > 0 && h->width <= 16384 && h->height <= 8640;
+    return read_picture(data + IV_BYTES + TAG_BYTES, size - IV_BYTES - TAG_BYTES, picture);
 }
 
 // --- Its colours ---
@@ -430,59 +407,6 @@ static bool find_shown_levels(uint8_t levels[256]) {
         double level = i / 255.0;
         double light = level <= 0.04045 ? level / 12.92 : pow((level + 0.055) / 1.055, 2.4);
         levels[i] = (uint8_t)lround(255 * pow(light, 1 / 2.2));
-    }
-    return true;
-}
-
-static uint32_t shown_pixel(uint32_t pixel, const uint8_t levels[256]) {
-    return (uint32_t)levels[pixel & 255] | (uint32_t)levels[pixel >> 8 & 255] << 8 |
-           (uint32_t)levels[pixel >> 16 & 255] << 16 | (pixel & 0xff000000u);
-}
-
-/** How far the picture has been written out. All zero but for `in`, `end` and `levels` at the start. */
-struct drawing {
-    const uint8_t *in, *end;
-    /** The level to show each level of a colour with, if they are not the same. */
-    const uint8_t *levels;
-    /** What is left of the run that the last pixels were from. */
-    uint32_t left_in_run;
-    bool repeated;
-    uint32_t pixel;
-};
-
-/**
- * Write the next `left` pixels of the picture out. They are kept as runs: a 32-bit count, whose top bit says whether
- * one pixel follows that many times or that many different pixels do. False if there are not that many.
- */
-static bool draw(struct drawing *from, uint32_t *out, size_t left) {
-    while (left > 0) {
-        if (from->left_in_run == 0) {
-            uint32_t count;
-            if (from->end - from->in < 8) return false;
-            memcpy(&count, from->in, 4);
-            from->in += 4;
-            from->repeated = count >> 31;
-            from->left_in_run = count & 0x7fffffffu;
-            if (from->left_in_run == 0) return false;
-            if (from->repeated) {
-                memcpy(&from->pixel, from->in, 4);
-                if (from->levels) from->pixel = shown_pixel(from->pixel, from->levels);
-                from->in += 4;
-            } else if ((size_t)(from->end - from->in) / 4 < from->left_in_run) {
-                return false;
-            }
-        }
-        uint32_t count = from->left_in_run < left ? from->left_in_run : (uint32_t)left;
-        if (from->repeated) {
-            for (uint32_t i = 0; i < count; i++) out[i] = from->pixel;
-        } else {
-            memcpy(out, from->in, (size_t)count * 4);
-            for (uint32_t i = 0; from->levels && i < count; i++) out[i] = shown_pixel(out[i], from->levels);
-            from->in += (size_t)count * 4;
-        }
-        out += count;
-        left -= count;
-        from->left_in_run -= count;
     }
     return true;
 }

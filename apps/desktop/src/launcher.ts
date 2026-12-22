@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import path from "node:path";
@@ -35,11 +36,12 @@ async function replaceFile(file: string, content: Buffer | string, mode: number)
 }
 
 /**
- * The app's side of its Linux launcher, native/aether-launcher.c: the small program that desktop entries run. It opens
- * the app that is running, or else starts it and covers its window with a picture of the last screen until the app
- * is up.
+ * The app's side of its launcher: the small program that desktop entries on Linux (native/aether-launcher.c) and
+ * shortcuts on Windows (native/aether-launcher-windows.c) run. It opens the app that is running, or else starts it and
+ * covers its window with a picture of the last screen until the app is up.
  *
- * It lives in a folder of its own outside the app, because an AppImage takes a while to open and is one file.
+ * On Linux it lives in a folder of its own outside the app, because an AppImage takes a while to open and is one file.
+ * On Windows it stays where the app is installed, and only its files are in that folder.
  */
 export class Launcher {
     private server?: Server;
@@ -54,14 +56,13 @@ export class Launcher {
     public onClick?: (x: number, y: number) => void;
 
     /**
-     * @param folder - Where the launcher and its files are, in the app's own data folder.
+     * @param folder - Where the launcher's files are, in the app's own data folder.
+     * @param program - The launcher itself. It is in the folder once {@link install} is done, if left out.
      */
-    public constructor(private readonly folder: string) {}
-
-    /** The launcher itself, once {@link install} is done. */
-    public get program(): string {
-        return path.join(this.folder, PROGRAM);
-    }
+    public constructor(
+        private readonly folder: string,
+        public readonly program = path.join(folder, PROGRAM),
+    ) {}
 
     /**
      * Put the launcher in place, or update it.
@@ -87,9 +88,11 @@ export class Launcher {
      */
     public async listen(open: (request: OpenRequest) => boolean): Promise<void> {
         await mkdir(this.folder, { recursive: true, mode: 0o700 });
-        const file = path.join(this.folder, "socket");
+        const windows = process.platform === "win32";
+        // Windows has no sockets in folders. The name is another one each time, so that no other program can have it.
+        const file = windows ? `\\\\.\\pipe\\aether-launcher-${randomUUID()}` : path.join(this.folder, "socket");
         // Only one app runs for each folder, so one that is still there is from an app that crashed.
-        await rm(file, { force: true });
+        if (!windows) await rm(file, { force: true });
         const server = createServer((socket) => this.onConnection(socket, open));
         this.server = server;
         await new Promise<void>((resolve, reject) => {
@@ -99,7 +102,8 @@ export class Launcher {
         server.on("error", (e) => console.warn("Lost the launcher's socket", e));
         // The app does not stay open for it.
         server.unref();
-        await chmod(file, 0o600);
+        if (windows) await replaceFile(path.join(this.folder, "pipe"), file, 0o600);
+        else await chmod(file, 0o600);
     }
 
     /** Whether a launcher covers the window right now. */
@@ -110,7 +114,8 @@ export class Launcher {
     /** Take the cover off the window: it now shows the app. */
     public uncover(): void {
         this.uncovered = true;
-        for (const cover of this.covers) cover.end();
+        // At once: Windows would otherwise wait a moment for the launcher to close its end.
+        for (const cover of this.covers) cover.destroy();
         this.covers.clear();
     }
 
@@ -150,7 +155,11 @@ export class Launcher {
     /** Run the launcher. False if it could not do what it was asked. */
     private runProgram(option: string, input?: Buffer): Promise<boolean> {
         return new Promise((resolve) => {
-            const child = spawn(this.program, [option], { stdio: ["pipe", "ignore", "ignore"] });
+            const child = spawn(this.program, [option], {
+                stdio: ["pipe", "ignore", "ignore"],
+                // For the Windows one, which is not in the folder itself.
+                env: { ...process.env, AETHER_LAUNCHER_FOLDER: this.folder },
+            });
             // It may not be there, such as in a package without it. Then it has no key either.
             child.on("error", () => resolve(true));
             child.on("exit", (code) => resolve(code === 0));
