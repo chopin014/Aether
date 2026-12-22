@@ -42,6 +42,7 @@ import SdkConfig from "./SdkConfig";
 import { setDeviceIsolationMode } from "./settings/controllers/DeviceIsolationModeController.ts";
 import { initialiseDehydrationIfEnabled } from "./utils/device/dehydration";
 import { LegacyCryptoStoreError } from "./utils/LegacyCryptoStoreError.ts";
+import { keepServerVersions, lastServerVersions } from "./utils/lastServerVersions";
 import { markStartup } from "./performance/StartupTimings";
 import { parseQsFromFragment } from "./vector/url_utils";
 
@@ -118,6 +119,13 @@ export interface IMatrixClientPeg {
     start(opts?: MatrixClientPegAssignOpts): Promise<void>;
 
     /**
+     * Whether cross-signing was ready on this device before its client started syncing, which this device can say
+     * without the server. Once sync starts, the same question waits for the user's devices to be fetched again.
+     * @returns False when it was not ready or could not be asked, so ask again before acting on that.
+     */
+    crossSigningReadyBeforeSync(): Promise<boolean>;
+
+    /**
      * If we've registered a user ID we set this to the ID of the
      * user we've just registered. If they then go & log in, we
      * can send them to the welcome user (obviously this doesn't
@@ -167,6 +175,7 @@ class MatrixClientPegClass implements IMatrixClientPeg {
     private justRegisteredUserId: string | null = null;
     // The client whose Rust crypto last started with its IndexedDB store.
     private persistentCryptoClient?: MatrixClient;
+    private crossSigningReady?: Promise<boolean>;
 
     public get(): MatrixClient | null {
         return this.matrixClient;
@@ -181,12 +190,17 @@ class MatrixClientPegClass implements IMatrixClientPeg {
 
     public set(client: MatrixClient): void {
         this.matrixClient = client;
+        this.crossSigningReady = undefined;
     }
 
     public unset(): void {
         this.matrixClient = null;
 
         MatrixActionCreators.stop();
+    }
+
+    public async crossSigningReadyBeforeSync(): Promise<boolean> {
+        return (await this.crossSigningReady) ?? false;
     }
 
     public setJustRegisteredUserId(uid: string | null): void {
@@ -284,10 +298,13 @@ class MatrixClientPegClass implements IMatrixClientPeg {
         }
 
         // The SDK needs server capabilities before starting sync. Fetch them while local stores
-        // open; getVersions shares its cached request with later SDK feature checks.
-        void this.matrixClient.getVersions().catch((error: unknown) => {
-            logger.warn("Unable to prefetch server versions; startup will retry", error);
-        });
+        // open; getVersions shares its cached request with later SDK feature checks. Where the server has answered
+        // before, sync starts from that answer instead of waiting for this one, which is kept for the next start.
+        const lastVersions = lastServerVersions(startingClient);
+        void startingClient.getVersions().then(
+            (versions) => keepServerVersions(startingClient, versions),
+            (error: unknown) => logger.warn("Unable to prefetch server versions; startup will retry", error),
+        );
         // Push rules must precede sync event processing, but can load alongside the local stores.
         // The SDK consumes this fresh result once; failures keep its normal startup retry path.
         const pushRulesReady = this.matrixClient.isGuest()
@@ -312,6 +329,7 @@ class MatrixClientPegClass implements IMatrixClientPeg {
         // Both sync protocols await the rules only before processing events, so stored data and the first request
         // never wait on a slow push rules response.
         opts.initialPushRulesPromise = pushRulesReady;
+        opts.lastServerVersions = lastVersions;
         // the react sdk doesn't work without this, so don't allow
         opts.pendingEventOrdering = PendingEventOrdering.Detached;
         opts.lazyLoadMembers = true;
@@ -658,6 +676,7 @@ class MatrixClientPegClass implements IMatrixClientPeg {
         }
 
         this.persistentCryptoClient = undefined;
+        this.crossSigningReady = undefined;
         const client = this.matrixClient;
         await client.initRustCrypto({
             // Explicit: only a crypto store that outlives the page lets a sliding sync position be resumed.
@@ -673,6 +692,10 @@ class MatrixClientPegClass implements IMatrixClientPeg {
 
         StorageManager.setCryptoInitialised(true);
         this.persistentCryptoClient = this.matrixClient;
+        // Only a device that has to be verified asks this at start.
+        if (SdkConfig.get("force_verification") && localStorage.getItem("force_verification_on_at_login")) {
+            this.crossSigningReady = isCrossSigningReady(client);
+        }
 
         setDeviceIsolationMode(this.matrixClient, SettingsStore.getValue("feature_exclude_insecure_devices"));
 
@@ -713,6 +736,16 @@ class MatrixClientPegClass implements IMatrixClientPeg {
             await this.matrixClient!.setSyncPresence(readPresencePreference(this.matrixClient!));
         }
         logger.log(`MatrixClientPeg: MatrixClient started`);
+    }
+}
+
+/** Whether a client's cross-signing is ready; false when that cannot be told, such as while offline. */
+async function isCrossSigningReady(client: MatrixClient): Promise<boolean> {
+    try {
+        return (await client.getCrypto()?.isCrossSigningReady()) ?? false;
+    } catch (error) {
+        logger.warn("Could not tell whether cross-signing was ready before syncing", error);
+        return false;
     }
 }
 
