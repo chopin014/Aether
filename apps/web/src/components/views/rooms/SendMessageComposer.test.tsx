@@ -278,6 +278,10 @@ describe("<SendMessageComposer/>", () => {
                 const { container } = getComponent();
                 const editor = container.querySelector<HTMLElement>(".mx_BasicMessageComposer_input")!;
                 document.getSelection()!.collapse(editor, 0);
+                // The dispatcher is stubbed in these tests, so the payloads go through the real one.
+                spyDispatcher.mockImplementation((payload, sync) =>
+                    Object.getPrototypeOf(defaultDispatcher).dispatch.call(defaultDispatcher, payload, sync),
+                );
                 act(() => insertTypedText("hi"));
                 expect(container.textContent).toBe("Draft hi");
                 expect(document.activeElement).toBe(editor);
