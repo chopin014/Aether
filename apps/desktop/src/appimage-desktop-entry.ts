@@ -25,13 +25,13 @@ export async function registerLinuxSignInHandler(protocol: string, desktopName: 
 /** Key marking desktop entries that Aether wrote for itself and may rewrite. */
 const MANAGED_KEY = "X-Aether-AppImage";
 
-/** Where and how to register a running AppImage with the desktop. */
+/** Where and how to register the running app with the desktop. */
 export interface AppImageDesktopEntryOptions {
-    /** Absolute path of the running AppImage file (the `APPIMAGE` environment variable). */
-    appImagePath: string;
-    /** The program to run instead of the AppImage, which starts it. */
+    /** Absolute path of the running AppImage file (the `APPIMAGE` environment variable), or of an installed app. */
+    appPath: string;
+    /** The program to run instead of the app, which starts it. */
     launcherPath?: string;
-    /** Icon inside the mounted AppImage. */
+    /** Icon inside the app. */
     iconSource: string;
     /** The user's data directory, `$XDG_DATA_HOME` or `~/.local/share`. */
     dataHome: string;
@@ -100,6 +100,9 @@ async function writeIfChanged(file: string, content: Buffer): Promise<void> {
  * Registers a running AppImage with the desktop: a launcher in the application menu, the taskbar icon and the
  * handler for sign-in and Matrix links. An AppImage registers nothing when downloaded, and updates can rename the file, so
  * this runs on every launch and rewrites the entry whenever the AppImage path changes.
+ *
+ * An installed package such as the .deb has an entry of its own for all of this. It gets one here only to start the
+ * launcher, which the desktop uses instead. The desktop ignores it once the package is removed, because of its TryExec.
  * @returns whether the entry now points at this AppImage. False when a working launcher from elsewhere was kept.
  */
 export async function registerAppImageDesktopEntry(options: AppImageDesktopEntryOptions): Promise<boolean> {
@@ -117,8 +120,8 @@ export async function registerAppImageDesktopEntry(options: AppImageDesktopEntry
         "Type=Application",
         "Name=Aether",
         "Comment=Matrix messaging and calls",
-        `Exec=${desktopQuote(options.launcherPath ?? options.appImagePath)} %U`,
-        `TryExec=${desktopValue(options.appImagePath)}`,
+        `Exec=${desktopQuote(options.launcherPath ?? options.appPath)} %U`,
+        `TryExec=${desktopValue(options.appPath)}`,
         `Icon=${desktopValue(iconPath)}`,
         "Terminal=false",
         "Categories=Network;InstantMessaging;Chat;",

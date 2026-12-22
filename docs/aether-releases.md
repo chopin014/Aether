@@ -81,8 +81,10 @@ An AppImage registers itself with the desktop on every launch. It writes `~/.loc
 and its icon, so the app appears in the menu and the taskbar shows its icon. Linux builds register the sign-in
 handler directly with GIO or, if that fails, `xdg-mime`. This lets browsers return sign-in links before the desktop
 indexes the launcher. Rewriting the launcher keeps it pointing at the AppImage after an update renames the file. A working
-launcher made by `install-aether-appimage.ts` is left unchanged. When the `.deb` build runs, it removes a launcher an
-AppImage wrote, because that copy would hide the system launcher.
+launcher made by `install-aether-appimage.ts` is left unchanged. The `.deb` build writes the same file, so that the menu
+starts the small program that shows the last screen at once instead of the app itself. The desktop ignores the file once
+the package is removed. If that program cannot be put in place, the `.deb` build removes a launcher an AppImage wrote,
+because that copy would hide the system launcher.
 
 The first updater-enabled build must be installed manually by users who already have an older Aether build. After that
 one upgrade, the app can find published stable releases through GitHub. Windows installers install per-user to avoid

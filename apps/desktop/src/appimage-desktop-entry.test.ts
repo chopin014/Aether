@@ -18,9 +18,9 @@ describe("registerAppImageDesktopEntry", () => {
     const entryPath = (): string => path.join(dataHome, "applications/aether.desktop");
     const iconPath = (): string => path.join(dataHome, "icons/hicolor/512x512/apps/aether.png");
 
-    const register = (appImagePath: string): Promise<boolean> =>
+    const register = (appPath: string): Promise<boolean> =>
         registerAppImageDesktopEntry({
-            appImagePath,
+            appPath,
             iconSource,
             dataHome,
             desktopName: "aether.desktop",
@@ -64,7 +64,7 @@ describe("registerAppImageDesktopEntry", () => {
 
     it("runs the program that opens the app at once, and still goes away with the AppImage", async () => {
         await registerAppImageDesktopEntry({
-            appImagePath: "/opt/Aether.AppImage",
+            appPath: "/opt/Aether.AppImage",
             launcherPath: "/home/user/.config/Aether/launcher/aether-launcher",
             iconSource,
             dataHome,
@@ -142,7 +142,7 @@ describe("removeAppImageDesktopEntry", () => {
         const iconSource = path.join(dataHome, "source.png");
         await writeFile(iconSource, "png bytes");
         await registerAppImageDesktopEntry({
-            appImagePath: "/home/user/Aether.AppImage",
+            appPath: "/home/user/Aether.AppImage",
             iconSource,
             dataHome,
             desktopName: "aether.desktop",

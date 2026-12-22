@@ -261,12 +261,12 @@ if (store.get("disableHardwareAcceleration")) {
  * Put the launcher in place for the next time.
  * @returns where it is, or nothing if the app has to be started without it.
  */
-async function installLauncher(appImage: string): Promise<string | undefined> {
+async function installLauncher(program: string): Promise<string | undefined> {
     // It starts the app without arguments, so with the usual profile.
     if (!launcher || !isDefaultProfile(args.userDataPath)) return undefined;
     try {
         await launcher.install(path.join(process.resourcesPath, "native", "launcher", "aether-launcher"), {
-            exec: appImage,
+            exec: program,
             args: [],
             env: mediaLaunchEnvironment(app.commandLine),
         });
@@ -455,24 +455,29 @@ app.on("ready", async () => {
 
     // A downloaded AppImage has no launcher, so without one the browser cannot hand sign-in links back to the app.
     // It must exist before the protocol handler registers it as the default for the app's links.
-    // A packaged install such as the .deb ships its own launcher, which an old AppImage launcher would hide.
+    // A packaged install such as the .deb ships its own menu entry, which one of an old AppImage would hide.
     const launcherReady = storageReady.then(
         async (ready) => {
             if (!ready || process.platform !== "linux" || !app.isPackaged) return;
             const dataHome = getXdgDataHome(process.env, homedir());
             try {
-                if (process.env.APPIMAGE) {
-                    const launcherPath = await installLauncher(process.env.APPIMAGE);
-                    if (launcherPath) await updateInstalledCommand(homedir(), launcherPath);
+                const appImagePath = process.env.APPIMAGE;
+                // A package's own menu entry starts the app itself, so the person gets one that starts the launcher.
+                // Only an installed app does this, not one that runs from elsewhere, such as unpacked.
+                const appPath = appImagePath ?? (process.execPath.startsWith("/opt/") ? process.execPath : undefined);
+                const launcherPath = appPath && (await installLauncher(appPath));
+                if (appImagePath && launcherPath) await updateInstalledCommand(homedir(), launcherPath);
+                if (appPath && (appImagePath || launcherPath)) {
                     await registerAppImageDesktopEntry({
-                        appImagePath: process.env.APPIMAGE,
+                        appPath,
                         launcherPath,
                         iconSource: await getIconPath(),
                         dataHome,
                         desktopName: buildConfig.desktopName,
                         protocols: [buildConfig.protocol, APP_LINK_PROTOCOL],
                     });
-                } else {
+                } else if (isDefaultProfile(args.userDataPath)) {
+                    // With another profile, the entry there may be the usual profile's one.
                     await removeAppImageDesktopEntry(dataHome, buildConfig.desktopName);
                 }
                 // Start before the sign-in page loads without blocking startup on desktop settings tools.
