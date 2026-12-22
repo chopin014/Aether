@@ -61,7 +61,7 @@ exports[`<TextualBody /> > renders formatted m.text correctly > linkification is
       </div>
     </pre>
     <button
-      aria-labelledby="react-use-id-1"
+      aria-label="Copy"
       class="_icon-button mx_EventTile_button mx_EventTile_copyButton"
       data-kind="primary"
       role="button"
@@ -296,7 +296,7 @@ exports[`<TextualBody /> > renders formatted m.text correctly > pills do not app
       </div>
     </pre>
     <button
-      aria-labelledby="react-use-id-1"
+      aria-label="Copy"
       class="_icon-button mx_EventTile_button mx_EventTile_copyButton"
       data-kind="primary"
       role="button"
@@ -511,7 +511,7 @@ num_sqrt = num **
       </svg>
     </button>
     <button
-      aria-labelledby="react-use-id-1"
+      aria-label="Copy"
       class="_icon-button mx_EventTile_button mx_EventTile_copyButton mx_EventTile_buttonBottom"
       data-kind="primary"
       role="button"

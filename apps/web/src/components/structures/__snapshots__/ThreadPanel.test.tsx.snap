@@ -6,7 +6,7 @@ exports[`ThreadPanel > Header > expect that All filter for ThreadPanelHeader pro
     class="mx_ThreadPanelHeader"
   >
     <button
-      aria-labelledby="react-use-id-1"
+      aria-label="Mark all as read"
       class="_icon-button"
       data-kind="primary"
       role="button"
@@ -87,7 +87,7 @@ exports[`ThreadPanel > Header > expect that My filter for ThreadPanelHeader prop
     class="mx_ThreadPanelHeader"
   >
     <button
-      aria-labelledby="react-use-id-1"
+      aria-label="Mark all as read"
       class="_icon-button"
       data-kind="primary"
       role="button"

@@ -3,8 +3,7 @@
 exports[`E2ePadlock > renders a 'DecryptionFailure' icon 1`] = `
 <div>
   <div
-    aria-label="State of the end-to-end encryption"
-    aria-labelledby="react-use-id-1"
+    aria-label="Unable to decrypt message"
     class="E2ePadlock-module_e2ePadlock E2ePadlock-module_decryptionFailure"
     data-e2e-icon="decryption_failure"
     data-testid="e2e-padlock"
@@ -29,8 +28,7 @@ exports[`E2ePadlock > renders a 'DecryptionFailure' icon 1`] = `
 exports[`E2ePadlock > renders a 'Normal' icon 1`] = `
 <div>
   <div
-    aria-label="State of the end-to-end encryption"
-    aria-labelledby="react-use-id-1"
+    aria-label="The authenticity of this message could not be guaranteed"
     class="E2ePadlock-module_e2ePadlock E2ePadlock-module_normal"
     data-e2e-icon="normal"
     data-testid="e2e-padlock"
@@ -60,8 +58,7 @@ exports[`E2ePadlock > renders a 'Normal' icon 1`] = `
 exports[`E2ePadlock > renders a 'Warning' icon 1`] = `
 <div>
   <div
-    aria-label="State of the end-to-end encryption"
-    aria-labelledby="react-use-id-1"
+    aria-label="This message was sent unencrypted"
     class="E2ePadlock-module_e2ePadlock E2ePadlock-module_warning"
     data-e2e-icon="warning"
     data-testid="e2e-padlock"

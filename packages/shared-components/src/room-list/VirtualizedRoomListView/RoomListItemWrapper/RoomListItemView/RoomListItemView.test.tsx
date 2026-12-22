@@ -262,10 +262,7 @@ describe("<RoomListItemView />", () => {
         const { container } = render(<DesktopSelectedChannel />);
         const invite = container.querySelector<HTMLButtonElement>('[aria-label="Invite people to boas-vindas"]')!;
         // Compound names an icon button by its tooltip, so the tooltip carries the channel's name too.
-        const labelledBy = invite.getAttribute("aria-labelledby");
-        if (labelledBy) {
-            expect(document.getElementById(labelledBy)?.textContent).toBe("Invite people to boas-vindas");
-        }
+        expect(invite).not.toHaveAttribute("aria-labelledby");
         invite.focus();
         await user.keyboard("{Enter}");
         expect(onInvite).toHaveBeenCalled();

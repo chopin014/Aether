@@ -13,7 +13,7 @@ exports[`WithPresenceIndicator > renders presence indicator with tooltip for DM 
         tabindex="0"
       >
         <div
-          aria-labelledby="react-use-id-1"
+          aria-label="Online"
           class="mx_PresenceIconView"
         >
           <svg
@@ -61,7 +61,7 @@ exports[`WithPresenceIndicator > renders presence indicator with tooltip for DM 
         tabindex="0"
       >
         <div
-          aria-labelledby="react-use-id-1"
+          aria-label="Offline"
           class="mx_PresenceIconView"
         >
           <svg
@@ -111,7 +111,7 @@ exports[`WithPresenceIndicator > renders presence indicator with tooltip for DM 
         tabindex="0"
       >
         <div
-          aria-labelledby="react-use-id-1"
+          aria-label="Away"
           class="mx_PresenceIconView"
         >
           <svg

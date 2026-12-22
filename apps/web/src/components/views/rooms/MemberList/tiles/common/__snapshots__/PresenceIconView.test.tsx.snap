@@ -6,7 +6,7 @@ exports[`<PresenceIconView/> > renders correctly for presence=busy 1`] = `
     tabindex="0"
   >
     <div
-      aria-labelledby="react-use-id-1"
+      aria-label="Busy"
       class="mx_PresenceIconView"
     >
       <svg
@@ -47,7 +47,7 @@ exports[`<PresenceIconView/> > renders correctly for presence=offline 1`] = `
     tabindex="0"
   >
     <div
-      aria-labelledby="react-use-id-1"
+      aria-label="Offline"
       class="mx_PresenceIconView"
     >
       <svg
@@ -88,7 +88,7 @@ exports[`<PresenceIconView/> > renders correctly for presence=online 1`] = `
     tabindex="0"
   >
     <div
-      aria-labelledby="react-use-id-1"
+      aria-label="Online"
       class="mx_PresenceIconView"
     >
       <svg
@@ -127,7 +127,7 @@ exports[`<PresenceIconView/> > renders correctly for presence=unavailable/unreac
     tabindex="0"
   >
     <div
-      aria-labelledby="react-use-id-1"
+      aria-label="Away"
       class="mx_PresenceIconView"
     >
       <svg
@@ -166,7 +166,7 @@ exports[`<PresenceIconView/> > renders correctly for presence=unavailable/unreac
     tabindex="0"
   >
     <div
-      aria-labelledby="react-use-id-1"
+      aria-label="Away"
       class="mx_PresenceIconView"
     >
       <svg
@@ -205,7 +205,7 @@ exports[`<PresenceIconView/> > renders the tooltip 1`] = `
     tabindex="0"
   >
     <div
-      aria-labelledby="react-use-id-1"
+      aria-label="Busy"
       class="mx_PresenceIconView"
     >
       <svg
