@@ -8,7 +8,7 @@
 
 // @vitest-environment happy-dom
 
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import React from "react";
 import { render, fireEvent, waitFor } from "test-utils-rtl";
 import fetchMock from "@fetch-mock/vitest";
@@ -25,6 +25,7 @@ vi.mock("../../../utils/FileDownloader");
 describe("<ImageView />", () => {
     afterEach(() => {
         vi.resetAllMocks();
+        vi.restoreAllMocks();
     });
 
     it("renders correctly", () => {
@@ -112,5 +113,76 @@ describe("<ImageView />", () => {
                 }),
             ),
         );
+    });
+
+    describe("with a preview", () => {
+        const preview = { src: "https://example.com/thumb.png", width: 800, height: 600 };
+        const props = {
+            src: "https://example.com/image.png",
+            width: 4000,
+            height: 3000,
+            thumbnailInfo: { positionX: 10, positionY: 20, width: 400, height: 300 },
+            preview,
+            onFinished: vi.fn(),
+        };
+
+        beforeEach(() => {
+            // The space for the picture: the largest it can be drawn is 2000 pixels wide
+            vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(2000);
+            vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(1800);
+        });
+
+        const previewImage = (container: HTMLElement): HTMLImageElement | null =>
+            container.querySelector<HTMLImageElement>(".mx_ImageView_preview");
+        const picture = (container: HTMLElement): HTMLImageElement =>
+            container.querySelector<HTMLImageElement>(".mx_ImageView_image")!;
+
+        function arrive(image: HTMLImageElement, width: number, height: number): void {
+            Object.defineProperty(image, "naturalWidth", { value: width });
+            Object.defineProperty(image, "naturalHeight", { value: height });
+            fireEvent.load(image);
+        }
+
+        it("shows it at the size of the picture before the picture arrives", () => {
+            const { container } = render(<ImageView {...props} />);
+            const { style } = picture(container);
+            expect(previewImage(container)!.src).toBe("https://example.com/thumb.png");
+            expect(previewImage(container)!.style.cssText).toBe(style.cssText);
+            expect([style.width, style.height]).toEqual(["4000px", "3000px"]);
+            expect(style.transform).toContain("scale(0.475)");
+            expect(style.transform).toContain("translateX(0px)");
+        });
+
+        it("puts the picture in its place, with the zoom kept", () => {
+            const { container, getByRole } = render(<ImageView {...props} />);
+            fireEvent.click(getByRole("button", { name: "Zoom in" }));
+            expect(picture(container).style.transform).toContain("scale(0.575)");
+
+            arrive(picture(container), 4000, 3000);
+
+            const { style } = picture(container);
+            expect(previewImage(container)).toBeNull();
+            expect(style.width).toBe("");
+            expect(style.transform).toContain("scale(0.575)");
+        });
+
+        it("fits the picture again when it is not the size the sender said", () => {
+            const { container } = render(<ImageView {...props} />);
+            arrive(picture(container), 8000, 6000);
+            expect(picture(container).style.transform).toContain("scale(0.2375)");
+        });
+
+        it.each([
+            ["no size", { width: undefined, height: undefined }],
+            ["a size of another shape", { width: 3000, height: 4000 }],
+            ["a size that makes no sense", { width: -4000, height: -3000 }],
+        ])("waits for the picture when the sender gave %s", (_name, size) => {
+            const { container } = render(<ImageView {...props} {...size} />);
+            expect(previewImage(container)).toBeNull();
+            expect(picture(container).style.transform).toContain("scale(0)");
+
+            arrive(picture(container), 4000, 3000);
+            expect(picture(container).style.transform).toContain("scale(0.475)");
+        });
     });
 });
