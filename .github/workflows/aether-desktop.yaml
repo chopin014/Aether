@@ -90,7 +90,7 @@ jobs:
                   install: false
             - name: Install native screen audio build dependencies
               if: runner.os == 'Linux'
-              run: sudo apt-get update && sudo apt-get install -y libpipewire-0.3-dev libpulse-dev
+              run: sudo apt-get update && sudo apt-get install -y libpipewire-0.3-dev libpulse-dev libx11-dev libxext-dev
             - run: pnpm install --frozen-lockfile
             - name: Typecheck desktop sources, tests, and scripts
               run: pnpm --dir apps/desktop run lint:types
