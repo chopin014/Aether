@@ -1,7 +1,7 @@
 import { logger } from "matrix-js-sdk/src/logger";
 
 /** A part of the first screen of someone signed in that is drawn on its own. */
-export type FirstScreenPart = "chats" | "room";
+export type FirstScreenPart = "chats" | "room" | "members";
 
 /**
  * How long the first screen of someone signed in waits for its parts, from when it starts showing, before it counts
@@ -28,6 +28,7 @@ export class FirstScreen {
     private told = false;
     private waitingFor?: Set<FirstScreenPart>;
     private drawn = new Set<FirstScreenPart>();
+    private readonly loading = new Set<FirstScreenPart>();
     private timer?: ReturnType<typeof setTimeout>;
 
     /**
@@ -57,7 +58,7 @@ export class FirstScreen {
         if (this.told || this.waitingFor) return;
         this.waitingFor = new Set(parts);
         this.timer = setTimeout(() => {
-            const missing = [...this.waitingFor!].filter((part) => !this.drawn.has(part));
+            const missing = [...[...this.waitingFor!].filter((part) => !this.drawn.has(part)), ...this.loading];
             logger.info(`First screen shown without ${missing.join(", ")}`);
             this.afterPaint();
         }, this.timeoutMs);
@@ -70,8 +71,21 @@ export class FirstScreen {
         this.check();
     }
 
+    /**
+     * A part that is on the first screen for some people only is loading. The screen waits for it until the returned
+     * function is called, when the part is drawn or gone. Without effect once the screen is shown.
+     */
+    public partLoading(part: FirstScreenPart): () => void {
+        this.loading.add(part);
+        return () => {
+            this.loading.delete(part);
+            this.check();
+        };
+    }
+
     private check(): void {
-        if (!this.waitingFor || [...this.waitingFor].some((part) => !this.drawn.has(part))) return;
+        if (!this.waitingFor || this.loading.size > 0 || [...this.waitingFor].some((part) => !this.drawn.has(part)))
+            return;
         this.afterPaint();
     }
 

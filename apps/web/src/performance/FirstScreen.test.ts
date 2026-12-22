@@ -56,6 +56,33 @@ describe("FirstScreen", () => {
         expect(tell).toHaveBeenCalledTimes(1);
     });
 
+    it("waits for a part that only some screens have while it loads", () => {
+        const tell = vi.fn();
+        const firstScreen = new FirstScreen(tell, 1000);
+
+        firstScreen.signedInScreenShowing(["chats"]);
+        const loaded = firstScreen.partLoading("members");
+        firstScreen.partDrawn("chats");
+        drawFrame();
+        expect(tell).not.toHaveBeenCalled();
+
+        loaded();
+        drawFrame();
+        expect(tell).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not wait longer than for the other parts while one loads", () => {
+        const tell = vi.fn();
+        const firstScreen = new FirstScreen(tell, 1000);
+
+        firstScreen.signedInScreenShowing(["chats"]);
+        firstScreen.partLoading("members");
+        firstScreen.partDrawn("chats");
+        vi.advanceTimersByTime(1000);
+        drawFrame();
+        expect(tell).toHaveBeenCalledTimes(1);
+    });
+
     it("tells the host with what it has when a part never comes", () => {
         const tell = vi.fn();
         const firstScreen = new FirstScreen(tell, 1000);

@@ -6,7 +6,7 @@ Please see LICENSE files in the repository root for full details.
 */
 
 import { Form } from "@vector-im/compound-web";
-import React, { type JSX, useCallback, useMemo } from "react";
+import React, { type JSX, useCallback, useLayoutEffect, useMemo } from "react";
 import { Flex, type VirtualizedListContext, FlatVirtualizedList } from "@element-hq/web-shared-components";
 
 import { SEPARATOR, useMemberListViewModel } from "../../../viewmodels/memberlist/MemberListViewModel";
@@ -18,6 +18,7 @@ import { useFeatureEnabled } from "../../../../hooks/useSettings";
 import { _t } from "../../../../languageHandler";
 import { useDesktopMemberListViewModel } from "../../../../viewmodels/memberlist/useDesktopMemberListViewModel";
 import { isMemberHeading, type DesktopMemberListItem } from "../../../../viewmodels/memberlist/desktopMemberGroups";
+import { FirstScreen } from "../../../../performance/FirstScreen";
 import { MemberListActivitySection } from "../../activities/MemberListActivitySection";
 
 interface IProps {
@@ -44,6 +45,8 @@ const MemberListView: React.FC<IProps> = (props: IProps) => {
     const desktopShell = useFeatureEnabled("feature_desktop_shell");
     const activities = useFeatureEnabled("feature_activities");
     const items = useDesktopMemberListViewModel(props.roomId, vm, desktopShell);
+    // At start, the app's first screen is drawn once the people in the open room are.
+    useLayoutEffect(() => (vm.isLoading ? FirstScreen.instance.partLoading("members") : undefined), [vm.isLoading]);
     const { memberPositions, offlineItems } = useMemo(() => {
         const positions = new Map<MemberListItem, number>();
         // Rows under the Offline heading are dimmed, so the dimming always matches the group a person is listed in.
