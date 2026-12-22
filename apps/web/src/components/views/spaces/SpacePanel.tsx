@@ -17,6 +17,7 @@ import React, {
     useCallback,
     useEffect,
     useLayoutEffect,
+    useMemo,
     useRef,
     useState,
     useContext,
@@ -90,6 +91,13 @@ import { useMatrixClientContext } from "../../../contexts/MatrixClientContext";
 import { type SDKContextClass } from "../../../contexts/SDKContextClass.ts";
 import AetherSymbolIcon from "../../../../res/img/aether/symbol-mono.svg?react";
 import { UnreadConversationsViewModel } from "../../../viewmodels/desktop/UnreadConversationsViewModel";
+import {
+    type PendingServer,
+    PendingServersStore,
+    PendingServersStoreEvent,
+} from "../../../stores/spaces/PendingServersStore";
+import { UPDATE_EVENT } from "../../../stores/AsyncStore";
+import { PendingServerItem } from "./PendingServerItem";
 
 const useSpaces = (): [Room[], MetaSpace[], Room[], SpaceKey] => {
     const sdkContext = useContext(SDKContext);
@@ -105,6 +113,21 @@ const useSpaces = (): [Room[], MetaSpace[], Room[], SpaceKey] => {
         return sdkContext.spaceStore.activeSpace;
     });
     return [invites, metaSpaces, actualSpaces, activeSpace];
+};
+
+/**
+ * The servers being joined that the rail does not list yet. One that has arrived is left to its own item, even before
+ * the join flow notices, so it is never listed twice.
+ */
+const usePendingServers = (spaces: Room[], invites: Room[]): readonly PendingServer[] => {
+    const pending = useEventEmitterState(PendingServersStore.instance, PendingServersStoreEvent.Changed, () => {
+        return PendingServersStore.instance.servers;
+    });
+    return useMemo(() => {
+        if (pending.length === 0) return pending;
+        const listed = new Set([...spaces, ...invites].map((room) => room.roomId));
+        return pending.filter((server) => !listed.has(server.roomId));
+    }, [pending, spaces, invites]);
 };
 
 export const HomeButtonContextMenu: React.FC<ComponentProps<typeof SpaceContextMenu>> = ({
@@ -349,7 +372,13 @@ const InnerSpacePanel = React.memo<IInnerSpacePanelProps>(
         const [invites, metaSpaces, actualSpaces, spaceInStore] = useSpaces();
         // While Discover is open, it is the selected item rather than the Space it was opened from.
         const onDiscover = useContext(PageTypeContext) === PageType.Discover;
-        const activeSpace = onDiscover ? undefined : spaceInStore;
+        const pendingServers = usePendingServers(actualSpaces, invites);
+        const viewedRoomId = useEventEmitterState(sdkContext.roomViewStore, UPDATE_EVENT, () =>
+            sdkContext.roomViewStore.getRoomId(),
+        );
+        // A server being joined that the user is looking at is the selected item, until it arrives and is active.
+        const viewingPending = !onDiscover && pendingServers.some((server) => server.roomId === viewedRoomId);
+        const activeSpace = onDiscover || viewingPending ? undefined : spaceInStore;
         // A server opened from a folder of another lights up the top-level server it is in, as the desktop rail only
         // lists top-level servers.
         const activeSpaces = activeSpace
@@ -415,6 +444,14 @@ const InnerSpacePanel = React.memo<IInnerSpacePanelProps>(
                             />
                         )}
                     </Draggable>
+                ))}
+                {pendingServers.map((server) => (
+                    <PendingServerItem
+                        key={server.roomId}
+                        server={server}
+                        selected={viewingPending && viewedRoomId === server.roomId}
+                        isPanelCollapsed={isPanelCollapsed}
+                    />
                 ))}
                 {children}
                 {moduleSpaceItems.map((item) => (

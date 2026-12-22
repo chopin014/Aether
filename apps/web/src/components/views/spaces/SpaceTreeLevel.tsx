@@ -70,6 +70,8 @@ type ButtonProps<T extends keyof HTMLElementTagNameMap> = Omit<
     selected?: boolean;
     label: string;
     icon?: JSX.Element;
+    /** Shown in place of the space's avatar for a server not joined yet, which has no room to draw it from. */
+    placeholderAvatar?: JSX.Element;
     contextMenuTooltip?: string;
     notificationState?: NotificationState;
     isNarrow?: boolean;
@@ -84,6 +86,7 @@ export const SpaceButton = <T extends keyof HTMLElementTagNameMap>({
     spaceKey: _spaceKey,
     className,
     icon,
+    placeholderAvatar,
     selected,
     label,
     contextMenuTooltip,
@@ -113,6 +116,8 @@ export const SpaceButton = <T extends keyof HTMLElementTagNameMap>({
     );
     if (space) {
         avatar = <RoomAvatar size={size} room={space} type="square" />;
+    } else if (placeholderAvatar) {
+        avatar = placeholderAvatar;
     }
 
     let notifBadge;
