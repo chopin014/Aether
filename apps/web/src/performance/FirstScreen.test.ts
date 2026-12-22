@@ -2,6 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import UIStore from "../stores/UIStore";
 import { FirstScreen } from "./FirstScreen";
 
 describe("FirstScreen", () => {
@@ -58,7 +59,7 @@ describe("FirstScreen", () => {
             return state;
         };
         const inView = addImage(10);
-        addImage(window.innerHeight + 10);
+        addImage(UIStore.instance.windowHeight + 10);
 
         const tell = vi.fn();
         const firstScreen = new FirstScreen(tell, 1000);
