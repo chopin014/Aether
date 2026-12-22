@@ -40,6 +40,12 @@ export const SSO_HOMESERVER_URL_KEY = "mx_sso_hs_url";
 export const SSO_ID_SERVER_URL_KEY = "mx_sso_is_url";
 export const SSO_IDP_ID_KEY = "mx_sso_idp_id";
 
+/** What requests to a homeserver that offers authenticated media need. */
+export interface MediaSession {
+    homeserverUrl: string;
+    accessToken: string;
+}
+
 export enum UpdateCheckStatus {
     Checking = "CHECKING",
     Error = "ERROR",
@@ -581,6 +587,12 @@ export default abstract class BasePlatform {
         }
         this.favicon.badge(notif);
     }
+
+    /**
+     * Take what media requests need, on platforms that add it to them outside the page.
+     * @param session - The current session, or undefined when there is none to use without asking the page.
+     */
+    public setMediaSession(session: MediaSession | undefined): void {}
 
     /**
      * Begin update polling, if applicable
