@@ -63,14 +63,20 @@ const CHANNELS = [
 /** What covers the page until the app has drawn its first screen, or `null` once it is not wanted any more. */
 let lastScreen: HTMLElement | null | undefined;
 
+/** Where the picture was last clicked, in pixels of the screen. */
+let pictureClick: [x: number, y: number] | undefined;
+
 function removeLastScreen(): void {
     lastScreen?.remove();
     lastScreen = null;
+    if (pictureClick) ipcRenderer.send("last-screen-clicked", ...pictureClick);
+    pictureClick = undefined;
 }
 
 /**
  * Draw the last screen of the session before over the page, which has nothing to show while the app starts. It is one
- * picture, so it also keeps clicks from reaching the loading screen under it. See last-screen.ts.
+ * picture, so it also keeps clicks from reaching the loading screen under it. The app gets the last of them once it is
+ * there. See last-screen.ts and picture-click.ts.
  */
 async function drawLastScreen(): Promise<void> {
     const picture: Uint8Array<ArrayBuffer> | undefined = await ipcRenderer.invoke("last-screen");
@@ -99,6 +105,10 @@ async function drawLastScreen(): Promise<void> {
     lastScreen.style.cssText = "position:fixed;inset:0;overflow:hidden;z-index:2147483647;background:#05060c";
     // One pixel of the picture for each pixel of the screen, whatever the zoom.
     image.style.cssText = `position:absolute;left:0;top:0;width:${image.naturalWidth / window.devicePixelRatio}px`;
+    lastScreen.addEventListener("click", ({ isTrusted, clientX, clientY }) => {
+        const scale = window.devicePixelRatio;
+        if (isTrusted) pictureClick = [Math.round(clientX * scale), Math.round(clientY * scale)];
+    });
     lastScreen.append(image);
     document.body.append(lastScreen);
     requestAnimationFrame(() => setTimeout(() => ipcRenderer.send("last-screen-drawn"), 0));

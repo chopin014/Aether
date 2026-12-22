@@ -37,6 +37,7 @@ import {
     type IpcMainInvokeEvent,
     session,
     protocol,
+    screen,
     desktopCapturer,
 } from "electron";
 import path from "node:path";
@@ -69,6 +70,7 @@ import { handleWindowClose, revealMainWindow } from "./window-close.js";
 import { showAtStartup, WindowReveal } from "./window-reveal.js";
 import { LastScreen } from "./last-screen.js";
 import { Launcher, type OpenRequest } from "./launcher.js";
+import { PictureClick } from "./picture-click.js";
 import { type RendererRecovery, setupRendererRecovery } from "./renderer-recovery.js";
 import { getBuildConfig } from "./build-config.js";
 import { getAsarPath } from "./asar.js";
@@ -124,6 +126,9 @@ global.appQuitting = false;
 
 // The small program that opens the app on Linux: see launcher.ts.
 const launcher = process.platform === "linux" ? new Launcher(path.join(args.userDataPath, "launcher")) : undefined;
+
+const pictureClick = new PictureClick();
+if (launcher) launcher.onClick = (x, y): void => pictureClick.clicked(x, y);
 
 /** How long the window manager may take to bring the window in, which the launcher's cover hides. */
 const WINDOW_ANIMATION_MS = 400;
@@ -530,8 +535,22 @@ app.on("ready", async () => {
     const isMainFrame = (event: IpcMainEvent | IpcMainInvokeEvent): boolean =>
         event.sender === mainWebContents && event.senderFrame === mainWebContents.mainFrame;
     const onAppContentShown = (event: IpcMainEvent): void => {
-        if (isMainFrame(event)) windowReveal.appContentShown();
+        if (!isMainFrame(event)) return;
+        windowReveal.appContentShown();
+        pictureClick.appReady((x, y) => {
+            const window = global.mainWindow;
+            if (!window || mainWebContents.isDestroyed()) return;
+            const { scaleFactor } = screen.getDisplayMatching(window.getBounds());
+            const place = { x: Math.round(x / scaleFactor), y: Math.round(y / scaleFactor) };
+            mainWebContents.sendInputEvent({ type: "mouseDown", button: "left", clickCount: 1, ...place });
+            mainWebContents.sendInputEvent({ type: "mouseUp", button: "left", clickCount: 1, ...place });
+        });
     };
+    const onLastScreenClicked = (event: IpcMainEvent, x: unknown, y: unknown): void => {
+        if (isMainFrame(event) && Number.isInteger(x) && Number.isInteger(y))
+            pictureClick.clicked(Number(x), Number(y));
+    };
+    ipcMain.on("last-screen-clicked", onLastScreenClicked);
     ipcMain.on("app-content-shown", onAppContentShown);
     // The first page gets the picture of the last screen, not one loaded later, such as after a crash.
     ipcMain.handle("last-screen", async (event) => {
@@ -592,6 +611,7 @@ app.on("ready", async () => {
         launcher?.uncover();
         ipcMain.removeListener("app-content-shown", onAppContentShown);
         ipcMain.removeListener("last-screen-drawn", onLastScreenDrawn);
+        ipcMain.removeListener("last-screen-clicked", onLastScreenClicked);
         ipcMain.removeHandler("last-screen");
         global.mainWindow = null;
     });

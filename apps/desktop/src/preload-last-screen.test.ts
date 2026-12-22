@@ -21,7 +21,11 @@ class FakeElement {
     public src = "";
     public readonly naturalWidth = 3;
     public decode = async (): Promise<void> => {};
+    public click?: (event: Partial<MouseEvent>) => void;
     public setAttribute(): void {}
+    public addEventListener(_type: "click", listener: (event: Partial<MouseEvent>) => void): void {
+        this.click = listener;
+    }
     public append(child: FakeElement): void {
         this.children.push(child);
         child.parent = this;
@@ -96,6 +100,21 @@ describe("the picture of the last screen", () => {
         electron.appContentShown();
         expect(body.children).toEqual([]);
         expect(ipcRenderer.send).toHaveBeenLastCalledWith("app-content-shown");
+    });
+
+    it("tells where it was clicked last when it goes", async () => {
+        invoke.mockResolvedValue(picture());
+        const electron = await load();
+        await vi.waitFor(() => expect(ipcRenderer.send).toHaveBeenCalledWith("last-screen-drawn"));
+        const { click } = body.children[0];
+        click?.({ isTrusted: true, clientX: 1, clientY: 1 });
+        click?.({ isTrusted: true, clientX: 10, clientY: 20.5 });
+        click?.({ isTrusted: false, clientX: 3, clientY: 3 });
+        electron.appContentShown();
+        expect(vi.mocked(ipcRenderer.send).mock.calls.slice(-2)).toEqual([
+            ["last-screen-clicked", 20, 41],
+            ["app-content-shown"],
+        ]);
     });
 
     it("is not drawn once the app has drawn its first screen", async () => {
