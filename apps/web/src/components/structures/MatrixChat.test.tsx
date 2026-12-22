@@ -81,6 +81,7 @@ import { UIFeature } from "../../settings/UIFeature";
 import AutoDiscoveryUtils from "../../utils/AutoDiscoveryUtils";
 import { type ValidatedServerConfig } from "../../utils/ValidatedServerConfig";
 import { setPendingServerConfigCheck } from "../../utils/ServerConfigCheck";
+import { FirstScreen } from "../../performance/FirstScreen";
 import SdkConfig from "../../SdkConfig";
 import Modal from "../../Modal.tsx";
 import { SetupEncryptionStore } from "../../stores/SetupEncryptionStore.ts";
@@ -513,6 +514,22 @@ describe("<MatrixChat />", () => {
             getComponent({ config: provisionalLoginConfig() });
 
             await expect(screen.findByRole("button", { name: "Continue" })).resolves.toBeVisible();
+        });
+
+        it("tells the desktop host the first screen is drawn once the sign-in screen shows", async () => {
+            const firstScreen = new FirstScreen(vi.fn());
+            vi.spyOn(FirstScreen, "instance", "get").mockReturnValue(firstScreen);
+            const screenShown = vi.spyOn(firstScreen, "screenShown");
+            const check = Promise.withResolvers<ValidatedServerConfig | undefined>();
+            setPendingServerConfigCheck(check.promise);
+            getComponent({ config: provisionalLoginConfig() });
+            await act(() => sleep(50));
+            expect(screenShown).not.toHaveBeenCalled();
+
+            check.resolve(serverConfig);
+
+            await waitFor(() => expect(screenShown).toHaveBeenCalled());
+            expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument();
         });
 
         it("waits for the check before the arrival offers to sign in", async () => {

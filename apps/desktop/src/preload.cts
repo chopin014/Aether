@@ -102,6 +102,10 @@ contextBridge.exposeInMainWorld("electron", {
     async getSettingValue(settingName: string): Promise<any> {
         return ipcRenderer.invoke("getSettingValue", settingName);
     },
+    /** Tell the host the app drew its first screen, so it can show the window. */
+    appContentShown(): void {
+        ipcRenderer.send("app-content-shown");
+    },
 
     desktopAudio:
         process.platform === "win32" || process.platform === "linux"
