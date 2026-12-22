@@ -217,6 +217,9 @@ class Store extends ElectronStore<StoreData> {
         super({
             name: "electron-config",
             clearInvalidConfig: false,
+            // Checking the schema below against the schema of schemas takes tens of milliseconds of every launch.
+            // Stored values are still checked against it.
+            ajvOptions: { meta: false, validateSchema: false },
             schema: {
                 warnBeforeExit: {
                     type: "boolean",

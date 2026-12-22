@@ -84,7 +84,7 @@ vi.mock("./system-do-not-disturb.js", () => ({ systemDoNotDisturb: { isActive: i
 
 vi.mock("./discord-template.js", () => ({ fetchDiscordTemplate }));
 
-await import("./ipc.js");
+const { appIsShown } = await import("./ipc.js");
 
 const ARGS = ["@alice:example.org", "DEVICEID"];
 
@@ -261,10 +261,15 @@ describe("desktop update state IPC", () => {
         const state = { status: "ready", currentVersion: "0.1.0", version: "0.2.0" };
         getUpdaterState.mockReturnValue(state);
 
-        await ipcHandlers.ipcCall(
+        const answered = ipcHandlers.ipcCall(
             { sender: mainWindow.webContents, senderFrame: mainWindow.webContents.mainFrame },
             { id: 42, name: "getDesktopUpdateState", args: [] },
         );
+        // Loading the updater must not hold up the first screen.
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(getUpdaterState).not.toHaveBeenCalled();
+        appIsShown();
+        await answered;
 
         expect(getUpdaterState).toHaveBeenCalledExactlyOnceWith();
         expect(send).toHaveBeenCalledWith("ipcReply", { id: 42, reply: state });

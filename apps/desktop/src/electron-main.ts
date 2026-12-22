@@ -47,7 +47,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import windowStateKeeper from "electron-window-state";
 import { URL, fileURLToPath } from "node:url";
 
-import "./ipc.js";
+import { appIsShown, onceAppIsShown } from "./ipc.js";
 import "./seshat.js";
 import "./settings.js";
 import "./badge.js";
@@ -279,8 +279,6 @@ function openForLauncher({ args: launchArgs, workingDirectory }: OpenRequest): b
 app.on("ready", async () => {
     console.debug("Reached Electron ready state");
     if (gotLock) launcher?.listen(openForLauncher).catch((e) => console.warn("Could not listen to the launcher", e));
-    // Before anything else, so the connection is open by the time the app sends its first homeserver request.
-    warmHomeserverConnection(store, session.defaultSession);
 
     let asarPath: string;
     let config: ConfigOptions;
@@ -420,8 +418,9 @@ app.on("ready", async () => {
     // something about the keyring, or relaunch the app.
     console.debug("Ensuring storage is ready");
     const storageReady = store.prepareSafeStorage(global.mainWindow.webContents.session);
+    // Giving the launcher the key starts a program, which the first screen does not need.
     const lastScreen = new LastScreen(path.join(app.getPath("userData"), "last-screen"), store, (key) =>
-        launcher?.shareKey(key, store.get("safeStorageBackend") === "gnome_libsecret"),
+        onceAppIsShown(() => launcher?.shareKey(key, store.get("safeStorageBackend") === "gnome_libsecret")),
     );
     // Whatever it asks must not be under the launcher's cover.
     const storageQuestion = setTimeout(() => launcher?.uncover(), STORAGE_QUESTION_MS);
@@ -483,6 +482,7 @@ app.on("ready", async () => {
     };
     const onPageShown = (): void => {
         pageShown = true;
+        appIsShown();
         // The page has taken the picture away already, unless it never said it was ready.
         global.mainWindow?.webContents.send("last-screen-over");
         // The page still has to reach the display.
@@ -674,6 +674,8 @@ app.on("ready", async () => {
     if (!hasDeeplink) {
         void global.mainWindow.loadURL("vector://vector/webapp/");
     }
+    // While the page's process starts, so the connection is open by the time the app sends its first homeserver request.
+    warmHomeserverConnection(store, session.defaultSession);
 
     try {
         if (!(await storageReady)) {

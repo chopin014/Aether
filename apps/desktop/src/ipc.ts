@@ -17,11 +17,25 @@ import { setDesktopShellTitleBarColors } from "./desktop-shell-titlebar.js";
 import { fetchDiscordTemplate } from "./discord-template.js";
 import type { DesktopUpdater } from "./updater.js";
 
+/** Settled once the window shows the app. */
+const appShown = Promise.withResolvers<void>();
+
+/** The window shows the app: what would have held it up can start now. */
+export function appIsShown(): void {
+    appShown.resolve();
+}
+
+/** Run something that the first screen does not need once that screen is up. */
+export function onceAppIsShown(callback: () => void): void {
+    void appShown.promise.then(callback);
+}
+
 /**
- * The updater, loaded the first time it is needed: it takes a while to load, and the app's first screen does not
- * wait for it.
+ * The updater, loaded the first time it is needed after the app is up: loading it blocks the host for a while, and the
+ * page asks for its state right at the start.
  */
 async function loadUpdater(): Promise<DesktopUpdater> {
+    await appShown.promise;
     return (await import("./updater.js")).desktopUpdater;
 }
 
