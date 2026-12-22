@@ -33,6 +33,7 @@ import {
     type Input,
     type Event,
     type IpcMainEvent,
+    type IpcMainInvokeEvent,
     session,
     protocol,
     desktopCapturer,
@@ -41,6 +42,7 @@ import path from "node:path";
 import { homedir } from "node:os";
 import { openSync, readdirSync } from "node:fs";
 import { spawn } from "node:child_process";
+import { setTimeout as sleep } from "node:timers/promises";
 import windowStateKeeper from "electron-window-state";
 import { URL, fileURLToPath } from "node:url";
 
@@ -64,6 +66,7 @@ import { setupSiteView } from "./site-view.js";
 import { setupDirectShare } from "./direct-share.js";
 import { handleWindowClose, revealMainWindow } from "./window-close.js";
 import { showAtStartup, WindowReveal } from "./window-reveal.js";
+import { LastScreen } from "./last-screen.js";
 import { type RendererRecovery, setupRendererRecovery } from "./renderer-recovery.js";
 import { getBuildConfig } from "./build-config.js";
 import { getAsarPath } from "./asar.js";
@@ -94,6 +97,9 @@ app.setPath("userData", args.userDataPath);
 // capped recovery rather than reloading inline (which would re-arm an already-given-up crash loop).
 let rendererRecovery: RendererRecovery | undefined;
 
+// Keeps a picture of the window for the next launch. Does nothing until the app is up.
+let keepLastScreen = async (onTaken?: () => void): Promise<void> => onTaken?.();
+
 // Configure Electron Sentry and crashReporter using sentry.dsn in config.json if one is present.
 async function configureSentry(): Promise<void> {
     const config = await loadConfig(args.localConfigPath);
@@ -112,6 +118,9 @@ async function configureSentry(): Promise<void> {
 }
 
 global.appQuitting = false;
+
+/** The longest that closing the window waits for its picture to be taken. */
+const CLOSE_PICTURE_TIMEOUT_MS = 150;
 
 /** How long after the window is ready the app registers itself as the handler for its links. */
 const PROTOCOL_REGISTRATION_DELAY_MS = 5000;
@@ -364,6 +373,12 @@ app.on("ready", async () => {
     // something about the keyring, or relaunch the app.
     console.debug("Ensuring storage is ready");
     const storageReady = store.prepareSafeStorage(global.mainWindow.webContents.session);
+    const lastScreen = new LastScreen(path.join(app.getPath("userData"), "last-screen"), store);
+    // Dropped once the page has it or no longer needs it, so that it does not stay in memory after a sign-out.
+    let lastPicture: Promise<Buffer | undefined> | undefined = storageReady.then(
+        (ready) => (ready && !args.hidden ? lastScreen.read() : undefined),
+        () => undefined,
+    );
 
     // A downloaded AppImage has no launcher, so without one the browser cannot hand sign-in links back to the app.
     // It must exist before the protocol handler registers it as the default for the app's links.
@@ -405,10 +420,16 @@ app.on("ready", async () => {
 
     // The window is first shown with the app's first screen already drawn, such as the chats from the last session,
     // instead of an empty window and then a loading screen. See WindowReveal for when it is shown anyway.
-    const windowReveal = new WindowReveal(() => {
+    let pageShown = false;
+    const showWindow = (): void => {
         const mainWindow = global.mainWindow;
-        if (!mainWindow) return;
-        showAtStartup(mainWindow, !!args.hidden, () => mainWindowState.manage(mainWindow));
+        if (mainWindow) showAtStartup(mainWindow, !!args.hidden, () => mainWindowState.manage(mainWindow));
+    };
+    const onPageShown = (): void => {
+        pageShown = true;
+        lastPicture = undefined;
+        // The page has taken the picture away already, unless it never said it was ready.
+        global.mainWindow?.webContents.send("last-screen-over");
 
         // Registering for links waits on the desktop's settings tools, which can be slow on a busy computer: do it
         // once the window is up instead of while it loads.
@@ -428,14 +449,37 @@ app.on("ready", async () => {
             if (global.mainWindow) desktopUpdater.attachRenderer(global.mainWindow.webContents);
             void desktopUpdater.start(args.update);
         });
+    };
+    const windowReveal = new WindowReveal(showWindow, onPageShown);
+    keepLastScreen = async (onTaken): Promise<void> => {
+        if (pageShown && global.mainWindow) await lastScreen.keep(global.mainWindow, onTaken);
+        else onTaken?.();
+    };
+    global.mainWindow.on("blur", () => {
+        if (pageShown && global.mainWindow) void lastScreen.keepOccasionally(global.mainWindow);
     });
     const mainWebContents = global.mainWindow.webContents;
+    const isMainFrame = (event: IpcMainEvent | IpcMainInvokeEvent): boolean =>
+        event.sender === mainWebContents && event.senderFrame === mainWebContents.mainFrame;
     const onAppContentShown = (event: IpcMainEvent): void => {
-        if (event.sender !== mainWebContents || event.senderFrame !== mainWebContents.mainFrame) return;
-        windowReveal.appContentShown();
+        if (isMainFrame(event)) windowReveal.appContentShown();
     };
     ipcMain.on("app-content-shown", onAppContentShown);
+    // The first page gets the picture of the last screen, not one loaded later, such as after a crash.
+    ipcMain.handle("last-screen", async (event) => {
+        if (!isMainFrame(event) || pageShown) return undefined;
+        const reading = lastPicture;
+        lastPicture = undefined;
+        const picture = await reading;
+        return pageShown ? undefined : picture;
+    });
+    const onLastScreenDrawn = (event: IpcMainEvent): void => {
+        if (isMainFrame(event)) windowReveal.pictureReady();
+    };
+    ipcMain.on("last-screen-drawn", onLastScreenDrawn);
     global.mainWindow.once("ready-to-show", () => windowReveal.pagePainted());
+    // Chromium does not say so for a window that is showing already, such as when someone opened it from the tray.
+    global.mainWindow.once("show", () => windowReveal.pagePainted());
     // A page that fails or crashes shows what happened, or the recovered page, without waiting for the app.
     mainWebContents.on("did-fail-load", (_event, errorCode, _description, _url, isMainFrame) => {
         // -3 is ERR_ABORTED: the page went elsewhere, such as an app link opening another of its pages.
@@ -473,12 +517,14 @@ app.on("ready", async () => {
         }
 
         // Exit the app
-        app.exit();
+        void Promise.race([keepLastScreen(), sleep(CLOSE_PICTURE_TIMEOUT_MS * 2)]).finally(() => app.exit());
     });
 
     global.mainWindow.on("closed", () => {
         windowReveal.cancel();
         ipcMain.removeListener("app-content-shown", onAppContentShown);
+        ipcMain.removeListener("last-screen-drawn", onLastScreenDrawn);
+        ipcMain.removeHandler("last-screen");
         global.mainWindow = null;
     });
     global.mainWindow.on("close", (e) => {
@@ -493,7 +539,12 @@ app.on("ready", async () => {
             app.quit();
             return;
         }
-        handleWindowClose(e, global.mainWindow, { appQuitting: global.appQuitting, hasTray: tray.hasTray() });
+        handleWindowClose(e, global.mainWindow, { appQuitting: global.appQuitting, hasTray: tray.hasTray() }, () =>
+            Promise.race([
+                new Promise<void>((resolve) => void keepLastScreen(resolve)),
+                sleep(CLOSE_PICTURE_TIMEOUT_MS),
+            ]),
+        );
     });
 
     if (process.platform === "win32") {
@@ -601,6 +652,7 @@ app.on("activate", () => {
 const gracefulQuit = setupGracefulQuit(
     () => global.mainWindow,
     () => rendererRecovery?.discardIfHung() ?? false,
+    () => keepLastScreen(),
 );
 
 function beforeQuit(): void {

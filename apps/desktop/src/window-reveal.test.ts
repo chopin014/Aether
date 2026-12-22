@@ -3,8 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { showAtStartup, WindowReveal } from "./window-reveal.js";
 
 describe("WindowReveal", () => {
+    const onPageShown = vi.fn();
+
     beforeEach(() => {
         vi.useFakeTimers();
+        onPageShown.mockClear();
     });
 
     afterEach(() => {
@@ -13,7 +16,7 @@ describe("WindowReveal", () => {
 
     it("shows the window once storage is ready, the page painted and the app drew its content", () => {
         const reveal = vi.fn();
-        const gate = new WindowReveal(reveal, 1000);
+        const gate = new WindowReveal(reveal, onPageShown, 1000, 3000);
 
         gate.pagePainted();
         gate.appContentShown();
@@ -21,11 +24,50 @@ describe("WindowReveal", () => {
 
         gate.storageIsReady();
         expect(reveal).toHaveBeenCalledTimes(1);
+        expect(onPageShown).toHaveBeenCalledTimes(1);
+    });
+
+    it("shows a picture of the last screen before the app drew its content", () => {
+        const reveal = vi.fn();
+        const gate = new WindowReveal(reveal, onPageShown, 1000, 3000);
+
+        gate.storageIsReady();
+        gate.pictureReady();
+        expect(reveal).not.toHaveBeenCalled();
+        gate.pagePainted();
+        expect(reveal).toHaveBeenCalledTimes(1);
+        // The picture is better to look at than a loading screen, so it stays for longer.
+        vi.advanceTimersByTime(2999);
+        expect(onPageShown).not.toHaveBeenCalled();
+
+        gate.appContentShown();
+        expect(onPageShown).toHaveBeenCalledTimes(1);
+        vi.advanceTimersByTime(5000);
+        expect(reveal).toHaveBeenCalledTimes(1);
+        expect(onPageShown).toHaveBeenCalledTimes(1);
+    });
+
+    it("takes the picture away when the app says nothing or the page fails", () => {
+        for (const giveUp of [
+            (): unknown => vi.advanceTimersByTime(3000),
+            (gate: WindowReveal): void => gate.showAnyway(),
+        ]) {
+            onPageShown.mockClear();
+            const reveal = vi.fn();
+            const gate = new WindowReveal(reveal, onPageShown, 1000, 3000);
+            gate.storageIsReady();
+            gate.pagePainted();
+            gate.pictureReady();
+            expect(onPageShown).not.toHaveBeenCalled();
+            giveUp(gate);
+            expect(onPageShown).toHaveBeenCalledTimes(1);
+            expect(reveal).toHaveBeenCalledTimes(1);
+        }
     });
 
     it("does not show the window on the first paint alone", () => {
         const reveal = vi.fn();
-        const gate = new WindowReveal(reveal, 1000);
+        const gate = new WindowReveal(reveal, onPageShown, 1000, 3000);
 
         gate.storageIsReady();
         gate.pagePainted();
@@ -38,7 +80,7 @@ describe("WindowReveal", () => {
 
     it("shows the window anyway when the app says nothing after the first paint", () => {
         const reveal = vi.fn();
-        const gate = new WindowReveal(reveal, 1000);
+        const gate = new WindowReveal(reveal, onPageShown, 1000, 3000);
 
         gate.storageIsReady();
         gate.pagePainted();
@@ -51,7 +93,7 @@ describe("WindowReveal", () => {
 
     it("waits for storage even when the page failed", () => {
         const reveal = vi.fn();
-        const gate = new WindowReveal(reveal, 1000);
+        const gate = new WindowReveal(reveal, onPageShown, 1000, 3000);
 
         gate.showAnyway();
         expect(reveal).not.toHaveBeenCalled();
@@ -62,7 +104,7 @@ describe("WindowReveal", () => {
 
     it("waits for storage after the fallback time too", () => {
         const reveal = vi.fn();
-        const gate = new WindowReveal(reveal, 1000);
+        const gate = new WindowReveal(reveal, onPageShown, 1000, 3000);
 
         gate.pagePainted();
         vi.advanceTimersByTime(5000);
@@ -74,7 +116,7 @@ describe("WindowReveal", () => {
 
     it("never shows the window once cancelled", () => {
         const reveal = vi.fn();
-        const gate = new WindowReveal(reveal, 1000);
+        const gate = new WindowReveal(reveal, onPageShown, 1000, 3000);
 
         gate.pagePainted();
         gate.cancel();

@@ -6,31 +6,51 @@ import type { BrowserWindow } from "electron";
  */
 export const REVEAL_FALLBACK_MS = 4000;
 
+/** The same with a picture of the last screen over the page, which is better to look at than a loading screen. */
+export const PICTURE_FALLBACK_MS = 10_000;
+
 /**
  * Decides when the main window is first shown at startup, so that the first frame someone sees is the app with its
  * content rather than an empty window or a loading screen.
  *
- * The window is shown once secret storage is ready, Chromium has painted the page (`ready-to-show`), and the app has
- * said its first screen is drawn. If the app does not say so within {@link REVEAL_FALLBACK_MS} of the first paint, or
- * the page fails, the window is shown anyway. Storage is always waited for: while it is not ready, the host may still
- * ask the person something about it, or relaunch.
+ * The window is shown once secret storage is ready, Chromium has painted the page (`ready-to-show`), and the page has
+ * something to show: a picture of the last screen (see LastScreen), or else the app's own first screen.
+ *
+ * Once the app has said so, it takes over from the picture. If it does not within {@link REVEAL_FALLBACK_MS} of the
+ * first paint, or {@link PICTURE_FALLBACK_MS} of the picture being shown, or if the page fails, the page is shown
+ * anyway. Storage is always waited for: while it is not ready, the host may still ask the person something about it, or
+ * relaunch.
  */
 export class WindowReveal {
     private storageReady = false;
     private painted = false;
     private contentShown = false;
     private forced = false;
+    private pictured = false;
+    private revealed = false;
     private done = false;
     private fallbackTimer?: ReturnType<typeof setTimeout>;
 
     /**
      * @param reveal - Shows the window. Called at most once.
-     * @param fallbackMs - How long after the first paint to wait for the app before showing the window anyway.
+     * @param onPageShown - The page is what the window shows from now on: take the picture away, and start what waited
+     *     for the app to be up. Called at most once, after reveal.
+     * @param fallbackMs - How long after the first paint to wait for the app before showing the page anyway.
+     * @param pictureFallbackMs - The same, after a picture is shown.
      */
     public constructor(
         private readonly reveal: () => void,
+        private readonly onPageShown: () => void = () => {},
         private readonly fallbackMs = REVEAL_FALLBACK_MS,
+        private readonly pictureFallbackMs = PICTURE_FALLBACK_MS,
     ) {}
+
+    /** A picture of the last screen covers the page, so the window can be shown before the page has anything. */
+    public pictureReady(): void {
+        if (this.done || this.revealed) return;
+        this.pictured = true;
+        this.update();
+    }
 
     /** Secret storage is ready and startup goes on. */
     public storageIsReady(): void {
@@ -42,7 +62,7 @@ export class WindowReveal {
     public pagePainted(): void {
         if (this.painted || this.done) return;
         this.painted = true;
-        this.fallbackTimer = setTimeout(() => this.showAnyway(), this.fallbackMs);
+        this.startFallback(this.fallbackMs);
         this.update();
     }
 
@@ -66,10 +86,22 @@ export class WindowReveal {
 
     private update(): void {
         if (this.done || !this.storageReady) return;
-        if (!this.forced && !(this.painted && this.contentShown)) return;
+        if (!this.forced && !this.painted) return;
+        const pageReady = this.forced || this.contentShown;
+        if (!this.revealed && (pageReady || this.pictured)) {
+            this.revealed = true;
+            if (!pageReady) this.startFallback(this.pictureFallbackMs);
+            this.reveal();
+        }
+        if (!pageReady) return;
         this.done = true;
         this.clearTimer();
-        this.reveal();
+        this.onPageShown();
+    }
+
+    private startFallback(ms: number): void {
+        this.clearTimer();
+        this.fallbackTimer = setTimeout(() => this.showAnyway(), ms);
     }
 
     private clearTimer(): void {

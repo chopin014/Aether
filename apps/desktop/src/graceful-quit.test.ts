@@ -24,7 +24,7 @@ describe("graceful quit", () => {
         vi.useRealTimers();
     });
 
-    it("keeps the renderer alive until it acknowledges call cleanup", () => {
+    it("keeps the renderer alive until it acknowledges call cleanup", async () => {
         const handler = setupGracefulQuit(() => window);
         const quitting = event();
         app.emit("before-quit", quitting);
@@ -33,12 +33,27 @@ describe("graceful quit", () => {
         expect(contents.send).toHaveBeenCalledWith("before-quit");
         expect(quit).not.toHaveBeenCalled();
         ipcMain.emit("quit-ready", { sender: contents, senderFrame: contents.mainFrame });
+        await vi.advanceTimersByTimeAsync(0);
         expect(quit).toHaveBeenCalledOnce();
         expect(handler.isWaiting()).toBe(false);
         const resumed = event();
         app.emit("before-quit", resumed);
         expect(resumed.preventDefault).not.toHaveBeenCalled();
         expect(ipcMain.listenerCount("quit-ready")).toBe(0);
+    });
+
+    it("finishes the last work with the window before quitting", async () => {
+        const work = Promise.withResolvers<void>();
+        const beforeClosing = vi.fn(() => work.promise);
+        setupGracefulQuit(() => window, undefined, beforeClosing);
+        app.emit("before-quit", event());
+        expect(beforeClosing).toHaveBeenCalledWith(window);
+        ipcMain.emit("quit-ready", { sender: contents, senderFrame: contents.mainFrame });
+        await vi.advanceTimersByTimeAsync(100);
+        expect(quit).not.toHaveBeenCalled();
+        work.reject(new Error("no window"));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(quit).toHaveBeenCalledOnce();
     });
 
     it("ignores acknowledgements from another window or frame", () => {

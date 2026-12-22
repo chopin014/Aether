@@ -60,6 +60,86 @@ const CHANNELS = [
     "showToast",
 ];
 
+/** What covers the page until the app has drawn its first screen, or `null` once it is not wanted any more. */
+let lastScreen: HTMLElement | null | undefined;
+
+function removeLastScreen(): void {
+    lastScreen?.remove();
+    lastScreen = null;
+}
+
+/**
+ * Draw the last screen of the session before over the page, which has nothing to show while the app starts. It is one
+ * picture, so it also keeps clicks from reaching the loading screen under it. See last-screen.ts.
+ */
+async function drawLastScreen(): Promise<void> {
+    const picture: Uint8Array<ArrayBuffer> | undefined = await ipcRenderer.invoke("last-screen");
+    if (!picture) return;
+    const bitmap = decodeLastScreen(picture);
+    if (!bitmap) return;
+    // An image rather than a canvas, which waits for the graphics process: that is busy at this point of a start.
+    const image = new Image();
+    const url = URL.createObjectURL(bitmap);
+    image.src = url;
+    await image.decode().finally(() => URL.revokeObjectURL(url));
+    if (!document.body) {
+        await new Promise<void>((resolve) => {
+            const observer = new MutationObserver(() => {
+                if (!document.body) return;
+                observer.disconnect();
+                resolve();
+            });
+            observer.observe(document, { childList: true, subtree: true });
+        });
+    }
+    if (lastScreen === null) return;
+
+    lastScreen = document.createElement("div");
+    lastScreen.setAttribute("aria-hidden", "true");
+    lastScreen.style.cssText = "position:fixed;inset:0;overflow:hidden;z-index:2147483647;background:#05060c";
+    // One pixel of the picture for each pixel of the screen, whatever the zoom.
+    image.style.cssText = `position:absolute;left:0;top:0;width:${image.naturalWidth / window.devicePixelRatio}px`;
+    lastScreen.append(image);
+    document.body.append(lastScreen);
+    requestAnimationFrame(() => setTimeout(() => ipcRenderer.send("last-screen-drawn"), 0));
+}
+
+/** Turn a picture in the form that encodePicture in last-screen.ts makes into a BMP, whose pixels are the same. */
+function decodeLastScreen(picture: Uint8Array<ArrayBuffer>): Blob | undefined {
+    const input = new Uint32Array(
+        picture.byteOffset % 4 === 0 ? picture.buffer : picture.slice().buffer,
+        picture.byteOffset % 4 === 0 ? picture.byteOffset : 0,
+        picture.byteLength >> 2,
+    );
+    const [, width, height] = input;
+    const output = new Uint32Array(width * height);
+    for (let from = 6, to = 0; to < output.length;) {
+        const count = input[from] & 0x7fffffff;
+        if (!count || count > output.length - to) return undefined;
+        if (input[from] >>> 31) {
+            output.fill(input[from + 1], to, to + count);
+            from += 2;
+        } else {
+            output.set(input.subarray(from + 1, from + 1 + count), to);
+            from += 1 + count;
+        }
+        to += count;
+    }
+    const header = new DataView(new ArrayBuffer(54));
+    header.setUint16(0, 0x424d); // "BM"
+    header.setUint32(2, 54 + output.byteLength, true);
+    header.setUint32(10, 54, true); // where the pixels start
+    header.setUint32(14, 40, true); // the size of the rest of the header
+    header.setInt32(18, width, true);
+    header.setInt32(22, -height, true); // negative: the first row is the top one
+    header.setUint16(26, 1, true);
+    header.setUint16(28, 32, true); // bits of a pixel
+    return new Blob([header, output], { type: "image/bmp" });
+}
+
+ipcRenderer.on("last-screen-over", removeLastScreen);
+drawLastScreen().catch((e) => console.warn("Could not draw the last screen", e));
+
 contextBridge.exposeInMainWorld("electron", {
     on(channel: string, listener: (event: IpcRendererEvent, ...args: any[]) => void): void {
         if (!CHANNELS.includes(channel)) {
@@ -103,6 +183,7 @@ contextBridge.exposeInMainWorld("electron", {
     },
     /** Tell the host the app drew its first screen, so it can show the window. */
     appContentShown(): void {
+        removeLastScreen();
         ipcRenderer.send("app-content-shown");
     },
 

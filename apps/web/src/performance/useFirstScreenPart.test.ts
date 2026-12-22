@@ -74,6 +74,34 @@ describe("useFirstScreenPart", () => {
         expect(mark).toHaveBeenCalledWith("room_shown");
     });
 
+    it("waits until the page shows a part that is drawn later than its data", () => {
+        const vm = new Counter();
+        vm.count = 1;
+        let inPage = false;
+        const isInPage = (): boolean => inPage;
+        renderHook(() => useFirstScreenPart("chats", vm, isDrawn, undefined, isInPage));
+        vi.advanceTimersToNextFrame();
+        vi.advanceTimersToNextFrame();
+        expect(partDrawn).not.toHaveBeenCalled();
+
+        inPage = true;
+        vi.advanceTimersToNextFrame();
+        expect(partDrawn).toHaveBeenCalledExactlyOnceWith("chats");
+    });
+
+    it("stops waiting for the page once the first screen was shown without the part", () => {
+        const vm = new Counter();
+        vm.count = 1;
+        const isInPage = vi.fn(() => false);
+        renderHook(() => useFirstScreenPart("chats", vm, isDrawn, undefined, isInPage));
+        vi.advanceTimersToNextFrame();
+        firstScreen.screenShown();
+        vi.advanceTimersToNextFrame();
+        vi.advanceTimersToNextFrame();
+        expect(isInPage).toHaveBeenCalledTimes(1);
+        expect(partDrawn).not.toHaveBeenCalled();
+    });
+
     it("does nothing once the first screen was shown", () => {
         firstScreen.screenShown();
         const vm = new Counter();

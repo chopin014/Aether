@@ -58,6 +58,17 @@ describe("handleWindowClose", () => {
         vi.restoreAllMocks();
     });
 
+    it("hides the window only after the last work that needs it", async () => {
+        usePlatform("linux");
+        const window = mockWindow({ isDestroyed: vi.fn().mockReturnValue(false) });
+        const work = Promise.withResolvers<void>();
+        handleWindowClose(mockEvent(), window, { appQuitting: false, hasTray: true }, () => work.promise);
+        await Promise.resolve();
+        expect(window.hide).not.toHaveBeenCalled();
+        work.resolve();
+        await vi.waitFor(() => expect(window.hide).toHaveBeenCalledOnce());
+    });
+
     it("hides the whole app on macOS without a tray (#32267)", () => {
         usePlatform("darwin");
         const window = mockWindow();

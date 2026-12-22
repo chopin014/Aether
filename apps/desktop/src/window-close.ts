@@ -41,11 +41,13 @@ function resolveWindowCloseBehavior(opts: {
  * @param window - the main window, or null if it has already gone away
  * @param opts.appQuitting - whether a genuine app quit is already underway
  * @param opts.hasTray - whether a tray icon exists to minimise to
+ * @param beforeHiding - last work that needs the window to be visible
  */
 export function handleWindowClose(
     event: Event,
     window: BrowserWindow | null,
     opts: { appQuitting: boolean; hasTray: boolean },
+    beforeHiding?: () => Promise<void>,
 ): void {
     const behavior = resolveWindowCloseBehavior({ ...opts, platform: process.platform });
     if (behavior === "quit") {
@@ -58,7 +60,13 @@ export function handleWindowClose(
     }
 
     event.preventDefault();
-    const hide = behavior === "hide-app" ? (): void => app.hide() : (): void => window?.hide();
+    const hideNow = behavior === "hide-app" ? (): void => app.hide() : (): void => window?.hide();
+    const hide = (): void => {
+        if (!beforeHiding) return hideNow();
+        void beforeHiding().finally(() => {
+            if (!window?.isDestroyed()) hideNow();
+        });
+    };
 
     if (window?.isFullScreen()) {
         window.once("leave-full-screen", hide);
