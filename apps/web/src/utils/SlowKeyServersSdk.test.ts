@@ -216,6 +216,29 @@ describe("asking slow servers for encryption keys", () => {
         expect(Object.keys(calls[2].body.one_time_keys)).toEqual([SLOW]);
     });
 
+    it("does not leave keys waiting behind a slow server's that were still being prepared", async () => {
+        await learnSlow(claim);
+        missing.add(SLOW);
+        missing.add(FRIEND);
+        const prepared = olmMachine.getMissingSessions.getMockImplementation();
+        olmMachine.getMissingSessions.mockImplementationOnce(async (users: UserId[]) => {
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            return prepared(users);
+        });
+        const slow = claims.ensureSessionsForUsers({ info: vi.fn() } as any, [new UserId(SLOW)]);
+        await settle(10);
+        const message = prepare(encryptor(FRIEND, SLOW));
+        await settle(100);
+        await expect(slow).resolves.toBeUndefined();
+        expect(calls.map((call) => Object.keys(call.body.one_time_keys))).toEqual([[SLOW], [FRIEND]]);
+        expect(calls[0].signal.aborted).toBe(true);
+        expect(message.done).toBe(false);
+        missing.delete(FRIEND);
+        calls[1].answer({});
+        await settle();
+        expect(message.done).toBe(true);
+    });
+
     it("waits for everyone else's keys while a slow server is asked for devices", async () => {
         await learnSlow(query);
         const room = encryptor(FRIEND, SLOW);

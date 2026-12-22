@@ -3091,7 +3091,7 @@ index 972b201..0832ea5 100644
  
      /**
 diff --git a/src/rust-crypto/KeyClaimManager.ts b/src/rust-crypto/KeyClaimManager.ts
-index 11de13a..5ece503 100644
+index 11de13a..2e7833e 100644
 --- a/src/rust-crypto/KeyClaimManager.ts
 +++ b/src/rust-crypto/KeyClaimManager.ts
 @@ -16,7 +16,7 @@ limitations under the License.
@@ -3103,17 +3103,19 @@ index 11de13a..5ece503 100644
  import { type LogSpan } from "../logger.ts";
  
  /**
-@@ -29,6 +29,9 @@ import { type LogSpan } from "../logger.ts";
+@@ -29,6 +29,11 @@ import { type LogSpan } from "../logger.ts";
  export class KeyClaimManager {
      private currentClaimPromise: Promise<void>;
      private stopped = false;
 +    /** Aether: the users whose missing sessions were asked for since the devices of anyone last changed. */
 +    private readonly aetherAskedFor = new Set<string>();
 +    private aetherAskedForAtChange = 0;
++    /** Aether: the users of each call that has yet to start. */
++    private readonly aetherWaiting = new Set<UserId[]>();
  
      public constructor(
          private readonly olmMachine: OlmMachine,
-@@ -54,6 +57,15 @@ export class KeyClaimManager {
+@@ -54,32 +59,77 @@ export class KeyClaimManager {
       * @param userList - list of userIDs to claim
       */
      public ensureSessionsForUsers(logger: LogSpan, userList: Array<UserId>): Promise<void> {
@@ -3129,7 +3131,18 @@ index 11de13a..5ece503 100644
          // The Rust-SDK requires that we only have one getMissingSessions process in flight at once. This little dance
          // ensures that, by only having one call to ensureSessionsForUsersInner active at once (and making them
          // queue up in order).
-@@ -67,19 +79,40 @@ export class KeyClaimManager {
++        this.aetherWaiting.add(userList);
+         const prom = this.currentClaimPromise
+             .catch(() => {
+                 // any errors in the previous claim will have been reported already, so there is nothing to do here.
+                 // we just throw away the error and start anew.
+             })
+-            .then(() => this.ensureSessionsForUsersInner(logger, userList));
++            .then(() => {
++                this.aetherWaiting.delete(userList);
++                return this.ensureSessionsForUsersInner(logger, userList);
++            });
+         this.currentClaimPromise = prom;
          return prom;
      }
  
@@ -3139,6 +3152,14 @@ index 11de13a..5ece503 100644
 +        if (this.aetherAskedForAtChange === change) return;
 +        this.aetherAskedForAtChange = change;
 +        this.aetherAskedFor.clear();
++    }
++
++    /** Aether: whether a call that has yet to start needs keys nobody was asked for. */
++    private aetherOthersWaiting(): boolean {
++        for (const users of this.aetherWaiting) {
++            if (users.some((user) => !this.aetherAskedFor.has(user.toString()))) return true;
++        }
++        return false;
 +    }
 +
      private async ensureSessionsForUsersInner(logger: LogSpan, userList: Array<UserId>): Promise<void> {
@@ -3160,7 +3181,10 @@ index 11de13a..5ece503 100644
              logger.info("Making /keys/claim request");
 -            await this.outgoingRequestProcessor.makeOutgoingRequest(claimRequest);
 +            try {
-+                await this.outgoingRequestProcessor.makeOutgoingRequest(claimRequest);
++                const claiming = this.outgoingRequestProcessor.makeOutgoingRequest(claimRequest);
++                // Aether: calls made while this one was being prepared could not tell that it only asks slow servers.
++                this.outgoingRequestProcessor.aetherMakeWay("one_time_keys", this.aetherOthersWaiting());
++                await claiming;
 +            } catch (e) {
 +                // Aether: those keys are asked for again later; see RoomEncryptor.
 +                if (!(e instanceof AetherMadeWayError)) throw e;
