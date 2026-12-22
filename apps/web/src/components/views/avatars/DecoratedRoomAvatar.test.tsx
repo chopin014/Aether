@@ -9,7 +9,7 @@ Please see LICENSE files in the repository root for full details.
 // @vitest-environment happy-dom
 
 import { vi, describe, it, expect, beforeEach, afterEach } from "vitest";
-import { render, waitFor } from "test-utils-rtl";
+import { render, screen } from "test-utils-rtl";
 import { JoinRule, type MatrixClient, PendingEventOrdering, Room, RoomMember } from "matrix-js-sdk/src/matrix";
 import React from "react";
 import userEvent from "@testing-library/user-event";
@@ -62,12 +62,7 @@ describe("DecoratedRoomAvatar", () => {
         await userEvent.hover(globe!);
 
         // wait for the tooltip to open
-        const tooltip = await waitFor(() => {
-            const tooltip = document.getElementById(globe.getAttribute("aria-labelledby")!);
-            expect(tooltip).toBeVisible();
-            return tooltip;
-        });
-        expect(tooltip).toHaveTextContent("This room is public");
+        expect(await screen.findByText("This room is public")).toBeVisible();
 
         expect(asFragment()).toMatchSnapshot();
     });
@@ -90,12 +85,7 @@ describe("DecoratedRoomAvatar", () => {
         await userEvent.hover(presence!);
 
         // wait for the tooltip to open
-        const tooltip = await waitFor(() => {
-            const tooltip = document.getElementById(presence.getAttribute("aria-labelledby")!);
-            expect(tooltip).toBeVisible();
-            return tooltip;
-        });
-        expect(tooltip).toHaveTextContent("Online");
+        expect(await screen.findByText("Online")).toBeVisible();
 
         expect(asFragment()).toMatchSnapshot();
     });

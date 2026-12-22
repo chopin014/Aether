@@ -63,6 +63,7 @@ import PlatformPeg from "../../PlatformPeg";
 import EventIndexPeg from "../../indexing/EventIndexPeg";
 import MediaDeviceHandler from "../../MediaDeviceHandler";
 import * as Lifecycle from "../../Lifecycle";
+import { ResumeSession } from "../../sliding-sync/ResumeSession";
 import * as aliasPreviews from "../../performance/AliasRoomSummary";
 import Views from "../../Views";
 import { LegacyCryptoStoreError } from "../../utils/LegacyCryptoStoreError.ts";
@@ -79,6 +80,9 @@ import { DRAFT_LAST_CLEANUP_KEY } from "../../DraftCleaner";
 import { UIFeature } from "../../settings/UIFeature";
 import AutoDiscoveryUtils from "../../utils/AutoDiscoveryUtils";
 import { type ValidatedServerConfig } from "../../utils/ValidatedServerConfig";
+import { setPendingServerConfigCheck } from "../../utils/ServerConfigCheck";
+import { FirstScreen } from "../../performance/FirstScreen";
+import SdkConfig from "../../SdkConfig";
 import Modal from "../../Modal.tsx";
 import { SetupEncryptionStore } from "../../stores/SetupEncryptionStore.ts";
 import { ShareFormat } from "../../dispatcher/payloads/SharePayload.ts";
@@ -89,6 +93,8 @@ import { SDKContextClass } from "../../contexts/SDKContextClass";
 import { type QrLoginCredentials } from "../../components/views/auth/LoginWithQR.tsx";
 import { storeAuthContext } from "../../utils/oauth/persistOAuthSettings.ts";
 import { loadArrivalSession, saveArrivalSession } from "../../viewmodels/auth/arrivalSession.ts";
+import { composerKeyBuffer } from "../../performance/ComposerKeyBuffer";
+import { resetSlicedRoomSwitch } from "../../performance/SlicedRoomSwitch";
 
 // Stub out ThemeWatcher as the necessary bits for themes are done in element-web's index.html and thus are lacking here,
 // plus JSDOM's implementation of CSSStyleDeclaration has a bunch of differences to real browsers which cause issues.
@@ -265,6 +271,31 @@ describe("<MatrixChat />", () => {
         "LegacyCallHandler: missing <audio",
     );
 
+    /**
+     * The app's config as it starts while the default server is checked in the background: without what only the
+     * server can say, such as how it signs people in. Signing in goes straight to the sign-in form.
+     */
+    const provisionalLoginConfig = (): ComponentProps<typeof MatrixChat>["config"] => ({
+        ...defaultProps.config,
+        validated_server_config: { ...serverConfig, delegatedAuthentication: undefined },
+        embedded_pages: { login_for_welcome: true },
+    });
+
+    /** Lets signing in with OAuth register this app with the server's metadata from {@link makeDelegatedAuthMetadata}. */
+    function mockOAuthClientRegistration(): void {
+        fetchMock.post(makeDelegatedAuthMetadata().registration_endpoint!, { client_id: "abc123" });
+        mockPlatformPeg({
+            destroyPickleKey: vi.fn(),
+            getOAuthClientMetadata: vi.fn().mockReturnValue({
+                client_name: "App name",
+                client_uri: "https://company",
+                redirect_uris: ["https://app"],
+                logo_uri: "https://company/logo.png",
+                application_type: "web",
+            }),
+        });
+    }
+
     /** populate storage with details of a persisted session */
     async function populateStorageForSession() {
         localStorage.setItem("mx_hs_url", serverConfig.hsUrl);
@@ -346,6 +377,7 @@ describe("<MatrixChat />", () => {
 
         localStorage.clear();
         vi.clearAllTimers();
+        setPendingServerConfigCheck(undefined);
 
         // RTL cleanup won't touch roots we render ourselves so clean those up manually
         await clearAllModals();
@@ -454,6 +486,69 @@ describe("<MatrixChat />", () => {
         await waitFor(() =>
             expect(vi.mocked(SDKContextClass.instance.resizeNotifier.notifyLeftHandleResized)).toHaveBeenCalled(),
         );
+    });
+
+    describe("while the default server is checked in the background", () => {
+        it("waits for the check before offering to sign in", async () => {
+            mockOAuthClientRegistration();
+            const check = Promise.withResolvers<ValidatedServerConfig | undefined>();
+            setPendingServerConfigCheck(check.promise);
+            getComponent({ config: provisionalLoginConfig() });
+            await act(() => sleep(50));
+            expect(screen.queryByRole("heading", { name: "Sign in" })).not.toBeInTheDocument();
+
+            const checked = { ...serverConfig, delegatedAuthentication: makeDelegatedAuthMetadata() };
+            SdkConfig.add({ validated_server_config: checked });
+            check.resolve(checked);
+
+            await expect(screen.findByRole("button", { name: "Continue" })).resolves.toBeVisible();
+        });
+
+        it("keeps what the check found when it finished before the app was drawn", async () => {
+            mockOAuthClientRegistration();
+            const checked = { ...serverConfig, delegatedAuthentication: makeDelegatedAuthMetadata() };
+            setPendingServerConfigCheck(Promise.resolve(checked));
+            await flushPromises();
+
+            // The app's config was taken before the check finished.
+            getComponent({ config: provisionalLoginConfig() });
+
+            await expect(screen.findByRole("button", { name: "Continue" })).resolves.toBeVisible();
+        });
+
+        it("tells the desktop host the first screen is drawn once the sign-in screen shows", async () => {
+            const firstScreen = new FirstScreen(vi.fn());
+            vi.spyOn(FirstScreen, "instance", "get").mockReturnValue(firstScreen);
+            const screenShown = vi.spyOn(firstScreen, "screenShown");
+            const check = Promise.withResolvers<ValidatedServerConfig | undefined>();
+            setPendingServerConfigCheck(check.promise);
+            getComponent({ config: provisionalLoginConfig() });
+            await act(() => sleep(50));
+            expect(screenShown).not.toHaveBeenCalled();
+
+            check.resolve(serverConfig);
+
+            await waitFor(() => expect(screenShown).toHaveBeenCalled());
+            expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+        });
+
+        it("waits for the check before the arrival offers to sign in", async () => {
+            const getValue = SettingsStore.getValue.bind(SettingsStore);
+            vi.spyOn(SettingsStore, "getValue").mockImplementation((setting, ...args) =>
+                setting === "feature_desktop_shell" ? true : getValue(setting, ...args),
+            );
+            const check = Promise.withResolvers<ValidatedServerConfig | undefined>();
+            setPendingServerConfigCheck(check.promise);
+            getComponent();
+            await act(() => sleep(50));
+            expect(screen.queryByRole("heading", { level: 1, name: "Talk in another orbit" })).not.toBeInTheDocument();
+
+            check.resolve(serverConfig);
+
+            await expect(
+                screen.findByRole("heading", { level: 1, name: "Talk in another orbit" }),
+            ).resolves.toBeInTheDocument();
+        });
     });
 
     describe("the arrival, in the desktop shell", () => {
@@ -1086,6 +1181,96 @@ describe("<MatrixChat />", () => {
             );
         });
 
+        describe("when room switches are sliced", () => {
+            const shown = "!shown:server.org";
+            const next = "!next:server.org";
+            type Done = () => void;
+
+            beforeEach(() => {
+                const getValue = SettingsStore.getValue.bind(SettingsStore);
+                vi.spyOn(SettingsStore, "getValue").mockImplementation((name, ...args) =>
+                    name === "feature_sliced_room_switch" ? true : getValue(name, ...args),
+                );
+                resetSlicedRoomSwitch();
+                composerKeyBuffer.reset();
+                vi.spyOn(MatrixClientPeg, "safeGet").mockReturnValue(mockClient);
+                vi.spyOn(SDKContextClass.instance.roomViewStore, "getCallSwitch").mockReturnValue(undefined);
+            });
+
+            afterEach(() => {
+                resetSlicedRoomSwitch();
+                composerKeyBuffer.reset();
+            });
+
+            /** A chat showing `shown`, whose updates are recorded rather than applied. */
+            const showingRoom = (): { chat: MatrixChat; update: ReturnType<typeof vi.fn> } => {
+                const chat = new MatrixChat(defaultProps);
+                chat.state = {
+                    ...chat.state,
+                    view: Views.LOGGED_IN,
+                    page_type: PageType.RoomView,
+                    currentRoomId: shown,
+                };
+                chat["firstSyncComplete"] = true;
+                chat["notifyNewScreen"] = vi.fn();
+                const update = vi.fn();
+                vi.spyOn(chat, "setState").mockImplementation(update);
+                return { chat, update };
+            };
+            const view = (chat: MatrixChat, roomId: string): Promise<void> =>
+                chat["viewRoom"]({ action: Action.ViewRoom, room_id: roomId, metricsTrigger: undefined });
+
+            it("keeps the keys typed before the next room is drawn for that room", async () => {
+                const { chat, update } = showingRoom();
+                await view(chat, next);
+                expect(update).toHaveBeenCalledWith(
+                    expect.objectContaining({ currentRoomId: next }),
+                    expect.any(Function),
+                );
+                // Typed while the room being left is still on screen: not for its composer.
+                expect(composerKeyBuffer.capture("h")).toBe(true);
+                expect(composerKeyBuffer.take(shown)).toBe("");
+                expect(composerKeyBuffer.take(next)).toBe("h");
+
+                // Drawn: the room's own view now decides how long its composer is awaited.
+                chat.state = { ...chat.state, currentRoomId: next };
+                (update.mock.calls[0][1] as Done)();
+                expect(composerKeyBuffer.awaiting).toBe(true);
+                expect(chat["notifyNewScreen"]).toHaveBeenCalledOnce();
+            });
+
+            it("stops keeping keys for a room it was going to when the user goes back before it is drawn", async () => {
+                const { chat, update } = showingRoom();
+                await view(chat, next);
+                await view(chat, shown);
+                // Back in the room still on screen, whose composer takes the keys as usual.
+                expect(composerKeyBuffer.awaiting).toBe(false);
+                expect(update).toHaveBeenLastCalledWith(
+                    expect.objectContaining({ currentRoomId: shown }),
+                    expect.any(Function),
+                );
+
+                // The superseded switch finishing changes nothing.
+                (update.mock.calls[0][1] as Done)();
+                expect(composerKeyBuffer.awaiting).toBe(false);
+            });
+
+            it("stops keeping keys once the switch ends somewhere without that room", async () => {
+                const { chat, update } = showingRoom();
+                await view(chat, next);
+                chat.state = { ...chat.state, page_type: PageType.HomePage, currentRoomId: null };
+                (update.mock.calls[0][1] as Done)();
+                expect(composerKeyBuffer.awaiting).toBe(false);
+            });
+
+            it("keeps no keys when opening a room from another page", async () => {
+                const { chat } = showingRoom();
+                chat.state = { ...chat.state, page_type: PageType.HomePage, currentRoomId: null };
+                await view(chat, next);
+                expect(composerKeyBuffer.awaiting).toBe(false);
+            });
+        });
+
         it("restores a space's text channel when an older build saved a voice channel at startup", () => {
             const getValue = SettingsStore.getValue.bind(SettingsStore);
             vi.spyOn(SettingsStore, "getValue").mockImplementation((name, ...args) =>
@@ -1316,6 +1501,9 @@ describe("<MatrixChat />", () => {
                         it("should launch a confirmation modal", async () => {
                             dispatchAction();
                             const dialog = await screen.findByRole("dialog");
+                            // The button's tooltip is set up when it gets the focus
+                            const close = screen.getByRole("button", { name: "Close dialog" });
+                            await waitFor(() => expect(close).toHaveAttribute("aria-describedby"));
                             expect(dialog).toMatchSnapshot();
                         });
                         it("should warn when room has only one joined member", async () => {
@@ -1412,6 +1600,9 @@ describe("<MatrixChat />", () => {
                         it("should launch a confirmation modal", async () => {
                             dispatchAction();
                             const dialog = await screen.findByRole("dialog");
+                            // The button's tooltip is set up when it gets the focus
+                            const close = screen.getByRole("button", { name: "Close dialog" });
+                            await waitFor(() => expect(close).toHaveAttribute("aria-describedby"));
                             expect(dialog).toMatchSnapshot();
                         });
                         it("should warn when space is not public", async () => {
@@ -1628,6 +1819,26 @@ describe("<MatrixChat />", () => {
                     expect(defaultProps.onNewScreen).toHaveBeenLastCalledWith("login", false);
                 });
 
+                it("signs in again with what the default server supports once it is checked", async () => {
+                    mockOAuthClientRegistration();
+                    // The session opened while the default server was still being checked in the background.
+                    const check = Promise.withResolvers<ValidatedServerConfig | undefined>();
+                    setPendingServerConfigCheck(check.promise);
+                    await getComponentAndWaitForReady({
+                        config: provisionalLoginConfig(),
+                    });
+                    await dispatchLogoutAndWait();
+                    expect(defaultProps.onNewScreen).toHaveBeenLastCalledWith("login", false);
+                    // The sign-in form waits for the check.
+                    expect(screen.queryByRole("heading", { name: "Sign in" })).not.toBeInTheDocument();
+
+                    const checked = { ...serverConfig, delegatedAuthentication: makeDelegatedAuthMetadata() };
+                    SdkConfig.add({ validated_server_config: checked });
+                    check.resolve(checked);
+
+                    await expect(screen.findByRole("button", { name: "Continue" })).resolves.toBeVisible();
+                });
+
                 describe("without delegated auth", () => {
                     it("should call /logout", async () => {
                         await getComponentAndWaitForReady();
@@ -1699,6 +1910,53 @@ describe("<MatrixChat />", () => {
                 ).resolves.toBeVisible();
 
                 // Sanity: we are not racing with another screen update, so this heading stays visible
+                await expect(
+                    screen.findByRole("heading", { name: "Confirm your digital identity", level: 2 }),
+                ).resolves.toBeVisible();
+            });
+
+            it("lets a device in that was ready before syncing, without asking again while devices are fetched", async () => {
+                // Once sync starts, the question waits for the server
+                vi.spyOn(MatrixClientPeg, "crossSigningReadyBeforeSync").mockResolvedValue(true);
+                const crypto = createMockCrypto();
+                vi.mocked(crypto.isCrossSigningReady).mockReturnValue(new Promise(() => {}));
+                mockClient.getCrypto.mockReturnValue(crypto);
+
+                getComponent();
+                await screen.findByText("Logout");
+                mockClient.emit(ClientEvent.Sync, SyncState.Prepared, null);
+                await expect(screen.findByLabelText("User menu")).resolves.toBeVisible();
+                expect(screen.queryByRole("heading", { name: "Confirm your digital identity" })).toBeNull();
+            });
+
+            it("asks a device it let in to verify when the server says it is no longer ready", async () => {
+                vi.spyOn(MatrixClientPeg, "crossSigningReadyBeforeSync").mockResolvedValue(true);
+                const crypto = createMockCrypto();
+                // The device goes by its old identity until the user's keys are fetched, however long that takes
+                const keys = Promise.withResolvers<boolean>();
+                crypto.userHasCrossSigningKeys = vi
+                    .fn()
+                    .mockRejectedValueOnce(new Error("offline"))
+                    .mockReturnValueOnce(keys.promise);
+                vi.mocked(crypto.isCrossSigningReady).mockResolvedValue(true);
+                mockClient.getCrypto.mockReturnValue(crypto);
+
+                getComponent();
+                await screen.findByText("Logout");
+                // What this device had saved says nothing new
+                mockClient.emit(ClientEvent.Sync, SyncState.Prepared, null, { fromCache: true });
+                await expect(screen.findByLabelText("User menu")).resolves.toBeVisible();
+                expect(crypto.userHasCrossSigningKeys).not.toHaveBeenCalled();
+
+                mockClient.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Prepared);
+                await flushPromises();
+                mockClient.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Syncing);
+                await flushPromises();
+                expect(crypto.userHasCrossSigningKeys).toHaveBeenCalledTimes(2);
+                expect(screen.getByLabelText("User menu")).toBeVisible();
+
+                vi.mocked(crypto.isCrossSigningReady).mockResolvedValue(false);
+                keys.resolve(true);
                 await expect(
                     screen.findByRole("heading", { name: "Confirm your digital identity", level: 2 }),
                 ).resolves.toBeVisible();
@@ -2228,6 +2486,66 @@ describe("<MatrixChat />", () => {
 
         afterEach(() => {
             Lifecycle.setSessionLockNotStolen();
+        });
+
+        describe("with resumable sliding sync state saved", () => {
+            afterEach(() => ResumeSession.resetForTests());
+
+            it("goes no further until this window owns it", async () => {
+                const session = ResumeSession.resetForTests();
+                vi.spyOn(session, "hasPriorState").mockReturnValue(true);
+                const granted = Promise.withResolvers<boolean>();
+                const acquire = vi.spyOn(session, "acquire").mockReturnValue(granted.promise);
+                vi.spyOn(Lifecycle, "attemptDelegatedAuthLogin");
+                getComponent({});
+                await flushPromises();
+                expect(acquire).toHaveBeenCalled();
+                // While another window still owns it, nothing of the session is opened.
+                expect(Lifecycle.attemptDelegatedAuthLogin).not.toHaveBeenCalled();
+                // It is wanted only while this window still holds the session lock.
+                const stillClaimant = acquire.mock.calls[0][0];
+                expect(stillClaimant()).toBe(true);
+                granted.resolve(true);
+                await flushPromises();
+                expect(Lifecycle.attemptDelegatedAuthLogin).toHaveBeenCalled();
+            });
+
+            it("stops when the session was taken over while waiting", async () => {
+                const session = ResumeSession.resetForTests();
+                vi.spyOn(session, "hasPriorState").mockReturnValue(true);
+                vi.spyOn(session, "acquire").mockImplementation(async () => {
+                    await Lifecycle.onSessionLockStolen();
+                    return false;
+                });
+                vi.spyOn(Lifecycle, "attemptDelegatedAuthLogin");
+                getComponent({});
+                await flushPromises();
+                expect(Lifecycle.attemptDelegatedAuthLogin).not.toHaveBeenCalled();
+            });
+
+            it("waits for ownership with resuming turned on, even before anything was saved", async () => {
+                const session = ResumeSession.resetForTests();
+                const getValue = SettingsStore.getValue.bind(SettingsStore);
+                vi.spyOn(SettingsStore, "getValue").mockImplementation((name, ...args) =>
+                    name === "feature_sliding_sync_resume" ? true : getValue(name, ...args),
+                );
+                const acquire = vi.spyOn(session, "acquire").mockResolvedValue(true);
+                vi.spyOn(Lifecycle, "attemptDelegatedAuthLogin");
+                getComponent({});
+                await flushPromises();
+                expect(acquire).toHaveBeenCalled();
+                expect(Lifecycle.attemptDelegatedAuthLogin).toHaveBeenCalled();
+            });
+
+            it("does not wait for ownership where no login saved any", async () => {
+                const session = ResumeSession.resetForTests();
+                const acquire = vi.spyOn(session, "acquire");
+                vi.spyOn(Lifecycle, "attemptDelegatedAuthLogin");
+                getComponent({});
+                await flushPromises();
+                expect(acquire).not.toHaveBeenCalled();
+                expect(Lifecycle.attemptDelegatedAuthLogin).toHaveBeenCalled();
+            });
         });
 
         // Flaky test, see https://github.com/element-hq/element-web/issues/30337

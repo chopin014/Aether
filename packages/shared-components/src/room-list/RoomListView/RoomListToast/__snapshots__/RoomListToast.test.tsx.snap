@@ -14,7 +14,7 @@ exports[`<RoomListToast /> > renders ChatMoved story 1`] = `
         Chat moved
       </div>
       <button
-        aria-labelledby="react-use-id-1"
+        aria-label="Close"
         class="_icon-button_1215g_8 _close_1jkz7_75 _no-background_1215g_42"
         data-kind="secondary"
         role="button"
@@ -57,7 +57,7 @@ exports[`<RoomListToast /> > renders SectionCreated story 1`] = `
         Section created
       </div>
       <button
-        aria-labelledby="react-use-id-1"
+        aria-label="Close"
         class="_icon-button_1215g_8 _close_1jkz7_75 _no-background_1215g_42"
         data-kind="secondary"
         role="button"

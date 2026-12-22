@@ -432,7 +432,7 @@ exports[`SpaceHierarchy > <SpaceHierarchy /> > renders 1`] = `
                 Join
               </div>
               <span
-                aria-labelledby="react-use-id-5"
+                aria-label="You don't have permission"
                 tabindex="0"
               >
                 <form
@@ -485,7 +485,7 @@ exports[`SpaceHierarchy > <SpaceHierarchy /> > renders 1`] = `
       </ul>
     </li>
     <li
-      aria-labelledby="react-use-id-6"
+      aria-labelledby="react-use-id-5"
       class="mx_SpaceHierarchy_roomTileWrapper"
       role="treeitem"
     >
@@ -515,7 +515,7 @@ exports[`SpaceHierarchy > <SpaceHierarchy /> > renders 1`] = `
             class="mx_SpaceHierarchy_roomTile_name"
           >
             <span
-              id="react-use-id-6"
+              id="react-use-id-5"
             >
               Knock room
             </span>
@@ -549,7 +549,7 @@ exports[`SpaceHierarchy > <SpaceHierarchy /> > renders 1`] = `
                   class="_container"
                 >
                   <input
-                    aria-labelledby="react-use-id-6"
+                    aria-labelledby="react-use-id-5"
                     class="_input"
                     id="checkbox_jWVJIPauy1"
                     tabindex="-1"

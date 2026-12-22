@@ -24,6 +24,9 @@ import { logger } from "matrix-js-sdk/src/logger";
 import { MatrixClientPeg, type MatrixClientPegAssignOpts } from "./MatrixClientPeg";
 import EventIndexPeg from "./indexing/EventIndexPeg";
 import { SlidingSyncCache } from "./sliding-sync/SlidingSyncCache";
+import { ResumeSession } from "./sliding-sync/ResumeSession";
+import { stopAfterFailedFence } from "./sliding-sync/stopAfterFailedFence";
+import { SlidingSyncManager } from "./SlidingSyncManager";
 import { createMatrixClient, createClientWithCreds, type IMatrixClientCreds } from "./utils/createMatrixClient";
 import UserActivity from "./UserActivity";
 import Presence from "./Presence";
@@ -46,6 +49,7 @@ import { NewChannelJoiner } from "./stores/spaces/NewChannelJoiner";
 import Modal from "./Modal";
 import ActiveWidgetStore from "./stores/ActiveWidgetStore";
 import PlatformPeg from "./PlatformPeg";
+import { endMediaSession, shareMediaSession } from "./utils/mediaSession";
 import { sendLoginRequest } from "./Login";
 import * as StorageManager from "./utils/StorageManager";
 import { LegacyCryptoStoreError } from "./utils/LegacyCryptoStoreError.ts";
@@ -146,10 +150,54 @@ export function setSessionLockNotStolen(): void {
  */
 export async function onSessionLockStolen(): Promise<void> {
     sessionLockStolen = true;
-    // A refresh under way replaces the refresh token. The instance taking over must read the new one, so it is
-    // stored before the session is handed over.
-    await AccessTokenRenewal.settle(MatrixClientPeg.get());
-    stopMatrixClient();
+    // Nothing started for this window's resumable sync goes on: not the loop, a cache write or a wait for the lock.
+    // Its last complete checkpoint is kept for the window taking over.
+    const resume = ResumeSession.instance;
+    resume.retire();
+    const stopping = SlidingSyncManager.instance.shutdown();
+    const client = MatrixClientPeg.get();
+    // Startup already under way, such as opening crypto, stops at its next step once ownership is released below.
+    // The client is stopped only after that: crypto it set up meanwhile would otherwise stay open.
+    const startup = resume.ownedWorkSettled();
+    const handingOver = (async (): Promise<void> => {
+        // A refresh under way replaces the refresh token. The instance taking over must read the new one, so it is
+        // stored before the session is handed over.
+        await AccessTokenRenewal.settle(client);
+        await startup;
+        await stopMatrixClientAndStores(true, client).catch((error) =>
+            logger.warn("Could not close the stopped client", error),
+        );
+    })();
+    // The window taking over gets the resume lock only once the last cache write, the token refresh and the closing
+    // of the stores have finished, as well as startup work already under way, such as opening crypto.
+    resume.trackOwnedWork(stopping);
+    resume.trackOwnedWork(handingOver);
+    const releasing = resume.release();
+    await handingOver;
+    await stopping;
+    await releasing;
+}
+
+/** Whether another instance has taken this one's session lock. */
+export function isSessionLockStolen(): boolean {
+    return sessionLockStolen;
+}
+
+/**
+ * Fence the current session's resume state before it stops being the one in use, such as on logout. In the calling
+ * task the generation is retired, so nothing from before is saved or resumed meanwhile.
+ * @throws if it could not be fenced. Syncing has then stopped and the user has been told.
+ */
+async function fenceResume(client: MatrixClient | null): Promise<void> {
+    const userId = client?.getUserId();
+    const deviceId = client?.getDeviceId();
+    if (!userId || !deviceId) return;
+    try {
+        await ResumeSession.instance.invalidate(userId, deviceId, SlidingSyncManager.instance.liveCache);
+    } catch (error) {
+        await stopAfterFailedFence(client, error);
+        throw error;
+    }
 }
 
 /**
@@ -869,6 +917,15 @@ export async function hydrateSession(credentials: IMatrixClientCreds): Promise<M
     const overwrite = credentials.userId !== oldUserId || credentials.deviceId !== oldDeviceId;
     if (overwrite) {
         logger.warn("Clearing all data: Old session belongs to a different user/session");
+        // Nothing the old login saved may be resumed by the new one.
+        if (oldUserId && oldDeviceId) {
+            try {
+                await ResumeSession.instance.invalidate(oldUserId, oldDeviceId);
+            } catch (error) {
+                await stopAfterFailedFence(undefined, error);
+                throw error;
+            }
+        }
     }
 
     if (!credentials.pickleKey && credentials.deviceId !== undefined) {
@@ -953,6 +1010,7 @@ async function doSetLoggedIn(
 
     MatrixClientPeg.set(createClientWithCreds(credentials, oauthClientId));
     const client = MatrixClientPeg.safeGet();
+    shareMediaSession(client);
 
     setSentryUser(credentials.userId);
 
@@ -1074,6 +1132,7 @@ export async function logout(): Promise<void> {
 
     _isLoggingOut = true;
     void PlatformPeg.get()?.destroyPickleKey(client.getSafeUserId(), client.getDeviceId() ?? "");
+    await fenceResume(client);
 
     try {
         await client.logout(true);
@@ -1095,6 +1154,9 @@ export function softLogout(): void {
     // random clients stopping in the middle of the logs.
     logger.log("Soft logout initiated");
     _isLoggingOut = true; // to avoid repeated flags
+    // The saved rooms are kept, but no position saved before the logout is resumed after it. A fence that fails
+    // stops syncing and tells the user.
+    void fenceResume(MatrixClientPeg.get()).catch(() => undefined);
     // Ensure that we dispatch a view change **before** stopping the client so
     // so that React components unmount first. This avoids React soft crashes
     // that can occur when components try to use a null client.
@@ -1302,6 +1364,9 @@ export async function clearStorage(opts?: { deleteEverything?: boolean }): Promi
 
     // Clear this before awaiting anything, so that we cannot wipe data stored for a login started in the meantime
     window.sessionStorage?.clear();
+    // Clearing local storage removes every login's resume nonce, which fences what they saved to resume. Nothing
+    // started before it may save or resume meanwhile.
+    ResumeSession.instance.retire();
 
     if (window.localStorage) {
         // get the currently defined device language, if set, so we can restore it later
@@ -1356,6 +1421,20 @@ export async function clearStorage(opts?: { deleteEverything?: boolean }): Promi
  * on MatrixClientPeg after stopping.
  */
 export function stopMatrixClient(unsetClient = true): void {
+    void stopMatrixClientAndStores(unsetClient).catch((error) =>
+        logger.warn("Could not close the stopped client", error),
+    );
+}
+
+/**
+ * {@link stopMatrixClient}, resolving once the stopped client's stores have been destroyed.
+ * @param unsetClient - True (default) to abandon the client and destroy its stores.
+ * @param cli - The client to stop: the current one by default.
+ */
+async function stopMatrixClientAndStores(
+    unsetClient = true,
+    cli: MatrixClient | null = MatrixClientPeg.get(),
+): Promise<void> {
     stopDesktopVoiceSound();
     SDKContextClass.instance.legacyCallHandler.stop();
     SDKContextClass.instance.notifier.stop();
@@ -1384,19 +1463,19 @@ export function stopMatrixClient(unsetClient = true): void {
     DMRoomMap.shared()?.stop();
     NewChannelJoiner.instance.stop();
     EventIndexPeg.stop();
-    const cli = MatrixClientPeg.get();
     if (cli) {
         // Before stopping, so profile lookups finishing later cannot write this account's data back.
         RichProfileStore.endSession(cli);
         // Its session stops being the stored one, so tokens it refreshes later are not stored.
         AccessTokenRenewal.release(cli);
+        endMediaSession();
         cli.stopClient();
         cli.removeAllListeners();
 
         if (unsetClient) {
-            MatrixClientPeg.unset();
+            if (MatrixClientPeg.get() === cli) MatrixClientPeg.unset();
             void EventIndexPeg.unset();
-            void cli.store.destroy();
+            await cli.store.destroy();
         }
     }
 }

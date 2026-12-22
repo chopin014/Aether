@@ -38,6 +38,7 @@ import { ImageSize } from "./enums/ImageSize";
 import { MetaSpace } from "../stores/spaces";
 import SdkConfig from "../SdkConfig";
 import SlidingSyncController from "./controllers/SlidingSyncController";
+import { SlidingSyncResumeController } from "./controllers/SlidingSyncResumeController";
 import { FontWatcher } from "./watchers/FontWatcher";
 import ServerSupportUnstableFeatureController from "./controllers/ServerSupportUnstableFeatureController";
 import { WatchManager } from "./WatchManager";
@@ -211,6 +212,7 @@ export interface Settings {
     "feature_jump_to_date": IFeature;
     "feature_sliding_sync": IBaseSetting<boolean>;
     "feature_simplified_sliding_sync": IFeature;
+    "feature_sliding_sync_resume": IFeature;
     "feature_element_call_video_rooms": IFeature;
     "feature_element_call_react": IFeature;
     "feature_matrixrtc_slots": IFeature;
@@ -222,6 +224,7 @@ export interface Settings {
     "feature_new_timeline": IFeature;
     "feature_open_on_press": IFeature;
     "feature_retained_room_timeline": IFeature;
+    "feature_sliced_room_switch": IFeature;
     "feature_ask_to_join": IFeature;
     "feature_notifications": IFeature;
     "feature_msc4362_encrypted_state_events": IFeature;
@@ -607,6 +610,17 @@ export const SETTINGS: Settings & { test_setting: IBaseSetting<string> } = {
         default: true,
         controller: new SlidingSyncController(),
     },
+    "feature_sliding_sync_resume": {
+        isFeature: true,
+        labsGroup: LabGroup.Developer,
+        // This device only: whether a saved position can be continued depends on this device's own storage.
+        supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS,
+        displayName: _td("labs|sliding_sync_resume"),
+        description: _td("labs|sliding_sync_resume_description"),
+        shouldWarn: true,
+        default: false,
+        controller: new SlidingSyncResumeController(),
+    },
     "feature_element_call_video_rooms": {
         isFeature: true,
         labsGroup: LabGroup.VoiceAndVideo,
@@ -702,6 +716,18 @@ export const SETTINGS: Settings & { test_setting: IBaseSetting<string> } = {
         default: false,
         // The room view chooses how to draw its timeline as it mounts, so a change takes effect on reload. It works only
         // with the new timeline.
+        controller: [new ReloadOnChangeController(), new RequiresSettingsController(["feature_new_timeline"])],
+    },
+    "feature_sliced_room_switch": {
+        // A deployment's config.json wins over the choice saved on the device, so it can turn the experiment off.
+        supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS_WITH_CONFIG_PRIORITISED,
+        supportedLevelsAreOrdered: true,
+        labsGroup: LabGroup.Ui,
+        displayName: _td("labs|sliced_room_switch"),
+        description: _td("labs|sliced_room_switch_description"),
+        isFeature: true,
+        default: false,
+        // Read as a room opens, which spans several components: a reload keeps them in step.
         controller: [new ReloadOnChangeController(), new RequiresSettingsController(["feature_new_timeline"])],
     },
     // Covers every document viewer, not only PDFs. The key predates the Markdown viewer and is kept so

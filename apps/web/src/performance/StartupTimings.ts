@@ -9,7 +9,10 @@ export type StartupStep =
     | "crypto_ready"
     | "sync_starting"
     | "chats_from_cache"
-    | "chats_shown";
+    | "chats_shown"
+    | "room_shown"
+    // Sliding sync only: the room lists first cover every room of the account.
+    | "account_current";
 
 const PREFIX = "aether:startup:";
 const recorded = new Set<StartupStep>();

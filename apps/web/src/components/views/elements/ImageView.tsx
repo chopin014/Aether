@@ -32,6 +32,7 @@ import dis from "../../../dispatcher/dispatcher";
 import { Action } from "../../../dispatcher/actions";
 import { type RoomPermalinkCreator } from "../../../utils/permalinks/Permalinks";
 import { normalizeWheelEvent } from "../../../utils/Mouse";
+import { type DrawnPicture } from "../../../utils/drawnPicture";
 import UIStore from "../../../stores/UIStore";
 import { type ViewRoomPayload } from "../../../dispatcher/payloads/ViewRoomPayload";
 import { KeyBindingAction } from "../../../accessibility/KeyboardShortcuts";
@@ -52,6 +53,8 @@ const ZOOM_STEP = 0.1;
 const ZOOM_COEFFICIENT = 0.0025;
 // If we have moved only this much we can zoom
 const ZOOM_DISTANCE = 10;
+// How far the shapes of the preview and of the picture may differ, as a part of one
+const PREVIEW_SHAPE_TOLERANCE = 0.03;
 
 // Height of mx_ImageView_panel
 const getPanelHeight = (): number => {
@@ -81,6 +84,9 @@ interface IProps {
         width: number;
         height: number;
     };
+    // the smaller version already on the screen, shown until the image itself has arrived.
+    // Used only when width and height are given and have the same shape.
+    preview?: DrawnPicture;
     onFinished(): void;
 }
 
@@ -100,6 +106,7 @@ export default class ImageView extends React.Component<IProps, IState> {
         super(props);
 
         const { thumbnailInfo } = this.props;
+        this.previewSize = ImageView.previewSize(this.props);
 
         let translationX = 0;
         let translationY = 0;
@@ -113,7 +120,8 @@ export default class ImageView extends React.Component<IProps, IState> {
         }
 
         this.state = {
-            zoom: 0, // We default to 0 and override this in imageLoaded once we have naturalSize
+            // Without a preview we default to 0 and override this in imageLoaded once we have naturalSize
+            zoom: this.previewSize && thumbnailInfo ? thumbnailInfo.width / this.previewSize.width : 0,
             minZoom: MAX_SCALE,
             maxZoom: MAX_SCALE,
             rotation: 0,
@@ -139,6 +147,17 @@ export default class ImageView extends React.Component<IProps, IState> {
 
     private animatingLoading = false;
     private imageIsLoaded = false;
+    /** The size to give the preview: the one the image will have. Unset once the image is there. */
+    private previewSize?: { width: number; height: number };
+
+    /** The size the image will have, if the preview can stand in for it. */
+    private static previewSize({ preview, width, height }: IProps): { width: number; height: number } | undefined {
+        // The size comes from the sender of the picture, so check it.
+        if (!preview || !Number.isFinite(width) || !Number.isFinite(height)) return undefined;
+        if (width! <= 0 || height! <= 0) return undefined;
+        const shapes = width! / height! / (preview.width / preview.height);
+        return Math.abs(shapes - 1) <= PREVIEW_SHAPE_TOLERANCE ? { width: width!, height: height! } : undefined;
+    }
 
     public componentDidMount(): void {
         // We have to use addEventListener() because the listener
@@ -148,6 +167,12 @@ export default class ImageView extends React.Component<IProps, IState> {
         window.addEventListener("resize", this.recalculateZoom);
         // After the image loads for the first time we want to calculate the zoom
         this.image.current?.addEventListener("load", this.imageLoaded);
+
+        if (this.previewSize) {
+            // Without this the browser never sees the picture at its place in the chat, and does not animate from there
+            this.image.current?.getBoundingClientRect();
+            this.openFromThumbnail(true);
+        }
     }
 
     public componentWillUnmount(): void {
@@ -158,6 +183,20 @@ export default class ImageView extends React.Component<IProps, IState> {
 
     private imageLoaded = (): void => {
         if (!this.image.current) return;
+
+        if (this.previewSize) {
+            const { width, height } = this.previewSize;
+            this.previewSize = undefined;
+            this.imageIsLoaded = true;
+            // The preview is open already, and the person may have zoomed or moved it: only the picture changes.
+            const sameSize = width === this.image.current.naturalWidth && height === this.image.current.naturalHeight;
+            this.setZoomAndRotation(undefined, !sameSize);
+            // Where the preview was moved to can be outside the view for a picture of another size
+            if (!sameSize) this.setState({ moving: false, translationX: 0, translationY: 0 });
+            this.forceUpdate();
+            return;
+        }
+
         // First, we calculate the zoom, so that the image has the same size as
         // the thumbnail
         const { thumbnailInfo } = this.props;
@@ -168,8 +207,13 @@ export default class ImageView extends React.Component<IProps, IState> {
         // Once the zoom is set, we the image is considered loaded and we can
         // start animating it into the center of the screen
         this.imageIsLoaded = true;
+        this.openFromThumbnail();
+    };
+
+    /** Move the picture from its place in the chat to the center of the screen. */
+    private openFromThumbnail(fit = false): void {
         this.animatingLoading = true;
-        this.setZoomAndRotation();
+        this.setZoomAndRotation(undefined, fit);
         this.setState({
             translationX: 0,
             translationY: 0,
@@ -177,13 +221,13 @@ export default class ImageView extends React.Component<IProps, IState> {
 
         // Once the position is set, there is no need to animate anymore
         this.animatingLoading = false;
-    };
+    }
 
     private recalculateZoom = (): void => {
         this.setZoomAndRotation();
     };
 
-    private setZoomAndRotation = (inputRotation?: number): void => {
+    private setZoomAndRotation = (inputRotation?: number, fit = false): void => {
         const image = this.image.current;
         const imageWrapper = this.imageWrapper.current;
         if (!image || !imageWrapper) return;
@@ -192,9 +236,12 @@ export default class ImageView extends React.Component<IProps, IState> {
 
         const imageIsNotFlipped = rotation % 180 === 0;
 
+        const naturalWidth = this.previewSize?.width ?? image.naturalWidth;
+        const naturalHeight = this.previewSize?.height ?? image.naturalHeight;
+
         // If the image is rotated take it into account
-        const width = imageIsNotFlipped ? image.naturalWidth : image.naturalHeight;
-        const height = imageIsNotFlipped ? image.naturalHeight : image.naturalWidth;
+        const width = imageIsNotFlipped ? naturalWidth : naturalHeight;
+        const height = imageIsNotFlipped ? naturalHeight : naturalWidth;
 
         const zoomX = imageWrapper.clientWidth / width;
         const zoomY = imageWrapper.clientHeight / height;
@@ -216,7 +263,7 @@ export default class ImageView extends React.Component<IProps, IState> {
         const minZoom = Math.min(zoomX, zoomY) * MAX_SCALE;
 
         // If zoom is smaller than minZoom don't go below that value
-        const zoom = this.state.zoom <= this.state.minZoom ? minZoom : this.state.zoom;
+        const zoom = fit || this.state.zoom <= this.state.minZoom ? minZoom : this.state.zoom;
 
         this.setState({
             minZoom: minZoom,
@@ -435,7 +482,7 @@ export default class ImageView extends React.Component<IProps, IState> {
 
         let transitionClassName;
         if (this.animatingLoading) transitionClassName = "mx_ImageView_image_animatingLoading";
-        else if (this.state.moving || !this.imageIsLoaded) transitionClassName = "";
+        else if (this.state.moving || !(this.imageIsLoaded || this.previewSize)) transitionClassName = "";
         else transitionClassName = "mx_ImageView_image_animating";
 
         const rotationDegrees = this.state.rotation + "deg";
@@ -456,6 +503,21 @@ export default class ImageView extends React.Component<IProps, IState> {
         if (this.state.moving) style.cursor = "grabbing";
         else if (this.state.zoom === this.state.minZoom) style.cursor = "zoom-in";
         else style.cursor = "zoom-out";
+
+        let preview: JSX.Element | undefined;
+        if (this.previewSize) {
+            Object.assign(style, this.previewSize);
+            // Behind the image, which covers it as it arrives. An element with the same address as the picture in the
+            // chat is drawn at once; a CSS background may be requested again.
+            preview = (
+                <img
+                    src={this.props.preview!.src}
+                    style={style}
+                    alt=""
+                    className={`mx_ImageView_preview ${transitionClassName}`}
+                />
+            );
+        }
 
         let info: JSX.Element | undefined;
         if (showEventMeta) {
@@ -598,6 +660,7 @@ export default class ImageView extends React.Component<IProps, IState> {
                     onMouseUp={this.onEndMoving}
                     onMouseLeave={this.onEndMoving}
                 >
+                    {preview}
                     <img
                         src={this.props.src}
                         style={style}
