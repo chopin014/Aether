@@ -63,6 +63,9 @@ const cssThemes = {
     "theme-dark-custom": "./res/themes/dark-custom/css/dark-custom.pcss",
 };
 
+/** The chunks that every start of the app runs, by the names given where they are imported. */
+const STARTUP_CHUNKS = ["init", "element-web-app"];
+
 // Get the root of a node_modules dependency the name of its import
 function getPackageRoot(dep: string, target = "package.json"): string {
     const targetPath = import.meta.resolve(`${dep}${target ? "/" + target : ""}`);
@@ -624,6 +627,21 @@ export default (env: string, argv: Record<string, any>): webpack.Configuration =
                 stringsPath: "src/i18n/strings/",
                 additionalStringsPaths: ["../../packages/shared-components/src/i18n/strings/"],
             }),
+
+            // Nearly all functions of these files run while the app starts. Told so, Chromium compiles them all in one go,
+            // away from the page's main thread where it can, and keeps them in its code cache. Otherwise it only keeps
+            // the few that ran before the first one was done, and compiles the others again on every start.
+            // Added after minification, which removes comments.
+            !devMode &&
+                new webpack.BannerPlugin({
+                    raw: true,
+                    test: /\.js$/,
+                    banner: ({ chunk }) =>
+                        [...chunk.groupsIterable].some((group) => STARTUP_CHUNKS.includes(group.name ?? ""))
+                            ? "//# allFunctionsCalledOnLoad"
+                            : "",
+                    stage: webpack.Compilation.PROCESS_ASSETS_STAGE_OPTIMIZE_SIZE + 1,
+                }),
 
             // This exports our CSS using the splitChunks and loaders above.
             new MiniCssExtractPlugin({
