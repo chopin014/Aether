@@ -3091,7 +3091,7 @@ index 972b201..0832ea5 100644
  
      /**
 diff --git a/src/rust-crypto/KeyClaimManager.ts b/src/rust-crypto/KeyClaimManager.ts
-index 11de13a..47fe79e 100644
+index 11de13a..5ece503 100644
 --- a/src/rust-crypto/KeyClaimManager.ts
 +++ b/src/rust-crypto/KeyClaimManager.ts
 @@ -16,7 +16,7 @@ limitations under the License.
@@ -3103,53 +3103,76 @@ index 11de13a..47fe79e 100644
  import { type LogSpan } from "../logger.ts";
  
  /**
-@@ -29,6 +29,8 @@ import { type LogSpan } from "../logger.ts";
+@@ -29,6 +29,9 @@ import { type LogSpan } from "../logger.ts";
  export class KeyClaimManager {
      private currentClaimPromise: Promise<void>;
      private stopped = false;
-+    /** Aether: the users of the last call that started, whose missing sessions are all part of its request. */
-+    private aetherClaimingFor = new Set<string>();
++    /** Aether: the users whose missing sessions were asked for since the devices of anyone last changed. */
++    private readonly aetherAskedFor = new Set<string>();
++    private aetherAskedForAtChange = 0;
  
      public constructor(
          private readonly olmMachine: OlmMachine,
-@@ -54,6 +56,12 @@ export class KeyClaimManager {
+@@ -54,6 +57,15 @@ export class KeyClaimManager {
       * @param userList - list of userIDs to claim
       */
      public ensureSessionsForUsers(logger: LogSpan, userList: Array<UserId>): Promise<void> {
-+        // Aether: do not leave these users' keys waiting behind servers that take long to answer.
-+        this.outgoingRequestProcessor.aetherMakeWay(
-+            "one_time_keys",
-+            userList.some((user) => !this.aetherClaimingFor.has(user.toString())),
-+        );
++        // Aether: do not leave these users' keys waiting behind servers that take long to answer. Where nothing can be
++        // missing but what those servers are being asked for, there is nothing to wait for either.
++        if (this.outgoingRequestProcessor.aetherAskingSlowServers("one_time_keys")) {
++            this.aetherForgetOutdated();
++            const newUsers = userList.some((user) => !this.aetherAskedFor.has(user.toString()));
++            if (!newUsers) return Promise.resolve();
++            this.outgoingRequestProcessor.aetherMakeWay("one_time_keys", newUsers);
++        }
 +
          // The Rust-SDK requires that we only have one getMissingSessions process in flight at once. This little dance
          // ensures that, by only having one call to ensureSessionsForUsersInner active at once (and making them
          // queue up in order).
-@@ -73,13 +81,21 @@ export class KeyClaimManager {
+@@ -67,19 +79,40 @@ export class KeyClaimManager {
+         return prom;
+     }
+ 
++    /** Aether: devices that changed since may have no session yet. */
++    private aetherForgetOutdated(): void {
++        const change = this.outgoingRequestProcessor.aetherDeviceChanges;
++        if (this.aetherAskedForAtChange === change) return;
++        this.aetherAskedForAtChange = change;
++        this.aetherAskedFor.clear();
++    }
++
+     private async ensureSessionsForUsersInner(logger: LogSpan, userList: Array<UserId>): Promise<void> {
+         // bail out quickly if we've been stopped.
+         if (this.stopped) {
              throw new Error(`Cannot ensure Olm sessions: shutting down`);
          }
          logger.info("Checking for missing Olm sessions");
-+        this.aetherClaimingFor = new Set(userList.map((u) => u.toString()));
++        this.aetherForgetOutdated();
++        const change = this.outgoingRequestProcessor.aetherDeviceChanges;
          // By passing the userId array to rust we transfer ownership of the items to rust, causing
          // them to be invalidated on the JS side as soon as the method is called.
          // As we haven't created the `userList` let's clone the users, to not break the caller from re-using it.
          const claimRequest = await this.olmMachine.getMissingSessions(userList.map((u) => u.clone()));
++        if (change === this.outgoingRequestProcessor.aetherDeviceChanges) {
++            for (const user of userList) this.aetherAskedFor.add(user.toString());
++        }
          if (claimRequest) {
              logger.info("Making /keys/claim request");
 -            await this.outgoingRequestProcessor.makeOutgoingRequest(claimRequest);
 +            try {
 +                await this.outgoingRequestProcessor.makeOutgoingRequest(claimRequest);
 +            } catch (e) {
-+                // Aether: the call it made way for claims these keys too.
++                // Aether: those keys are asked for again later; see RoomEncryptor.
 +                if (!(e instanceof AetherMadeWayError)) throw e;
 +                logger.info(e.message);
++                for (const user of userList) this.aetherAskedFor.delete(user.toString());
 +                return;
 +            }
          }
          logger.info("Olm sessions prepared");
      }
 diff --git a/src/rust-crypto/OutgoingRequestProcessor.ts b/src/rust-crypto/OutgoingRequestProcessor.ts
-index 83ae208..906cea0 100644
+index 83ae208..844c177 100644
 --- a/src/rust-crypto/OutgoingRequestProcessor.ts
 +++ b/src/rust-crypto/OutgoingRequestProcessor.ts
 @@ -35,6 +35,30 @@ import { type AuthDict, type UIAuthCallback } from "../interactive-auth.ts";
@@ -3183,7 +3206,7 @@ index 83ae208..906cea0 100644
  /**
   * OutgoingRequestManager: turns `OutgoingRequest`s from the rust sdk into HTTP requests
   *
-@@ -54,6 +78,66 @@ export class OutgoingRequestProcessor {
+@@ -54,6 +78,71 @@ export class OutgoingRequestProcessor {
          private readonly http: MatrixHttpApi<IHttpOpts & { onlyData: true }>,
      ) {}
  
@@ -3193,18 +3216,23 @@ index 83ae208..906cea0 100644
 +    /** Aether: the request under way that only asks such servers, per kind of request. */
 +    private readonly aetherSlowRequests = new Map<AetherKeysKind, { abort: AbortController; outdated: boolean }>();
 +
-+    /** Aether: whether keys are being asked of slow servers only, which nothing should wait for. */
-+    public get aetherAskingSlowServers(): boolean {
-+        return this.aetherSlowRequests.size > 0;
++    /** Aether: whether slow servers, and no others, are being asked for these keys. */
++    public aetherAskingSlowServers(kind: AetherKeysKind): boolean {
++        return this.aetherSlowRequests.has(kind);
 +    }
 +
-+    /** Aether: whether the last request for the one-time keys of one of these users' servers went unanswered. */
-+    public aetherHasSlowServer(userIds: string[]): boolean {
-+        return userIds.some((userId) => this.aetherSlowServers.one_time_keys.has(serverOf(userId)));
++    /** Aether: whether a user's server did not answer the last request for their devices or one-time keys in time. */
++    public aetherHasSlowServer(userId: string): boolean {
++        const server = serverOf(userId);
++        return this.aetherSlowServers.device_keys.has(server) || this.aetherSlowServers.one_time_keys.has(server);
 +    }
++
++    /** Aether: how often anyone's devices changed. */
++    public aetherDeviceChanges = 0;
 +
 +    /** Aether: someone's devices changed, so a request to slow servers may now keep other users' keys waiting. */
 +    public aetherDevicesChanged(): void {
++        this.aetherDeviceChanges++;
 +        for (const request of this.aetherSlowRequests.values()) request.outdated = true;
 +    }
 +
@@ -3250,7 +3278,7 @@ index 83ae208..906cea0 100644
      public async makeOutgoingRequest<T>(
          msg: OutgoingRequest | UploadSigningKeysRequest | PutDehydratedDeviceRequest,
          uiaCallback?: UIAuthCallback<T>,
-@@ -66,9 +150,9 @@ export class OutgoingRequestProcessor {
+@@ -66,9 +155,9 @@ export class OutgoingRequestProcessor {
          if (msg instanceof KeysUploadRequest) {
              resp = await this.requestWithRetry(Method.Post, "/_matrix/client/v3/keys/upload", {}, msg.body);
          } else if (msg instanceof KeysQueryRequest) {
@@ -3262,7 +3290,7 @@ index 83ae208..906cea0 100644
          } else if (msg instanceof SignatureUploadRequest) {
              resp = await this.requestWithRetry(Method.Post, "/_matrix/client/v3/keys/signatures/upload", {}, msg.body);
          } else if (msg instanceof KeysBackupRequest) {
-@@ -187,12 +271,13 @@ export class OutgoingRequestProcessor {
+@@ -187,12 +276,13 @@ export class OutgoingRequestProcessor {
          path: string,
          queryParams: QueryDict,
          body: string,
@@ -3277,7 +3305,7 @@ index 83ae208..906cea0 100644
              } catch (e) {
                  currentRetryCount++;
                  const backoff = calculateRetryBackoff(e, currentRetryCount, true);
-@@ -206,7 +291,13 @@ export class OutgoingRequestProcessor {
+@@ -206,7 +296,13 @@ export class OutgoingRequestProcessor {
          }
      }
  
@@ -3292,7 +3320,7 @@ index 83ae208..906cea0 100644
          const opts = {
              // inhibit the JSON stringification and parsing within HttpApi.
              json: false,
-@@ -225,6 +316,7 @@ export class OutgoingRequestProcessor {
+@@ -225,6 +321,7 @@ export class OutgoingRequestProcessor {
              //
              // (XXX: should we do this in the whole of the js-sdk?)
              localTimeoutMs: 60000,
@@ -3301,10 +3329,10 @@ index 83ae208..906cea0 100644
  
          return await this.http.authedRequest<string>(method, path, queryParams, body, opts);
 diff --git a/src/rust-crypto/RoomEncryptor.ts b/src/rust-crypto/RoomEncryptor.ts
-index aa19be8..b1e2f8c 100644
+index aa19be8..599d9a5 100644
 --- a/src/rust-crypto/RoomEncryptor.ts
 +++ b/src/rust-crypto/RoomEncryptor.ts
-@@ -34,10 +34,23 @@ import { type KeyClaimManager } from "./KeyClaimManager.ts";
+@@ -34,10 +34,20 @@ import { type KeyClaimManager } from "./KeyClaimManager.ts";
  import { type RoomMember } from "../models/room-member.ts";
  import { HistoryVisibility } from "../@types/partials.ts";
  import { type OutgoingRequestsManager } from "./OutgoingRequestsManager.ts";
@@ -3320,16 +3348,13 @@ index aa19be8..b1e2f8c 100644
 + */
 +export const AETHER_KEYS_WAIT_MS = 10_000;
 +
-+/** Aether: the same while only servers that already failed to answer in time are being asked. */
-+export const AETHER_SLOW_KEYS_WAIT_MS = 200;
-+
 +/** Aether: when to ask a slow server again. The encryption library does not ask one again for 15 seconds. */
 +export const AETHER_SLOW_SERVER_RETRY_MS = 16_000;
 +
  /**
   * RoomEncryptor: responsible for encrypting messages to a given room
   *
-@@ -54,6 +67,9 @@ export class RoomEncryptor {
+@@ -54,6 +64,9 @@ export class RoomEncryptor {
       */
      private currentEncryptionPromise: Promise<void> = Promise.resolve();
  
@@ -3339,7 +3364,7 @@ index aa19be8..b1e2f8c 100644
      /**
       * @param prefixedLogger - A logger to use for log messages.
       * @param olmMachine - The rust-sdk's OlmMachine
-@@ -137,6 +153,18 @@ export class RoomEncryptor {
+@@ -137,6 +150,18 @@ export class RoomEncryptor {
          await this.encryptEvent(null, globalBlacklistUnverifiedDevices, deviceIsolationMode);
      }
  
@@ -3358,7 +3383,7 @@ index aa19be8..b1e2f8c 100644
      /**
       * Encrypt an event for this room, or prepare for encryption.
       *
-@@ -202,44 +230,7 @@ export class RoomEncryptor {
+@@ -202,44 +227,7 @@ export class RoomEncryptor {
          logger.debug("Starting encryption");
  
          const members = await this.room.getEncryptionTargetMembers();
@@ -3404,7 +3429,7 @@ index aa19be8..b1e2f8c 100644
  
          logger.debug(
              `Encrypting for users (shouldEncryptForInvitedMembers: ${this.room.shouldEncryptForInvitedMembers()}):`,
-@@ -248,10 +239,6 @@ export class RoomEncryptor {
+@@ -248,10 +236,6 @@ export class RoomEncryptor {
  
          const userList = members.map((u) => new UserId(u.userId));
  
@@ -3415,7 +3440,7 @@ index aa19be8..b1e2f8c 100644
          const rustEncryptionSettings = new EncryptionSettings();
          rustEncryptionSettings.historyVisibility = toRustHistoryVisibility(this.room.getHistoryVisibility());
  
-@@ -302,6 +289,106 @@ export class RoomEncryptor {
+@@ -302,6 +286,126 @@ export class RoomEncryptor {
          });
      }
  
@@ -3424,44 +3449,57 @@ index aa19be8..b1e2f8c 100644
 +     * else's message. Fetching goes on after the wait ends.
 +     */
 +    private async aetherWaitForKeys(logger: LogSpan, fetching: Promise<void>): Promise<void> {
-+        let done = false;
-+        const settled = fetching.finally(() => {
-+            done = true;
-+        });
-+        const start = Date.now();
-+        while (!done) {
-+            const limit = this.outgoingRequestManager.outgoingRequestProcessor.aetherAskingSlowServers
-+                ? AETHER_SLOW_KEYS_WAIT_MS
-+                : AETHER_KEYS_WAIT_MS;
-+            const left = start + limit - Date.now();
-+            if (left <= 0) {
-+                logger.warn("Encrypting before every device's keys are here");
-+                settled.catch((e) => logger.warn("Fetching the keys of the room's devices failed", e));
-+                return;
-+            }
-+            // In steps, as whether only slow servers are being asked can change meanwhile.
-+            await Promise.race([settled, sleep(Math.min(left, 100))]);
-+        }
-+        await settled;
++        const done = await this.aetherWaitUnless(fetching, AETHER_KEYS_WAIT_MS);
++        if (done) return;
++        logger.warn("Encrypting before every device's keys are here");
++        fetching.catch((e) => logger.warn("Fetching the keys of the room's devices failed", e));
 +    }
 +
 +    /**
-+     * Aether: ask once more for the keys of users whose server was slow, so they are here for a later message. That
-+     * request gives the server longer to answer, and no message waits for it.
++     * Aether: wait for work to finish, at most for a time, and no longer than until a condition holds.
++     *
++     * @returns whether it finished
++     */
++    private async aetherWaitUnless(work: Promise<void>, limitMs: number, stop = (): boolean => false): Promise<boolean> {
++        let done = false;
++        const settled = work.finally(() => {
++            done = true;
++        });
++        // Whoever stops waiting does not hear of a later failure.
++        settled.catch(() => {});
++        const end = Date.now() + limitMs;
++        while (!done) {
++            const left = end - Date.now();
++            if (left <= 0 || stop()) return false;
++            await Promise.race([settled, sleep(Math.min(left, 50))]);
++        }
++        await settled;
++        return true;
++    }
++
++    /** Aether: ask for the missing keys of users whose server was too slow before. Nothing waits for these. */
++    private aetherAskSlowServers(logger: LogSpan, members: RoomMember[]): void {
++        const processor = this.outgoingRequestManager.outgoingRequestProcessor;
++        // While their devices are being asked for, the encryption library would hold other claims to wait for them.
++        if (processor.aetherAskingSlowServers("device_keys")) return;
++        const users = members.filter((m) => processor.aetherHasSlowServer(m.userId)).map((m) => new UserId(m.userId));
++        if (users.length === 0) return;
++        this.keyClaimManager
++            .ensureSessionsForUsers(logger, users)
++            .catch((e) => logger.warn("Could not fetch the keys of a slow server's users", e));
++    }
++
++    /**
++     * Aether: ask once more for the keys of users whose server was slow, so they are here for a later message, even if
++     * that is the next one.
 +     */
 +    private aetherRetrySlowServersLater(members: RoomMember[]): void {
 +        const processor = this.outgoingRequestManager.outgoingRequestProcessor;
 +        if (this.aetherSlowServerRetry !== undefined) return;
-+        if (!processor.aetherHasSlowServer(members.map((m) => m.userId))) return;
++        if (!members.some((m) => processor.aetherHasSlowServer(m.userId))) return;
 +        this.aetherSlowServerRetry = setTimeout(() => {
 +            this.aetherSlowServerRetry = undefined;
-+            const logger = new LogSpan(this.prefixedLogger, "aetherSlowServerRetry");
-+            this.keyClaimManager
-+                .ensureSessionsForUsers(
-+                    logger,
-+                    members.map((m) => new UserId(m.userId)),
-+                )
-+                .catch((e) => logger.warn("Could not fetch the keys of a slow server's users", e));
++            this.aetherAskSlowServers(new LogSpan(this.prefixedLogger, "aetherSlowServerRetry"), members);
 +        }, AETHER_SLOW_SERVER_RETRY_MS);
 +    }
 +
@@ -3498,7 +3536,12 @@ index aa19be8..b1e2f8c 100644
 +            logger.debug(`Processing outgoing requests`);
 +
 +            await logDuration(logger, "doProcessOutgoingRequests", async () => {
-+                await this.outgoingRequestManager.doProcessOutgoingRequests();
++                // Aether: not once only slow servers are being asked, as everyone else's devices are known by then.
++                await this.aetherWaitUnless(
++                    this.outgoingRequestManager.doProcessOutgoingRequests(),
++                    AETHER_KEYS_WAIT_MS,
++                    () => processor.aetherAskingSlowServers("device_keys"),
++                );
 +            });
 +        } else {
 +            // If members are already loaded it's less critical to await on key queries.
@@ -3511,11 +3554,13 @@ index aa19be8..b1e2f8c 100644
 +            this.outgoingRequestManager.doProcessOutgoingRequests();
 +        }
 +
-+        const userList = members.map((u) => new UserId(u.userId));
++        // Aether: users whose server was too slow are asked for by themselves, so that nobody else's keys wait for them.
++        const userList = members.filter((u) => !processor.aetherHasSlowServer(u.userId)).map((u) => new UserId(u.userId));
 +
 +        await logDuration(logger, "ensureSessionsForUsers", async () => {
 +            await this.keyClaimManager.ensureSessionsForUsers(logger, userList);
 +        });
++        this.aetherAskSlowServers(logger, members);
 +        this.aetherRetrySlowServersLater(members);
 +    }
 +

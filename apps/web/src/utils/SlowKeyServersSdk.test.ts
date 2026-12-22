@@ -195,22 +195,49 @@ describe("asking slow servers for encryption keys", () => {
         expect(message.done).toBe(true);
     });
 
-    it("gives up asking a slow server when someone else's keys are needed", async () => {
+    it("asks for everyone else's keys first, and for a slow server's by themselves", async () => {
         await learnSlow(claim);
         missing.add(SLOW);
         const first = prepare(encryptor(SLOW));
         await settle(50);
+        expect(first.done).toBe(true);
+
         missing.add(FRIEND);
         const message = prepare(encryptor(FRIEND, SLOW));
         await settle(50);
         expect(calls[0].signal.aborted).toBe(true);
-        expect(Object.keys(calls[1].body.one_time_keys)).toEqual([FRIEND, SLOW]);
-        // The message that asked first is not failed by it.
-        await expect(first.promise).resolves.toBeUndefined();
+        expect(Object.keys(calls[1].body.one_time_keys)).toEqual([FRIEND]);
+        await settle(1000);
         expect(message.done).toBe(false);
-        calls[1].answer({ failures: { "slow.example": {} } });
-        await settle(100);
+        missing.delete(FRIEND);
+        calls[1].answer({});
+        await settle(50);
         expect(message.done).toBe(true);
+        expect(Object.keys(calls[2].body.one_time_keys)).toEqual([SLOW]);
+    });
+
+    it("waits for everyone else's keys while a slow server is asked for devices", async () => {
+        await learnSlow(query);
+        const room = encryptor(FRIEND, SLOW);
+        const first = prepare(room);
+        await settle();
+        expect(first.done).toBe(true);
+        olmMachine.shareRoomKey.mockClear();
+
+        void processor.makeOutgoingRequest(query(SLOW) as any);
+        await settle();
+        missing.add(FRIEND);
+        missing.add(SLOW);
+        const message = prepare(room);
+        await settle(600);
+        expect(olmMachine.shareRoomKey).not.toHaveBeenCalled();
+        expect(message.done).toBe(false);
+        expect(calls).toHaveLength(2);
+        expect(Object.keys(calls[1].body.one_time_keys)).toEqual([FRIEND]);
+        calls[1].answer({});
+        await settle(50);
+        expect(message.done).toBe(true);
+        expect(calls[0].signal.aborted).toBe(false);
     });
 
     it("gives up asking a slow server when someone's devices changed meanwhile", async () => {
@@ -240,8 +267,11 @@ describe("asking slow servers for encryption keys", () => {
         missing.add(SLOW);
         const message = prepare(encryptor(SLOW));
         await settle();
+        // The encryption library leaves out servers that failed for a while.
+        missing.delete(SLOW);
         calls[0].answer({ failures: { "slow.example": {} } });
         await settle();
+        missing.add(SLOW);
         expect(message.done).toBe(true);
         expect(calls).toHaveLength(1);
         await settle(AETHER_SLOW_SERVER_RETRY_MS);
