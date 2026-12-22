@@ -364,8 +364,8 @@ static bool load_picture(struct picture *picture) {
 
 // --- Its colours ---
 
-/** GNOME answers in well under a millisecond. */
-#define COMPOSITOR_TIMEOUT_US 50000
+/** GNOME answers in well under a millisecond. The cover does without its colours rather than wait. */
+#define COMPOSITOR_TIMEOUT_MS 50
 
 /** Whether the Wayland compositor offers all of `names`, asked with the protocol itself rather than its library. */
 static bool compositor_offers(const char *const *names, size_t names_count) {
@@ -378,15 +378,18 @@ static bool compositor_offers(const char *const *names, size_t names_count) {
     if (length <= 0 || (size_t)length >= sizeof address.sun_path) return false;
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd < 0) return false;
-    struct timeval timeout = {.tv_usec = COMPOSITOR_TIMEOUT_US};
+    // For each read, and for connecting and writing. The loop below also ends once all of it took this long.
+    long end = now_ms() + COMPOSITOR_TIMEOUT_MS;
+    struct timeval timeout = {.tv_usec = COMPOSITOR_TIMEOUT_MS * 1000};
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout);
     // Object 1 is the display. Its registry becomes object 2, which lists everything, and object 3 says that it has.
     const uint32_t ask[] = {1, 12u << 16 | 1, 2, 1, 12u << 16 | 0, 3};
     size_t found = 0, size = 0;
     bool done = connect(fd, (struct sockaddr *)&address, sizeof address) != 0 ||
                 !write_all(fd, (const char *)ask, sizeof ask);
     _Alignas(4) char buffer[8192];
-    while (!done) {
+    while (!done && now_ms() < end) {
         ssize_t got = read(fd, buffer + size, sizeof buffer - size);
         if (got <= 0) break;
         size += (size_t)got;
