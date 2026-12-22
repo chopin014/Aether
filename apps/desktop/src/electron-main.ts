@@ -59,6 +59,7 @@ import { setDisplayMediaCallback } from "./displayMediaCallback.js";
 import { setupMacosTitleBar } from "./macos-titlebar.js";
 import { setupMediaAuth } from "./media-auth.js";
 import { setupHomeserverFetch } from "./homeserver-fetch.js";
+import { warmHomeserverConnection } from "./homeserver-preconnect.js";
 import { setupSiteView } from "./site-view.js";
 import { setupDirectShare } from "./direct-share.js";
 import { handleWindowClose, revealMainWindow } from "./window-close.js";
@@ -222,6 +223,8 @@ if (store.get("disableHardwareAcceleration")) {
 
 app.on("ready", async () => {
     console.debug("Reached Electron ready state");
+    // Before anything else, so the connection is open by the time the app sends its first homeserver request.
+    warmHomeserverConnection(store, session.defaultSession);
 
     let asarPath: string;
     let config: ConfigOptions;
@@ -545,7 +548,7 @@ app.on("ready", async () => {
     ); // Use Mac OS 15+ native picker
 
     setupMediaAuth(global.mainWindow);
-    setupHomeserverFetch();
+    setupHomeserverFetch(store);
     setupSiteView(global.mainWindow);
     setupDirectShare(() => global.mainWindow);
 

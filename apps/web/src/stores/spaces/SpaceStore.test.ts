@@ -1998,6 +1998,31 @@ describe("SpaceStore", () => {
         const computes = (): MockInstance =>
             vi.spyOn(store as unknown as { computeRooms: () => Set<string> }, "computeRooms");
 
+        it("runs what looks at every room at once, or once after the last hold ends however often it was asked", async () => {
+            await run();
+            const look = vi.fn();
+            store.whenRoomsApplied(look);
+            expect(look).toHaveBeenCalledTimes(1);
+
+            const first = store.holdRoomUpdates();
+            const second = store.holdRoomUpdates();
+            const broken = vi.fn(() => {
+                throw new Error("cannot look");
+            });
+            store.whenRoomsApplied(broken);
+            store.whenRoomsApplied(look);
+            store.whenRoomsApplied(look);
+            first();
+            expect(look).toHaveBeenCalledTimes(1);
+            second();
+            // One failing does not keep the others from running.
+            expect(broken).toHaveBeenCalledTimes(1);
+            expect(look).toHaveBeenCalledTimes(2);
+
+            store.holdRoomUpdates()();
+            expect(look).toHaveBeenCalledTimes(2);
+        });
+
         describe("with a Space waiting for its channels", () => {
             let onSpace: Mock<() => void>;
             let compute: MockInstance;

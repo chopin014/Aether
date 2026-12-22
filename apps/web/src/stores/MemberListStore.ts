@@ -13,6 +13,7 @@ import { logger } from "matrix-js-sdk/src/logger";
 import SettingsStore from "../settings/SettingsStore";
 import { type SDKContextClass } from "../contexts/SDKContextClass";
 import SdkConfig from "../SdkConfig";
+import { isRoomEncrypted } from "../hooks/useIsEncrypted";
 
 // Regex applied to filter our punctuation in member names before applying sort, to fuzzy it a little
 // matches all ASCII punctuation: !"#$%&'()*+,-./:;<=>?@[\]^_`{|}~
@@ -153,7 +154,10 @@ export class MemberListStore {
     private async isLazyLoadingEnabled(roomId: string): Promise<boolean> {
         if (this.stores.slidingSyncManager.isActiveFor(this.stores.client)) {
             // only unencrypted rooms use lazy loading
-            return !(await this.stores.client?.getCrypto()?.isEncryptionEnabledInRoom(roomId));
+            const room = this.stores.client?.getRoom(roomId);
+            const crypto = this.stores.client?.getCrypto();
+            if (!crypto) return true;
+            return !(room ? await isRoomEncrypted(room, crypto) : await crypto.isEncryptionEnabledInRoom(roomId));
         }
         return this.stores.client!.hasLazyLoadMembersEnabled();
     }

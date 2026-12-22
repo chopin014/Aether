@@ -8,6 +8,7 @@ Please see LICENSE files in the repository root for full details.
 
 import {
     type MatrixEvent,
+    type RoomState,
     RoomStateEvent,
     MatrixError,
     type User,
@@ -206,10 +207,38 @@ export class OwnProfileStore extends AsyncStoreWithClient<IState> {
         await this.updateState({ userStatus });
     };
 
-    private onStateEvents = async (ev: MatrixEvent): Promise<void> => {
+    private onStateEvents = async (
+        ev: MatrixEvent,
+        _state: RoomState,
+        prevEvent: MatrixEvent | null,
+    ): Promise<void> => {
         const myUserId = MatrixClientPeg.safeGet().getUserId();
-        if (ev.getType() === EventType.RoomMember && ev.getSender() === myUserId && ev.getStateKey() === myUserId) {
-            await this.onProfileUpdate();
+        if (ev.getType() !== EventType.RoomMember || ev.getSender() !== myUserId || ev.getStateKey() !== myUserId) {
+            return;
         }
+        // Each room's state is loaded at every start, with our own member event among it. That says nothing new
+        // about the profile (it is fetched once when the client is ready), and fetching it again for every room
+        // made dozens of requests per start. A member event can mean the profile was changed elsewhere only when it
+        // changes our name or avatar in a room we already knew, or, with no earlier event, such as on a first
+        // join, when it differs from the profile we hold. A room may use its own name, so this only prompts a fetch.
+        const changed = prevEvent
+            ? nameOrAvatarChanged(prevEvent.getContent(), ev.getContent())
+            : nameOrAvatarChanged(
+                  { displayname: this.state.displayName, avatar_url: this.state.avatarUrl },
+                  ev.getContent(),
+              );
+        if (!changed) return;
+        await this.onProfileUpdate();
     };
+}
+
+/** Whether a member event's content gives another display name or avatar than `before`. Absent and empty match. */
+function nameOrAvatarChanged(
+    before: { displayname?: string; avatar_url?: string },
+    after: { displayname?: string; avatar_url?: string },
+): boolean {
+    return (
+        (before.displayname || undefined) !== (after.displayname || undefined) ||
+        (before.avatar_url || undefined) !== (after.avatar_url || undefined)
+    );
 }

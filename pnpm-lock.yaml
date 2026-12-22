@@ -266,6 +266,7 @@ overrides:
   qs@6 <6.16.0: ^6.16.0
   js-yaml@3 <3.15.2: ^3.15.2
   js-yaml@4 <4.3.2: ^4.3.2
+  matrix-js-sdk>@matrix-org/matrix-sdk-crypto-wasm: 19.3.1
   unplugin-dts>typescript: npm:@typescript/typescript6@6.0.2
   '@microsoft/api-extractor>typescript': npm:@typescript/typescript6@6.0.2
   '@arcmantle/vite-plugin-import-css-sheet>typescript': npm:@typescript/typescript6@6.0.2
@@ -284,7 +285,7 @@ patchedDependencies:
   electron-native-screenshare@1.2.0: 78bfff6872ec7a6a91339b1a2947df1e28b75afdc56027b7a926aed7d3c8b7a9
   knip: 9ee905cce2466e391db69dfcea905b0fe2502afd935d1dc6a6ac94ffe2855c28
   linkify-html: 1761c1eabe25d9fae83f74f27a20b3d24515840a4a8747bb04828df46bcfdea2
-  matrix-js-sdk@44.0.0: 5dfb3437d71fb0953b84fa01f18c4cca0537bab831fd1ab022015aba080eb094
+  matrix-js-sdk@44.0.0: c27ef15a9d04edbebe0b96e31d7ad7c5a9fd8eeec2b27ca0189dab33f592f8e5
   matrix-widget-api@1.20.0: 389b69bb9ef83bc90dcdd16b02d4500faedfca70cad2a7a4bd8070d65dda4319
   plist: 7a3c35087f0ab2a8efbac9e2899990f07d61e2b3e41d8d962ef0bdb0786e1af7
   postcss-mixins: 30fc882486b610a1c252340c87a99f1030c50e698a3c57c837eff7232e29d6d0
@@ -563,8 +564,8 @@ importers:
         specifier: 'catalog:'
         version: 1.5.0
       '@matrix-org/matrix-sdk-crypto-wasm':
-        specifier: 18.9.0
-        version: 18.9.0
+        specifier: 19.3.1
+        version: 19.3.1
       '@sentry/browser':
         specifier: ^11.0.0
         version: 11.5.0
@@ -637,9 +638,6 @@ importers:
       github-markdown-css:
         specifier: ^5.5.1
         version: 5.9.0
-      glob-to-regexp:
-        specifier: ^0.4.1
-        version: 0.4.1
       highlight.js:
         specifier: ^11.3.1
         version: 11.12.0
@@ -672,7 +670,7 @@ importers:
         version: 1.0.3
       matrix-js-sdk:
         specifier: github:matrix-org/matrix-js-sdk#develop
-        version: https://codeload.github.com/matrix-org/matrix-js-sdk/tar.gz/61b08bd037a3b987f267e2e8ac47002c75d59d85(patch_hash=5dfb3437d71fb0953b84fa01f18c4cca0537bab831fd1ab022015aba080eb094)
+        version: https://codeload.github.com/matrix-org/matrix-js-sdk/tar.gz/61b08bd037a3b987f267e2e8ac47002c75d59d85(patch_hash=c27ef15a9d04edbebe0b96e31d7ad7c5a9fd8eeec2b27ca0189dab33f592f8e5)
       matrix-widget-api:
         specifier: ^1.20.0
         version: 1.20.0(patch_hash=389b69bb9ef83bc90dcdd16b02d4500faedfca70cad2a7a4bd8070d65dda4319)
@@ -842,9 +840,6 @@ importers:
       '@types/file-saver':
         specifier: ^2.0.3
         version: 2.0.7
-      '@types/glob-to-regexp':
-        specifier: ^0.4.1
-        version: 0.4.4
       '@types/jitsi-meet':
         specifier: ^2.0.2
         version: 2.0.5
@@ -3567,8 +3562,8 @@ packages:
   '@matrix-org/emojibase-bindings@1.5.0':
     resolution: {integrity: sha512-+W9/ow2Z3iQa7ZOF698PBhwNcgGkn36B5Sr8VDPx8N8CH7+Uw+7TrtbtKPZVdgf4m/THmgmfX40jS5YDBsLaYg==}
 
-  '@matrix-org/matrix-sdk-crypto-wasm@18.9.0':
-    resolution: {integrity: sha512-NtLzNDTEfNASBjNCTGZHuk7N0jrQhS6Zx2CM857rCHZYYh/rpbKGQNrJ7azktm4S1P5Jy3WU3nwJTGohGw26qQ==}
+  '@matrix-org/matrix-sdk-crypto-wasm@19.3.1':
+    resolution: {integrity: sha512-642AbUqe8QNccsorXyrylCKIRKQaN70KTEO8Gtgs787Y4ESu40bYNwld6JwTy/yHXEO/b1ErFbziz7naoJ5d3g==}
     engines: {node: '>= 18'}
 
   '@matrix-org/seshat-darwin-arm64@6.0.1':
@@ -15286,7 +15281,7 @@ snapshots:
     dependencies:
       '@vector-im/compound-design-tokens': 11.2.0(@types/react@19.3.0)(react@19.3.0)
       '@vector-im/compound-web': 10.3.1(patch_hash=85f613d5b1d072b25f3a61adfb7c94399edc7e56c07ac93fe3bc290fd436d5e6)(@fontsource/inconsolata@5.3.0)(@fontsource/inter@5.3.0)(@types/react-dom@19.3.0)(@types/react@19.3.0)(@vector-im/compound-design-tokens@11.2.0)(react-dom@19.3.0)(react@19.3.0)
-      matrix-js-sdk: https://codeload.github.com/matrix-org/matrix-js-sdk/tar.gz/61b08bd037a3b987f267e2e8ac47002c75d59d85(patch_hash=5dfb3437d71fb0953b84fa01f18c4cca0537bab831fd1ab022015aba080eb094)
+      matrix-js-sdk: https://codeload.github.com/matrix-org/matrix-js-sdk/tar.gz/61b08bd037a3b987f267e2e8ac47002c75d59d85(patch_hash=c27ef15a9d04edbebe0b96e31d7ad7c5a9fd8eeec2b27ca0189dab33f592f8e5)
       react: 19.3.0
       react-dom: 19.3.0(react@19.3.0)
 
@@ -15965,7 +15960,7 @@ snapshots:
       emojibase: 17.0.0
       emojibase-data: 17.0.0(emojibase@17.0.0)
 
-  '@matrix-org/matrix-sdk-crypto-wasm@18.9.0': {}
+  '@matrix-org/matrix-sdk-crypto-wasm@19.3.1': {}
 
   '@matrix-org/seshat-darwin-arm64@6.0.1':
     optional: true
@@ -22467,10 +22462,10 @@ snapshots:
 
   matrix-events-sdk@0.0.1: {}
 
-  matrix-js-sdk@https://codeload.github.com/matrix-org/matrix-js-sdk/tar.gz/61b08bd037a3b987f267e2e8ac47002c75d59d85(patch_hash=5dfb3437d71fb0953b84fa01f18c4cca0537bab831fd1ab022015aba080eb094):
+  matrix-js-sdk@https://codeload.github.com/matrix-org/matrix-js-sdk/tar.gz/61b08bd037a3b987f267e2e8ac47002c75d59d85(patch_hash=c27ef15a9d04edbebe0b96e31d7ad7c5a9fd8eeec2b27ca0189dab33f592f8e5):
     dependencies:
       '@babel/runtime': 8.0.7
-      '@matrix-org/matrix-sdk-crypto-wasm': 18.9.0
+      '@matrix-org/matrix-sdk-crypto-wasm': 19.3.1
       another-json: 0.2.0
       bs58: 6.0.0
       content-type: 3.1.1

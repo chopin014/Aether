@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import React, { StrictMode, useEffect } from "react";
 import { render } from "test-utils-rtl";
 import { useCreateAutoDisposedViewModel } from "@element-hq/web-shared-components";
-import { Room, type MatrixClient, type RoomMember } from "matrix-js-sdk/src/matrix";
+import { Room, RoomEvent, type MatrixClient, type RoomMember } from "matrix-js-sdk/src/matrix";
 import { stubClient } from "test-utils";
 
 import {
@@ -203,6 +203,20 @@ describe("DesktopVoiceControlsViewModel", () => {
         expect(vm.getSnapshot().spaceName).toBe("Terra");
         await vm.disconnect();
         expect(vm.getSnapshot().spaceName).toBeUndefined();
+    });
+
+    it("stays as it is while rooms get their names outside a call, and follows them during one", async () => {
+        const changed = vi.fn();
+        vm.subscribe(changed);
+        const room = client.getRoom(call.roomId)!;
+        client.emit(RoomEvent.Name, room);
+        (vm as unknown as { refresh: () => void }).refresh();
+        expect(changed).not.toHaveBeenCalled();
+
+        await connect();
+        room.name = "Den";
+        client.emit(RoomEvent.Name, room);
+        expect(vm.getSnapshot().roomName).toBe("Den");
     });
 
     it("restores the dock and reports a rejected disconnect", async () => {
