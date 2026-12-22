@@ -44,6 +44,7 @@ import {
     type Room,
     RoomEvent,
     RoomStateEvent,
+    RoomType,
     SyncState,
 } from "matrix-js-sdk/src/matrix";
 import { KnownMembership } from "matrix-js-sdk/src/types";
@@ -166,6 +167,17 @@ const sssLists: Record<string, MSC3575List> = {
             not_room_types: ["m.space"],
         },
     },
+    // Voice channels, asked for by themselves from the first request on: homeservers order rooms by their latest message,
+    // and a voice channel seldom has one, so the other lists reach them last while people wait to see who is in a call.
+    calls: {
+        ranges: [[0, 49]],
+        timeline_limit: LIST_TIMELINE_LIMIT,
+        required_state: CATALOG_STATE,
+        filters: {
+            is_invite: false,
+            room_types: [RoomType.UnstableCall, RoomType.ElementVideo],
+        },
+    },
     spaces: {
         ranges: [[0, 10]],
         timeline_limit: 0, // we don't care about the most recent message for spaces
@@ -226,6 +238,9 @@ export interface ResumeAdoption {
 
 /** Lists whose range stays at its first page while the others grow to every room. */
 const FIXED_LISTS = new Set(["recent"]);
+
+/** Lists whose whole first page is part of the first request, even of a start that opens a room. */
+const FIRST_LISTS = new Set(["calls"]);
 
 export type PartialSlidingSyncRequest = {
     filters?: MSC3575Filter;
@@ -515,8 +530,12 @@ export class SlidingSyncManager {
                 });
                 continue;
             }
+            if (FIRST_LISTS.has(listName)) {
+                lists.set(listName, this.listDefinition(listName));
+                continue;
+            }
             // A resolved destination takes priority over background room discovery on the first response.
-            if (initialRoomId?.startsWith("!")) break;
+            if (initialRoomId?.startsWith("!")) continue;
             lists.set(listName, {
                 ...this.listDefinition(listName),
                 ranges: [[0, 0]],

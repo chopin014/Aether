@@ -576,7 +576,7 @@ describe("SlidingSyncManager", () => {
     describe("message retention", () => {
         const RETENTION = ["m.room.retention", ""];
         const UNSTABLE_RETENTION = ["org.matrix.msc1763.retention", ""];
-        const LISTS = ["recent", "spaces", "invites", "favourites", "dms", "untagged"];
+        const LISTS = ["calls", "recent", "spaces", "invites", "favourites", "dms", "untagged"];
 
         function retentionIs(on: boolean): void {
             const getValue = SettingsStore.getValue.bind(SettingsStore);
@@ -624,6 +624,17 @@ describe("SlidingSyncManager", () => {
             }
         });
     });
+
+    it.each([undefined, "!selected:example.org"])(
+        "asks for the voice channels in the first request of a start that opens %s",
+        async (roomId) => {
+            const calls = (await manager.setup(client, roomId))!.getListParams("calls");
+            expect(calls?.ranges).toEqual([[0, 49]]);
+            expect(calls?.filters?.room_types).toEqual(["org.matrix.msc3417.call", "io.element.video"]);
+            // Who is in each call.
+            expect(calls?.required_state).toContainEqual(["org.matrix.msc3401.call.member", "*"]);
+        },
+    );
 
     it("starts with small lists then restores recent messages after the first response", async () => {
         const sync = await manager.setup(client);
@@ -938,11 +949,12 @@ describe("SlidingSyncManager", () => {
             ];
 
             for (let i = 1; i < wantWindows.length; ++i) {
-                // each time we emit, it should expand the range of all 5 lists by 10 until
+                // each time we emit, it should expand the range of all 6 lists by 10 until
                 // they all include all the rooms (64), which is 6 emits.
                 slidingSync.emit(SlidingSyncEvent.Lifecycle, SlidingSyncState.Complete, null, undefined);
-                await waitFor(() => expect(slidingSync.getListData).toHaveBeenCalledTimes(i * 5));
-                expect(slidingSync.setListRanges).toHaveBeenCalledTimes(i * 5);
+                await waitFor(() => expect(slidingSync.getListData).toHaveBeenCalledTimes(i * 6));
+                // The voice channels start at 49, so they are all covered after two.
+                expect(slidingSync.setListRanges).toHaveBeenCalledTimes(i * 5 + Math.min(i, 2));
                 expect(slidingSync.setListRanges).toHaveBeenCalledWith("spaces", [wantWindows[i]]);
             }
         });
@@ -957,7 +969,7 @@ describe("SlidingSyncManager", () => {
             });
             await (manager as any).startSpidering(slidingSync, batchSize, gapMs);
             slidingSync.emit(SlidingSyncEvent.Lifecycle, SlidingSyncState.Complete, null, undefined);
-            await waitFor(() => expect(slidingSync.getListData).toHaveBeenCalledTimes(5));
+            await waitFor(() => expect(slidingSync.getListData).toHaveBeenCalledTimes(6));
             // should not have needed to expand the range
             expect(slidingSync.setListRanges).not.toHaveBeenCalled();
         });
