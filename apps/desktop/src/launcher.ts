@@ -95,6 +95,11 @@ export class Launcher {
         await chmod(file, 0o600);
     }
 
+    /** Whether a launcher covers the window right now. */
+    public get isCovering(): boolean {
+        return this.covers.size > 0;
+    }
+
     /** Take the cover off the window: it now shows the app. */
     public uncover(): void {
         this.uncovered = true;

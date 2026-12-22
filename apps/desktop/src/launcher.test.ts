@@ -64,7 +64,9 @@ describe.runIf(process.platform === "linux")("Launcher", () => {
         cover.on("close", gone).resume();
         await new Promise((resolve) => setTimeout(resolve, 50));
         expect(gone).not.toHaveBeenCalled();
+        expect(launcher.isCovering).toBe(true);
         launcher.uncover();
+        expect(launcher.isCovering).toBe(false);
         await vi.waitFor(() => expect(gone).toHaveBeenCalled());
         // One that comes too late is not wanted.
         await expect(answer(await send("cover"))).resolves.toBe("");

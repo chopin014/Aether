@@ -526,6 +526,11 @@ app.on("ready", async () => {
     ipcMain.on("app-content-shown", onAppContentShown);
     // The first page gets the picture of the last screen, not one loaded later, such as after a crash.
     ipcMain.handle("last-screen", async (event) => {
+        // Under the launcher's cover nobody sees the page's own, which would only hold the page up.
+        if (isMainFrame(event) && launcher?.isCovering) {
+            windowReveal.pictureReady();
+            return undefined;
+        }
         const picture = isMainFrame(event) && !pageShown ? await lastPicture : undefined;
         return pageShown ? undefined : picture;
     });
