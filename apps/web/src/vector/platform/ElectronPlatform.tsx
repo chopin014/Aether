@@ -24,7 +24,7 @@ import { uniqueId } from "lodash";
 import { installDesktopAudioCapture } from "../../audio/desktop/DesktopAudioCapture";
 import { DesktopVoicePipeline } from "../../audio/desktop/DesktopVoicePipeline";
 
-import BasePlatform, { UpdateCheckStatus, type UpdateStatus } from "../../BasePlatform";
+import BasePlatform, { type MediaSession, UpdateCheckStatus, type UpdateStatus } from "../../BasePlatform";
 import type BaseEventIndexManager from "../../indexing/BaseEventIndexManager";
 import dis from "../../dispatcher/dispatcher";
 import SdkConfig from "../../SdkConfig";
@@ -152,6 +152,9 @@ export default class ElectronPlatform extends BasePlatform {
             this.electron.send("serverSupportedVersions", await serverVersionsForMedia());
         });
 
+        // The page starts without a session, whatever the page before it had.
+        this.setMediaSession(undefined);
+
         this.electron.on("before-quit", async () => {
             logger.log("element-desktop closing");
             await Promise.allSettled([this.leaveCallsBeforeQuit(), Promise.resolve().then(() => rageshake.flush())]);
@@ -266,6 +269,10 @@ export default class ElectronPlatform extends BasePlatform {
         if (supportsBadgeOverlay) {
             this.badgeOverlayRenderer = new BadgeOverlayRenderer();
         }
+    }
+
+    public setMediaSession(session: MediaSession | undefined): void {
+        this.electron.send("mediaSession", session);
     }
 
     public async getConfig(): Promise<IConfigOptions | undefined> {

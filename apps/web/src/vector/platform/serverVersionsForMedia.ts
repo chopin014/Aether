@@ -3,9 +3,7 @@ import { logger } from "matrix-js-sdk/src/logger";
 
 import { MatrixClientPeg } from "../../MatrixClientPeg";
 import { lastServerVersions } from "../../utils/lastServerVersions";
-
-/** The Matrix version that added authenticated media. */
-const AUTHENTICATED_MEDIA_VERSION = "v1.11";
+import { offersAuthenticatedMedia } from "../../utils/mediaSession";
 
 /**
  * The homeserver's versions, for deciding how media is requested. Every media request waits for this, even for media
@@ -16,7 +14,7 @@ export async function serverVersionsForMedia(): Promise<IServerVersions | undefi
     const client = MatrixClientPeg.get();
     if (!client) return undefined;
     const last = lastServerVersions(client);
-    if (last?.versions.includes(AUTHENTICATED_MEDIA_VERSION)) return last;
+    if (offersAuthenticatedMedia(last)) return last;
     try {
         return await client.getVersions();
     } catch (error) {

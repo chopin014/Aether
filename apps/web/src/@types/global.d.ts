@@ -72,6 +72,7 @@ type ElectronChannel =
     | "userAccessToken"
     | "homeserverUrl"
     | "serverSupportedVersions"
+    | "mediaSession"
     | "showToast";
 
 declare global {

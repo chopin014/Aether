@@ -28,6 +28,7 @@ import IdentityAuthClient from "../IdentityAuthClient";
 import { _t } from "../languageHandler";
 import { formatList } from "./FormattingUtils";
 import { desktopHomeserverFetch } from "./desktopHomeserverFetch";
+import { shareMediaSession } from "./mediaSession";
 import { persistTokens } from "./tokens/tokens.ts";
 import { AccessTokenRenewal, ownsStoredSession, persistAccessTokenExpiry } from "./tokens/AccessTokenRenewal.ts";
 
@@ -143,6 +144,7 @@ export function createClientWithCreds(creds: IMatrixClientCreds, oauthClientId?:
                 return;
             }
             renewal?.noteExpiry(tokens.expiry);
+            shareMediaSession(created.client!, tokens.accessToken);
             await persistTokens(creds.pickleKey, tokens, owns);
             // Kept once the tokens it describes are.
             if (owns()) persistAccessTokenExpiry(tokens.expiry);
