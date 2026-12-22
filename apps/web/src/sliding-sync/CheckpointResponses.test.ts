@@ -482,6 +482,20 @@ describe("CheckpointResponses", () => {
             expect(holds.ended).toBe(holds.started);
         });
 
+        it("lets what the response brought be drawn before joining saved rooms", async () => {
+            const order: string[] = [];
+            vi.spyOn(cache, "restoredRoomIds", "get").mockReturnValue(new Set([general]));
+            sync.restoreSavedRooms.mockImplementation(async () => {
+                order.push("joined");
+            });
+            const responding = respond({ pos: "p2" });
+            // As a view following the response would.
+            setTimeout(() => order.push("shown"), 0);
+            await responding;
+            expect(order[0]).toBe("shown");
+            expect(order).toContain("joined");
+        });
+
         it("ends its hold when a saved room fails to restore", async () => {
             sync.restoreSavedRooms.mockRejectedValue(new Error("could not apply a saved room"));
             await expect(respond({ pos: "p2" })).rejects.toThrow("could not apply a saved room");

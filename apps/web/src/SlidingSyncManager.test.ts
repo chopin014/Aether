@@ -3454,6 +3454,35 @@ describe("SlidingSyncManager", () => {
             sync.stop();
         });
 
+        it("shows what a resumed answer brought before the saved rooms left are applied", async () => {
+            const sync = (await manager.setup(client))!;
+            (manager as unknown as { savedBase: Set<string> }).savedBase = new Set(["!saved:server"]);
+            const hasSavedRoom = vi.spyOn(sync, "hasSavedRoom").mockReturnValue(true);
+            const releases: ReturnType<typeof vi.fn>[] = [];
+            manager.holdWhileApplyingRooms(() => {
+                const release = vi.fn();
+                releases.push(release);
+                return release;
+            });
+            const answer = { pos: "1", lists: {}, rooms: {}, extensions: {} };
+
+            sync.emit(SlidingSyncEvent.Lifecycle, SlidingSyncState.RequestFinished, answer);
+            sync.emit(SlidingSyncEvent.Lifecycle, SlidingSyncState.Complete, answer);
+            expect(releases).toHaveLength(2);
+            expect(releases[0]).toHaveBeenCalledTimes(1);
+            expect(releases[1]).not.toHaveBeenCalled();
+            sync.emit(SlidingSyncEvent.Applied, answer);
+            expect(releases[1]).toHaveBeenCalledTimes(1);
+
+            // With every saved room in place, one hold covers the whole answer.
+            hasSavedRoom.mockReturnValue(false);
+            sync.emit(SlidingSyncEvent.Lifecycle, SlidingSyncState.RequestFinished, answer);
+            sync.emit(SlidingSyncEvent.Lifecycle, SlidingSyncState.Complete, answer);
+            expect(releases).toHaveLength(3);
+            expect(releases[2]).not.toHaveBeenCalled();
+            sync.stop();
+        });
+
         it("holds for each batch of saved rooms the SDK applies, for a while at most", () => {
             vi.useFakeTimers();
             try {

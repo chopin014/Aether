@@ -526,8 +526,16 @@ export function NewTimelineRenderer({
         // Load the syntax highlighter up front. Code blocks fetch it the first time
         // one is shown, and if that arrives late the block re-wraps after its row
         // has been measured and the timeline jumps. Loading it now means the
-        // highlighting is ready before the first code block is drawn.
-        void import("highlight.js");
+        // highlighting is ready before the first code block is drawn. Setting up its
+        // languages takes a while, so it waits for a quiet moment: a code block on
+        // screen already asks for it itself.
+        const load = (): void => void import("highlight.js");
+        if (typeof window.requestIdleCallback !== "function") {
+            const timer = setTimeout(load, 500);
+            return () => clearTimeout(timer);
+        }
+        const idle = window.requestIdleCallback(load, { timeout: 5000 });
+        return () => window.cancelIdleCallback(idle);
     }, []);
 
     // How a tile finds the reactions and edits attached to its message. Without

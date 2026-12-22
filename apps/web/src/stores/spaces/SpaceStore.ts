@@ -679,7 +679,8 @@ export default class SpaceStore extends AsyncStoreWithClient<EmptyObject> {
             .filter((ev) => ev.getContent()?.via);
         return (
             sortBy(childEvents, (ev) => {
-                return getChildOrder(ev.getContent().order, ev.getTs(), ev.getStateKey()!);
+                // Sorting compares the keys as strings, so each is made one once rather than for every comparison.
+                return String(getChildOrder(ev.getContent().order, ev.getTs(), ev.getStateKey()!));
             })
                 .map((ev) => {
                     const history = this.matrixClient!.getRoomUpgradeHistory(

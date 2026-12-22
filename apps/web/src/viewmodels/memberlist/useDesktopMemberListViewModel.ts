@@ -3,7 +3,6 @@ import {
     type RoomState,
     RoomStateEvent,
     type MatrixEvent,
-    EventType,
     RoomMemberEvent,
     type RoomMember,
 } from "matrix-js-sdk/src/matrix";
@@ -32,8 +31,10 @@ export function useDesktopMemberListViewModel(
     const spaceStore = enabled ? sdkContext.spaceStore : undefined;
     const [, refresh] = useReducer((value: number) => value + 1, 0);
     const activeSpace = spaceStore?.activeSpaceRoom;
+    // As last worked out: the store tells of the Space once its rooms change, which is followed below.
     const roleSpace =
-        activeSpace && (activeSpace.roomId === roomId || spaceStore?.isRoomInSpace(activeSpace.roomId, roomId))
+        activeSpace &&
+        (activeSpace.roomId === roomId || spaceStore?.isRoomInSpace(activeSpace.roomId, roomId, true, true))
             ? activeSpace
             : null;
 
@@ -58,13 +59,7 @@ export function useDesktopMemberListViewModel(
         },
     );
     useTypedEventEmitter(enabled ? cli : undefined, RoomStateEvent.Events, (event: MatrixEvent) => {
-        if (
-            event.getRoomId() === roleSpace?.roomId ||
-            event.getType() === EventType.SpaceChild ||
-            event.getType() === EventType.SpaceParent
-        ) {
-            refresh();
-        }
+        if (event.getRoomId() === roleSpace?.roomId) refresh();
     });
 
     useEffect(() => {
