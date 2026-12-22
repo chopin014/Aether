@@ -45,6 +45,18 @@ static wchar_t folder[PATH_CHARS];
 /** What was typed after the program's name, as it was typed. */
 static const wchar_t *given = L"";
 
+/** The window over the app's window. */
+static struct {
+    HWND window;
+    HDC pixels;
+    int width, height;
+    /** The process that is about to show its window. */
+    DWORD app;
+    /** The clicks that the app was not told about yet. */
+    POINT clicks[MAX_CLICKS];
+    int clicks_count;
+} cover;
+
 static bool in_folder(wchar_t *out, const wchar_t *name) {
     int length = _snwprintf(out, PATH_CHARS, L"%ls\\%ls", folder, name);
     return length > 0 && length < PATH_CHARS;
@@ -205,7 +217,8 @@ static HANDLE run_app(void) {
     free(command);
     if (!done) return NULL;
     // The app's window comes to the front, as it does when the person starts the app itself.
-    AllowSetForegroundWindow(started.dwProcessId);
+    cover.app = started.dwProcessId;
+    AllowSetForegroundWindow(cover.app);
     CloseHandle(started.hThread);
     return started.hProcess;
 }
@@ -289,15 +302,6 @@ static bool load_picture(struct picture *picture) {
 
 // --- The window over the app's window ---
 
-static struct {
-    HWND window;
-    HDC pixels;
-    int width, height;
-    /** The clicks that the app was not told about yet. */
-    POINT clicks[MAX_CLICKS];
-    int clicks_count;
-} cover;
-
 /**
  * Where the app's window is going to be: where it was, if that is still on one screen. A maximized one must also fill
  * that screen as it is now.
@@ -337,6 +341,8 @@ static LRESULT CALLBACK on_message(HWND window, UINT message, WPARAM wparam, LPA
         case WM_MOUSEACTIVATE:
             return MA_NOACTIVATE;
         case WM_LBUTTONDOWN:
+            // The click takes back what let the app come to the front, and lets this program say so again.
+            AllowSetForegroundWindow(cover.app);
             if (cover.clicks_count < MAX_CLICKS)
                 cover.clicks[cover.clicks_count++] = (POINT){(short)LOWORD(lparam), (short)HIWORD(lparam)};
             return 0;
