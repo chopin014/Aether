@@ -43,6 +43,7 @@
 /** After this long the app's own window is about to show, so the picture is too late. */
 #define PICTURE_TIMEOUT_MS 1500
 #define CONNECT_INTERVAL_MS 15
+#define STRIP_LINES 88
 
 /** What the picture starts with. The same as PictureHeader in src/last-screen.ts. */
 struct header {
@@ -350,33 +351,46 @@ static bool load_picture(struct picture *picture) {
     return h->magic == MAGIC && h->width > 0 && h->height > 0 && h->width <= 16384 && h->height <= 8640;
 }
 
+/** How far the picture has been written out. All zero but for `in` and `end` at the start. */
+struct drawing {
+    const uint8_t *in, *end;
+    /** What is left of the run that the last pixels were from. */
+    uint32_t left_in_run;
+    bool repeated;
+    uint32_t pixel;
+};
+
 /**
- * Write the picture's pixels out. They are kept as runs: a 32-bit count, whose top bit says whether one pixel follows
- * that many times or that many different pixels do. False if they do not add up to the whole picture.
+ * Write the next `left` pixels of the picture out. They are kept as runs: a 32-bit count, whose top bit says whether
+ * one pixel follows that many times or that many different pixels do. False if there are not that many.
  */
-static bool draw(const struct picture *picture, uint32_t *out) {
-    size_t left = (size_t)picture->header.width * picture->header.height;
-    const uint8_t *in = picture->runs, *end = in + picture->runs_size;
+static bool draw(struct drawing *from, uint32_t *out, size_t left) {
     while (left > 0) {
-        uint32_t count;
-        if (end - in < 8) return false;
-        memcpy(&count, in, 4);
-        in += 4;
-        bool repeated = count >> 31;
-        count &= 0x7fffffffu;
-        if (count == 0 || count > left) return false;
-        if (repeated) {
-            uint32_t pixel;
-            memcpy(&pixel, in, 4);
-            in += 4;
-            for (uint32_t i = 0; i < count; i++) out[i] = pixel;
+        if (from->left_in_run == 0) {
+            uint32_t count;
+            if (from->end - from->in < 8) return false;
+            memcpy(&count, from->in, 4);
+            from->in += 4;
+            from->repeated = count >> 31;
+            from->left_in_run = count & 0x7fffffffu;
+            if (from->left_in_run == 0) return false;
+            if (from->repeated) {
+                memcpy(&from->pixel, from->in, 4);
+                from->in += 4;
+            } else if ((size_t)(from->end - from->in) / 4 < from->left_in_run) {
+                return false;
+            }
+        }
+        uint32_t count = from->left_in_run < left ? from->left_in_run : (uint32_t)left;
+        if (from->repeated) {
+            for (uint32_t i = 0; i < count; i++) out[i] = from->pixel;
         } else {
-            if ((size_t)(end - in) / 4 < count) return false;
-            memcpy(out, in, (size_t)count * 4);
-            in += (size_t)count * 4;
+            memcpy(out, from->in, (size_t)count * 4);
+            from->in += (size_t)count * 4;
         }
         out += count;
         left -= count;
+        from->left_in_run -= count;
     }
     return true;
 }
@@ -471,18 +485,26 @@ static bool show_cover(void) {
     shared.shmid = shmget(IPC_PRIVATE, (size_t)width * height * 4, IPC_CREAT | 0600);
     if (shared.shmid < 0) return false;
     shared.shmaddr = image->data = shmat(shared.shmid, NULL, 0);
-    bool drawn = shared.shmaddr != (char *)-1 && draw(&picture, (uint32_t *)shared.shmaddr);
-    if (drawn) XEXT(XShmAttach)(display, &shared);
-    if (drawn) X11(XSync)(display, False);
+    bool attached = shared.shmaddr != (char *)-1 && XEXT(XShmAttach)(display, &shared);
+    if (attached) X11(XSync)(display, False);
     shmctl(shared.shmid, IPC_RMID, NULL);
-    if (!drawn) return false;
+    if (!attached) return false;
+
+    // In strips, so that the X server takes one, which is slower than drawing it, while the next is drawn.
+    Window root = RootWindow(display, number);
+    Pixmap pixmap = X11(XCreatePixmap)(display, root, width, height, 24);
+    struct drawing drawing = {.in = picture.runs, .end = picture.runs + picture.runs_size};
+    for (unsigned int top = 0, lines; top < height; top += lines) {
+        lines = height - top < STRIP_LINES ? height - top : STRIP_LINES;
+        uint32_t *strip = (uint32_t *)shared.shmaddr + (size_t)top * width;
+        if (!draw(&drawing, strip, (size_t)lines * width)) return false;
+        XEXT(XShmPutImage)
+        (display, pixmap, DefaultGC(display, number), image, 0, (int)top, 0, (int)top, width, lines, False);
+        X11(XFlush)(display);
+    }
 
     // The picture is the window's background, so the window has it from its first frame. The window manager leaves an
     // override-redirect window alone: it stays above the app's own window, and comes and goes without an animation.
-    Window root = RootWindow(display, number);
-    Pixmap pixmap = X11(XCreatePixmap)(display, root, width, height, 24);
-    XEXT(XShmPutImage)
-    (display, pixmap, DefaultGC(display, number), image, 0, 0, 0, 0, width, height, False);
     XSetWindowAttributes attributes = {
         .override_redirect = True, .background_pixmap = pixmap, .event_mask = ButtonPressMask};
     screen.window = X11(XCreateWindow)(display, root, x, y, width, height, 0, 24, InputOutput,
