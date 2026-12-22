@@ -70,6 +70,12 @@ let lastScreen: HTMLElement | null | undefined;
 let targets: PictureTarget[] = [];
 let clicks: PictureClick[] = [];
 
+/**
+ * Puts text in the message box of the open room, or if it was typed after a click on a room or server, of that one.
+ * `opening` says whether that was just opened.
+ */
+type OnTyped = (text: string, clickedId?: string, opening?: boolean) => void;
+
 /** Whether the app has drawn its first screen. */
 let appShown = false;
 
@@ -112,7 +118,8 @@ const OPENS = "opens ";
 
 /**
  * Say what an element is, in the same way for the same thing in another session, wherever it is by then. Rooms and
- * servers go by their ID: their names and places change, and two can have the same.
+ * servers go by their ID: their names and places change, and two can have the same. Anything else also goes by the open
+ * room, as it may act on that.
  */
 function describeElement(element: HTMLElement): string {
     if (element.dataset.opens) return OPENS + element.dataset.opens;
@@ -122,6 +129,7 @@ function describeElement(element: HTMLElement): string {
         element.getAttribute("role"),
         element.getAttribute("aria-label") ?? element.textContent?.trim().slice(0, 100),
         owner?.dataset.opens ?? owner?.dataset.eventId,
+        document.querySelector<HTMLElement>("main[data-room-id]")?.dataset.roomId,
     ]);
 }
 
@@ -198,9 +206,8 @@ function pictureClicked(click: PictureClick): void {
  * changes their mind, or clicks again because nothing happened. Text is for what was clicked before it was typed: a room
  * gets it even if it is not the one that opens in the end, and text whose place is not known any more is left out
  * rather than put in another room's message box.
- * @param onTyped - Puts text in the message box of the open room, or keeps it for the room with this ID.
  */
-function handOver(onTyped: (text: string, roomId?: string) => void): void {
+function handOver(onTyped: OnTyped): void {
     const text = removeTypingField();
     /** How much of the text was there at a time. What was changed since counts from the change on. */
     const lengthAt = (time: number): number => {
@@ -225,7 +232,7 @@ function handOver(onTyped: (text: string, roomId?: string) => void): void {
         const typed = text.slice(from, to);
         from = to;
         if (!typed) return;
-        if (what.startsWith(OPENS)) onTyped(typed, what.slice(OPENS.length));
+        if (what.startsWith(OPENS)) onTyped(typed, what.slice(OPENS.length), !!pressed);
         else if (pressed?.matches("input, textarea, [contenteditable=true]") && document.activeElement === pressed)
             document.execCommand("insertText", false, typed);
     });
@@ -401,9 +408,8 @@ contextBridge.exposeInMainWorld("electron", {
     /**
      * Tell the host the app drew its first screen, so it can show the window, and hand over what the person did until
      * then.
-     * @param onTyped - Puts text in the message box of the open room, or keeps it for the room with this ID.
      */
-    appContentShown(onTyped: (text: string, roomId?: string) => void): void {
+    appContentShown(onTyped: OnTyped): void {
         removeLastScreen();
         ipcRenderer.send("app-content-shown");
         if (appShown) return;

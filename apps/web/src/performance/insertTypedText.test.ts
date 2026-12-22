@@ -1,11 +1,15 @@
 // @vitest-environment happy-dom
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TimelineRenderingType } from "../contexts/RoomContext";
 import { Action } from "../dispatcher/actions";
 import defaultDispatcher from "../dispatcher/dispatcher";
 import { ComposerType } from "../dispatcher/payloads/ComposerInsertPayload";
+import type { MatrixClient } from "matrix-js-sdk/src/matrix";
+import { type ActionPayload } from "../dispatcher/payloads";
+import { MatrixClientPeg } from "../MatrixClientPeg";
+import { MetaSpace } from "../stores/spaces";
 import { composerKeyBuffer } from "./ComposerKeyBuffer";
 import { insertTypedText } from "./insertTypedText";
 
@@ -49,5 +53,38 @@ describe("insertTypedText", () => {
         expect(composerKeyBuffer.take("!room:server")).toBe("olá");
         expect(dispatch).not.toHaveBeenCalled();
         composerKeyBuffer.reset();
+    });
+
+    describe("typed after a click on a server", () => {
+        const nextTask = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+        const view = (payload: ActionPayload): void => defaultDispatcher.dispatch(payload);
+
+        beforeEach(() => {
+            vi.spyOn(MatrixClientPeg, "get").mockReturnValue({
+                getRoom: (id: string) => ({ isSpaceRoom: () => id === "!server:server" }),
+            } as unknown as MatrixClient);
+        });
+        afterEach(() => composerKeyBuffer.reset());
+
+        it.each(["!server:server", MetaSpace.Home])("goes to the room that %s opens", async (id) => {
+            // As the click has done by now
+            view({ action: Action.ViewRoom, room_id: "!first:server" });
+            insertTypedText("olá", id, true);
+            await nextTask();
+            expect(composerKeyBuffer.take("!first:server")).toBe("olá");
+        });
+
+        it("goes nowhere when the server opened no room, or was not opened", async () => {
+            insertTypedText("olá", "!server:server", true);
+            await nextTask();
+            view({ action: Action.ViewHomePage });
+            insertTypedText("olá", MetaSpace.Home, true);
+            view({ action: Action.ViewRoom, room_id: "!first:server" });
+            await nextTask();
+            insertTypedText("olá", "!server:server", false);
+            view({ action: Action.ViewRoom, room_id: "!first:server" });
+            await nextTask();
+            expect(composerKeyBuffer.take("!first:server")).toBe("");
+        });
     });
 });

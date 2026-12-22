@@ -36,9 +36,10 @@ describe("clicks and typing on the picture of the last screen", () => {
     let electron: Electron;
     let now: number;
 
-    const show = (rows: string[]): void => {
+    const show = (rows: string[], roomId?: string): void => {
         document.querySelector("main")?.remove();
         const main = document.createElement("main");
+        if (roomId) main.dataset.roomId = roomId;
         main.innerHTML = rows.join("");
         main.addEventListener("click", ({ target }) => void clicked.push((target as Element).textContent!));
         document.body.append(main);
@@ -62,7 +63,7 @@ describe("clicks and typing on the picture of the last screen", () => {
     };
 
     /** Start the app after a session that showed `before`, under the launcher's cover. */
-    const start = async (before: string[], clicks: PictureClick[] = []): Promise<void> => {
+    const start = async (before: string[], clicks: PictureClick[] = [], roomId?: string): Promise<void> => {
         vi.resetModules();
         const load = async (last?: LastScreenForPage): Promise<Electron> => {
             invoke.mockResolvedValue(last);
@@ -70,7 +71,7 @@ describe("clicks and typing on the picture of the last screen", () => {
             await import("./preload.cts");
             return exposed.get("electron") as Electron;
         };
-        show(before);
+        show(before, roomId);
         const targets = (await load()).pictureTargets();
         show([]);
         vi.resetModules();
@@ -122,6 +123,28 @@ describe("clicks and typing on the picture of the last screen", () => {
         expect(clicked).toEqual([]);
     });
 
+    it("clicks something that acts on the open room only while the same room is open", async () => {
+        const send = button("Send message");
+        for (const [roomId, expected] of [
+            ["!b", []],
+            ["!a", ["Send message"]],
+        ] as const) {
+            await start([send], [click(0)], "!a");
+            show([send], roomId);
+            electron.appContentShown(onTyped);
+            expect(clicked).toEqual(expected);
+        }
+    });
+
+    it("says that a room was opened with the text for it", async () => {
+        await start([row("!a")]);
+        clickCover(0);
+        type("hi");
+        show([row("!a")]);
+        electron.appContentShown(onTyped);
+        expect(onTyped.mock.calls).toEqual([["hi", "!a", true]]);
+    });
+
     it("clicks only the last thing clicked, not one from long ago, and at once when the app is there", async () => {
         await start([row("!a"), row("!b")]);
         clickCover(0);
@@ -150,7 +173,7 @@ describe("clicks and typing on the picture of the last screen", () => {
         type("six");
         show([row("!a"), row("!b")]);
         electron.appContentShown(onTyped);
-        expect(onTyped.mock.calls).toEqual([["one"], ["two", "!b"], ["six", "!gone"]]);
+        expect(onTyped.mock.calls).toEqual([["one"], ["two", "!b", false], ["six", "!gone", false]]);
         expect(field()).toBeNull();
     });
 
@@ -161,7 +184,7 @@ describe("clicks and typing on the picture of the last screen", () => {
         type("b");
         listeners.get("last-screen-clicked")!({}, click(0, at));
         electron.appContentShown(onTyped);
-        expect(onTyped.mock.calls).toEqual([["a"], ["b", "!a"]]);
+        expect(onTyped.mock.calls).toEqual([["a"], ["b", "!a", false]]);
     });
 
     it("types into the text field that was clicked, and leaves out text for anything else", async () => {

@@ -1,8 +1,24 @@
 import { TimelineRenderingType } from "../contexts/RoomContext";
 import { Action } from "../dispatcher/actions";
 import defaultDispatcher from "../dispatcher/dispatcher";
+import { type ActionPayload } from "../dispatcher/payloads";
 import { type ComposerInsertPayload, ComposerType } from "../dispatcher/payloads/ComposerInsertPayload";
+import { MatrixClientPeg } from "../MatrixClientPeg";
+import { isMetaSpace } from "../stores/spaces";
 import { composerKeyBuffer } from "./ComposerKeyBuffer";
+
+/** Keep `text` for the room that a server just clicked on is about to open. It is left out if that has no messages. */
+function keepForOpeningRoom(text: string): void {
+    let opened: ActionPayload | undefined;
+    const token = defaultDispatcher.register((payload: ActionPayload) => {
+        if (payload.action === Action.ViewRoom || payload.action === Action.ViewHomePage) opened ??= payload;
+    });
+    // The click has asked for the room by now, so that comes first. A server that is open already asks for none.
+    setTimeout(() => {
+        defaultDispatcher.unregister(token);
+        if (opened?.room_id) composerKeyBuffer.keep(opened.room_id, text);
+    }, 0);
+}
 
 /**
  * Put what someone typed while the app was starting in the message box of the open room, after its draft, and the focus
@@ -11,12 +27,15 @@ import { composerKeyBuffer } from "./ComposerKeyBuffer";
  * It is there when this returns: the next keys reach the message box directly, and must come after the text.
  *
  * @param text - What the desktop host caught.
- * @param roomId - The room it was typed for, if someone clicked on one first. It then only goes to that room's message
- *     box, whenever that is there.
+ * @param clickedId - The room or server it was typed for, if someone clicked on one first. It then only goes to the
+ *     message box of that room, whenever that is there, or of the room that the server opens.
+ * @param opening - Whether the room or server was just opened.
  */
-export function insertTypedText(text: string, roomId?: string): void {
-    if (roomId) {
-        composerKeyBuffer.keep(roomId, text);
+export function insertTypedText(text: string, clickedId?: string, opening = false): void {
+    if (clickedId) {
+        const isServer = isMetaSpace(clickedId) || !!MatrixClientPeg.get()?.getRoom(clickedId)?.isSpaceRoom();
+        if (!isServer) composerKeyBuffer.keep(clickedId, text);
+        else if (opening) keepForOpeningRoom(text);
         return;
     }
     if (composerKeyBuffer.insert(text)) return;
