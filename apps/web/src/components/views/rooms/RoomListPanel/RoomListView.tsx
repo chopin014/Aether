@@ -30,6 +30,11 @@ function showsRooms({ isLoadingRooms, sections }: RoomListViewSnapshot): boolean
     return !isLoadingRooms && sections.some((section) => section.roomIds.length > 0);
 }
 
+/** Whether a row of the list is visible: the list measures its rows for some frames before it shows them. */
+function rowsAreVisible(): boolean {
+    return !!document.querySelector(".mx_RoomListItemView")?.checkVisibility({ visibilityProperty: true });
+}
+
 /**
  * RoomListView component using shared components with proper MVVM pattern.
  */
@@ -60,7 +65,7 @@ export function RoomListView(): JSX.Element {
 
     // The app's first screen waits for the list to show rooms. A list with none to show does not hold it up for long:
     // see FirstScreen.
-    useFirstScreenPart("chats", vm, showsRooms);
+    useFirstScreenPart("chats", vm, showsRooms, undefined, rowsAreVisible);
 
     // Render avatar for each room - memoized to prevent re-renders
     const renderAvatar = useCallback((room: SharedRoom): ReactNode => {
