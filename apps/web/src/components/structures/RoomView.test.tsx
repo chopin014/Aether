@@ -983,6 +983,7 @@ describe("RoomView", () => {
         });
 
         it("handles accepting an invite", async () => {
+            cli.joinRoom.mockResolvedValue(room);
             const { getByRole } = await mountRoomView();
 
             fireEvent.click(getByRole("button", { name: "Accept" }));
