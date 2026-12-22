@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { readFile, rename, rm, writeFile } from "node:fs/promises";
-import type { BrowserWindow } from "electron";
+import { screen, type BrowserWindow } from "electron";
 
 import type Store from "./store.js";
 
@@ -34,7 +34,7 @@ const TARGETS_SCRIPT = "window.electron?.pictureTargets?.() ?? []";
  * A picture as it is kept: a header of 32-bit little-endian numbers (this magic number, width, height, flags, and the
  * window's place), and then its BGRA pixels in runs. A run is a count, whose top bit says whether one pixel follows
  * that many times or that many different pixels do. A window is mostly flat colours, so this is small, and both this
- * and native/aether-launcher.c, which draws it before the app is up, are done with it in a few milliseconds.
+ * and native/aether-picture.h, which draws it before the app is up, are done with it in a few milliseconds.
  */
 const PICTURE_MAGIC = 0x31534c41;
 const HEADER_NUMBERS = 6;
@@ -263,6 +263,11 @@ export class LastScreen {
             const bounds = window.getContentBounds();
             place.x = Math.round(bounds.x * scaleFactor);
             place.y = Math.round(bounds.y * scaleFactor);
+        }
+        if (process.platform === "win32") {
+            const { x, y } = screen.dipToScreenRect(window, window.getContentBounds());
+            place.x = x;
+            place.y = y;
         }
         return encodePicture(pixels, width, height, place, targets);
     }

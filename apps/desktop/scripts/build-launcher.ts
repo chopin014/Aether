@@ -1,5 +1,5 @@
-// Builds the program that opens Aether on Linux, into native-launcher/, which the Aether package ships as
-// resources/native/launcher. See native/aether-launcher.c and src/launcher.ts.
+// Builds the program that opens Aether on Linux and Windows, into native-launcher/, which the Aether package ships as
+// resources/native/launcher. See native/aether-launcher.c, native/aether-launcher-windows.c and src/launcher.ts.
 
 import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync } from "node:fs";
@@ -31,6 +31,29 @@ if (process.platform === "linux") {
             "-lm",
             "-o",
             path.resolve(output, "aether-launcher"),
+        ],
+        { stdio: "inherit" },
+    );
+} else if (process.platform === "win32") {
+    // Clang finds the Visual Studio libraries and Windows SDK by itself.
+    execFileSync(
+        "clang",
+        [
+            "-O2",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-D_CRT_SECURE_NO_WARNINGS",
+            path.resolve(desktop, "native/aether-launcher-windows.c"),
+            "-lbcrypt",
+            "-lcrypt32",
+            "-ldwmapi",
+            "-lgdi32",
+            "-luser32",
+            // A program with a window, so that no console opens with it.
+            "-Wl,/SUBSYSTEM:WINDOWS",
+            "-o",
+            path.resolve(output, "aether-launcher.exe"),
         ],
         { stdio: "inherit" },
     );

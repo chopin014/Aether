@@ -59,7 +59,11 @@ const config = {
         icon: "aether/icon.ico",
         forceCodeSigning: false,
         // Remote play's virtual controllers (see src/remote-play-pads.ts).
-        extraResources: [{ from: "native-pad", to: "native/remote-play" }],
+        extraResources: [
+            { from: "native-pad", to: "native/remote-play" },
+            // Opens the app at once (see src/launcher.ts).
+            { from: "native-launcher", to: "native/launcher" },
+        ],
     },
     nsis: {
         oneClick: false,

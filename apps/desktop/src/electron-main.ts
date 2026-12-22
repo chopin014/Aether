@@ -86,6 +86,7 @@ import { type ConfigOptions, loadConfig } from "./config.js";
 import { setupGlobalShortcuts } from "./global-shortcuts/setupGlobalShortcuts.js";
 import { getDesktopShellTitleBarOptions } from "./desktop-shell-titlebar.js";
 import { setupGracefulQuit } from "./graceful-quit.js";
+import { useLauncherInShortcuts } from "./windows-shortcuts.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -122,8 +123,14 @@ async function configureSentry(): Promise<void> {
 
 global.appQuitting = false;
 
-// The small program that opens the app on Linux: see launcher.ts.
-const launcher = process.platform === "linux" ? new Launcher(path.join(args.userDataPath, "launcher")) : undefined;
+// The small program that opens the app on Linux and Windows: see launcher.ts.
+const launcherFolder = path.join(args.userDataPath, "launcher");
+let launcher: Launcher | undefined;
+if (process.platform === "linux") launcher = new Launcher(launcherFolder);
+if (process.platform === "win32") {
+    const program = path.join(process.resourcesPath, "native", "launcher", "aether-launcher.exe");
+    launcher = new Launcher(launcherFolder, program);
+}
 
 // Clicks on the launcher's cover are for the page, which carries them out once the app is there: see preload.cts.
 const coverClicks: PictureClick[] = [];
@@ -141,6 +148,9 @@ const CLOSE_PICTURE_TIMEOUT_MS = 150;
 
 /** How long after the window is ready the app registers itself as the handler for its links. */
 const PROTOCOL_REGISTRATION_DELAY_MS = 5000;
+
+/** The same for looking at its shortcuts on Windows. */
+const SHORTCUTS_DELAY_MS = 6000;
 
 const exitShortcuts: Array<(input: Input, platform: string) => boolean> = [
     (input, platform): boolean => platform !== "darwin" && input.alt && input.key.toUpperCase() === "F4",
@@ -275,8 +285,9 @@ function openForLauncher({ args: launchArgs, workingDirectory }: OpenRequest): b
     const profile = protocolHandler.getProfileFromDeeplink(launchArgs);
     if (profile && profile !== args.userDataPath) return false;
     // On Wayland, a window that is already there only comes to the front with the permission that the desktop gave the
-    // launcher, which Chromium takes from a second instance.
-    if (window.isVisible() && !window.isFocused() && process.env.XDG_SESSION_TYPE !== "x11") return false;
+    // launcher, which Chromium takes from a second instance. On Windows the launcher passes its permission on itself.
+    const wayland = process.platform === "linux" && process.env.XDG_SESSION_TYPE !== "x11";
+    if (wayland && window.isVisible() && !window.isFocused()) return false;
     app.emit("second-instance", {}, [process.execPath, ...launchArgs], workingDirectory);
     return true;
 }
@@ -512,6 +523,11 @@ app.on("ready", async () => {
                 }
             }, PROTOCOL_REGISTRATION_DELAY_MS),
         );
+
+        if (launcher && process.platform === "win32" && app.isPackaged && isDefaultProfile(args.userDataPath)) {
+            const { program } = launcher;
+            setTimeout(() => useLauncherInShortcuts(program), SHORTCUTS_DELAY_MS);
+        }
 
         // Updates are looked for once the app is up: the updater takes a while to load, and nothing on the first
         // screen needs it.
