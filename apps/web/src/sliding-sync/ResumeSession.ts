@@ -15,6 +15,8 @@ const NONCE_PREFIX = "aether_sliding_sync_resume_nonce:";
 const BYPASS_PREFIX = "aether_sliding_sync_fresh_start:";
 /** Set once a browser session has spent its one automatic recovery from a failed resumed connection. */
 const RETRY_PREFIX = "aether_sliding_sync_recovered:";
+/** Set once a browser session has answered a refused saved position with a new resumable connection. */
+const REBUILD_PREFIX = "aether_sliding_sync_rebuilt:";
 /** Set when a fenced session's saved data could not be deleted, so even the ordinary loader skips it. */
 const ORPHAN_PREFIX = "aether_sliding_sync_orphaned:";
 
@@ -276,7 +278,7 @@ export class ResumeSession {
         }
     }
 
-    /** Ask the next start of this device's session to sync afresh once, such as after a rejected position. */
+    /** Ask the next start of this device's session to sync afresh once, without saving a position to resume from. */
     public setFreshStartBypass(userId: string, deviceId: string): boolean {
         try {
             sessionStorage.setItem(BYPASS_PREFIX + loginKey(userId, deviceId), "1");
@@ -303,8 +305,21 @@ export class ResumeSession {
      * @returns Whether it was still there to spend; false too when it cannot be recorded, so recovery never loops.
      */
     public takeRecoveryRetry(userId: string, deviceId: string): boolean {
+        return this.takeOnce(RETRY_PREFIX + loginKey(userId, deviceId));
+    }
+
+    /**
+     * Spend this browser session's one start that answers a refused saved position by building a new one at once, so
+     * the start after it resumes. A connection refused again syncs without saving a position instead.
+     * @returns Whether it was still there to spend; false too when it cannot be recorded, so reloading never loops.
+     */
+    public takeRebuild(userId: string, deviceId: string): boolean {
+        return this.takeOnce(REBUILD_PREFIX + loginKey(userId, deviceId));
+    }
+
+    /** Record in this browser session that something was done. @returns Whether this was the first time. */
+    private takeOnce(key: string): boolean {
         try {
-            const key = RETRY_PREFIX + loginKey(userId, deviceId);
             if (sessionStorage.getItem(key) !== null) return false;
             sessionStorage.setItem(key, "1");
             return sessionStorage.getItem(key) !== null;

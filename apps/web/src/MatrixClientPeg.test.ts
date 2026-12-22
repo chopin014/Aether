@@ -529,14 +529,20 @@ describe("MatrixClientPeg", () => {
                         expect(order).toEqual([]);
                     });
 
-                    it("fences a rejected position and reloads once into a fresh start", async () => {
+                    it("fences a rejected position and reloads into a fresh start, which saves a new one the first time only", async () => {
+                        const client = testPeg.safeGet();
+                        const bypassed = (): boolean =>
+                            ResumeSession.instance.consumeFreshStartBypass(client.getUserId()!, client.getDeviceId()!);
                         (await start())({ stopped: false, rejected: new Error("M_UNKNOWN_POS") });
                         await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
                         expect(order).toEqual(["fence", "reload"]);
-                        const client = testPeg.safeGet();
-                        expect(
-                            ResumeSession.instance.consumeFreshStartBypass(client.getUserId()!, client.getDeviceId()!),
-                        ).toBe(true);
+                        expect(bypassed()).toBe(false);
+
+                        // A server that refuses the new connection as well must not make the app reload for ever.
+                        (await start())({ stopped: false, rejected: new Error("M_UNKNOWN_POS") });
+                        await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(2));
+                        expect(order).toEqual(["fence", "reload", "fence", "reload"]);
+                        expect(bypassed()).toBe(true);
                     });
 
                     it("fences a saved base missing joined rooms and reloads into a fresh start, as for a rejection", async () => {
@@ -558,7 +564,7 @@ describe("MatrixClientPeg", () => {
                         );
                         expect(
                             ResumeSession.instance.consumeFreshStartBypass(client.getUserId()!, client.getDeviceId()!),
-                        ).toBe(true);
+                        ).toBe(false);
                     });
 
                     it("reloads after a failure once per session, then shows the sync error", async () => {

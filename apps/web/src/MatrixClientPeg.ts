@@ -501,8 +501,10 @@ class MatrixClientPegClass implements IMatrixClientPeg {
     /**
      * Recover a resumed sliding sync connection that ended by itself. Whatever was saved to resume is fenced first,
      * so the next start syncs afresh. A rejected position, or a saved base missing rooms the user is in, reloads into
-     * that fresh start, which has neither; any other failure does so once per browser session, then shows the sync
-     * error instead of reloading again. Reloading hangs up on a call, so it waits for any call to end.
+     * a fresh start, which has neither: the first time in a browser session it saves a new position as it goes, so the
+     * start after it resumes; after that it saves none, so a server that keeps refusing cannot make the app reload
+     * again. Any other failure reloads once per browser session, then shows the sync error instead. Reloading hangs up
+     * on a call, so it waits for any call to end.
      */
     private async recoverResumedSync(client: MatrixClient, outcome: SlidingSyncLoopOutcome): Promise<void> {
         if (outcome.stopped) return;
@@ -512,11 +514,10 @@ class MatrixClientPegClass implements IMatrixClientPeg {
         await this.fenceResume(client);
         if (outcome.rejected) {
             logger.warn("MatrixClientPeg: the saved sliding sync position was rejected; starting afresh");
-            // The fence above already keeps the next start from resuming; this makes sure of it for that one start.
-            ResumeSession.instance.setFreshStartBypass(userId, deviceId);
+            this.rebuildOnceOrBypass(userId, deviceId);
         } else if (outcome.error instanceof MissingSavedRoomsError) {
             logger.warn("MatrixClientPeg: the saved sliding sync rooms miss rooms the user is in; starting afresh");
-            ResumeSession.instance.setFreshStartBypass(userId, deviceId);
+            this.rebuildOnceOrBypass(userId, deviceId);
         } else if (ResumeSession.instance.takeRecoveryRetry(userId, deviceId)) {
             logger.warn("MatrixClientPeg: the resumed sliding sync failed; starting afresh", outcome.error);
         } else {
@@ -528,6 +529,15 @@ class MatrixClientPegClass implements IMatrixClientPeg {
         await this.waitForNoCall("reloading to sync afresh once the call ends");
         if (!SlidingSyncManager.instance.isActiveFor(client)) return;
         PlatformPeg.get()?.reload();
+    }
+
+    /**
+     * What the start after a refused saved base does. The fence already keeps it from using that base, so the first
+     * one in a browser session builds a new one; a later one syncs without saving any.
+     */
+    private rebuildOnceOrBypass(userId: string, deviceId: string): void {
+        const resume = ResumeSession.instance;
+        if (!resume.takeRebuild(userId, deviceId)) resume.setFreshStartBypass(userId, deviceId);
     }
 
     /** Wait until no call is connected, logging the given reason if one is. */
