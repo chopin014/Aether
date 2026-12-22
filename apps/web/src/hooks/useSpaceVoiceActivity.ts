@@ -38,6 +38,12 @@ export function getSpaceVoiceActivity(
         .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/**
+ * How long changes are gathered after a refresh, in milliseconds. Sync applies an account's rooms over many short
+ * steps, and each refresh works out the rooms of the Space again.
+ */
+const REFRESH_GAP_MS = 100;
+
 /** Whether two lists of voice activity show the same channels with the same people. */
 function sameVoiceActivity(a: ServerVoiceActivityChannel[], b: ServerVoiceActivityChannel[]): boolean {
     return (
@@ -76,7 +82,11 @@ export function useSpaceVoiceActivity(sdkContext: SDKContextClass, space?: Room)
         const observed = new Set<Call>();
         // The voice channels listed now, whose call ending changes the list.
         let listed = new Set<string>();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let refreshedAt = 0;
         const refresh = (): void => {
+            timer = undefined;
+            refreshedAt = performance.now();
             // The store tells of every room that arrives or changes, such as while a new connection applies the
             // whole account, and the rail's tooltip is costly to draw again, so the same activity changes nothing.
             const next = getSpaceVoiceActivity(client, spaceStore, space);
@@ -87,24 +97,30 @@ export function useSpaceVoiceActivity(sdkContext: SDKContextClass, space?: Room)
                 const call = CallStore.instance.getCall(roomId);
                 if (call && !observed.has(call)) {
                     observed.add(call);
-                    call.on(CallEvent.Participants, refresh);
+                    call.on(CallEvent.Participants, refreshSoon);
                 }
             }
+        };
+        // One change shows at once; more of them within the gap are shown together. A timer rather than an animation
+        // frame, which a hidden window does not run.
+        const refreshSoon = (): void => {
+            timer ??= setTimeout(refresh, Math.max(0, refreshedAt + REFRESH_GAP_MS - performance.now()));
         };
         // The call store tells of every room it looks at, such as each room arriving as sync applies the whole account,
         // most of them without a call. Such a room changes nothing, unless it is listed now and its call has ended;
         // reading the Space's rooms for each would work them out again for every room of a batch.
         const onCall = (call: Call | null, roomId: string): void => {
-            if (call || listed.has(roomId)) refresh();
+            if (call || listed.has(roomId)) refreshSoon();
         };
         refresh();
         CallStore.instance.on(CallStoreEvent.Call, onCall);
         // The store names the Space in its event when the rooms in it change, such as once they first load.
-        spaceStore.on(space.roomId, refresh);
+        spaceStore.on(space.roomId, refreshSoon);
         return () => {
+            clearTimeout(timer);
             CallStore.instance.off(CallStoreEvent.Call, onCall);
-            spaceStore.off(space.roomId, refresh);
-            for (const call of observed) call.off(CallEvent.Participants, refresh);
+            spaceStore.off(space.roomId, refreshSoon);
+            for (const call of observed) call.off(CallEvent.Participants, refreshSoon);
         };
     }, [sdkContext, space]);
     return channels;
