@@ -46,6 +46,25 @@ async function yieldToInput(): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+/** How long {@link letScreenCatchUp} waits at most, in milliseconds: a hidden window draws nothing. */
+const DRAW_WAIT_MS = 100;
+
+/**
+ * Let what waits for a timer or for drawing run. {@link yieldToInput} comes back ahead of those, so a long run of
+ * short steps would keep them waiting until its end.
+ */
+function letScreenCatchUp(): Promise<void> {
+    return new Promise((resolve) => {
+        const timer = setTimeout(resolve, DRAW_WAIT_MS);
+        globalThis.requestAnimationFrame?.(() =>
+            setTimeout(() => {
+                clearTimeout(timer);
+                resolve();
+            }, 0),
+        );
+    });
+}
+
 type ProfileUpdates = Record<string, { updated?: SyncUserProfile; removed?: string[] } | null>;
 type StickyEvent = NonNullable<CheckpointResponse["stickyEvents"]>[number];
 
@@ -323,6 +342,8 @@ export class CheckpointResponses {
      */
     private async joinRestores(roomIds: string[]): Promise<void> {
         const stopped = this.stopped.promise.then(() => "stopped" as const);
+        // What the response brought, such as who is in a call, shows before the rooms it says nothing about.
+        await letScreenCatchUp();
         let endHold = this.membership.holdRooms();
         let heldSince = performance.now();
         let sliceStart = heldSince;
@@ -334,8 +355,8 @@ export class CheckpointResponses {
                     if (performance.now() - heldSince >= RESTORE_HOLD_MS) {
                         endHold();
                         endHold = this.membership.holdRooms();
-                        // What the hold kept back has just run, so it gets a turn of its own.
-                        await yieldToInput();
+                        // What the hold kept back has just run, and shows before more rooms are joined.
+                        await letScreenCatchUp();
                         heldSince = performance.now();
                     }
                     sliceStart = performance.now();

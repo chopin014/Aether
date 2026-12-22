@@ -1361,6 +1361,13 @@ export class SlidingSyncManager {
         return end;
     }
 
+    /** Whether rooms this device saved still wait to be put in place. */
+    private hasSavedRoomsLeft(): boolean {
+        for (const roomId of this.savedBase) if (this.slidingSync?.hasSavedRoom(roomId)) return true;
+        return false;
+    }
+
+    /** Hold what is worked out from every room, ending the holds before, which lets what they kept back run. */
     private beginResponseHolds(): void {
         this.endResponseHolds();
         this.releaseResponseHolds = this.startRoomBatchHolds();
@@ -1589,6 +1596,9 @@ export class SlidingSyncManager {
             }
         } else if (state === SlidingSyncState.Complete) {
             this.applyingSince = undefined;
+            // The answer's rooms are in place. Its receipts and typing still wait for the saved rooms they belong to,
+            // which can be most of the account on a resumed start: what the answer brought shows before that.
+            if (this.hasSavedRoomsLeft()) this.beginResponseHolds();
             this.releaseHeldFlush();
             this.publishLiveRooms();
             if (response) {
