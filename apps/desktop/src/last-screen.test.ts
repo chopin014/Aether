@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { BrowserWindow } from "electron";
 
+import { drawWindowButtons } from "./window-buttons.js";
 import { encodePicture, KEEP_INTERVAL_MS, LastScreen, pictureTargets } from "./last-screen.js";
+
+vi.mock("electron", () => ({ screen: { dipToScreenRect: () => ({ x: 7, y: 8 }) } }));
+vi.mock("./window-buttons.js", () => ({ drawWindowButtons: vi.fn() }));
 
 /** The numbers of a picture, without its header. */
 const runs = (picture: Buffer): number[] => [...new Uint32Array(new Uint8Array(picture).buffer)].slice(6);
@@ -163,6 +167,22 @@ describe("LastScreen", () => {
         await make().keep(browserWindow, onTaken);
         expect(onTaken).toHaveBeenCalledTimes(1);
         await expect(readFile(file())).rejects.toThrow("ENOENT");
+    });
+
+    it("draws the window's buttons into the picture on Windows, where the page has none", async () => {
+        vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+        const colors = { color: "#000000", symbolColor: "#ffffff" };
+        const lastScreen = new LastScreen(file(), store, shareKey, () => colors);
+        window.isFullScreen.mockReturnValueOnce(true).mockReturnValueOnce(true);
+        window.isMaximized.mockReturnValueOnce(false);
+        await lastScreen.keep(browserWindow);
+        expect(drawWindowButtons).not.toHaveBeenCalled();
+
+        window.isFullScreen.mockReturnValue(false);
+        await lastScreen.keep(browserWindow);
+        expect(drawWindowButtons).toHaveBeenCalledExactlyOnceWith(expect.anything(), 2, 2, 48, true, colors);
+        const picture = (await lastScreen.read())!;
+        expect([picture.readInt32LE(16), picture.readInt32LE(20)]).toEqual([7, 8]);
     });
 
     it("keeps one only now and then while the person goes between windows", async () => {

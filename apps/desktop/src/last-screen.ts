@@ -3,6 +3,8 @@ import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { screen, type BrowserWindow } from "electron";
 
 import type Store from "./store.js";
+import { DESKTOP_SHELL_CONTROLS_HEIGHT_PX } from "./desktop-shell-titlebar.js";
+import { drawWindowButtons, type WindowButtonColors } from "./window-buttons.js";
 
 /** The secret that the picture is encrypted with. */
 const KEY_NAME = "last-screen-key";
@@ -165,11 +167,13 @@ export class LastScreen {
      * @param file - Where the picture is kept.
      * @param store - The desktop store, for the key and for whether screenshots are allowed.
      * @param shareKey - Gives the launcher the key, or takes it back.
+     * @param buttonColors - The colours of the buttons that the system draws over the page, if it does.
      */
     public constructor(
         private readonly file: string,
         private readonly store: SecretStore,
         private readonly shareKey: (key: Buffer | undefined) => void = () => {},
+        private readonly buttonColors: () => WindowButtonColors | undefined = () => undefined,
     ) {
         LastScreen.internalInstance = this;
     }
@@ -268,6 +272,11 @@ export class LastScreen {
             const { x, y } = screen.dipToScreenRect(window, window.getContentBounds());
             place.x = x;
             place.y = y;
+            const colors = window.isFullScreen() ? undefined : this.buttonColors();
+            if (colors) {
+                const height = DESKTOP_SHELL_CONTROLS_HEIGHT_PX;
+                drawWindowButtons(pixels, width, scaleFactor, height, window.isMaximized(), colors);
+            }
         }
         return encodePicture(pixels, width, height, place, targets);
     }
