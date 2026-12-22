@@ -427,6 +427,7 @@ app.on("ready", async () => {
                 launcher?.shareKey(key, store.get("safeStorageBackend") === "gnome_libsecret"),
             ),
     );
+    void whenAppIsShown().then(() => launcher?.finishForgetting());
     // Whatever it asks must not be under the launcher's cover.
     const storageQuestion = setTimeout(() => launcher?.uncover(), STORAGE_QUESTION_MS);
     void storageReady.finally(() => clearTimeout(storageQuestion)).catch(() => {});

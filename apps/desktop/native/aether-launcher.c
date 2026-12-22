@@ -298,13 +298,23 @@ static int keep_key(bool lasting) {
     return done ? 0 : 1;
 }
 
-static int forget_key(void) {
+/**
+ * Remove every copy of the key.
+ * @param in_keyring - Whether there may be one in the desktop's keyring. Fails if it is still there afterwards, as while
+ *     the keyring is locked: this never asks the person to unlock it.
+ */
+static int forget_key(bool in_keyring) {
     hold_keyring();
     long id = find_kernel_key();
     if (id >= 0) syscall(SYS_keyctl, KEYCTL_INVALIDATE, id);
-    uint8_t kept[KEY_BYTES];
-    if (read_keyring_key(kept)) secrets.clear(&secret_schema, NULL, NULL, "folder", folder, NULL);
-    return 0;
+    if (!load_libsecret()) return in_keyring ? 1 : 0;
+    secrets.clear(&secret_schema, NULL, NULL, "folder", folder, NULL);
+    if (!in_keyring) return 0;
+    void *attributes = secrets.table_new(secrets.text_hash, secrets.text_equal), *error = NULL;
+    secrets.table_insert(attributes, "folder", folder);
+    // Without any flags, this also finds what is locked, and does not read it.
+    void *found = secrets.search(NULL, &secret_schema, attributes, 0, NULL, &error);
+    return found || error ? 1 : 0;
 }
 
 // --- The picture ---
@@ -539,7 +549,8 @@ int main(int argc, char **argv) {
     *slash = 0;
     if (argc == 2 && !strcmp(argv[1], "--keep-key")) return keep_key(false);
     if (argc == 2 && !strcmp(argv[1], "--keep-key-in-keyring")) return keep_key(true);
-    if (argc == 2 && !strcmp(argv[1], "--forget-key")) return forget_key();
+    if (argc == 2 && !strcmp(argv[1], "--forget-key")) return forget_key(false);
+    if (argc == 2 && !strcmp(argv[1], "--forget-key-in-keyring")) return forget_key(true);
 
     // Switches are for the app itself, such as another profile.
     bool plain = true;
