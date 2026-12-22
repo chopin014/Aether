@@ -762,6 +762,27 @@ describe("MatrixClientPeg", () => {
             expect(client.startClient).toHaveBeenCalled();
         });
 
+        it("starts from what the server answered last time, and keeps its answer for the next start", async () => {
+            const client = testPeg.safeGet();
+            const first = { versions: ["v1.11"], unstable_features: {} };
+            const second = { versions: ["v1.12"], unstable_features: {} };
+            const getVersions = vi.spyOn(client, "getVersions").mockResolvedValue(first);
+            await testPeg.start();
+            expect(client.startClient).toHaveBeenLastCalledWith(
+                expect.objectContaining({ lastServerVersions: undefined }),
+            );
+
+            getVersions.mockResolvedValue(second);
+            await testPeg.start();
+            expect(client.startClient).toHaveBeenLastCalledWith(expect.objectContaining({ lastServerVersions: first }));
+
+            getVersions.mockReturnValue(new Promise(() => {}));
+            await testPeg.start();
+            expect(client.startClient).toHaveBeenLastCalledWith(
+                expect.objectContaining({ lastServerVersions: second }),
+            );
+        });
+
         it("renews an expired access token before the first requests, while the local store opens", async () => {
             const client = testPeg.safeGet();
             const store = Promise.withResolvers<void>();

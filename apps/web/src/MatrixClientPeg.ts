@@ -42,6 +42,7 @@ import SdkConfig from "./SdkConfig";
 import { setDeviceIsolationMode } from "./settings/controllers/DeviceIsolationModeController.ts";
 import { initialiseDehydrationIfEnabled } from "./utils/device/dehydration";
 import { LegacyCryptoStoreError } from "./utils/LegacyCryptoStoreError.ts";
+import { keepServerVersions, lastServerVersions } from "./utils/lastServerVersions";
 import { markStartup } from "./performance/StartupTimings";
 import { parseQsFromFragment } from "./vector/url_utils";
 
@@ -284,10 +285,13 @@ class MatrixClientPegClass implements IMatrixClientPeg {
         }
 
         // The SDK needs server capabilities before starting sync. Fetch them while local stores
-        // open; getVersions shares its cached request with later SDK feature checks.
-        void this.matrixClient.getVersions().catch((error: unknown) => {
-            logger.warn("Unable to prefetch server versions; startup will retry", error);
-        });
+        // open; getVersions shares its cached request with later SDK feature checks. Where the server has answered
+        // before, sync starts from that answer instead of waiting for this one, which is kept for the next start.
+        const lastVersions = lastServerVersions(startingClient);
+        void startingClient.getVersions().then(
+            (versions) => keepServerVersions(startingClient, versions),
+            (error: unknown) => logger.warn("Unable to prefetch server versions; startup will retry", error),
+        );
         // Push rules must precede sync event processing, but can load alongside the local stores.
         // The SDK consumes this fresh result once; failures keep its normal startup retry path.
         const pushRulesReady = this.matrixClient.isGuest()
@@ -312,6 +316,7 @@ class MatrixClientPegClass implements IMatrixClientPeg {
         // Both sync protocols await the rules only before processing events, so stored data and the first request
         // never wait on a slow push rules response.
         opts.initialPushRulesPromise = pushRulesReady;
+        opts.lastServerVersions = lastVersions;
         // the react sdk doesn't work without this, so don't allow
         opts.pendingEventOrdering = PendingEventOrdering.Detached;
         opts.lazyLoadMembers = true;
