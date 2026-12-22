@@ -267,6 +267,23 @@ describe("useDesktopMemberListViewModel", () => {
         ]);
     });
 
+    it("should not work out the Space again for channels arriving", async () => {
+        const { result, client, room, isRoomInSpace } = setup(true);
+        await waitFor(() => expect(result.current.vm.isLoading).toBe(false));
+        // Read as last worked out: the store tells once the Space's rooms change.
+        for (const call of isRoomInSpace.mock.calls) expect(call[3]).toBe(true);
+        isRoomInSpace.mockClear();
+        act(() => {
+            client.emit(
+                RoomStateEvent.Events,
+                new MatrixEvent({ type: EventType.SpaceParent, room_id: "!other:example.org" }),
+                room.currentState,
+                null,
+            );
+        });
+        expect(isRoomInSpace).not.toHaveBeenCalled();
+    });
+
     it("should use room roles for channels outside the selected Space", async () => {
         const { result, client, spaceStore, space, isRoomInSpace } = setup(true);
         await waitFor(() => expect(result.current.vm.isLoading).toBe(false));
