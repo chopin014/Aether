@@ -1409,6 +1409,9 @@ describe("<MatrixChat />", () => {
                         it("should launch a confirmation modal", async () => {
                             dispatchAction();
                             const dialog = await screen.findByRole("dialog");
+                            // The button's tooltip is set up when it gets the focus
+                            const close = screen.getByRole("button", { name: "Close dialog" });
+                            await waitFor(() => expect(close).toHaveAttribute("aria-describedby"));
                             expect(dialog).toMatchSnapshot();
                         });
                         it("should warn when room has only one joined member", async () => {
@@ -1505,6 +1508,9 @@ describe("<MatrixChat />", () => {
                         it("should launch a confirmation modal", async () => {
                             dispatchAction();
                             const dialog = await screen.findByRole("dialog");
+                            // The button's tooltip is set up when it gets the focus
+                            const close = screen.getByRole("button", { name: "Close dialog" });
+                            await waitFor(() => expect(close).toHaveAttribute("aria-describedby"));
                             expect(dialog).toMatchSnapshot();
                         });
                         it("should warn when space is not public", async () => {
