@@ -136,12 +136,32 @@ describe("SpaceLayoutStore", () => {
         expect(changed).toHaveBeenCalledTimes(2);
     });
 
-    it("announces changes to the layout, the Space's channels and its permissions only", () => {
-        receive(stateEvent(SPACE_CATEGORY_EVENT_TYPE, CATEGORY, { v: 1 }));
-        receive(stateEvent(EventType.SpaceChild, "!channel:example.org", { via: ["example.org"] }));
-        receive(stateEvent(EventType.RoomPowerLevels, "", {}));
-        receive(stateEvent(EventType.RoomTopic, "", { topic: "Unrelated" }));
+    it("announces changes to the layout, the Space's channels and its permissions only", async () => {
+        const events: [string, string, Record<string, unknown>][] = [
+            [SPACE_CATEGORY_EVENT_TYPE, CATEGORY, { v: 1 }],
+            [EventType.SpaceChild, "!channel:example.org", { via: ["example.org"] }],
+            [EventType.RoomPowerLevels, "", {}],
+            [EventType.RoomTopic, "", { topic: "Unrelated" }],
+        ];
+        for (const [type, stateKey, content] of events) {
+            receive(stateEvent(type, stateKey, content));
+            await Promise.resolve();
+        }
         expect(changed).toHaveBeenCalledTimes(3);
+    });
+
+    it("announces a Space whose channels arrive together once", async () => {
+        for (const id of ["!a:example.org", "!b:example.org", "!c:example.org"]) {
+            receive(stateEvent(EventType.SpaceChild, id, { via: ["example.org"] }));
+        }
+        expect(changed).not.toHaveBeenCalled();
+        await Promise.resolve();
+        expect(changed).toHaveBeenCalledTimes(1);
+        expect(changed).toHaveBeenCalledWith(space.roomId);
+
+        receive(stateEvent(EventType.SpaceChild, "!d:example.org", { via: ["example.org"] }));
+        await Promise.resolve();
+        expect(changed).toHaveBeenCalledTimes(2);
     });
 
     it("lets only joined members who may send all layout events edit", () => {
