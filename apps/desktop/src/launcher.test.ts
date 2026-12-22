@@ -59,17 +59,21 @@ describe.runIf(process.platform === "linux")("Launcher", () => {
 
     it("keeps a cover until the app's window shows the app", async () => {
         await launcher.listen(() => true);
+        const onCover = vi.fn();
+        launcher.onCover = onCover;
         const cover = await send("cover");
         const gone = vi.fn();
         cover.on("close", gone).resume();
         await new Promise((resolve) => setTimeout(resolve, 50));
         expect(gone).not.toHaveBeenCalled();
         expect(launcher.isCovering).toBe(true);
+        expect(onCover).toHaveBeenCalledTimes(1);
         launcher.uncover();
         expect(launcher.isCovering).toBe(false);
         await vi.waitFor(() => expect(gone).toHaveBeenCalled());
         // One that comes too late is not wanted.
         await expect(answer(await send("cover"))).resolves.toBe("");
+        expect(onCover).toHaveBeenCalledTimes(1);
     });
 
     it("takes the place of an app that crashed", async () => {

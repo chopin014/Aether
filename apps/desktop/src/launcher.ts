@@ -46,6 +46,9 @@ export class Launcher {
     private readonly covers = new Set<Socket>();
     private uncovered = false;
 
+    /** Called when a launcher covers the window. */
+    public onCover?: () => void;
+
     /**
      * @param folder - Where the launcher and its files are, in the app's own data folder.
      */
@@ -142,8 +145,12 @@ export class Launcher {
             socket.off("data", onData);
             const [action, workingDirectory, ...args] = received.toString("utf8", 0, end).split("\0");
             if (action === "cover") {
-                if (this.uncovered) socket.end();
-                else this.covers.add(socket);
+                if (this.uncovered) {
+                    socket.end();
+                } else {
+                    this.covers.add(socket);
+                    this.onCover?.();
+                }
             } else if (action === "open") {
                 socket.end(open({ args, workingDirectory }) ? "ok" : "no");
             } else {

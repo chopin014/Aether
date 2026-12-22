@@ -16,6 +16,9 @@ export const PICTURE_FALLBACK_MS = 10_000;
  * The window is shown once secret storage is ready, Chromium has painted the page (`ready-to-show`), and the page has
  * something to show: a picture of the last screen (see LastScreen), or else the app's own first screen.
  *
+ * Under the launcher's cover (see Launcher) nobody sees the window, so it is shown as soon as storage is ready: showing
+ * it keeps the host busy for a while, which is best over before the page needs its answers.
+ *
  * Once the app has said so, it takes over from the picture. If it does not within {@link REVEAL_FALLBACK_MS} of the
  * first paint, or {@link PICTURE_FALLBACK_MS} of the picture being shown, or if the page fails, the page is shown
  * anyway. Storage is always waited for: while it is not ready, the host may still ask the person something about it, or
@@ -27,6 +30,7 @@ export class WindowReveal {
     private contentShown = false;
     private forced = false;
     private pictured = false;
+    private covered = false;
     private revealed = false;
     private done = false;
     private fallbackTimer?: ReturnType<typeof setTimeout>;
@@ -52,6 +56,13 @@ export class WindowReveal {
         this.update();
     }
 
+    /** The launcher covers the window with the picture of the last screen, so it does not matter what it shows. */
+    public launcherCovers(): void {
+        if (this.done || this.revealed) return;
+        this.covered = true;
+        this.update();
+    }
+
     /** Secret storage is ready and startup goes on. */
     public storageIsReady(): void {
         this.storageReady = true;
@@ -62,7 +73,7 @@ export class WindowReveal {
     public pagePainted(): void {
         if (this.painted || this.done) return;
         this.painted = true;
-        this.startFallback(this.fallbackMs);
+        this.startFallback(this.revealed ? this.pictureFallbackMs : this.fallbackMs);
         this.update();
     }
 
@@ -86,9 +97,8 @@ export class WindowReveal {
 
     private update(): void {
         if (this.done || !this.storageReady) return;
-        if (!this.forced && !this.painted) return;
-        const pageReady = this.forced || this.contentShown;
-        if (!this.revealed && (pageReady || this.pictured)) {
+        const pageReady = this.forced || (this.painted && this.contentShown);
+        if (!this.revealed && (pageReady || this.covered || (this.painted && this.pictured))) {
             this.revealed = true;
             if (!pageReady) this.startFallback(this.pictureFallbackMs);
             this.reveal();
