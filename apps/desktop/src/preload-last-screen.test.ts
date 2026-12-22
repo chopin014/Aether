@@ -14,7 +14,8 @@ vi.mock("electron", () => ({
 }));
 
 interface Electron {
-    appContentShown: (onTyped: (text: string) => void) => void;
+    appReady: (onTyped: (text: string) => void) => boolean;
+    appContentShown: () => void;
 }
 
 /** The few parts of a page that the picture is drawn with. */
@@ -112,7 +113,10 @@ describe("the picture of the last screen", () => {
             ].flat(),
         );
 
-        electron.appContentShown(() => {});
+        electron.appReady(() => {});
+        expect(body.children).toHaveLength(1);
+        expect(ipcRenderer.send).not.toHaveBeenCalledWith("app-content-shown");
+        electron.appContentShown();
         expect(body.children).toEqual([]);
         expect(ipcRenderer.send).toHaveBeenLastCalledWith("app-content-shown");
     });
@@ -140,11 +144,11 @@ describe("the picture of the last screen", () => {
             field.value = "olá";
 
             const onTyped = vi.fn();
-            electron.appContentShown(onTyped);
+            electron.appReady(onTyped);
             expect(onTyped.mock.calls).toEqual([["olá"]]);
-            expect(body.children).toEqual([]);
+            expect(body.children).toHaveLength(sent ? 1 : 0);
             expect(document.activeElement).toBe(messageBox);
-            electron.appContentShown(onTyped);
+            electron.appReady(onTyped);
             expect(onTyped).toHaveBeenCalledTimes(1);
         });
 
@@ -165,7 +169,7 @@ describe("the picture of the last screen", () => {
         const slow = Promise.withResolvers<unknown>();
         invoke.mockReturnValue(slow.promise);
         const electron = await load();
-        electron.appContentShown(() => {});
+        electron.appReady(() => {});
         slow.resolve(lastScreen(picture()));
         await new Promise((resolve) => setTimeout(resolve, 0));
         expect(body.children).toEqual([]);

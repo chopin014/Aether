@@ -77,7 +77,7 @@ let clicks: PictureClick[] = [];
 type OnTyped = (text: string, clickedId?: string, opening?: boolean) => void;
 
 /** Whether the app has drawn its first screen. */
-let appShown = false;
+let appReady = false;
 
 /** Someone who clicked longer ago than this has likely given up on it, so the app should not do it out of nowhere. */
 const MAX_CLICK_AGE_MS = 5000;
@@ -162,6 +162,16 @@ function targetAt({ x, y }: PictureClick): string | undefined {
 
 /** Find what was in the picture in the page, unless it is gone, covered, or could be one of several things. */
 function findTarget(what: string): HTMLElement | undefined {
+    // The picture itself can still be over the page.
+    if (lastScreen) lastScreen.style.pointerEvents = "none";
+    try {
+        return findInPage(what);
+    } finally {
+        if (lastScreen) lastScreen.style.pointerEvents = "";
+    }
+}
+
+function findInPage(what: string): HTMLElement | undefined {
     const found = [...document.querySelectorAll<HTMLElement>(CLICKABLE)].filter(
         (element) => describeElement(element) === what,
     );
@@ -178,7 +188,8 @@ function press(element: HTMLElement): void {
     const pointer = { ...event, detail: 0, pointerType: "mouse", isPrimary: true };
     element.dispatchEvent(new PointerEvent("pointerdown", { ...pointer, buttons: 1 }));
     const focuses = element.dispatchEvent(new MouseEvent("mousedown", { ...event, buttons: 1 }));
-    if (focuses) element.focus({ preventScroll: true });
+    // Without the outline for people who use the keyboard, as with a real click.
+    if (focuses) element.focus({ preventScroll: true, focusVisible: false });
     element.dispatchEvent(new PointerEvent("pointerup", pointer));
     element.dispatchEvent(new MouseEvent("mouseup", event));
     element.dispatchEvent(new MouseEvent("click", event));
@@ -194,7 +205,7 @@ function pressTarget(what: string, click: PictureClick): HTMLElement | undefined
 
 /** Someone clicked on the picture, or on the launcher's cover, which can be there a little longer. */
 function pictureClicked(click: PictureClick): void {
-    if (!appShown) {
+    if (!appReady) {
         clicks.push(click);
         return;
     }
@@ -207,8 +218,11 @@ function pictureClicked(click: PictureClick): void {
  * changes their mind, or clicks again because nothing happened. Text is for what was clicked before it was typed: a room
  * gets it even if it is not the one that opens in the end, and text whose place is not known any more is left out
  * rather than put in another room's message box.
+ *
+ * Returns whether that opens another room than the one that is there.
  */
-function handOver(onTyped: OnTyped): void {
+function handOver(onTyped: OnTyped): boolean {
+    let opens = false;
     const text = removeTypingField();
     /** How much of the text was there at a time. What was changed since counts from the change on. */
     const lengthAt = (time: number): number => {
@@ -228,7 +242,9 @@ function handOver(onTyped: OnTyped): void {
     if (from > 0) onTyped(text.slice(0, from));
     steps.forEach(({ click, what }, i) => {
         const next = steps[i + 1];
+        const openRoomId = document.querySelector<HTMLElement>("main[data-room-id]")?.dataset.roomId;
         const pressed = next ? undefined : pressTarget(what, click);
+        opens = !!pressed && what.startsWith(OPENS) && what.slice(OPENS.length) !== openRoomId;
         const to = next ? Math.max(from, lengthAt(next.click.at)) : text.length;
         const typed = text.slice(from, to);
         from = to;
@@ -238,6 +254,7 @@ function handOver(onTyped: OnTyped): void {
             document.execCommand("insertText", false, typed);
     });
     typing = [];
+    return opens;
 }
 
 /** Resolves once the page has a body. */
@@ -298,7 +315,7 @@ async function drawLastScreen(): Promise<void> {
     const { picture } = last;
     if (!picture) {
         await bodyReady();
-        if (lastScreen !== null) catchTyping();
+        if (lastScreen !== null && !appReady) catchTyping();
         return;
     }
     const bitmap = decodeLastScreen(picture as Uint8Array<ArrayBuffer>);
@@ -309,7 +326,7 @@ async function drawLastScreen(): Promise<void> {
     image.src = url;
     await image.decode().finally(() => URL.revokeObjectURL(url));
     await bodyReady();
-    if (lastScreen === null) return;
+    if (lastScreen === null || appReady) return;
 
     lastScreen = document.createElement("div");
     lastScreen.setAttribute("aria-hidden", "true");
@@ -407,15 +424,18 @@ contextBridge.exposeInMainWorld("electron", {
         return ipcRenderer.invoke("getSettingValue", settingName);
     },
     /**
-     * Tell the host the app drew its first screen, so it can show the window, and hand over what the person did until
-     * then.
+     * The app drew its first screen: hand over what the person did until then. Returns whether that opens another room,
+     * which the app draws before it calls appContentShown, so that the picture stays until it is there.
      */
-    appContentShown(onTyped: OnTyped): void {
+    appReady(onTyped: OnTyped): boolean {
+        if (appReady) return false;
+        appReady = true;
+        return handOver(onTyped);
+    },
+    /** Tell the host the page has its first screen, so it can show the window. */
+    appContentShown(): void {
         removeLastScreen();
         ipcRenderer.send("app-content-shown");
-        if (appShown) return;
-        appShown = true;
-        handOver(onTyped);
     },
     /** For the host, which keeps them with the picture of the page. */
     pictureTargets,

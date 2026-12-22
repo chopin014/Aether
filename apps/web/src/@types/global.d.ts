@@ -158,11 +158,14 @@ declare global {
         setSettingValue(settingName: string, value: any): Promise<void>;
         getSettingValue(settingName: string): Promise<any>;
         /**
-         * Tells the desktop host the app drew its first screen, so it can show its window. Calls `onTyped` with what was
-         * typed before that. If it was typed after a click on a room or server, that follows with its ID and whether
-         * it was just opened.
+         * Tells the desktop host the app drew its first screen, so it can carry out what someone did on the picture of
+         * the last one. Calls `onTyped` with what was typed. If it was typed after a click on a room or server, that
+         * follows with its ID and whether it was just opened. Returns whether another room is opening, which should be
+         * drawn before {@link Electron.appContentShown}.
          */
-        appContentShown?: (onTyped: (text: string, clickedId?: string, opening?: boolean) => void) => void;
+        appReady?: (onTyped: (text: string, clickedId?: string, opening?: boolean) => void) => boolean;
+        /** Tells the desktop host its window can show the page, as the first screen is drawn. */
+        appContentShown?: () => void;
         // X.509 hardware key IPC
         x509?: X509Api;
         // Homeserver requests without a CORS preflight before each one

@@ -22,7 +22,7 @@ vi.mock("electron", () => ({
 }));
 
 interface Electron {
-    appContentShown: (onTyped: (text: string, roomId?: string) => void) => void;
+    appReady: (onTyped: (text: string, roomId?: string) => void) => boolean;
     pictureTargets: () => PictureTarget[];
 }
 
@@ -101,7 +101,7 @@ describe("clicks and typing on the picture of the last screen", () => {
     it("clicks the same room wherever it is by then, whatever it is called", async () => {
         await start([row("!a"), row("!b", "Same"), row("!c", "Same")], [click(2)]);
         show([row("!c", "Same, 3 unread"), row("!a"), row("!b", "Same")]);
-        electron.appContentShown(onTyped);
+        electron.appReady(onTyped);
         expect(clicked).toEqual(["Same, 3 unread"]);
         expect(onTyped).not.toHaveBeenCalled();
     });
@@ -109,17 +109,17 @@ describe("clicks and typing on the picture of the last screen", () => {
     it("clicks nothing if what was clicked is gone, is covered or could be another thing", async () => {
         await start([row("!a"), button("Mute")], [click(0)]);
         show([row("!b"), button("Mute")]);
-        electron.appContentShown(onTyped);
+        electron.appReady(onTyped);
 
         await start([row("!a"), button("Mute")], [click(0)]);
         show([row("!a"), button("Mute")]);
         document.elementFromPoint = () => document.body;
-        electron.appContentShown(onTyped);
+        electron.appReady(onTyped);
         document.elementFromPoint = (_x, y) => document.querySelector("main")!.children[Math.floor(y / 10)];
 
         await start([row("!a"), button("Mute")], [click(1)]);
         show([row("!a"), button("Mute"), button("Mute")]);
-        electron.appContentShown(onTyped);
+        electron.appReady(onTyped);
         expect(clicked).toEqual([]);
     });
 
@@ -131,7 +131,7 @@ describe("clicks and typing on the picture of the last screen", () => {
         ] as const) {
             await start([send], [click(0)], "!a");
             show([send], roomId);
-            electron.appContentShown(onTyped);
+            electron.appReady(onTyped);
             expect(clicked).toEqual(expected);
         }
     });
@@ -146,10 +146,35 @@ describe("clicks and typing on the picture of the last screen", () => {
             await start([send], [click(0)]);
             location.hash = hash;
             show([send]);
-            electron.appContentShown(onTyped);
+            electron.appReady(onTyped);
             expect(clicked).toEqual(expected);
         }
         location.hash = "";
+    });
+
+    it("tells the app whether another room is opening, which the picture stays for", async () => {
+        for (const [rowNumber, opens] of [
+            [0, false],
+            [1, true],
+            [2, false],
+        ] as const) {
+            const rows = [row("!a"), row("!b"), button("Members")];
+            await start(rows, [click(rowNumber)], "!a");
+            show(rows, "!a");
+            expect(electron.appReady(onTyped)).toBe(opens);
+            expect(electron.appReady(onTyped)).toBe(false);
+        }
+        expect(clicked).toEqual(["!a", "!b", "Members"]);
+        await start([row("!b")]);
+        expect(electron.appReady(onTyped)).toBe(false);
+    });
+
+    it("does not show the outline for keyboards on what it clicks", async () => {
+        const focus = vi.spyOn(HTMLElement.prototype, "focus");
+        await start([row("!b")], [click(0)]);
+        show([row("!b")]);
+        electron.appReady(onTyped);
+        expect(focus).toHaveBeenLastCalledWith({ preventScroll: true, focusVisible: false });
     });
 
     it("says that a room was opened with the text for it", async () => {
@@ -157,7 +182,7 @@ describe("clicks and typing on the picture of the last screen", () => {
         clickCover(0);
         type("hi");
         show([row("!a")]);
-        electron.appContentShown(onTyped);
+        electron.appReady(onTyped);
         expect(onTyped.mock.calls).toEqual([["hi", "!a", true]]);
     });
 
@@ -168,7 +193,7 @@ describe("clicks and typing on the picture of the last screen", () => {
         // Next to everything
         clickCover(5);
         show([row("!a"), row("!b")]);
-        electron.appContentShown(onTyped);
+        electron.appReady(onTyped);
         expect(clicked).toEqual(["!b"]);
         clickCover(0);
         expect(clicked).toEqual(["!b", "!a"]);
@@ -176,7 +201,7 @@ describe("clicks and typing on the picture of the last screen", () => {
         clicked.length = 0;
         await start([row("!a")], [click(0, now - 5001)]);
         show([row("!a")]);
-        electron.appContentShown(onTyped);
+        electron.appReady(onTyped);
         expect(clicked).toEqual([]);
     });
 
@@ -188,7 +213,7 @@ describe("clicks and typing on the picture of the last screen", () => {
         clickCover(2);
         type("six");
         show([row("!a"), row("!b")]);
-        electron.appContentShown(onTyped);
+        electron.appReady(onTyped);
         expect(onTyped.mock.calls).toEqual([["one"], ["two", "!b", false], ["six", "!gone", false]]);
         expect(field()).toBeNull();
     });
@@ -199,7 +224,7 @@ describe("clicks and typing on the picture of the last screen", () => {
         const at = now + 500;
         type("b");
         listeners.get("last-screen-clicked")!({}, click(0, at));
-        electron.appContentShown(onTyped);
+        electron.appReady(onTyped);
         expect(onTyped.mock.calls).toEqual([["a"], ["b", "!a", false]]);
     });
 
@@ -210,7 +235,7 @@ describe("clicks and typing on the picture of the last screen", () => {
         clickCover(0);
         type("cat");
         show([button("Mute"), `<input aria-label="Search">`]);
-        electron.appContentShown(onTyped);
+        electron.appReady(onTyped);
         expect(document.activeElement).toBe(document.querySelector("input"));
         expect(execCommand).toHaveBeenCalledExactlyOnceWith("insertText", false, "cat");
 
@@ -218,7 +243,7 @@ describe("clicks and typing on the picture of the last screen", () => {
         clickCover(0);
         type("dog");
         show([button("Mute")]);
-        electron.appContentShown(onTyped);
+        electron.appReady(onTyped);
         expect(clicked).toEqual(["", "Mute"]);
         expect(execCommand).toHaveBeenCalledTimes(1);
         expect(onTyped).not.toHaveBeenCalled();
@@ -233,7 +258,7 @@ describe("clicks and typing on the picture of the last screen", () => {
         document.body.append(input);
         input.focus();
         expect(document.activeElement).toBe(input);
-        electron.appContentShown(onTyped);
+        electron.appReady(onTyped);
         expect(onTyped.mock.calls).toEqual([["hi"]]);
     });
 });

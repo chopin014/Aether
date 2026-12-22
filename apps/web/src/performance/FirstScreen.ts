@@ -18,6 +18,12 @@ export const FIRST_SCREEN_PARTS_TIMEOUT_MS = 1500;
  */
 export const FIRST_SCREEN_IMAGES_TIMEOUT_MS = 300;
 
+/**
+ * How long the screen then waits for a room that was clicked on before the app was there. It is opening in place of the
+ * one that was drawn. One whose messages are on this device takes a few frames.
+ */
+export const FIRST_SCREEN_OPENED_ROOM_TIMEOUT_MS = 300;
+
 /** The pictures in view that have not loaded yet. */
 function loadingImages(): HTMLImageElement[] {
     return [...document.querySelectorAll("img")].filter((image) => {
@@ -39,11 +45,17 @@ export class FirstScreen {
     private static internalInstance?: FirstScreen;
 
     public static get instance(): FirstScreen {
-        FirstScreen.internalInstance ??= new FirstScreen(() => window.electron?.appContentShown?.(insertTypedText));
+        FirstScreen.internalInstance ??= new FirstScreen(
+            () => window.electron?.appContentShown?.(),
+            undefined,
+            () => window.electron?.appReady?.(insertTypedText) ?? false,
+        );
         return FirstScreen.internalInstance;
     }
 
     private told = false;
+    private painting = false;
+    private caughtUp = false;
     private waitingForImages = false;
     private waitingFor?: Set<FirstScreenPart>;
     private drawn = new Set<FirstScreenPart>();
@@ -53,15 +65,18 @@ export class FirstScreen {
     /**
      * @param tell - Tells the host. Called at most once.
      * @param timeoutMs - See {@link FIRST_SCREEN_PARTS_TIMEOUT_MS}.
+     * @param catchUp - Carries out what someone did before the screen was drawn. Called once, before `tell`. Returns
+     *     whether that opens another room, which the screen then waits for.
      */
     public constructor(
         private readonly tell: () => void,
         private readonly timeoutMs = FIRST_SCREEN_PARTS_TIMEOUT_MS,
+        private readonly catchUp = (): boolean => false,
     ) {}
 
-    /** Whether the host was told. */
+    /** Whether the host was told, or is about to be with the screen as it is. */
     public get shown(): boolean {
-        return this.told;
+        return this.told || this.painting;
     }
 
     /** A screen with nothing more to wait for is showing, such as the sign-in page or an error. */
@@ -114,7 +129,7 @@ export class FirstScreen {
     private afterImages(until: number): void {
         // In the next frame, as the parts add their pictures in the one they are drawn in.
         requestAnimationFrame(() => {
-            if (this.told) return;
+            if (this.told || this.painting) return;
             if (performance.now() < until && loadingImages().length > 0) this.afterImages(until);
             else this.afterPaint();
         });
@@ -122,10 +137,29 @@ export class FirstScreen {
 
     /** Tell the host once the screen as it is now has reached the display: after the next frame is drawn. */
     private afterPaint(): void {
-        if (this.told) return;
-        this.told = true;
+        if (this.told || this.painting) return;
+        this.painting = true;
         clearTimeout(this.timer);
         // The callback of the next animation frame runs before that frame is drawn; a task queued from it runs after.
-        requestAnimationFrame(() => setTimeout(() => this.tell(), 0));
+        requestAnimationFrame(() => setTimeout(() => this.painted(), 0));
+    }
+
+    private painted(): void {
+        this.painting = false;
+        const first = !this.caughtUp;
+        this.caughtUp = true;
+        if (first && this.catchUp()) {
+            this.waitForOpenedRoom();
+            return;
+        }
+        this.told = true;
+        this.tell();
+    }
+
+    private waitForOpenedRoom(): void {
+        this.waitingFor = new Set(["room"]);
+        this.drawn.clear();
+        this.waitingForImages = false;
+        this.timer = setTimeout(() => this.afterPaint(), FIRST_SCREEN_OPENED_ROOM_TIMEOUT_MS);
     }
 }

@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import UIStore from "../stores/UIStore";
-import { FirstScreen } from "./FirstScreen";
+import { FIRST_SCREEN_OPENED_ROOM_TIMEOUT_MS, FirstScreen } from "./FirstScreen";
 
 describe("FirstScreen", () => {
     beforeEach(() => {
@@ -132,6 +132,32 @@ describe("FirstScreen", () => {
         vi.advanceTimersByTime(100);
         drawFrame();
         expect(tell).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+        ["is drawn", true],
+        ["never comes", false],
+    ])("waits for a room that was clicked on before, until it %s", (_how, comes) => {
+        const tell = vi.fn();
+        const catchUp = vi.fn(() => true);
+        const firstScreen = new FirstScreen(tell, 1000, catchUp);
+
+        firstScreen.signedInScreenShowing(["chats", "room"]);
+        firstScreen.partDrawn("chats");
+        firstScreen.partDrawn("room");
+        expect(catchUp).not.toHaveBeenCalled();
+        drawFrame();
+        expect(catchUp).toHaveBeenCalledTimes(1);
+        vi.advanceTimersByTime(100);
+        expect(tell).not.toHaveBeenCalled();
+        // The view of the opened room only says that it is drawn while the screen is not shown.
+        expect(firstScreen.shown).toBe(false);
+
+        if (comes) firstScreen.partDrawn("room");
+        else vi.advanceTimersByTime(FIRST_SCREEN_OPENED_ROOM_TIMEOUT_MS - 100);
+        drawFrame();
+        expect(tell).toHaveBeenCalledTimes(1);
+        expect(catchUp).toHaveBeenCalledTimes(1);
     });
 
     it("tells the host once", () => {
