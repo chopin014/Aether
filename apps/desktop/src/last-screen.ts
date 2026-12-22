@@ -4,7 +4,7 @@ import { screen, type BrowserWindow } from "electron";
 
 import type Store from "./store.js";
 import { DESKTOP_SHELL_CONTROLS_HEIGHT_PX } from "./desktop-shell-titlebar.js";
-import { drawWindowButtons, type WindowButtonColors } from "./window-buttons.js";
+import { drawWindowButtons, windowButtonTargets, type WindowButtonColors } from "./window-buttons.js";
 
 /** The secret that the picture is encrypted with. */
 const KEY_NAME = "last-screen-key";
@@ -276,6 +276,7 @@ export class LastScreen {
             if (colors) {
                 const height = DESKTOP_SHELL_CONTROLS_HEIGHT_PX;
                 drawWindowButtons(pixels, width, scaleFactor, height, window.isMaximized(), colors);
+                targets.push(...windowButtonTargets(width, scaleFactor, height));
             }
         }
         return encodePicture(pixels, width, height, place, targets);

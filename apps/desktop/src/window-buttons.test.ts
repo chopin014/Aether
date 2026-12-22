@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { drawWindowButtons } from "./window-buttons.js";
+import { drawWindowButtons, windowButtonAt, windowButtonTargets } from "./window-buttons.js";
 
 const COLORS = { color: "#000000", symbolColor: "rgb(255, 128, 0)" };
 
@@ -81,5 +81,24 @@ describe("drawWindowButtons", () => {
 
     it("leaves a picture alone that is too small for them", () => {
         expect(draw(1, false, 100)(0, 0, 1)).toEqual(["?"]);
+    });
+});
+
+describe("windowButtonAt", () => {
+    const targets = windowButtonTargets(400, 1.5, 48);
+    const at = (x: number, y: number): string | undefined => windowButtonAt(targets, { x, y, at: 0 });
+
+    it("tells which button was clicked", () => {
+        expect([at(194, 0), at(261, 71), at(300, 30), at(399, 0)]).toEqual([
+            "minimize",
+            "minimize",
+            "maximize",
+            "close",
+        ]);
+    });
+
+    it("leaves other clicks to the page", () => {
+        expect([at(192, 0), at(399, 72), at(10, 10)]).toEqual([undefined, undefined, undefined]);
+        expect(windowButtonAt([[0, 0, 9, 9, "opens !close:server"]], { x: 1, y: 1, at: 0 })).toBeUndefined();
     });
 });

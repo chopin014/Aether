@@ -1,8 +1,17 @@
+import type { PictureClick, PictureTarget } from "./last-screen.js";
+
 /** Colours of the window's buttons, as `#rrggbb` or `rgb(r, g, b)`. */
 export interface WindowButtonColors {
     color: string;
     symbolColor: string;
 }
+
+/** The buttons from left to right. The one that maximizes also restores. */
+const BUTTONS = ["minimize", "maximize", "close"] as const;
+export type WindowButton = (typeof BUTTONS)[number];
+
+/** What begins the description of a button in a picture's targets. The page's own never begin like this. */
+const WINDOW_BUTTON = "window ";
 
 /** The size of one of the three buttons, without the display's scale. */
 const BUTTON_WIDTH = 46;
@@ -108,4 +117,31 @@ export function drawWindowButtons(
             }
         }
     });
+}
+
+/**
+ * The targets of the buttons that {@link drawWindowButtons} drew, with the same parameters. The page knows nothing of
+ * them, so the app itself carries out clicks on them.
+ */
+export function windowButtonTargets(width: number, scale: number, height: number): PictureTarget[] {
+    const size = BUTTON_WIDTH * scale;
+    return BUTTONS.map((button, i) => [width - (3 - i) * size, 0, size, height * scale, WINDOW_BUTTON + button]);
+}
+
+/** Tell a picture's window buttons from what is in its page. */
+export function isWindowButton([, , , , what]: PictureTarget): boolean {
+    return what.startsWith(WINDOW_BUTTON);
+}
+
+/** The window's button that was clicked in a picture, if it was one. */
+export function windowButtonAt(targets: PictureTarget[], { x, y }: PictureClick): WindowButton | undefined {
+    const found = targets.find(
+        (target) =>
+            isWindowButton(target) &&
+            x >= target[0] &&
+            y >= target[1] &&
+            x < target[0] + target[2] &&
+            y < target[1] + target[3],
+    );
+    return BUTTONS.find((button) => found?.[4] === WINDOW_BUTTON + button);
 }
