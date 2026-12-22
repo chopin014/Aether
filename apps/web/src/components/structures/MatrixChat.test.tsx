@@ -1811,6 +1811,25 @@ describe("<MatrixChat />", () => {
                 expect(screen.queryByRole("heading", { name: "Confirm your digital identity" })).toBeNull();
             });
 
+            it("asks a device it let in to verify when the server says it is no longer ready", async () => {
+                vi.spyOn(MatrixClientPeg, "crossSigningReadyBeforeSync").mockResolvedValue(true);
+                const crypto = createMockCrypto();
+                vi.mocked(crypto.isCrossSigningReady).mockResolvedValue(false);
+                mockClient.getCrypto.mockReturnValue(crypto);
+
+                getComponent();
+                await screen.findByText("Logout");
+                // What this device had saved says nothing new
+                mockClient.emit(ClientEvent.Sync, SyncState.Prepared, null, { fromCache: true });
+                await expect(screen.findByLabelText("User menu")).resolves.toBeVisible();
+                expect(screen.queryByRole("heading", { name: "Confirm your digital identity" })).toBeNull();
+
+                mockClient.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Prepared);
+                await expect(
+                    screen.findByRole("heading", { name: "Confirm your digital identity", level: 2 }),
+                ).resolves.toBeVisible();
+            });
+
             it("should not open app after cancelling device verify if unskippable verification is on", async () => {
                 // See https://github.com/element-hq/element-web/issues/29230
                 // We used to allow bypassing force verification by choosing "Verify with

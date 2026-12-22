@@ -10,7 +10,7 @@ exports[`MemberTileView > RoomMemberTileView > should display an verified E2EIco
       aria-setsize="1"
       class="mx_AccessibleButton mx_MemberTileView"
       role="option"
-      style="--profile-motion: paused;"
+      style="--profile-motion: running;"
       tabindex="0"
     >
       <div
@@ -60,7 +60,7 @@ exports[`MemberTileView > RoomMemberTileView > should display an verified E2EIco
         class="mx_MemberTileView_right"
       >
         <div
-          aria-labelledby="react-use-id-1"
+          aria-label="You have verified this user. This user has verified all of their devices."
           class="mx_E2EIconView"
         >
           <svg
@@ -92,7 +92,7 @@ exports[`MemberTileView > RoomMemberTileView > should display an warning E2EIcon
       aria-setsize="1"
       class="mx_AccessibleButton mx_MemberTileView"
       role="option"
-      style="--profile-motion: paused;"
+      style="--profile-motion: running;"
       tabindex="0"
     >
       <div
@@ -142,7 +142,7 @@ exports[`MemberTileView > RoomMemberTileView > should display an warning E2EIcon
         class="mx_MemberTileView_right"
       >
         <div
-          aria-labelledby="react-use-id-1"
+          aria-label="This user has not verified all of their devices."
           class="mx_E2EIconView"
         >
           <svg
