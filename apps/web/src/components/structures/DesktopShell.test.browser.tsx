@@ -210,12 +210,12 @@ describe("Desktop shell action colours", () => {
             ),
         );
         const button = page.getByRole("button", { name: "Server" }).element();
-        const label = document.getElementById(button.getAttribute("aria-labelledby")!)!;
-        const tooltip = label.parentElement!;
+        const captionElement = document.getElementById(button.getAttribute("aria-describedby")!)!;
+        const tooltip = captionElement.parentElement!;
         return {
             tooltip,
-            label,
-            caption: document.getElementById(button.getAttribute("aria-describedby")!)!,
+            label: captionElement.previousElementSibling!,
+            caption: captionElement,
             arrow: tooltip.querySelector(":scope > svg")!,
         };
     }

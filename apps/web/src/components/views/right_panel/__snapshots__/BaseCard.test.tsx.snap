@@ -20,7 +20,7 @@ exports[`<BaseCard /> > should close when clicking X button 1`] = `
         </p>
       </div>
       <button
-        aria-labelledby="react-use-id-1"
+        aria-label="Close"
         class="_icon-button"
         data-kind="secondary"
         data-testid="base-card-close-button"
