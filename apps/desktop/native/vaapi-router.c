@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <va/va_backend.h>
+#include <va/va_drmcommon.h>
 
 #include "vaapi-answers.h"
 
@@ -135,8 +136,9 @@ static struct limits limits_of(VADriverContextP ctx) {
                            ctx->max_subpic_formats, ctx->max_display_attributes};
 }
 static int limits_fit(const struct limits *limits) {
-    return limits->max_profiles <= MAX_ITEMS && limits->max_entrypoints <= MAX_ITEMS &&
-           limits->max_attributes <= MAX_ITEMS;
+    return limits->max_profiles >= 0 && limits->max_profiles <= MAX_ITEMS && limits->max_entrypoints >= 0 &&
+           limits->max_entrypoints <= MAX_ITEMS && limits->max_attributes >= 0 && limits->max_attributes <= MAX_ITEMS &&
+           limits->max_image_formats >= 0 && limits->max_subpic_formats >= 0 && limits->max_display_attributes >= 0;
 }
 static VAStatus start_decoder(struct route *r) {
     VAStatus s = r->start(&r->decode);
@@ -248,11 +250,40 @@ static int lasting(const struct question *q, const struct reply *a) {
 static uint32_t question_size(const struct question *q) {
     return (uint32_t)(offsetof(struct question, attributes) + q->count * sizeof(q->attributes[0]));
 }
+/** Whether a kept answer is whole and fits where the caller puts it: a damaged file must not write past that. */
+static int reply_fits(const struct route *r, const struct question *q, const struct reply *a, uint32_t size) {
+    size_t item = 0;
+    int most = 0;
+    switch (q->kind) {
+    case PROFILES:
+        item = sizeof(a->profiles[0]);
+        most = r->limits.max_profiles;
+        break;
+    case ENTRYPOINTS:
+        item = sizeof(a->entrypoints[0]);
+        most = r->limits.max_entrypoints;
+        break;
+    case ATTRIBUTES:
+        item = sizeof(a->attributes[0]);
+        most = q->count;
+        break;
+    case CONFIG_ATTRIBUTES:
+        item = sizeof(a->attributes[0]);
+        most = r->limits.max_attributes;
+        break;
+    case SURFACE_ATTRIBUTES:
+        item = sizeof(a->surfaces[0]);
+        most = MAX_ITEMS;
+        break;
+    }
+    return size >= REPLY_HEADER && a->count >= 0 && a->count <= most && size == REPLY_HEADER + a->count * item;
+}
 /** Answers a question about the decoder from an earlier answer if there is one. Called with the lock held. */
 static VAStatus ask(struct route *r, struct question *q, struct config *config, struct reply *a) {
     memset(a, 0, sizeof(*a));
-    if (answers_find(&r->answers, q, question_size(q), a, sizeof(*a)) >= REPLY_HEADER)
+    if (reply_fits(r, q, a, answers_find(&r->answers, q, question_size(q), a, sizeof(*a))))
         return a->status;
+    memset(a, 0, sizeof(*a));
     size_t size = ask_decoder(r, q, config, a);
     if (lasting(q, a))
         answers_add(&r->answers, q, question_size(q), a, (uint32_t)(REPLY_HEADER + size));
@@ -764,7 +795,8 @@ static void answers_path(char *path, size_t size) {
 static int prepare_decoder(struct route *r) {
     struct question q = {.kind = LIMITS};
     struct reply a = {0};
-    if (answers_find(&r->answers, &q, question_size(&q), &a, sizeof(a)) == REPLY_HEADER + sizeof(a.limits)) {
+    if (answers_find(&r->answers, &q, question_size(&q), &a, sizeof(a)) == REPLY_HEADER + sizeof(a.limits) &&
+        limits_fit(&a.limits)) {
         r->limits = a.limits;
         return 1;
     }
@@ -803,7 +835,8 @@ __attribute__((visibility("default"))) VAStatus __vaDriverInit_1_0(VADriverConte
     }
     char path[1024], description[4096];
     answers_path(path, sizeof(path));
-    describe_decoder(nvdec, description, sizeof(description));
+    const struct drm_state *drm = ctx->drm_state;
+    describe_decoder(nvdec, drm ? drm->fd : -1, description, sizeof(description));
     if (path[0])
         answers_load(&r->answers, path, description);
     if (!prepare_decoder(r)) {

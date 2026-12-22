@@ -163,6 +163,7 @@ static VAStatus no_encoder_entrypoints(VADriverContextP ctx, VAProfile profile, 
 static VAStatus start_fake(VADriverContextP ctx) {
     decoder_starts++;
     ctx->max_profiles = 20;
+    ctx->max_entrypoints = ctx->max_attributes = 5;
     ctx->vtable->vaQueryConfigProfiles = fake_profiles;
     ctx->vtable->vaQueryConfigEntrypoints = fake_entrypoints;
     ctx->vtable->vaGetConfigAttributes = fake_attributes;
@@ -233,6 +234,25 @@ static VAConfigID ask_everything(void) {
     return config;
 }
 
+/** Puts a wrong count in the kept answer to a question. */
+static void damage(const char *path, const char *description, int32_t kind, int32_t count) {
+    struct answers kept = {0};
+    answers_load(&kept, path, description);
+    for (struct answer *answer = kept.first; answer; answer = answer->next) {
+        struct reply reply = {0};
+        if (memcmp(answer->data, &kind, sizeof(kind)))
+            continue;
+        memcpy(&reply, answer->data + answer->key_size, answer->value_size);
+        if (kind == LIMITS)
+            reply.limits.max_profiles = count;
+        else
+            reply.count = count;
+        answers_add(&kept, answer->data, answer->key_size, &reply, answer->value_size);
+        break;
+    }
+    answers_free(&kept);
+}
+
 static void test_answers(void) {
     const char *folder = getenv("TMPDIR");
     char path[1024];
@@ -280,6 +300,29 @@ static void test_answers(void) {
     r = new_route(path, "one", start_broken);
     assert(!prepare_decoder(r));
     free_route(r);
+
+    // Damaged answers are asked again, never copied.
+    r = new_route(path, "one", start_fake);
+    assert(prepare_decoder(r) && decoder_starts == 1);
+    ask_everything();
+    terminate(&display);
+    const int32_t kinds[] = {PROFILES, ENTRYPOINTS, ATTRIBUTES, CONFIG_ATTRIBUTES, SURFACE_ATTRIBUTES};
+    const int32_t counts[] = {-1, 3, 0x7fffffff};
+    for (int i = 0; i < 15; i++) {
+        damage(path, "one", kinds[i % 5], counts[i / 5]);
+        r = new_route(path, "one", start_fake);
+        assert(prepare_decoder(r) && decoder_starts == 0);
+        ask_everything();
+        assert(decoder_starts == 1 && decoder_asks == 1);
+        terminate(&display);
+    }
+    for (int i = 0; i < 3; i += 2) {
+        damage(path, "one", LIMITS, counts[i]);
+        r = new_route(path, "one", start_fake);
+        assert(prepare_decoder(r) && decoder_starts == 1 && r->limits.max_profiles == 20);
+        terminate(&display);
+    }
+    unlink(path);
 
     // Another card or driver asks again, and so does a file that was cut short.
     r = new_route(path, "one", start_fake);

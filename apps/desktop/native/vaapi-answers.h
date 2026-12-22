@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <unistd.h>
 
 /*
@@ -43,14 +44,35 @@ static void append_line(const char *path, char *text, size_t size) {
     fclose(file);
 }
 
-/** Describes what the answers depend on: the decoder's file, the settings it reads, the driver and the cards. */
-static void describe_decoder(const char *library, char *text, size_t size) {
+/** The bus address of the card behind an open device, or nothing. */
+static void card_address(int device, char *address, size_t size) {
+    struct stat info;
+    char path[64], target[512];
+    address[0] = 0;
+    if (device < 0 || fstat(device, &info) || !S_ISCHR(info.st_mode))
+        return;
+    snprintf(path, sizeof(path), "/sys/dev/char/%u:%u/device", major(info.st_rdev), minor(info.st_rdev));
+    ssize_t length = readlink(path, target, sizeof(target) - 1);
+    if (length <= 0)
+        return;
+    target[length] = 0;
+    const char *name = strrchr(target, '/');
+    snprintf(address, size, "%s", name ? name + 1 : target);
+}
+
+/**
+ * Describes what the answers depend on: the decoder's file, the settings it reads, the driver, the cards and the one
+ * that the display is for.
+ */
+static void describe_decoder(const char *library, int device, char *text, size_t size) {
     struct stat info = {0};
     stat(library, &info);
     const char *backend = getenv("NVD_BACKEND"), *card = getenv("NVD_GPU");
-    snprintf(text, size, "aether %d %zu\n%s %lld %lld.%09ld\n%s %s\n", ANSWERS_VERSION, sizeof(void *), library,
+    char address[512];
+    card_address(device, address, sizeof(address));
+    snprintf(text, size, "aether %d %zu\n%s %lld %lld.%09ld\n%s %s %s\n", ANSWERS_VERSION, sizeof(void *), library,
              (long long)info.st_size, (long long)info.st_mtim.tv_sec, info.st_mtim.tv_nsec, backend ? backend : "",
-             card ? card : "");
+             card ? card : "", address);
     append_line("/proc/driver/nvidia/version", text, size);
     DIR *cards = opendir("/proc/driver/nvidia/gpus");
     if (!cards)
