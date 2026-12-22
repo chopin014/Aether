@@ -1,6 +1,7 @@
 import { logger } from "matrix-js-sdk/src/logger";
 
 import UIStore from "../stores/UIStore";
+import { insertTypedText } from "./insertTypedText";
 
 /** A part of the first screen of someone signed in that is drawn on its own. */
 export type FirstScreenPart = "chats" | "room" | "members";
@@ -38,7 +39,7 @@ export class FirstScreen {
     private static internalInstance?: FirstScreen;
 
     public static get instance(): FirstScreen {
-        FirstScreen.internalInstance ??= new FirstScreen(() => window.electron?.appContentShown?.());
+        FirstScreen.internalInstance ??= new FirstScreen(() => insertTypedText(window.electron?.appContentShown?.()));
         return FirstScreen.internalInstance;
     }
 

@@ -21,10 +21,17 @@ class FakeElement {
     public src = "";
     public readonly naturalWidth = 3;
     public decode = async (): Promise<void> => {};
-    public click?: (event: Partial<MouseEvent>) => void;
+    public value = "";
+    public readonly listeners = new Map<string, (event: object) => void>();
     public setAttribute(): void {}
-    public addEventListener(_type: "click", listener: (event: Partial<MouseEvent>) => void): void {
-        this.click = listener;
+    public addEventListener(type: string, listener: (event: object) => void): void {
+        this.listeners.set(type, listener);
+    }
+    public focus(): void {
+        const page = document as unknown as { activeElement?: FakeElement };
+        const before = page.activeElement;
+        page.activeElement = this;
+        if (before !== this) before?.listeners.get("blur")?.({ relatedTarget: this });
     }
     public append(child: FakeElement): void {
         this.children.push(child);
@@ -48,11 +55,11 @@ describe("the picture of the last screen", () => {
                 { maximized: true },
             ),
         );
-    const load = async (): Promise<{ appContentShown: () => void }> => {
+    const load = async (): Promise<{ appContentShown: () => string }> => {
         vi.resetModules();
         // @ts-ignore `tsc` complains about needing to enable `allowImportingTsExtensions`, but vitest is happy to import this.
         await import("./preload.cts");
-        return exposed.get("electron") as { appContentShown: () => void };
+        return exposed.get("electron") as { appContentShown: () => string };
     };
 
     beforeEach(() => {
@@ -106,7 +113,7 @@ describe("the picture of the last screen", () => {
         invoke.mockResolvedValue(picture());
         const electron = await load();
         await vi.waitFor(() => expect(ipcRenderer.send).toHaveBeenCalledWith("last-screen-drawn"));
-        const { click } = body.children[0];
+        const click = body.children[0].listeners.get("click");
         click?.({ isTrusted: true, clientX: 1, clientY: 1 });
         click?.({ isTrusted: true, clientX: 10, clientY: 20.5 });
         click?.({ isTrusted: false, clientX: 3, clientY: 3 });
@@ -115,6 +122,46 @@ describe("the picture of the last screen", () => {
             ["last-screen-clicked", 20, 41],
             ["app-content-shown"],
         ]);
+    });
+
+    describe.each([
+        ["on it", picture, "last-screen-drawn"],
+        ["on the launcher's cover", () => "covered", undefined],
+    ])("typing %s", (_where, answer, sent) => {
+        let electron: { appContentShown: () => string };
+        let field: FakeElement;
+
+        beforeEach(async () => {
+            invoke.mockResolvedValue(answer());
+            electron = await load();
+            await vi.waitFor(() => expect(body.children).toHaveLength(sent ? 2 : 1));
+            field = body.children.at(-1)!;
+        });
+
+        it("is kept for the app, even after the app moved the focus", async () => {
+            const messageBox = new FakeElement();
+            expect(document.activeElement).toBe(field);
+            messageBox.focus();
+            await vi.waitFor(() => expect(document.activeElement).toBe(field));
+            field.value = "olá";
+
+            expect(electron.appContentShown()).toBe("olá");
+            expect(body.children).toEqual([]);
+            expect(document.activeElement).toBe(messageBox);
+            expect(electron.appContentShown()).toBe("");
+        });
+
+        it.each([
+            ["a letter", { key: "a" }, true, false],
+            ["Enter", { key: "Enter" }, true, true],
+            ["a new line", { key: "Enter", shiftKey: true }, true, false],
+            ["a shortcut", { key: "k", ctrlKey: true }, false, false],
+        ])("treats %s in the right way", (_what, keys, stops, prevents) => {
+            const event = { ...keys, stopPropagation: vi.fn(), preventDefault: vi.fn() };
+            field.listeners.get("keydown")?.(event);
+            expect(event.stopPropagation).toHaveBeenCalledTimes(stops ? 1 : 0);
+            expect(event.preventDefault).toHaveBeenCalledTimes(prevents ? 1 : 0);
+        });
     });
 
     it("is not drawn once the app has drawn its first screen", async () => {

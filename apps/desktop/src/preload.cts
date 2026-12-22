@@ -66,11 +66,68 @@ let lastScreen: HTMLElement | null | undefined;
 /** Where the picture was last clicked, in pixels of the screen. */
 let pictureClick: [x: number, y: number] | undefined;
 
-function removeLastScreen(): void {
+/** Takes what is typed while the page cannot, because the app is not there yet. */
+let typingField: HTMLTextAreaElement | undefined;
+
+/** What the app gave the focus to in the meantime. */
+let focusedByApp: HTMLElement | undefined;
+
+/** Take the last screen away. Returns what was typed on it. */
+function removeLastScreen(): string {
     lastScreen?.remove();
     lastScreen = null;
     if (pictureClick) ipcRenderer.send("last-screen-clicked", ...pictureClick);
     pictureClick = undefined;
+
+    const field = typingField;
+    typingField = undefined;
+    if (!field) return "";
+    const typed = field.value;
+    const hadFocus = document.activeElement === field;
+    field.remove();
+    if (hadFocus) focusedByApp?.focus({ preventScroll: true });
+    focusedByApp = undefined;
+    return typed;
+}
+
+/** Resolves once the page has a body. */
+async function bodyReady(): Promise<void> {
+    if (document.body) return;
+    await new Promise<void>((resolve) => {
+        const observer = new MutationObserver(() => {
+            if (!document.body) return;
+            observer.disconnect();
+            resolve();
+        });
+        observer.observe(document, { childList: true, subtree: true });
+    });
+}
+
+/**
+ * Keep what is typed while a picture shows a message box that is not there yet. A text field that is not visible takes
+ * it, so accents and other ways to compose text work, and holds on to the focus until the app has the text.
+ */
+function catchTyping(): void {
+    const field = document.createElement("textarea");
+    field.style.cssText = "position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0;pointer-events:none";
+    field.addEventListener("keydown", (event) => {
+        // Shortcuts are for the app. Typing is not: the app would move the focus to its own message box.
+        if (event.ctrlKey || event.altKey || event.metaKey) return;
+        event.stopPropagation();
+        // The text is not sent before the person sees it in the message box.
+        if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") event.preventDefault();
+    });
+    field.addEventListener("blur", ({ relatedTarget }) => {
+        // Without a target the window lost the focus, and the field gets it back with the window.
+        if (!relatedTarget || typingField !== field) return;
+        focusedByApp = relatedTarget as HTMLElement;
+        setTimeout(() => {
+            if (typingField === field) field.focus({ preventScroll: true });
+        }, 0);
+    });
+    typingField = field;
+    document.body.append(field);
+    field.focus({ preventScroll: true });
 }
 
 /**
@@ -79,8 +136,13 @@ function removeLastScreen(): void {
  * there. See last-screen.ts and picture-click.ts.
  */
 async function drawLastScreen(): Promise<void> {
-    const picture: Uint8Array<ArrayBuffer> | undefined = await ipcRenderer.invoke("last-screen");
+    const picture: Uint8Array<ArrayBuffer> | "covered" | undefined = await ipcRenderer.invoke("last-screen");
     if (!picture) return;
+    if (picture === "covered") {
+        await bodyReady();
+        if (lastScreen !== null) catchTyping();
+        return;
+    }
     const bitmap = decodeLastScreen(picture);
     if (!bitmap) return;
     // An image rather than a canvas, which waits for the graphics process: that is busy at this point of a start.
@@ -88,16 +150,7 @@ async function drawLastScreen(): Promise<void> {
     const url = URL.createObjectURL(bitmap);
     image.src = url;
     await image.decode().finally(() => URL.revokeObjectURL(url));
-    if (!document.body) {
-        await new Promise<void>((resolve) => {
-            const observer = new MutationObserver(() => {
-                if (!document.body) return;
-                observer.disconnect();
-                resolve();
-            });
-            observer.observe(document, { childList: true, subtree: true });
-        });
-    }
+    await bodyReady();
     if (lastScreen === null) return;
 
     lastScreen = document.createElement("div");
@@ -111,6 +164,7 @@ async function drawLastScreen(): Promise<void> {
     });
     lastScreen.append(image);
     document.body.append(lastScreen);
+    catchTyping();
     requestAnimationFrame(() => setTimeout(() => ipcRenderer.send("last-screen-drawn"), 0));
 }
 
@@ -147,7 +201,7 @@ function decodeLastScreen(picture: Uint8Array<ArrayBuffer>): Blob | undefined {
     return new Blob([header, output], { type: "image/bmp" });
 }
 
-ipcRenderer.on("last-screen-over", removeLastScreen);
+ipcRenderer.on("last-screen-over", () => void removeLastScreen());
 drawLastScreen().catch((e) => console.warn("Could not draw the last screen", e));
 
 contextBridge.exposeInMainWorld("electron", {
@@ -191,10 +245,14 @@ contextBridge.exposeInMainWorld("electron", {
     async getSettingValue(settingName: string): Promise<any> {
         return ipcRenderer.invoke("getSettingValue", settingName);
     },
-    /** Tell the host the app drew its first screen, so it can show the window. */
-    appContentShown(): void {
-        removeLastScreen();
+    /**
+     * Tell the host the app drew its first screen, so it can show the window.
+     * Returns what was typed until then, which belongs in the message box.
+     */
+    appContentShown(): string {
+        const typed = removeLastScreen();
         ipcRenderer.send("app-content-shown");
+        return typed;
     },
 
     desktopAudio:
