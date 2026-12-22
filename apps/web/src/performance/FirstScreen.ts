@@ -46,7 +46,7 @@ export class FirstScreen {
 
     public static get instance(): FirstScreen {
         FirstScreen.internalInstance ??= new FirstScreen(
-            () => window.electron?.appContentShown?.(),
+            () => window.electron?.appContentShown?.(insertTypedText),
             undefined,
             () => window.electron?.appReady?.(insertTypedText) ?? false,
         );

@@ -23,6 +23,7 @@ vi.mock("electron", () => ({
 
 interface Electron {
     appReady: (onTyped: (text: string, roomId?: string) => void) => boolean;
+    appContentShown: (onTyped: (text: string, roomId?: string) => void) => void;
     pictureTargets: () => PictureTarget[];
 }
 
@@ -103,7 +104,8 @@ describe("clicks and typing on the picture of the last screen", () => {
         show([row("!c", "Same, 3 unread"), row("!a"), row("!b", "Same")]);
         electron.appReady(onTyped);
         expect(clicked).toEqual(["Same, 3 unread"]);
-        expect(onTyped).not.toHaveBeenCalled();
+        // Nothing yet, but there may be some once the room is drawn.
+        expect(onTyped.mock.calls).toEqual([["", "!c", true]]);
     });
 
     it("clicks nothing if what was clicked is gone, is covered or could be another thing", async () => {
@@ -169,12 +171,40 @@ describe("clicks and typing on the picture of the last screen", () => {
         expect(electron.appReady(onTyped)).toBe(false);
     });
 
+    it("keeps what is typed until the room that opens is drawn", async () => {
+        const rows = [row("!a"), row("!b")];
+        await start(rows, [click(1)], "!a");
+        type("on");
+        show(rows, "!a");
+        expect(electron.appReady(onTyped)).toBe(true);
+        expect(onTyped.mock.calls).toEqual([["on", "!b", true]]);
+
+        // The app draws the message box, and gives it the focus.
+        const messageBox = document.createElement("div");
+        messageBox.contentEditable = "true";
+        messageBox.textContent = "Draft";
+        document.body.append(messageBox);
+        messageBox.tabIndex = 0;
+        // What a browser says before it moves the focus, which this page does in another order.
+        field().dispatchEvent(new FocusEvent("blur", { relatedTarget: messageBox }));
+        expect(document.activeElement).toBe(field());
+        type("e");
+        electron.appContentShown(onTyped);
+        expect(onTyped.mock.lastCall).toEqual(["e", "!b", false]);
+        expect(field()).toBeNull();
+        expect(document.activeElement).toBe(messageBox);
+        const selection = window.getSelection()!;
+        expect([selection.isCollapsed, selection.anchorOffset > 0]).toEqual([true, true]);
+        electron.appContentShown(onTyped);
+        expect(onTyped).toHaveBeenCalledTimes(2);
+    });
+
     it("does not show the outline for keyboards on what it clicks", async () => {
         const focus = vi.spyOn(HTMLElement.prototype, "focus");
         await start([row("!b")], [click(0)]);
         show([row("!b")]);
         electron.appReady(onTyped);
-        expect(focus).toHaveBeenLastCalledWith({ preventScroll: true, focusVisible: false });
+        expect(focus).toHaveBeenCalledWith({ preventScroll: true, focusVisible: false });
     });
 
     it("says that a room was opened with the text for it", async () => {

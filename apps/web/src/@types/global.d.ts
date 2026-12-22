@@ -164,8 +164,11 @@ declare global {
          * drawn before {@link Electron.appContentShown}.
          */
         appReady?: (onTyped: (text: string, clickedId?: string, opening?: boolean) => void) => boolean;
-        /** Tells the desktop host its window can show the page, as the first screen is drawn. */
-        appContentShown?: () => void;
+        /**
+         * Tells the desktop host its window can show the page, as the first screen is drawn. Calls `onTyped` with what
+         * was typed since {@link Electron.appReady} for the room that was opening.
+         */
+        appContentShown?: (onTyped: (text: string, clickedId?: string, opening?: boolean) => void) => void;
         // X.509 hardware key IPC
         x509?: X509Api;
         // Homeserver requests without a CORS preflight before each one

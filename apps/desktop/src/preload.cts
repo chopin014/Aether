@@ -78,6 +78,8 @@ type OnTyped = (text: string, clickedId?: string, opening?: boolean) => void;
 
 /** Whether the app has drawn its first screen. */
 let appReady = false;
+/** The room or server that a click on the picture opened, until its room is drawn. */
+let openingId: string | undefined;
 
 /** Someone who clicked longer ago than this has likely given up on it, so the app should not do it out of nowhere. */
 const MAX_CLICK_AGE_MS = 5000;
@@ -104,7 +106,14 @@ function removeTypingField(): string {
     if (!field) return "";
     const hadFocus = document.activeElement === field;
     field.remove();
-    if (hadFocus) focusedByApp?.focus({ preventScroll: true });
+    if (hadFocus && focusedByApp) {
+        focusedByApp.focus({ preventScroll: true });
+        // The caret of a message box goes to its start with that, before the draft.
+        if (focusedByApp.isContentEditable) {
+            window.getSelection()?.selectAllChildren(focusedByApp);
+            window.getSelection()?.collapseToEnd();
+        }
+    }
     focusedByApp = undefined;
     return field.value;
 }
@@ -219,7 +228,8 @@ function pictureClicked(click: PictureClick): void {
  * gets it even if it is not the one that opens in the end, and text whose place is not known any more is left out
  * rather than put in another room's message box.
  *
- * Returns whether that opens another room than the one that is there.
+ * Returns whether that opens another room than the one that is there. What is typed until that is drawn is for it too:
+ * see {@link handOverRest}.
  */
 function handOver(onTyped: OnTyped): boolean {
     let opens = false;
@@ -248,13 +258,30 @@ function handOver(onTyped: OnTyped): boolean {
         const to = next ? Math.max(from, lengthAt(next.click.at)) : text.length;
         const typed = text.slice(from, to);
         from = to;
+        if (opens) openingId = what.slice(OPENS.length);
+        // Also without any text yet, so that the app knows which room a server opened.
+        if (what.startsWith(OPENS) && (typed || opens)) onTyped(typed, what.slice(OPENS.length), !!pressed);
         if (!typed) return;
-        if (what.startsWith(OPENS)) onTyped(typed, what.slice(OPENS.length), !!pressed);
-        else if (pressed?.matches("input, textarea, [contenteditable=true]") && document.activeElement === pressed)
+        if (pressed?.matches("input, textarea, [contenteditable=true]") && document.activeElement === pressed)
             document.execCommand("insertText", false, typed);
     });
     typing = [];
+    if (opens) {
+        // The room has no message box yet, which would lose the next keys.
+        focusedByApp = document.activeElement as HTMLElement;
+        catchTyping();
+    }
     return opens;
+}
+
+/** Give the app what was typed since {@link handOver} for the room that was opening then. */
+function handOverRest(onTyped: OnTyped): void {
+    if (openingId === undefined) return;
+    const id = openingId;
+    openingId = undefined;
+    const text = removeTypingField();
+    typing = [];
+    if (text) onTyped(text, id, false);
 }
 
 /** Resolves once the page has a body. */
@@ -432,8 +459,9 @@ contextBridge.exposeInMainWorld("electron", {
         appReady = true;
         return handOver(onTyped);
     },
-    /** Tell the host the page has its first screen, so it can show the window. */
-    appContentShown(): void {
+    /** The page has its first screen: hand over what was typed since appReady, and tell the host to show the window. */
+    appContentShown(onTyped?: OnTyped): void {
+        if (onTyped) handOverRest(onTyped);
         removeLastScreen();
         ipcRenderer.send("app-content-shown");
     },

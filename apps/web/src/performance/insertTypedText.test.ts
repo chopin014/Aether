@@ -74,6 +74,16 @@ describe("insertTypedText", () => {
             expect(composerKeyBuffer.take("!first:server")).toBe("olá");
         });
 
+        it("goes there too when more of it comes later", async () => {
+            view({ action: Action.ViewRoom, room_id: "!first:server" });
+            insertTypedText("", "!server:server", true);
+            await nextTask();
+            insertTypedText("olá", "!server:server", false);
+            expect(composerKeyBuffer.take("!first:server")).toBe("olá");
+            insertTypedText("olá", MetaSpace.Home, false);
+            expect(composerKeyBuffer.take("!first:server")).toBe("");
+        });
+
         it("goes nowhere when the server opened no room, or was not opened", async () => {
             insertTypedText("olá", "!server:server", true);
             await nextTask();
