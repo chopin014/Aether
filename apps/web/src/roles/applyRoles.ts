@@ -37,6 +37,7 @@ import {
     newRoleId,
     type PermissionOverwrite,
     type Role,
+    type RoleEventContent,
     ROLE_EVENT_TYPE,
     ROLE_MEMBER_EVENT_TYPE,
     roleContent,
@@ -468,35 +469,120 @@ export async function deleteRole(client: MatrixClient, space: Room, roleId: stri
     return sendRoleState(client, space.roomId, ROLE_EVENT_TYPE, {}, roleId);
 }
 
-/** Where a role goes when placed between two others: halfway, so only that role's event is written. */
-export function positionBetween(above: number | undefined, below: number): number {
-    return above === undefined ? below + 1 : (above + below) / 2;
+/** The gap left between roles when they are spread out again, so later placements fit without moving anything. */
+const POSITION_STEP = 100;
+
+/**
+ * Where every role whose place changes goes, so that `roleId` sits where it is in `order` (the roles from the highest to
+ * the lowest, without the everyone role). `roleId` may be a role that doesn't exist yet.
+ *
+ * Positions are whole numbers above zero: the homeserver refuses fractions in events, and a role nobody trusted yet
+ * ranks at zero (see ServerRoles.ts). When there is room between the neighbours, only `roleId` moves. Otherwise the
+ * roles from it down are spread out again, taking in the roles above it one by one until they fit. Gives undefined when
+ * that would move a role `actorId` may not move: one they can't manage, or, unless they are an owner, one granting a
+ * permission they lack, which saving the role under their name would switch off.
+ */
+export function placeRole(
+    roles: ServerRoles,
+    order: readonly string[],
+    roleId: string,
+    actorId: string,
+): Map<string, number> | undefined {
+    const index = order.indexOf(roleId);
+    if (index < 0) return undefined;
+    const position = (id: string): number => Math.max(0, Math.floor(roles.role(id)?.position ?? 0));
+    const above = order[index - 1];
+    const below = order[index + 1];
+    const floor = below === undefined ? 0 : position(below);
+    if (above === undefined) return new Map([[roleId, floor + 1]]);
+    if (position(above) - floor >= 2) return new Map([[roleId, Math.floor((position(above) + floor) / 2)]]);
+
+    const isOwner = roles.isOwner(actorId);
+    const mine = roles.serverPermissions(actorId);
+    const movable = (id: string): boolean => {
+        if (id === roleId) return true;
+        const role = roles.role(id);
+        if (!role || !roles.canManageRole(actorId, role)) return false;
+        return isOwner || [...role.permissions].every((permission) => mine.has(permission));
+    };
+    for (let start = index; start >= 0; start--) {
+        const segment = order.slice(start);
+        if (!movable(order[start])) return undefined;
+        const ceilingId = order[start - 1];
+        const ceiling = ceilingId === undefined ? Infinity : position(ceilingId);
+        if (ceiling !== Infinity && ceiling - 1 < segment.length) continue;
+        if (!segment.every(movable)) return undefined;
+        const moves = new Map<string, number>();
+        segment.forEach((id, i) => {
+            const rank = segment.length - i;
+            const next =
+                ceiling === Infinity ? rank * POSITION_STEP : Math.floor((ceiling * rank) / (segment.length + 1));
+            if (id === roleId || next !== position(id)) moves.set(id, next);
+        });
+        return moves;
+    }
+    return undefined;
+}
+
+/**
+ * Move roles to new positions, keeping everything else their events say, as {@link placeRole} plans. Roles whose
+ * events are gone are skipped. Gives the ID of the last event written.
+ */
+export async function moveRoles(
+    client: MatrixClient,
+    space: Room,
+    moves: ReadonlyMap<string, number>,
+): Promise<string | undefined> {
+    const writes = [...moves].flatMap(([roleId, position]) => {
+        const content = space.currentState.getStateEvents(ROLE_EVENT_TYPE, roleId)?.getContent<RoleEventContent>();
+        if (!content || Object.keys(content).length === 0) return [];
+        const before = typeof content.position === "number" ? content.position : 0;
+        return [{ roleId, position, content, rising: position > before }];
+    });
+    // Roles going up move from the highest down, then roles going down from the lowest up, so the roles keep their
+    // order between writes and nobody's rank flips while the moves arrive one by one.
+    writes.sort((a, b) =>
+        a.rising !== b.rising ? (a.rising ? -1 : 1) : a.rising ? b.position - a.position : a.position - b.position,
+    );
+    let last: string | undefined;
+    for (const { roleId, position, content } of writes) {
+        last = await sendRoleState(client, space.roomId, ROLE_EVENT_TYPE, { ...content, position }, roleId);
+    }
+    return last;
+}
+
+/** These roles with some roles at new positions. For previews and checks. */
+export function withMoves(roles: ServerRoles, moves: ReadonlyMap<string, number>): ServerRoles {
+    let moved = roles;
+    for (const [roleId, position] of moves) {
+        const role = moved.role(roleId);
+        if (role) moved = moved.withRole({ ...role, position });
+    }
+    return moved;
 }
 
 /**
  * A new role granting nothing, placed just above the everyone role as Discord does. `copyOf` duplicates a role instead,
- * placed just above it, with only the permissions `actorId` may grant.
+ * with only the permissions `actorId` may grant. Its position is left for {@link placeRole} to decide.
  */
 export function newRole(roles: ServerRoles, name: string, actorId: string, copyOf?: Role): Role {
     if (copyOf) {
-        const index = roles.roles.findIndex((role) => role.id === copyOf.id);
         const allowed = roles.permissionsEditableBy(actorId, copyOf);
         return {
             ...copyOf,
             id: newRoleId(),
             name,
-            position: positionBetween(roles.roles[index - 1]?.position, copyOf.position),
+            position: 0,
             permissions: new Set([...copyOf.permissions].filter((permission) => allowed.has(permission))),
             unknownPermissions: [...copyOf.unknownPermissions],
             sender: undefined,
             unconfirmed: undefined,
         };
     }
-    const lowest = roles.roles.at(-1)?.position;
     return {
         id: newRoleId(),
         name,
-        position: lowest === undefined ? 1 : lowest > 1 ? lowest - 1 : lowest / 2,
+        position: 0,
         hoist: false,
         mentionable: false,
         permissions: new Set(),
