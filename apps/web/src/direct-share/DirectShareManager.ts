@@ -30,6 +30,7 @@ import {
 } from "./content";
 import { iceServersFor } from "./iceServers";
 import { PeerLink } from "./PeerLink";
+import { isPlayable } from "./playable";
 import { decodeManifest, encodeManifest, type Manifest, manifestDigest, pieceSizeFor } from "./manifest";
 import { type DirectShareSignal, type SignalSender, Signaling } from "./Signaling";
 import { clearSteadyTimer, setSteadyInterval, type SteadyTimer } from "../utils/steadyTimers";
@@ -88,7 +89,7 @@ export interface DirectShareView {
     status: TransferStatus;
     /** Whether this device shares it (it was shared from here). */
     mine: boolean;
-    /** Where it can be played from, once a single file is all here. Only means something for videos. */
+    /** Where a video that is shared from this device, or downloaded to it, plays from; also while it still comes. */
     mediaUrl?: string;
     /** The user IDs of everyone else who has it: the sharer, then those whose devices say so. */
     people: string[];
@@ -130,6 +131,8 @@ export class DirectShareManager extends TypedEventEmitter<DirectShareEvent, Hand
     private readonly answeredOnline = new Set<string>();
     private keptAwakeAt = 0;
     private keepAwakeTimer: SteadyTimer | undefined;
+    /** Stops hearing about the videos held up while they download. */
+    private stopListening: (() => void) | undefined;
     private restored: Promise<void> = Promise.resolve();
     /** The share messages of the downloads in {@link WAITING_DOWNLOADS_KEY}. */
     private readonly waiting = new Set<string>();
@@ -166,6 +169,11 @@ export class DirectShareManager extends TypedEventEmitter<DirectShareEvent, Hand
         client.on(RoomEvent.Redaction, this.onRedaction);
         CallStore.instance.on(CallStoreEvent.ConnectedCalls, this.onConnectedCalls);
         this.calm = CallStore.instance.connectedCalls.size > 0;
+        this.stopListening = this.api.onWanted?.((bundleId, offsets) => {
+            for (const task of this.tasks.values()) {
+                if (task instanceof DownloadTask && task.bundle?.id === bundleId) task.want(offsets);
+            }
+        });
         this.restored = this.restore();
         // Not only when something about a transfer changes: a long upload can go minutes without that.
         this.keepAwakeTimer = setSteadyInterval(this.keepAwake, KEEP_AWAKE_INTERVAL_MS);
@@ -174,6 +182,8 @@ export class DirectShareManager extends TypedEventEmitter<DirectShareEvent, Hand
     public stop(): void {
         if (!this.client) return;
         clearSteadyTimer(this.keepAwakeTimer);
+        this.stopListening?.();
+        this.stopListening = undefined;
         this.client.off(RoomEvent.Timeline, this.onTimelineEvent);
         this.client.off(MatrixEventEvent.Decrypted, this.onDecrypted);
         this.client.off(RoomEvent.Redaction, this.onRedaction);
@@ -432,10 +442,17 @@ export class DirectShareManager extends TypedEventEmitter<DirectShareEvent, Hand
         }
     }
 
+    /** Whether this app can play a share as it downloads. */
+    public canPlay(info: DirectShareInfo): boolean {
+        return DirectShareManager.isSupported && isPlayable(info) && !!this.api.mediaUrl && !!this.api.onWanted;
+    }
+
     private mediaUrlOf(task: Transfer | undefined): string | undefined {
         const { bundle } = task ?? {};
-        const here = task instanceof DownloadTask ? task.isComplete : task?.status.state === "sharing";
-        return here && bundle?.kind === "file" ? this.api.mediaUrl?.(bundle.id) : undefined;
+        if (!bundle || !isPlayable(task!.info)) return undefined;
+        const here =
+            task instanceof DownloadTask ? task.isComplete || !!this.api.onWanted : task?.status.state === "sharing";
+        return here ? this.api.mediaUrl?.(bundle.id) : undefined;
     }
 
     /** Stops sharing files shared from this device. */
