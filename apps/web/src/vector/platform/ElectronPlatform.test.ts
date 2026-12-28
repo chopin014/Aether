@@ -534,6 +534,22 @@ describe("ElectronPlatform", () => {
         await expect(template).resolves.toEqual({ status: 200, body: { code: "abc" } });
     });
 
+    it.each([
+        ["when a folder is picked", { reply: true }, true],
+        ["not when the dialog is cancelled", { reply: false }, false],
+        ["when an older desktop host cannot ask for a folder", { error: "Unknown IPC Call" }, true],
+    ])("goes on with several downloads %s", async (_when, answer, expected) => {
+        const platform = new ElectronPlatform();
+        mockElectron.send.mockClear();
+        const ready = platform.prepareDownloads(["a.psd", "b.docx"]);
+        const [, { id, name, args }] = mockElectron.send.mock.calls[0];
+        expect(name).toBe("pickDownloadFolder");
+        expect(args).toEqual([["a.psd", "b.docx"]]);
+        const [, reply] = getElectronEventHandlerCall("ipcReply")!;
+        reply({}, { id, ...answer });
+        await expect(ready).resolves.toBe(expected);
+    });
+
     it("keeps notification sounds when an older desktop host cannot read Do Not Disturb", async () => {
         const platform = new ElectronPlatform();
         mockElectron.send.mockClear();

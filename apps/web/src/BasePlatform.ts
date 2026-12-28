@@ -353,6 +353,16 @@ export default abstract class BasePlatform {
     }
 
     /**
+     * Get ready to save several files at once, such as by asking where they should all go.
+     *
+     * @param names - The names of the files, each then downloaded as usual.
+     * @returns Whether to go on: false when the user changed their mind.
+     */
+    public async prepareDownloads(_names: string[]): Promise<boolean> {
+        return true;
+    }
+
+    /**
      * Fetch a Discord server template from Discord's public API, which needs no sign-in. The browser asks Discord
      * directly; the desktop app asks from its main process, so it does not depend on Discord's CORS answer.
      * @param code - A template code, already checked against the format Discord uses.

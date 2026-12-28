@@ -15,6 +15,7 @@ import Store, { clearData } from "./store.js";
 import { getConfig } from "./config.js";
 import { setDesktopShellTitleBarColors } from "./desktop-shell-titlebar.js";
 import { fetchDiscordTemplate } from "./discord-template.js";
+import { downloadFolder } from "./download-folder.js";
 import type { DesktopUpdater } from "./updater.js";
 
 /**
@@ -94,6 +95,10 @@ async function handleIpcCall(_ev: IpcMainEvent, payload: any): Promise<void> {
         case "getDesktopUpdateState":
             if (_ev.sender !== global.mainWindow.webContents || _ev.senderFrame !== _ev.sender.mainFrame) return;
             ret = (await loadUpdater()).getState();
+            break;
+        case "pickDownloadFolder":
+            if (_ev.sender !== global.mainWindow.webContents || _ev.senderFrame !== _ev.sender.mainFrame) return;
+            ret = await downloadFolder.pick(global.mainWindow, args[0]);
             break;
         case "getSystemLanguages":
             ret = app.getPreferredSystemLanguages();

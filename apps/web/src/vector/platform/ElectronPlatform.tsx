@@ -539,6 +539,16 @@ export default class ElectronPlatform extends BasePlatform {
         return this.ipc.call("fetchDiscordTemplate", code);
     }
 
+    /** Asks for one folder, where the desktop host then saves each of the files. */
+    public async prepareDownloads(names: string[]): Promise<boolean> {
+        try {
+            return (await this.ipc.call("pickDownloadFolder", names)) === true;
+        } catch {
+            // A desktop host from before this call existed answers with an error. Each file then asks where to go.
+            return true;
+        }
+    }
+
     /** Reads the system's Do Not Disturb state from the desktop host, where the desktop exposes it. */
     public async isSystemDoNotDisturb(): Promise<boolean> {
         try {

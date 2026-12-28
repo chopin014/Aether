@@ -5,8 +5,9 @@ SPDX-License-Identifier: AGPL-3.0-only OR GPL-3.0-only OR LicenseRef-Element-Com
 Please see LICENSE files in the repository root for full details.
 */
 
+import path from "node:path";
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
-import { dialog, shell, type WebContents } from "electron";
+import { type BrowserWindow, dialog, shell, type WebContents } from "electron";
 
 // The `userDownloadAction` listener is registered at import time, so capture the callbacks that
 // `ipcMain.on` receives in order to invoke the handler under test directly.
@@ -46,7 +47,7 @@ vi.mock("electron", () => ({
         }
     },
     shell: { openExternal: vi.fn(), openPath: vi.fn() },
-    dialog: { showMessageBox: vi.fn(), showSaveDialog: vi.fn() },
+    dialog: { showMessageBox: vi.fn(), showOpenDialog: vi.fn(), showSaveDialog: vi.fn() },
     ipcMain: {
         on: vi.fn((channel: string, cb: (...args: unknown[]) => unknown) => {
             ipcHandlers[channel] = cb;
@@ -58,6 +59,7 @@ vi.mock("./config.js", () => ({ getConfig: (): Record<string, never> => ({}) }))
 vi.mock("./save-image.js", () => ({ saveImageToFile: vi.fn() }));
 
 const registerWebContentsHandlers = (await import("./webcontents-handler.js")).default;
+const { downloadFolder } = await import("./download-folder.js");
 
 interface MockWebContents {
     setWindowOpenHandler: Mock;
@@ -94,6 +96,7 @@ interface MockDownloadItem {
     getFilename: () => string;
     getSavePath: () => string;
     setSaveDialogOptions: Mock;
+    setSavePath: Mock;
     doneHandlers: Record<string, (...args: unknown[]) => void>;
 }
 
@@ -106,6 +109,7 @@ function makeDownloadItem(savePath: string): MockDownloadItem {
         getFilename: (): string => savePath.split("/").pop()!,
         getSavePath: (): string => savePath,
         setSaveDialogOptions: vi.fn(),
+        setSavePath: vi.fn(),
         doneHandlers,
     };
 }
@@ -202,6 +206,17 @@ describe("save dialog filters", () => {
         expect(item.setSaveDialogOptions).toHaveBeenCalledWith({
             filters: [expect.objectContaining({ extensions: ["jpg"] }), expect.objectContaining({ extensions: ["*"] })],
         });
+    });
+
+    it("saves files downloaded together in the folder picked for them, without a dialog", async () => {
+        vi.mocked(dialog.showOpenDialog).mockResolvedValue({ canceled: false, filePaths: ["/nowhere"] });
+        await downloadFolder.pick({} as BrowserWindow, ["photo.jpg"]);
+        const item = makeDownloadItem("/tmp/photo.jpg");
+
+        wc.sessionHandlers["will-download"]({}, item);
+
+        expect(item.setSavePath).toHaveBeenCalledWith(path.join("/nowhere", "photo.jpg"));
+        expect(item.setSaveDialogOptions).not.toHaveBeenCalled();
     });
 
     it("leaves the dialog alone for a download which has no extension to preserve", () => {
