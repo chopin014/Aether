@@ -91,6 +91,8 @@ export class LinkPreviewsViewModel
     /** The message that is known to have links without a preview, and which those are. */
     private missingIn?: MatrixEvent;
     private missingLinks: string[] = [];
+    /** Whether the message was drawn. Until then this is part of drawing it, which must not change anything else. */
+    private drawn = false;
     private expanded = false;
     private offerAlways = false;
 
@@ -110,6 +112,7 @@ export class LinkPreviewsViewModel
     public setContent(element: Element | null, links: string[]): void {
         this.element = element;
         this.links = links;
+        this.drawn = true;
         this.update();
     }
 
@@ -243,7 +246,7 @@ export class LinkPreviewsViewModel
             MissingLinkPreviews.instance.remove(this.missingIn, this.showMissing);
             this.missingIn = undefined;
         }
-        if (links.length && !this.missingIn) {
+        if (links.length && !this.missingIn && this.drawn) {
             this.missingIn = mxEvent;
             MissingLinkPreviews.instance.add(mxEvent, this.showMissing);
         }
