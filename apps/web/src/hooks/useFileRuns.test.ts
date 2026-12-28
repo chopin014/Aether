@@ -2,7 +2,15 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook } from "test-utils-rtl";
-import { EventType, type MatrixClient, MatrixEvent, RelationType, Room, RoomEvent } from "matrix-js-sdk/src/matrix";
+import {
+    EventType,
+    type MatrixClient,
+    MatrixEvent,
+    MatrixEventEvent,
+    RelationType,
+    Room,
+    RoomEvent,
+} from "matrix-js-sdk/src/matrix";
 import { type TimelineItem } from "@element-hq/web-shared-components";
 import { stubClient } from "test-utils";
 
@@ -76,6 +84,24 @@ describe("useFileRuns", () => {
             );
         });
         expect(places(result.current)).toEqual(["first", "last", undefined]);
+    });
+
+    it("splits the card when an edit gives a file a caption", () => {
+        const items = rowsOf(events);
+        const { result } = renderHook(() => useFileRuns(room, items, true));
+        const content = { msgtype: "m.file", body: "Read this first", filename: "a.zip", url: "mxc://x/a" };
+        act(() => {
+            events[0].makeReplaced(
+                makeEvent(EventType.RoomMessage, "$edit", {
+                    ...content,
+                    "m.new_content": content,
+                    "m.relates_to": { rel_type: RelationType.Replace, event_id: "$a" },
+                }),
+            );
+            // As the client does for the messages it makes.
+            client.emit(MatrixEventEvent.Replaced, events[0]);
+        });
+        expect(places(result.current)).toEqual([undefined, "first", "last"]);
     });
 
     it("ends the card at a file that is pinned", () => {

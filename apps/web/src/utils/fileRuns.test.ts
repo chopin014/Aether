@@ -5,12 +5,12 @@ import { type TimelineItem } from "@element-hq/web-shared-components";
 import { fileRunsOf, sameFileRuns } from "./fileRuns";
 
 let count = 0;
-function file(ts: number, content: Record<string, unknown> = {}): MatrixEvent {
+function file(ts: number, content: Record<string, unknown> = {}, sender = "@ana:x"): MatrixEvent {
     return new MatrixEvent({
         type: "m.room.message",
         event_id: `$${count++}`,
         room_id: "!room:x",
-        sender: "@ana:x",
+        sender,
         origin_server_ts: ts,
         content: { msgtype: "m.file", body: "a.zip", url: "mxc://x/a", ...content },
     });
@@ -48,6 +48,11 @@ describe("fileRunsOf", () => {
     it("does not join files sent long after one another, or in rows that do not continue", () => {
         expect(placesOf(rows([file(0), file(61_000)]))).toEqual([undefined, undefined]);
         expect(placesOf(rows([file(0), file(1000)], false))).toEqual([undefined, undefined]);
+    });
+
+    it("does not join files of two people, whatever the rows say", () => {
+        const events = [file(0), file(1000, {}, "@bia:x"), file(2000, {}, "@bia:x")];
+        expect(placesOf(rows(events))).toEqual([undefined, "first", "last"]);
     });
 
     it("does not reach over anything between two files", () => {

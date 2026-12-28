@@ -2,6 +2,7 @@ import { useCallback, useReducer, useRef, useLayoutEffect, useMemo } from "react
 import {
     EventType,
     type MatrixEvent,
+    MatrixEventEvent,
     RelationType,
     type Room,
     RoomEvent,
@@ -55,6 +56,10 @@ export function useFileRuns(room: Room, items: readonly TimelineItem[], enabled:
     useTypedEventEmitter(room, RoomEvent.Timeline, check);
     useTypedEventEmitter(room, RoomEvent.Redaction, check);
     useTypedEventEmitter(room, RoomEvent.LocalEchoUpdated, check);
+    // An edit may add a caption, or take it away. The client tells of the edits of every message.
+    useTypedEventEmitter(room.client, MatrixEventEvent.Replaced, (event: MatrixEvent) => {
+        if (event.getRoomId() === room.roomId) check();
+    });
     useTypedEventEmitter(room, ThreadEvent.New, check);
     useTypedEventEmitter(room, ThreadEvent.Update, check);
     useTypedEventEmitter(room, RoomStateEvent.Events, (event: MatrixEvent) => {

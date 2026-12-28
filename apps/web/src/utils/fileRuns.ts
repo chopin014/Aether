@@ -51,8 +51,10 @@ export function fileRunsOf(items: readonly TimelineItem[], hasFooter: (event: Ma
         const previous = events.at(-1);
         const joins =
             previous &&
-            // A row that continues the one before is from the same person, with nothing drawn between the two.
+            // Nothing is drawn between two rows when the second continues the first. It may have been said to before a
+            // message between them could be read, so this alone does not mean that one person sent both.
             (item as Extract<TimelineItem, { kind: "event" }>).continuation &&
+            event.getSender() === previous.getSender() &&
             !event.replyEventId &&
             event.getTs() - previous.getTs() <= WINDOW_MS &&
             !hasFooter(previous);
