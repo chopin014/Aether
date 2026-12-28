@@ -5,9 +5,10 @@ import { type SteadyTimerRequest } from "./steadyTimers";
 /** The timer worker, with its messages delivered when the test says so. */
 class FakeWorker {
     public static last: FakeWorker;
-    public onmessage?: (event: { data: number }) => void;
+    public onmessage: ((event: { data: number }) => void) | null = null;
     public onerror?: (event: { message: string }) => void;
     public readonly requests: SteadyTimerRequest[] = [];
+    public readonly terminate = vi.fn();
 
     public constructor() {
         FakeWorker.last = this;
@@ -77,5 +78,18 @@ describe("steady timers", () => {
         expect(callback).toHaveBeenCalledTimes(1);
         vi.advanceTimersByTime(100);
         expect(callback).toHaveBeenCalledTimes(2);
+        expect(FakeWorker.last.terminate).toHaveBeenCalled();
+    });
+
+    it("rings an interval once at a time when the worker fails with a ring on its way", () => {
+        const callback = vi.fn();
+        const id = timers.setSteadyInterval(callback, 100);
+        FakeWorker.last.onerror!({ message: "blocked" });
+        FakeWorker.last.onmessage?.({ data: id });
+        vi.advanceTimersByTime(100);
+        expect(callback).toHaveBeenCalledTimes(1);
+        timers.clearSteadyTimer(id);
+        vi.advanceTimersByTime(1_000);
+        expect(callback).toHaveBeenCalledTimes(1);
     });
 });

@@ -38,13 +38,17 @@ function getWorker(): Worker | null {
     if (worker !== undefined) return worker;
     if (typeof Worker === "undefined") return (worker = null);
     try {
-        worker = steadyTimerWorkerFactory();
-        worker.onmessage = ({ data }: MessageEvent<SteadyTimer>): void => ring(data);
-        worker.onerror = (event): void => {
+        const thread = steadyTimerWorkerFactory();
+        thread.onmessage = ({ data }: MessageEvent<SteadyTimer>): void => ring(data);
+        thread.onerror = (event): void => {
             logger.warn("The timer worker failed, so timers slow down while the window is hidden", event.message);
+            // What it already sent must not ring as well: the page times everything from here on.
+            thread.onmessage = null;
+            thread.terminate();
             worker = null;
             for (const [id, timer] of pending) timeInPage(id, timer);
         };
+        worker = thread;
     } catch (error) {
         logger.warn("No timer worker, so timers slow down while the window is hidden", error);
         worker = null;
