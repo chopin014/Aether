@@ -9,6 +9,7 @@ import { logger } from "matrix-js-sdk/src/logger";
 import { _t } from "../../languageHandler";
 import { FileDownloader } from "../../utils/FileDownloader";
 import { documentViewerForEvent, openDocumentViewer } from "../../utils/documentViewer";
+import { fetchSmallFile } from "../../utils/fetchSmallFile";
 import { decodeText, filePeekKind, FilePeekSource, MAX_PEEK_SIZE } from "../../utils/filePeek";
 import { MediaEventHelper } from "../../utils/MediaEventHelper";
 
@@ -67,9 +68,8 @@ export class FileTileViewModel
         if (preview || !kind || !size || size > MAX_PEEK_SIZE) return;
         this.snapshot.merge({ preview: { hasMore: false, expanded: false } });
         try {
-            const blob = await this.fetch();
-            // The message may not have told the truth about its size.
-            const text = blob.size <= MAX_PEEK_SIZE ? decodeText(await blob.arrayBuffer()) : undefined;
+            const data = await fetchSmallFile(this.props.mxEvent, MAX_PEEK_SIZE);
+            const text = data && decodeText(data);
             // It can be hidden meanwhile.
             if (this.isDisposed || !this.snapshot.current.preview) return;
             const peek = text === undefined ? undefined : new FilePeekSource(kind, name, text);

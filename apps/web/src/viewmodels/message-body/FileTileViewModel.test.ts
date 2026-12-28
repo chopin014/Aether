@@ -13,6 +13,9 @@ vi.mock("../../utils/documentViewer", () => ({
 
 const blob = new Blob(["pdf"]);
 
+const small = vi.hoisted(() => ({ fetch: vi.fn() }));
+vi.mock("../../utils/fetchSmallFile", () => ({ fetchSmallFile: small.fetch }));
+
 /** What a new attempt at fetching the file gives. */
 const again = vi.hoisted(() => ({ source: (): Promise<Blob> => Promise.reject(new Error("still offline")) }));
 vi.mock("../../utils/MediaEventHelper", () => ({
@@ -101,29 +104,24 @@ describe("FileTileViewModel", () => {
     describe("preview", () => {
         const csv = `Loja,Perfil\n${"Aurora,@aurora\n".repeat(8)}`;
 
-        function createFile(name: string, source: () => Promise<Blob>, size = 200) {
-            const value = vi.fn(source);
+        /** A card for a file with the given contents, or none when there is more of it than its message said. */
+        function createFile(name: string, source: () => Promise<Blob | undefined>, size = 200) {
+            small.fetch.mockReset().mockImplementation(async () => (await source())?.arrayBuffer());
             const mediaEventHelper = {
                 fileName: name,
-                sourceBlob: {
-                    get value() {
-                        return value();
-                    },
-                },
+                sourceBlob: { value: Promise.resolve(blob) },
             } as unknown as MediaEventHelper;
-            const vm = new FileTileViewModel({
-                mxEvent: makeEvent({ size }),
-                mediaEventHelper,
-                documentPreviewsEnabled: false,
-            });
-            return { vm, value };
+            const mxEvent = makeEvent({ size });
+            const vm = new FileTileViewModel({ mxEvent, mediaEventHelper, documentPreviewsEnabled: false });
+            return { vm, mxEvent };
         }
 
         it("keeps the space while the file is on its way, then shows how it starts", async () => {
-            const { vm } = createFile("lojas.csv", async () => new Blob([csv]));
+            const { vm, mxEvent } = createFile("lojas.csv", async () => new Blob([csv]));
             const shown = vm.showPreview();
             expect(vm.getSnapshot().preview).toEqual({ hasMore: false, expanded: false });
             await shown;
+            expect(small.fetch).toHaveBeenCalledExactlyOnceWith(mxEvent, 64 * 1024);
             expect(vm.getSnapshot()).toMatchObject({
                 lineCount: 8,
                 preview: { hasMore: true, expanded: false, contents: { kind: "table" } },
@@ -146,15 +144,15 @@ describe("FileTileViewModel", () => {
             ["a big file", "lojas.csv", 5_000_000],
             ["a file that is not text", "foto.zip", 200],
         ])("does not fetch %s", async (_, name, size) => {
-            const { vm, value } = createFile(name, async () => new Blob([csv]), size);
+            const { vm } = createFile(name, async () => new Blob([csv]), size);
             await vm.showPreview();
-            expect(value).not.toHaveBeenCalled();
+            expect(small.fetch).not.toHaveBeenCalled();
             expect(vm.getSnapshot().preview).toBeUndefined();
         });
 
         it.each([
             ["is not text after all", new Blob([new Uint8Array([0, 1, 2, 3])])],
-            ["is larger than its message said", new Blob(["a".repeat(70_000)])],
+            ["is larger than its message said", undefined],
             ["is empty", new Blob([" ".repeat(0)])],
         ])("goes away when the file %s", async (_, blob) => {
             const { vm } = createFile("notas.txt", async () => blob);
@@ -174,12 +172,7 @@ describe("FileTileViewModel", () => {
             const { vm } = createFile("notas.txt", () => Promise.reject(new Error("offline")));
             await vm.showPreview();
             expect(vm.getSnapshot()).toMatchObject({ preview: undefined, downloadState: "idle" });
-
-            again.source = async () => blob;
-            // The helper made after the failure is used, not the one that failed.
-            const { vm: retried } = createFile("notas.txt", () => Promise.reject(new Error("offline")));
-            await retried.showPreview();
-            retried.download();
+            vm.download();
             await vi.waitFor(() => expect(save).toHaveBeenCalledWith({ blob, name: "notas.txt" }));
         });
     });
