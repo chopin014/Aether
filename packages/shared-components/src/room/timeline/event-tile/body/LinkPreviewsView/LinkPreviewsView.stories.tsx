@@ -83,6 +83,11 @@ export const VideoInCall: Story = { args: { items: [{ ...video, watchTogether: "
 
 export const VideoShownInCall: Story = { args: { items: [{ ...video, watchTogether: "added" }] } };
 
+/** Of a person's post, whose words stay below the video. */
+export const VideoPost: Story = {
+    args: { items: [{ ...video, post: true, drawnPlay: true, description: page.description }] },
+};
+
 export const RowInCall: Story = { args: { items: [{ ...video, compact: true, watchTogether: "offer" }] } };
 
 export const WithoutPicture: Story = { args: { items: [article] } };

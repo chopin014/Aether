@@ -92,6 +92,8 @@ const VIDEO_SITES = [
 ];
 /** These call their pictures videos. */
 const GIF_SITES = ["giphy.com", "tenor.com"];
+/** X says that every post is an article, but the pictures of those with a video come from an address of their own. */
+const X_VIDEO_PICTURE = /^https:\/\/[\w.]+\/images\/media-preview\//;
 const TIKTOK_VIDEO = /^\/(@[^/]+\/video\/\d|v\/\d|t\/\w)/;
 
 /** Whether a page is a video, from its OpenGraph type and what it links to. */
@@ -103,13 +105,14 @@ export function isVideoPage(url: string, og: Record<string, unknown>): boolean {
     // The other types are pages about films and series.
     if (type === "video" || type === "video.other") return true;
     if (isOnSite(url, ["tiktok.com"])) return TIKTOK_VIDEO.test(pathname) || /^v[mt]\./.test(hostname);
+    if (isOnSite(url, ["x.com", "twitter.com"])) return X_VIDEO_PICTURE.test(String(og["og:image"]));
     // Many ordinary pages carry a video, so having one only counts on sites that are about them.
     return isOnSite(url, VIDEO_SITES) && !!(og["og:video"] || og["og:video:url"] || og["og:video:type"]);
 }
 
 /** Whether the pictures of a site's videos have a play button drawn into them. */
 export function hasDrawnPlay(url: string): boolean {
-    return isOnSite(url, ["tiktok.com"]);
+    return isOnSite(url, ["tiktok.com", "x.com", "twitter.com"]);
 }
 
 /** Where people post things, and what the address of a post looks like there. */

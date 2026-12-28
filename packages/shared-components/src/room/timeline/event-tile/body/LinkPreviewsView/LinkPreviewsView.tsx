@@ -118,7 +118,9 @@ export function LinkPreviewsView({ vm, className }: Readonly<LinkPreviewsViewPro
     const single = items.length === 1 && hiddenCount === 0;
     let cards: ReactNode;
     if (single && isLarge(first)) {
-        cards = first.video ? <LinkVideo item={first} vm={vm} /> : <LinkCard item={first} vm={vm} />;
+        // What a person wrote stays with their video, for the sites that say it.
+        const alone = first.video && !(first.post && first.playable);
+        cards = alone ? <LinkVideo item={first} vm={vm} /> : <LinkCard item={first} vm={vm} />;
     } else {
         cards = (
             <div className={styles.card}>
@@ -225,6 +227,53 @@ function LinkSite({ item }: { item: LinkPreviewItem }): JSX.Element {
 /** The width of the avatars that sites give for a post without a picture. */
 const MAX_AVATAR_WIDTH = 400;
 
+/** What is over the picture of a video: a button that plays it, or its player once it was pressed. */
+function VideoLayer({ item, vm }: LinkCardProps): JSX.Element {
+    const { translate: _t } = useI18n();
+    const name = item.title ?? item.domain;
+    if (item.player) {
+        return (
+            <iframe
+                className={styles.player}
+                src={item.player}
+                title={name}
+                allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
+                // Its scripts and its own origin, or it does not play; what it opens goes to the browser.
+                // The two are only unsafe together for a page of ours, and the player is on a site of its own.
+                // oxlint-disable-next-line react/iframe-missing-sandbox
+                sandbox="allow-scripts allow-same-origin allow-presentation allow-popups allow-popups-to-escape-sandbox"
+                referrerPolicy="strict-origin-when-cross-origin"
+                // Some are a pixel taller than their video.
+                scrolling="no"
+            />
+        );
+    }
+    const icon = !item.drawnPlay && (
+        <span className={styles.play} aria-hidden>
+            <PlayIcon />
+        </span>
+    );
+    return (
+        <>
+            {item.playable ? (
+                <button
+                    type="button"
+                    className={styles.start}
+                    aria-label={_t("timeline|link_preview|play", { title: name })}
+                    onClick={() => vm.play(item.url)}
+                >
+                    {icon}
+                </button>
+            ) : (
+                icon
+            )}
+            {item.watchTogether && (
+                <WatchTogetherPill state={item.watchTogether} onClick={() => vm.watchTogether(item.url)} />
+            )}
+        </>
+    );
+}
+
 /** A page in full: its picture on top, if it has one, and what it is about below. */
 function LinkCard({ item, vm }: LinkCardProps): JSX.Element {
     const { picture, post, description } = item;
@@ -238,8 +287,12 @@ function LinkCard({ item, vm }: LinkCardProps): JSX.Element {
                 // A tall picture is cut to a square, or one post would fill the chat.
                 <div className={styles.cover}>
                     <LinkPicture picture={{ ...picture, height: Math.min(picture.width, picture.height) }} />
-                    {item.watchTogether && (
-                        <WatchTogetherPill state={item.watchTogether} onClick={() => vm.watchTogether(item.url)} />
+                    {item.video ? (
+                        <VideoLayer item={item} vm={vm} />
+                    ) : (
+                        item.watchTogether && (
+                            <WatchTogetherPill state={item.watchTogether} onClick={() => vm.watchTogether(item.url)} />
+                        )
                     )}
                 </div>
             )}
@@ -267,54 +320,12 @@ function LinkCard({ item, vm }: LinkCardProps): JSX.Element {
 
 /** A video: its first frame like any other video in the timeline, with its name below. */
 function LinkVideo({ item, vm }: LinkCardProps): JSX.Element {
-    const { translate: _t } = useI18n();
     const { width, height } = item.picture!;
-    const name = item.title ?? item.domain;
-    let overlay: ReactNode;
-    if (item.playable) {
-        overlay = (
-            <button
-                type="button"
-                className={styles.start}
-                aria-label={_t("timeline|link_preview|play", { title: name })}
-                onClick={() => vm.play(item.url)}
-            >
-                <span className={styles.play}>
-                    <PlayIcon />
-                </span>
-            </button>
-        );
-    } else if (!item.drawnPlay) {
-        overlay = (
-            <span className={styles.play} aria-hidden>
-                <PlayIcon />
-            </span>
-        );
-    }
     return (
         <div className={styles.video}>
             <div className={styles.frame} style={{ maxWidth: Math.round((MAX_VIDEO_HEIGHT * width) / height) }}>
                 <LinkPicture picture={item.picture!} />
-                {item.player ? (
-                    <iframe
-                        className={styles.player}
-                        src={item.player}
-                        title={name}
-                        allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
-                        // Its scripts and its own origin, or it does not play; what it opens goes to the browser.
-                        // The two are only unsafe together for a page of ours, and the player is on a site of its own.
-                        // oxlint-disable-next-line react/iframe-missing-sandbox
-                        sandbox="allow-scripts allow-same-origin allow-presentation allow-popups allow-popups-to-escape-sandbox"
-                        referrerPolicy="strict-origin-when-cross-origin"
-                    />
-                ) : (
-                    <>
-                        {overlay}
-                        {item.watchTogether && (
-                            <WatchTogetherPill state={item.watchTogether} onClick={() => vm.watchTogether(item.url)} />
-                        )}
-                    </>
-                )}
+                <VideoLayer item={item} vm={vm} />
             </div>
             <LinkTitle item={item} />
             <LinkSite item={item} />

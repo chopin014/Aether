@@ -16,11 +16,11 @@ import { hasDrawnPlay, isPost, linkDomain, type LinkPreview } from "../../../../
 import { type BundledLinkPreview, readLinkPreviewBundle } from "../../../../../link-previews/linkPreviewBundle";
 import { showPictures } from "../../../../../link-previews/LinkPictures";
 import { LinkPreviewCache } from "../../../../../link-previews/LinkPreviewCache";
+import { videoPlayerAddress } from "../../../../../link-previews/videoPlayer";
 import { SettingLevel } from "../../../../../settings/SettingLevel";
 import SettingsStore from "../../../../../settings/SettingsStore";
 import UIStore from "../../../../../stores/UIStore";
 import { type UrlPreviewApi } from "../../../../../modules/UrlPreviewApi";
-import { parsePlayableLink } from "../../../../../activities/watch-together/WatchTogetherSources";
 import { WatchTogetherInCall } from "../../../../../activities/watch-together/WatchTogetherInCall";
 import { watchableLink } from "../../../../../activities/watch-together/watchableLinks";
 
@@ -57,15 +57,6 @@ export interface LinkPreviewsViewModelProps {
     /** Fetches previews from here, on platforms that can. */
     device?: LinkPreviewSource;
     modulePreviews: UrlPreviewApi;
-}
-
-/** YouTube's player for a video, from the address that sets no cookies until it plays. */
-function playerAddress(url: string): string | undefined {
-    const link = parsePlayableLink(url);
-    if (link?.source !== "youtube") return undefined;
-    const params = new URLSearchParams({ autoplay: "1", playsinline: "1", rel: "0" });
-    if (link.start) params.set("start", String(link.start));
-    return `https://www.youtube-nocookie.com/embed/${link.ref}?${params}`;
 }
 
 interface Slot {
@@ -337,6 +328,7 @@ export class LinkPreviewsViewModel
         const domain = linkDomain(url);
         if (state !== "ready" || !preview) return { url, domain, state: state as LinkPreviewItem["state"] };
         const { title, description, author, video } = preview;
+        const player = videoPlayerAddress(url, preview);
         return {
             url,
             domain,
@@ -355,8 +347,8 @@ export class LinkPreviewsViewModel
             drawnPlay: (video && hasDrawnPlay(url)) || undefined,
             post: isPost(url) || undefined,
             compact,
-            playable: !!playerAddress(url) || undefined,
-            player: this.playing.has(url) ? playerAddress(url) : undefined,
+            playable: !!player || undefined,
+            player: this.playing.has(url) ? player : undefined,
             watchTogether: WatchTogetherInCall.instance.linkFor(url) ? (this.watching.get(url) ?? "offer") : undefined,
         };
     }

@@ -260,6 +260,7 @@ exports[`LinkPreviewsView > shows a video 1`] = `
           type="button"
         >
           <span
+            aria-hidden="true"
             class="LinkPreviewsView-module_play"
           >
             <svg

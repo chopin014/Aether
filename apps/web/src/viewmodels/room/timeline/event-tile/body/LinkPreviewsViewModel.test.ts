@@ -327,6 +327,19 @@ describe("LinkPreviewsViewModel", () => {
             );
         });
 
+        it("plays the video of a post, and only opens a post without one", () => {
+            const url = "https://x.com/SpaceX/status/1845442658397049011";
+            const post = { "matrix:matched_url": url, "og:title": "SpaceX (@SpaceX)" };
+            create({ mxEvent: event({ "m.url_previews": [{ ...post, "og:type": "video.other" }] }, url) });
+            expect(items()[0]).toMatchObject({ post: true, video: true, playable: true, drawnPlay: true });
+            vm.play(url);
+            expect(items()[0].player).toContain(
+                "https://platform.twitter.com/embed/Tweet.html?id=1845442658397049011&",
+            );
+            create({ mxEvent: event({ "m.url_previews": [post] }, url) });
+            expect(items()[0]).toMatchObject({ post: true, playable: undefined });
+        });
+
         it("can be shown in a call, only while in one", async () => {
             let inCall = false;
             let changed = (): void => {};
