@@ -4,7 +4,7 @@
 // oxlint-disable-next-line no-restricted-imports
 import { EventEmitter } from "events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ClientEvent, type MatrixClient, MatrixEvent, RoomEvent } from "matrix-js-sdk/src/matrix";
+import { ClientEvent, EventStatus, type MatrixClient, MatrixEvent, RoomEvent } from "matrix-js-sdk/src/matrix";
 import { sleep } from "matrix-js-sdk/src/utils";
 import { type DirectShareApi, type DirectShareBundle } from "shared-types";
 
@@ -65,6 +65,7 @@ function makeClient(): MatrixClient & EventEmitter & Record<string, ReturnType<t
         roomId: ROOM,
         getMember: (userId: string) => members[userId] ?? null,
         getJoinRule: () => "invite",
+        getPendingEvents: (): MatrixEvent[] => [],
     };
     return Object.assign(new EventEmitter(), {
         getSafeUserId: () => ME,
@@ -233,11 +234,25 @@ describe("DirectShareManager", () => {
         expect(client.sendMessage).not.toHaveBeenCalled();
     });
 
-    it("forgets the files when the message cannot be sent", async () => {
-        vi.mocked(client.sendMessage).mockRejectedValue(new Error("offline"));
+    it("forgets the files, and the message, when the message cannot be sent", async () => {
+        const pending: MatrixEvent[] = [];
+        const event = (content: object, status: EventStatus): MatrixEvent => {
+            const made = new MatrixEvent({ type: "m.room.message", room_id: ROOM, content });
+            made.status = status;
+            return made;
+        };
+        client.getRoom(ROOM)!.getPendingEvents = () => pending;
+        client.cancelPendingEvent = vi.fn();
+        vi.mocked(client.sendMessage).mockImplementation(async (_room, _thread, content) => {
+            pending.push(event({ msgtype: "m.text", body: "hi" }, EventStatus.NOT_SENT));
+            pending.push(event(content as object, EventStatus.NOT_SENT));
+            throw new Error("offline");
+        });
 
         await expect(share()).rejects.toThrow("offline");
         expect(api.remove).toHaveBeenCalledWith("bundle");
+        // Sent again from the timeline, it would offer files that are no longer shared.
+        expect(client.cancelPendingEvent).toHaveBeenCalledExactlyOnceWith(pending[1]);
     });
 
     it("names the other people whose devices say they have the files", async () => {
