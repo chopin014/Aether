@@ -11,6 +11,7 @@ import { type ImageContent } from "matrix-js-sdk/src/types";
 import {
     DecryptionFailureBodyView,
     FileBodyView,
+    FilesTogetherView,
     FileTileView,
     ImageBodyView,
     RedactedBodyView,
@@ -21,6 +22,7 @@ import {
 import { type IBodyProps } from "./IBodyProps";
 import RoomContext, { TimelineRenderingType } from "../../../contexts/RoomContext";
 import { LocalDeviceVerificationStateContext } from "../../../contexts/LocalDeviceVerificationStateContext";
+import { FileRunsContext } from "../../../contexts/FileRunsContext";
 import { useMediaVisible } from "../../../hooks/useMediaVisible";
 import { useSettingValue } from "../../../hooks/useSettings";
 import { DecryptionFailureBodyViewModel } from "../../../viewmodels/room/timeline/event-tile/body/DecryptionFailureBodyViewModel";
@@ -31,6 +33,7 @@ import { getRedactedBodyViewModelProps } from "../../../viewmodels/room/timeline
 import { VideoBodyViewModel } from "../../../viewmodels/message-body/VideoBodyViewModel";
 import { isMimeTypeAllowed } from "../../../utils/blobs";
 import { type MediaEventHelper } from "../../../utils/MediaEventHelper";
+import { FilesTogetherViewModel } from "../../../viewmodels/message-body/FilesTogetherViewModel";
 import { FileTileViewModel } from "../../../viewmodels/message-body/FileTileViewModel";
 
 type MBodyComponent = React.ComponentType<IBodyProps>;
@@ -94,6 +97,15 @@ interface FileTileProps {
     mediaEventHelper: MediaEventHelper;
 }
 
+/** The end of a card that holds several files sent together. */
+function FilesTogether({ events }: { events: readonly MatrixEvent[] }): JSX.Element {
+    const vm = useCreateAutoDisposedViewModel(() => new FilesTogetherViewModel({ events }));
+    useEffect(() => {
+        vm.setEvents(events);
+    }, [events, vm]);
+    return <FilesTogetherView vm={vm} />;
+}
+
 /** The card of a file sent as a file. */
 function FileTile({ mxEvent, mediaEventHelper }: FileTileProps): JSX.Element {
     const documentPreviewsEnabled = useSettingValue("feature_pdf_viewer");
@@ -106,18 +118,24 @@ function FileTile({ mxEvent, mediaEventHelper }: FileTileProps): JSX.Element {
         vm.setDocumentPreviewsEnabled(documentPreviewsEnabled);
     }, [documentPreviewsEnabled, vm]);
 
-    // A list of files is for finding one, so there they stay short.
+    const run = useContext(FileRunsContext).get(mxEvent);
+
+    // A list of files is for finding one, so there they stay short, as they do in a card with several.
     const { timelineRenderingType } = useContext(RoomContext);
     const [mediaVisible] = useMediaVisible(mxEvent);
-    const previewVisible = mediaVisible && timelineRenderingType !== TimelineRenderingType.File;
+    const previewVisible = mediaVisible && timelineRenderingType !== TimelineRenderingType.File && !run;
     useEffect(() => {
         if (previewVisible) void vm.showPreview();
         else vm.hidePreview();
     }, [previewVisible, vm]);
 
     return (
-        <div className="mx_EventTile_content">
-            <FileTileView vm={vm} />
+        <div className="mx_EventTile_content" data-file-place={run?.place}>
+            <FileTileView
+                vm={vm}
+                place={run?.place}
+                footer={run?.place === "last" && <FilesTogether events={run.events} />}
+            />
         </div>
     );
 }

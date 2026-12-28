@@ -1101,6 +1101,14 @@ body.mx_DesktopShell [class*="_arrow_"]:has(~ [class*="_caption_"] > [data-serve
     }
 
     /*
+     * Files sent together read as one card, each in its own message: this takes back the room between two messages
+     * from one person. Set here rather than on the card, which this element would cut off.
+     */
+    .mx_EventTile_content:is([data-file-place="first"], [data-file-place="middle"]) {
+        margin-block-end: -5px;
+    }
+
+    /*
      * Pictures sent together (see GalleryGrouper): the first is an ordinary message, and the rest fill a grid as wide
      * as a picture under it, cropped to squares when they share a row.
      */

@@ -19,6 +19,9 @@ export interface FileCardLineProps {
     ticking?: boolean;
 }
 
+/** Where a card is among those joined into one, for files sent together. */
+export type FileCardPlace = "first" | "middle" | "last";
+
 export interface FileCardProps extends FileCardLineProps {
     /** The file's name, or the folder's. */
     name: string;
@@ -30,6 +33,8 @@ export interface FileCardProps extends FileCardLineProps {
     children?: ReactNode;
     /** Whether there is nothing left to do with it. */
     quiet?: boolean;
+    /** Set when it is joined with the cards of the messages around it. */
+    place?: FileCardPlace;
     className?: string;
 }
 
@@ -51,11 +56,12 @@ export function FileCard({
     actions,
     children,
     quiet,
+    place,
     className,
     ...line
 }: FileCardProps): JSX.Element {
     return (
-        <div className={classNames(styles.card, className)} data-quiet={quiet || undefined}>
+        <div className={classNames(styles.card, className)} data-quiet={quiet || undefined} data-place={place}>
             <div className={styles.row}>
                 <FileSheet name={name} mimetype={mimetype} folder={folder} />
                 <div className={styles.titles}>

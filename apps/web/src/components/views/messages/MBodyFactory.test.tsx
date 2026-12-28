@@ -34,6 +34,8 @@ import {
     renderMBody,
 } from "./MBodyFactory";
 import { TimelineRenderingType } from "../../../contexts/RoomContext.ts";
+import { FileRunsContext } from "../../../contexts/FileRunsContext";
+import { type FileRuns } from "../../../utils/fileRuns";
 import { ScopedRoomContextProvider } from "../../../contexts/ScopedRoomContext.tsx";
 import { useMediaVisible } from "../../../hooks/useMediaVisible";
 import { FileDownloader } from "../../../utils/FileDownloader";
@@ -175,6 +177,24 @@ describe("MBodyFactory", () => {
             );
             expect(screen.getByRole("button", { name: "test-file.txt" })).toBeInTheDocument();
         });
+    });
+
+    it("ends a card of files sent together with a button for all of them", () => {
+        const events = [mkEvent("m.file"), mkEvent("m.file")];
+        const card = (mxEvent: MatrixEvent): ReactNode =>
+            renderMBody({ ...props, mxEvent, mediaEventHelper: new MediaEventHelper(mxEvent) }, FileBodyFactory);
+        const runs: FileRuns = new Map([
+            [events[0], { place: "first", events }],
+            [events[1], { place: "last", events }],
+        ]);
+        const { rerender } = renderInRoomContext(
+            <FileRunsContext.Provider value={runs}>{card(events[0])}</FileRunsContext.Provider>,
+            TimelineRenderingType.Room,
+        );
+        expect(screen.queryByRole("button", { name: "Download all" })).toBeNull();
+        rerender(<FileRunsContext.Provider value={runs}>{card(events[1])}</FileRunsContext.Provider>);
+        expect(screen.getByText(/^2 files/)).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Download all" })).toBeInTheDocument();
     });
 
     describe("FileBodyFactory and the document previews lab, for a PDF", () => {

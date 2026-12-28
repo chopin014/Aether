@@ -59,6 +59,8 @@ import GenericEventListSummary from "../views/elements/GenericEventListSummary";
 import NewRoomIntro from "../views/rooms/NewRoomIntro";
 import HistoryTile from "../views/rooms/HistoryTile";
 import { galleryColumns } from "../../utils/gallery";
+import { FileRunsContext } from "../../contexts/FileRunsContext";
+import { useFileRuns } from "../../hooks/useFileRuns";
 import IRCTimelineProfileResizer from "../views/elements/IRCTimelineProfileResizer";
 import DMRoomMap from "../../utils/DMRoomMap";
 import type { IReadReceiptPosition } from "../views/rooms/ReadReceiptMarker";
@@ -549,6 +551,9 @@ export function NewTimelineRenderer({
     const snapshot = useViewModel(vm);
     const { highlightedEventId: highlightedId, readReceiptsByEvent, lastSuccessfulEventId } = snapshot;
     const lastEventId = useMemo(() => lastEventIdOf(snapshot.items), [snapshot.items]);
+    // Bubbles and the IRC layout keep each message apart from the next.
+    const desktopShell = useSettingValue("feature_desktop_shell");
+    const fileRuns = useFileRuns(room, snapshot.items, desktopShell && effectiveLayout === Layout.Group);
 
     // Where each user's receipt avatar was last drawn; see RenderItemContext. Lives as long as
     // the panel, which is recreated per room, just like MessagePanel's copy.
@@ -616,15 +621,17 @@ export function NewTimelineRenderer({
         >
             {/* The name column's drag handle, over the timeline as in the old one. */}
             {irc && <IRCTimelineProfileResizer minWidth={20} maxWidth={600} roomId={room.roomId} />}
-            <TimelineView
-                vm={lent?.vm ?? vm}
-                renderItem={renderItem}
-                onItemsPainted={entryPainted ? undefined : onItemsPainted}
-                paddingBlock={LIST_PADDING_PX}
-                execution={lent?.placing}
-                settleAfterPaint={isSlicedRoomSwitch()}
-                deferFirstRows={isSlicedRoomSwitch()}
-            />
+            <FileRunsContext.Provider value={fileRuns}>
+                <TimelineView
+                    vm={lent?.vm ?? vm}
+                    renderItem={renderItem}
+                    onItemsPainted={entryPainted ? undefined : onItemsPainted}
+                    paddingBlock={LIST_PADDING_PX}
+                    execution={lent?.placing}
+                    settleAfterPaint={isSlicedRoomSwitch()}
+                    deferFirstRows={isSlicedRoomSwitch()}
+                />
+            </FileRunsContext.Provider>
         </div>
     );
 }

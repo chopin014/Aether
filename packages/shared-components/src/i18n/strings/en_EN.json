@@ -2421,8 +2421,14 @@
                 "one": "Only the first line is shown here. Download the file for the rest.",
                 "other": "Only the first %(count)s lines are shown here. Download the file for the rest."
             },
+            "download_all": "Download all",
+            "download_all_failed": {
+                "one": "Couldn't download %(count)s file",
+                "other": "Couldn't download %(count)s files"
+            },
             "download_failed": "Couldn't download it",
             "downloading": "Downloading",
+            "downloading_all": "Downloading %(number)s of %(total)s",
             "error_invalid": "Invalid file",
             "lines": {
                 "one": "1 line",
@@ -2430,7 +2436,11 @@
             },
             "show_less": "Show less",
             "show_more": "Show more",
-            "size_unknown": "Size unknown"
+            "size_unknown": "Size unknown",
+            "together": {
+                "one": "%(count)s file",
+                "other": "%(count)s files"
+            }
         },
         "m.room.avatar": {
             "changed_img": "%(senderDisplayName)s changed the room avatar to <img/>",

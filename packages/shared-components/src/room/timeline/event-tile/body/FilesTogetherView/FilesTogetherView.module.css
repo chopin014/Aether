@@ -1,0 +1,15 @@
+.together {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--cpd-space-3x);
+    box-sizing: border-box;
+    /* The same with the button and without it. */
+    height: 48px;
+    padding: 0 var(--cpd-space-3x);
+    border-top: 1px solid var(--cpd-color-border-interactive-secondary);
+
+    > :first-child {
+        margin-top: 0;
+    }
+}
