@@ -371,6 +371,29 @@ describe("DirectShareBodyViewModel", () => {
             players[1].dispatchEvent(new Event("error"));
             await vi.waitFor(() => expect(vm!.getSnapshot().playable).toBe(false));
             expect(vm!.getSnapshot().video).toBeUndefined();
+            vm!.dispose();
+
+            // One whose download is cancelled meanwhile can still be played later, whichever is heard of first.
+            for (const failsFirst of [true, false]) {
+                players.length = 0;
+                view = downloading;
+                create(true, clip());
+                vm!.play();
+                await vi.waitFor(() => expect(players).toHaveLength(1));
+                view = { ...downloading, status: { state: "idle" }, mediaUrl: undefined };
+                if (failsFirst) players[0].dispatchEvent(new Event("error"));
+                manager.emit(DirectShareEvent.Update, "share");
+                await new Promise((resolve) => setTimeout(resolve));
+                expect(players[0].hasAttribute("src")).toBe(false);
+                expect(vm!.getSnapshot().playable).toBe(true);
+                update({ ...downloading, mediaUrl: "aether-media://x/2" });
+                await vi.waitFor(() => expect(players).toHaveLength(2));
+                expect(players[1].getAttribute("src")).toBe("aether-media://x/2");
+
+                // Nothing goes on reading it once its card is gone.
+                vm!.dispose();
+                expect(players[1].hasAttribute("src")).toBe(false);
+            }
         });
     });
 

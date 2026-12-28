@@ -103,13 +103,17 @@ function videoOf(info: DirectShareInfo, watching: Watching, view?: DirectShareVi
     return { width, height, duration, poster: `data:image/webp;base64,${image}`, ...playing };
 }
 
-/** Finds out the size of a video from its file. */
-function measure(src: string): Promise<{ width: number; height: number }> {
+/**
+ * Finds out the size of a video from its file.
+ * @param signal - Gives up, and lets go of the file.
+ */
+function measure(src: string, signal: AbortSignal): Promise<{ width: number; height: number }> {
     return new Promise((resolve, reject) => {
         const video = document.createElement("video");
         const done = (): void => {
             const { videoWidth: width, videoHeight: height } = video;
             video.onloadedmetadata = video.onerror = null;
+            signal.removeEventListener("abort", done);
             video.removeAttribute("src");
             video.load();
             // A file with only sound in it has no size.
@@ -117,6 +121,7 @@ function measure(src: string): Promise<{ width: number; height: number }> {
             else reject(new Error("There is no video to show"));
         };
         video.onloadedmetadata = video.onerror = done;
+        signal.addEventListener("abort", done);
         video.preload = "metadata";
         video.src = src;
     });
@@ -132,7 +137,8 @@ export class DirectShareBodyViewModel
     private readonly supported: boolean;
     private fading: ReturnType<typeof setTimeout> | undefined;
     private readonly watching: Watching = {};
-    private measuring = false;
+    /** The video whose size is being found out. */
+    private measuring: { src: string; stop: AbortController } | undefined;
     private autoplayTimer: ReturnType<typeof setTimeout> | undefined;
 
     public constructor(props: DirectShareBodyViewModelProps) {
@@ -147,6 +153,7 @@ export class DirectShareBodyViewModel
         manager.on(DirectShareEvent.Update, this.onUpdate);
         this.disposables.track(() => manager.off(DirectShareEvent.Update, this.onUpdate));
         this.disposables.track(() => clearTimeout(this.autoplayTimer));
+        this.disposables.track(() => this.measuring?.stop.abort());
         // The transfers of the last run may still be coming back.
         void manager.ready.then(() => this.refresh());
         if (!supported) return;
@@ -256,17 +263,25 @@ export class DirectShareBodyViewModel
     /** A video without a preview, from an older app, is shown as a card until it is played and its size is known. */
     private async measureVideo(): Promise<void> {
         const { info } = this;
-        if (!info || info.preview || this.watching.size || this.watching.unplayable || this.measuring) return;
+        if (!info || info.preview || this.watching.size || this.watching.unplayable) return;
         const src = this.mediaUrl;
+        if (src === this.measuring?.src) return;
+        // Its download was cancelled, and maybe started again.
+        this.measuring?.stop.abort();
+        this.measuring = undefined;
         if (!src) return;
-        this.measuring = true;
+        const measuring = { src, stop: new AbortController() };
+        this.measuring = measuring;
         try {
-            this.watching.size = await measure(src);
+            const size = await measure(src, measuring.stop.signal);
+            if (this.measuring === measuring) this.watching.size = size;
         } catch (error) {
+            // A video that was taken away meanwhile says nothing about whether it plays.
+            if (this.measuring !== measuring || this.mediaUrl !== src) return;
             logger.info("Could not play a video", error);
             this.watching.unplayable = true;
         } finally {
-            this.measuring = false;
+            if (this.measuring === measuring) this.measuring = undefined;
         }
         this.refresh();
     }
