@@ -1945,6 +1945,9 @@
 .stage[data-presentation="conversation"][data-audio-only="true"] .statusIconBadge {
     width: round(calc(var(--conversation-avatar-size) * 0.3), 1px);
     height: round(calc(var(--conversation-avatar-size) * 0.3), 1px);
+    box-sizing: border-box;
+    /* Whole pixels on every side keep the icon in the middle. */
+    padding: round(calc(var(--conversation-avatar-size) * 0.05), 1px);
     background: var(--cpd-color-bg-critical-primary);
     box-shadow: 0 0 0 calc(var(--conversation-avatar-size) * 0.045)
         var(--aether-call-background, var(--cpd-color-bg-canvas-default));
@@ -1958,8 +1961,8 @@
 }
 
 .stage[data-presentation="conversation"][data-audio-only="true"] .statusIconBadge svg {
-    width: 66%;
-    height: 66%;
+    width: 100%;
+    height: 100%;
 }
 
 .stage[data-presentation="conversation"][data-audio-only="true"] .tile::after {
