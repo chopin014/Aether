@@ -2432,9 +2432,20 @@
             "unnamed_audio": "Unnamed audio"
         },
         "m.file": {
+            "contents": "Beginning of the file",
+            "cut_at": {
+                "one": "Only the first line is shown here. Download the file for the rest.",
+                "other": "Only the first %(count)s lines are shown here. Download the file for the rest."
+            },
             "download_failed": "Couldn't download it",
             "downloading": "Downloading",
             "error_invalid": "Invalid file",
+            "lines": {
+                "one": "1 line",
+                "other": "%(count)s lines"
+            },
+            "show_less": "Show less",
+            "show_more": "Show more",
             "size_unknown": "Size unknown"
         },
         "m.room.avatar": {

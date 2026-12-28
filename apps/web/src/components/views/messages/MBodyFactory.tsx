@@ -106,6 +106,15 @@ function FileTile({ mxEvent, mediaEventHelper }: FileTileProps): JSX.Element {
         vm.setDocumentPreviewsEnabled(documentPreviewsEnabled);
     }, [documentPreviewsEnabled, vm]);
 
+    // A list of files is for finding one, so there they stay short.
+    const { timelineRenderingType } = useContext(RoomContext);
+    const [mediaVisible] = useMediaVisible(mxEvent);
+    const previewVisible = mediaVisible && timelineRenderingType !== TimelineRenderingType.File;
+    useEffect(() => {
+        if (previewVisible) void vm.showPreview();
+        else vm.hidePreview();
+    }, [previewVisible, vm]);
+
     return (
         <div className="mx_EventTile_content">
             <FileTileView vm={vm} />
