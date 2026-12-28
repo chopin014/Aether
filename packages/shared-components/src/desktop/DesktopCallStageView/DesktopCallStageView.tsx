@@ -1190,11 +1190,15 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
             const editable =
                 !!target && (target.isContentEditable || target.tagName === "INPUT" || target.tagName === "TEXTAREA");
             if (!inStage || editable) return;
-            if (watchTogetherVm.addLink(event.clipboardData?.getData("text/plain") ?? "")) event.preventDefault();
+            const taken = watchTogetherVm.addLink(event.clipboardData?.getData("text/plain") ?? "");
+            if (!taken) return;
+            event.preventDefault();
+            // A whole playlist waits in the panel for the person to confirm it.
+            if (taken === "review") vm.setActiveMenu("watch_together");
         };
         doc.addEventListener("paste", onPaste);
         return () => doc.removeEventListener("paste", onPaste);
-    }, [canPasteLinks, watchTogetherVm, popoutWindow]);
+    }, [canPasteLinks, watchTogetherVm, popoutWindow, vm]);
 
     const stage = (
         <div

@@ -1075,22 +1075,46 @@
         },
         "watch_together": {
             "error_add": "Couldn't add this link. Try again.",
+            "error_add_stopped": "Watch Together ended before this was added.",
             "error_needs_desktop": "Watching websites together needs the Aether desktop app.",
             "error_not_a_link": "That isn't a YouTube or media file link.",
             "error_not_connected": "Join the call to share a link.",
             "error_not_embeddable": "The owner of this video doesn't allow playing it outside YouTube.",
             "error_not_found": "This video or file couldn't be found. It may be private or removed.",
+            "error_playlist_mix": "Mixes are made for each viewer, so they can't be shared. Add a video from it, or a saved playlist.",
+            "error_playlist_not_found": "This playlist couldn't be opened. It may be private or removed.",
+            "error_playlist_timeout": "YouTube took too long to list this playlist. Try again.",
+            "error_playlist_unplayable": "None of the videos in this playlist can be played here.",
             "error_queue_full": "The queue is full. Remove something first.",
             "error_unplayable": "This can't be played here.",
             "notice_now_playing": "Now playing %(title)s",
             "notice_paused": "%(name)s paused",
             "notice_queued": "%(name)s added %(title)s",
+            "notice_queued_many": {
+                "one": "%(name)s added %(count)s video",
+                "other": "%(name)s added %(count)s videos"
+            },
             "notice_rate": "%(name)s set the speed to %(rate)s",
             "notice_resumed": "%(name)s resumed",
             "notice_seeked": "%(name)s jumped to another moment",
             "notice_skipped": "%(name)s skipped to %(title)s",
             "notice_started": "%(name)s started %(title)s",
             "notice_stopped": "%(name)s ended the activity",
+            "playlist_added": {
+                "one": "Added %(count)s video.",
+                "other": "Added %(count)s videos."
+            },
+            "playlist_capped": {
+                "one": "%(count)s more didn't fit in the queue.",
+                "other": "%(count)s more didn't fit in the queue."
+            },
+            "playlist_checking": "Checking videos (%(done)s of %(total)s)…",
+            "playlist_finding": "Opening the playlist…",
+            "playlist_skipped": {
+                "one": "Skipped %(count)s private or removed video.",
+                "other": "Skipped %(count)s private or removed videos."
+            },
+            "playlist_video_only": "Added just this video. YouTube lists only the start of long playlists, and this video isn't in it.",
             "youtube_video": "YouTube video"
         }
     },
