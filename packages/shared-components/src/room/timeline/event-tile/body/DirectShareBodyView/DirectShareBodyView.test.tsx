@@ -290,7 +290,10 @@ describe("DirectShareBodyView", () => {
             fireEvent.click(screen.getByRole("button", { name: "Pause" }));
             expect(vm.pause).toHaveBeenCalledOnce();
 
+            screen.getByRole("button", { name: "Pause" }).focus();
             fireEvent.loadedData(player);
+            // Its button went away: the keyboard goes on with the video.
+            expect(player).toHaveFocus();
             expect(play).toHaveBeenCalledOnce();
             expect(document.querySelector("video")).toBe(player);
             expect(player.controls).toBe(true);

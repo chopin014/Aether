@@ -1,4 +1,4 @@
-import React, { type JSX, type ReactNode, type SyntheticEvent, useState } from "react";
+import React, { type JSX, type ReactNode, type SyntheticEvent, useLayoutEffect, useRef, useState } from "react";
 import classNames from "classnames";
 import FolderIcon from "@vector-im/compound-design-tokens/assets/web/icons/folder";
 
@@ -76,8 +76,18 @@ export function DirectShareVideo({
     // The address of the video whose first frame is here.
     const [watchable, setWatchable] = useState<string>();
     const playing = video.src !== undefined && watchable === video.src;
+    const player = useRef<HTMLVideoElement>(null);
+    const middle = useRef<HTMLDivElement>(null);
+    const hadFocus = useRef(false);
+
+    // What is over the video goes away with its first frame; whoever was on its button goes on with the video.
+    useLayoutEffect(() => {
+        if (playing && hadFocus.current) player.current?.focus();
+        hadFocus.current = false;
+    }, [playing]);
 
     const onLoadedData = (event: SyntheticEvent<HTMLVideoElement>): void => {
+        hadFocus.current = !!middle.current?.contains(document.activeElement);
         setWatchable(video.src);
         // Rather than the video's own way to start by itself, which waits until it could play to its end.
         if (video.autoplay) event.currentTarget.play().catch(() => {});
@@ -89,6 +99,7 @@ export function DirectShareVideo({
                 {video.poster && <img className={styles.poster} src={video.poster} alt="" draggable={false} />}
                 {video.src && (
                     <video
+                        ref={player}
                         className={styles.video}
                         src={video.src}
                         controls={playing || !children}
@@ -101,7 +112,11 @@ export function DirectShareVideo({
                 {!playing && (children || !video.src) && (
                     <>
                         <div className={styles.veil} />
-                        {children && <div className={styles.middle}>{children}</div>}
+                        {children && (
+                            <div ref={middle} className={styles.middle}>
+                                {children}
+                            </div>
+                        )}
                         {video.duration !== undefined && (
                             <span className={styles.duration}>
                                 {formatSeconds(video.duration, { hoursMinLength: 1, minutesMinLength: 1 })}
