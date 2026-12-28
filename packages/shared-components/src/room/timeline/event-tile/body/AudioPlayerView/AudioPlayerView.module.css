@@ -5,32 +5,96 @@
  * Please see LICENSE files in the repository root for full details.
  */
 
-.audioPlayer {
-    padding: var(--cpd-space-4x) var(--cpd-space-3x) var(--cpd-space-3x) var(--cpd-space-3x);
+.audioPlayer:focus-visible {
+    outline: 2px solid var(--cpd-color-border-focused);
+    outline-offset: 2px;
 }
 
-.mediaInfo {
-    /* Makes the ellipsis on the file name work */
-    overflow: hidden;
+/* As wide as the icon of any other file. */
+.audioPlayer .play {
+    flex: none;
+    width: 42px;
+    height: 42px;
+    box-sizing: border-box;
+    padding: 0;
+    border-radius: 50%;
+    /* The button takes its colours from these in each of its states, so they are changed here for all of them. */
+    --cpd-color-bg-subtle-primary: var(--cpd-color-text-primary);
+    --cpd-color-icon-primary: var(--file-card-background);
+    --cpd-color-icon-secondary: var(--file-card-background);
+    --cpd-color-icon-disabled: var(--file-card-background);
+
+    /* The button's own box around the icon is as tall as a smaller button. */
+    > * {
+        display: grid;
+        place-items: center;
+        width: 100%;
+        height: 100%;
+    }
+
+    &:hover {
+        opacity: 0.88;
+    }
+
+    &:disabled,
+    &[aria-disabled="true"] {
+        opacity: 0.4;
+    }
 }
 
-.mediaName {
-    color: var(--cpd-color-text-primary);
-    font: var(--cpd-font-body-md-regular);
-    overflow: hidden;
-    text-overflow: ellipsis;
+/* The same height with a waveform and without one, as the line under any other file's name. */
+.seek {
+    position: relative;
+    display: flex;
+    align-items: center;
+    height: 22px;
+    margin-top: 2px;
+}
+
+.waveform {
+    display: flex;
+    flex: 1;
+    gap: 2px;
+    align-items: center;
+    min-width: 0;
+    height: 100%;
+
+    > span {
+        flex: 1;
+        max-width: 3px;
+        height: calc(3px + 19px * var(--height));
+        border-radius: 2px;
+        background: color-mix(in srgb, var(--cpd-color-text-secondary) 45%, transparent);
+    }
+
+    > [data-played] {
+        background: var(--cpd-color-text-action-accent);
+    }
+}
+
+/* The waveform shows where it is, so the bar over it is only there to be dragged and read out. */
+.seek[data-waveform] input {
+    position: absolute;
+    inset: 0;
+    /* The bars end where they are as wide as they can be. */
+    max-width: 193px;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+}
+
+.about {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    font: var(--cpd-font-body-sm-regular);
+    font-variant-numeric: tabular-nums;
     white-space: nowrap;
-    max-width: 100%;
+    color: var(--cpd-color-text-secondary);
 }
 
-.byline {
-    font: var(--cpd-font-body-xs-regular);
-}
-
-.clock {
-    white-space: nowrap;
-}
-
-.error {
-    color: var(--cpd-color-text-critical-primary);
+@container file-card (max-width: 300px) {
+    .about {
+        display: none;
+    }
 }

@@ -35,6 +35,34 @@ describe("AudioPlayerViewModel", () => {
         });
     });
 
+    it("shows how loud it is only once that is known", () => {
+        const vm = new AudioPlayerViewModel({ playback });
+        expect(vm.getSnapshot().waveform).toBeUndefined();
+        const waveform = vi.spyOn(playback, "waveform", "get");
+        waveform.mockReturnValue([0, 0, 0]);
+        vm.setProps({ playback });
+        expect(vm.getSnapshot().waveform).toBeUndefined();
+        // Out of a message, before the file is measured.
+        waveform.mockReturnValue([0.5, 900, -3, NaN]);
+        vm.setProps({ playback });
+        expect(vm.getSnapshot().waveform).toEqual([0.5, 1, 0, 0]);
+    });
+
+    it("saves the file, once at a time", async () => {
+        expect(new AudioPlayerViewModel({ playback }).getSnapshot().downloadState).toBeUndefined();
+
+        const save = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
+        const vm = new AudioPlayerViewModel({ playback, save });
+        expect(vm.getSnapshot().downloadState).toBe("idle");
+        vm.download();
+        vm.download();
+        expect(vm.getSnapshot().downloadState).toBe("busy");
+        await waitFor(() => expect(vm.getSnapshot().downloadState).toBe("failed"));
+        expect(save).toHaveBeenCalledTimes(1);
+        vm.download();
+        await waitFor(() => expect(vm.getSnapshot().downloadState).toBe("idle"));
+    });
+
     it("should toggle the playback state", async () => {
         const vm = new AudioPlayerViewModel({ playback, mediaName: "mediaName" });
 

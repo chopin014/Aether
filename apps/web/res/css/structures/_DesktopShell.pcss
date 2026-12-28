@@ -1364,7 +1364,14 @@ body.mx_DesktopShell [class*="_arrow_"]:has(~ [class*="_caption_"] > [data-serve
         }
     }
 
-    .mx_EventTile :is(.mx_MAudioBody, .mx_MVoiceMessageBody) .mx_MediaBody {
+    /* As tall as its card will be, so the messages below stay where they are when the audio is here. */
+    .mx_MAudioBody_loading {
+        display: flex;
+        align-items: center;
+        height: 78px;
+    }
+
+    .mx_EventTile .mx_MVoiceMessageBody .mx_MediaBody {
         /*
          * The seek bar and the unplayed waveform paint with these Compound greys. The border colour they used to
          * take is a faint tint in most themes, so the waveform all but vanished; the muted text colour stays

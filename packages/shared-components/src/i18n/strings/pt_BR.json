@@ -185,8 +185,8 @@
     "timeline": {
         "m.audio": {
             "audio_player": "Reprodutor de Áudio",
-            "error_downloading_audio": "Erro ao baixar o áudio",
-            "unnamed_audio": "Áudio sem nome"
+            "unnamed_audio": "Áudio sem nome",
+            "error_playing": "Não foi possível reproduzir"
         },
         "call_tile": {
             "declined": {

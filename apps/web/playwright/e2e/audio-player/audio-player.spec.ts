@@ -95,7 +95,7 @@ test.describe("Audio player", { tag: ["@no-firefox", "@no-webkit"] }, () => {
             const mediaInfo = locator.getByRole("region", { name: "Audio player" });
             await expect(mediaInfo.getByText(".ogg")).toBeVisible(); // extension
             await expect(mediaInfo.getByRole("time")).toHaveText("00:01"); // duration
-            await expect(mediaInfo.getByText("(3.56 KB)")).toBeVisible(); // actual size;
+            await expect(mediaInfo.getByText("3.56 KB")).toBeVisible(); // actual size;
 
             // Assert that the play button can be found and is visible
             await expect(locator.getByRole("button", { name: "Play" })).toBeVisible();
@@ -259,10 +259,10 @@ test.describe("Audio player", { tag: ["@no-firefox", "@no-webkit"] }, () => {
 
         const downloadPromise = page.waitForEvent("download");
 
-        // Find and click "Download" button on MessageActionBar
+        // Find and click the "Download" button of the player
         const tile = page.locator(".mx_EventTile").last();
         await tile.hover();
-        await tile.getByRole("button", { name: "Download" }).click();
+        await tile.getByRole("region", { name: "Audio player" }).getByRole("button", { name: "Download" }).click();
 
         // Assert that the file was downloaded
         const download = await downloadPromise;

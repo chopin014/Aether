@@ -33,6 +33,10 @@ interface Props {
      * Optional name of the media being played.
      */
     mediaName?: string;
+    /**
+     * Saves the file on this computer. Without it, there is no button to.
+     */
+    save?: () => Promise<void>;
 }
 
 /**
@@ -49,6 +53,8 @@ export class AudioPlayerViewModel
      */
     private error = false;
 
+    private downloadState: AudioPlayerViewSnapshot["downloadState"] = "idle";
+
     /**
      * Computes the snapshot of the audio player based on the current playback state.
      * This includes the media name, size in bytes, playback state, duration, percentage complete,
@@ -56,11 +62,13 @@ export class AudioPlayerViewModel
      * @param playback - The playback instance managing the audio playback.
      * @param mediaName - Optional name of the media being played.
      * @param error - Indicates if there was an error processing the audio file.
+     * @param downloadState - How saving the file is going, if it can be saved.
      */
     private static readonly computeSnapshot = (
         playback: Playback,
         mediaName?: string,
         error = false,
+        downloadState?: AudioPlayerViewSnapshot["downloadState"],
     ): AudioPlayerViewSnapshot => {
         const percentComplete = percentageOf(playback.timeSeconds, 0, playback.durationSeconds) * 100;
 
@@ -72,11 +80,23 @@ export class AudioPlayerViewModel
             percentComplete,
             playedSeconds: playback.timeSeconds,
             error,
+            waveform: AudioPlayerViewModel.waveformOf(playback),
+            downloadState,
         };
     };
 
+    /** How loud the audio is over time; nothing for audio too long to be measured, whose waveform is empty. */
+    private static waveformOf({ waveform }: Playback): number[] | undefined {
+        // Until it is measured it comes from the message, where it can be anything.
+        const heights = waveform.map((height) => Math.max(0, Math.min(1, height || 0)));
+        return heights.some((height) => height > 0) ? heights : undefined;
+    }
+
     public constructor(props: Props) {
-        super(props, AudioPlayerViewModel.computeSnapshot(props.playback, props.mediaName));
+        super(
+            props,
+            AudioPlayerViewModel.computeSnapshot(props.playback, props.mediaName, false, props.save && "idle"),
+        );
         this.disposables.trackListener(props.playback, UPDATE_EVENT, this.setSnapshot);
         // There is no unsubscribe method in SimpleObservable
         this.props.playback.clockInfo.liveData.onUpdate(this.setSnapshot);
@@ -104,7 +124,10 @@ export class AudioPlayerViewModel
      * Sets the snapshot and emits an update to subscribers.
      */
     private readonly setSnapshot = (): void => {
-        this.snapshot.set(AudioPlayerViewModel.computeSnapshot(this.props.playback, this.props.mediaName, this.error));
+        const { playback, mediaName, save } = this.props;
+        this.snapshot.set(
+            AudioPlayerViewModel.computeSnapshot(playback, mediaName, this.error, save && this.downloadState),
+        );
     };
 
     public onKeyDown = (ev: KeyboardEvent<HTMLDivElement>): void => {
@@ -133,6 +156,24 @@ export class AudioPlayerViewModel
             ev.stopPropagation();
         }
     };
+
+    public download = (): void => {
+        void this.save();
+    };
+
+    private async save(): Promise<void> {
+        if (!this.props.save || this.downloadState === "busy") return;
+        this.downloadState = "busy";
+        this.setSnapshot();
+        try {
+            await this.props.save();
+            this.downloadState = "idle";
+        } catch (e) {
+            logger.warn("Could not download an audio file", e);
+            this.downloadState = "failed";
+        }
+        if (!this.isDisposed) this.setSnapshot();
+    }
 
     public togglePlay = async (): Promise<void> => {
         await this.props.playback.toggle();
