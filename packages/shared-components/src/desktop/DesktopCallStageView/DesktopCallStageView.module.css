@@ -1950,6 +1950,11 @@
         var(--aether-call-background, var(--cpd-color-bg-canvas-default));
     /* White on red in both themes: the text colours turn dark in one or the other. */
     color: #fff;
+
+    /* The red is pale in this theme, where white would not stand out from it. */
+    :global(.cpd-theme-dark-hc) & {
+        color: var(--cpd-color-text-on-solid-primary);
+    }
 }
 
 .stage[data-presentation="conversation"][data-audio-only="true"] .statusIconBadge svg {
