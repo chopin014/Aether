@@ -210,12 +210,17 @@ describe("save dialog filters", () => {
 
     it("saves files downloaded together in the folder picked for them, without a dialog", async () => {
         vi.mocked(dialog.showOpenDialog).mockResolvedValue({ canceled: false, filePaths: ["/nowhere"] });
-        await downloadFolder.pick({} as BrowserWindow, ["photo.jpg"]);
+        downloadFolder.expect(await downloadFolder.pick({} as BrowserWindow), "photo.jpg");
         const item = makeDownloadItem("/tmp/photo.jpg");
 
         wc.sessionHandlers["will-download"]({}, item);
 
-        expect(item.setSavePath).toHaveBeenCalledWith(path.join("/nowhere", "photo.jpg"));
+        const savePath = path.join("/nowhere", "photo.jpg");
+        expect(item.setSavePath).toHaveBeenCalledWith(savePath);
+        // The path is this file's until its download is over, however it ends.
+        const release = vi.spyOn(downloadFolder, "release");
+        item.doneHandlers["done"]({}, "cancelled");
+        expect(release).toHaveBeenCalledExactlyOnceWith(savePath);
         expect(item.setSaveDialogOptions).not.toHaveBeenCalled();
     });
 

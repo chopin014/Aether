@@ -355,11 +355,11 @@ export default abstract class BasePlatform {
     /**
      * Get ready to save several files at once, such as by asking where they should all go.
      *
-     * @param names - The names of the files, each then downloaded as usual.
-     * @returns Whether to go on: false when the user changed their mind.
+     * @returns What to call with the name of each file right before it is downloaded as usual, or undefined when the
+     * user changed their mind.
      */
-    public async prepareDownloads(_names: string[]): Promise<boolean> {
-        return true;
+    public async prepareDownloads(): Promise<((name: string) => Promise<void>) | undefined> {
+        return async () => {};
     }
 
     /**

@@ -23,46 +23,67 @@ describe("DownloadFolder", () => {
         fs.rmSync(folder, { recursive: true });
     });
 
-    it("takes the files it was picked for, once each, and no other", async () => {
+    it("takes the files it is told of, once each, and no other", async () => {
         const downloads = new DownloadFolder();
+        const id = await downloads.pick(window);
         expect(downloads.pathFor("a.psd")).toBeUndefined();
-        await expect(downloads.pick(window, ["a.psd", "what?.txt"])).resolves.toBe(true);
+        downloads.expect(id, "a.psd");
         expect(downloads.pathFor("other.zip")).toBeUndefined();
         expect(downloads.pathFor("a.psd")).toBe(path.join(folder, "a.psd"));
         expect(downloads.pathFor("a.psd")).toBeUndefined();
         // The browser replaces what a file system does not take.
+        downloads.expect(id, "what?.txt");
         expect(downloads.pathFor("what_.txt")).toBe(path.join(folder, "what_.txt"));
     });
 
-    it("never writes over a file", async () => {
+    it("never writes over a file, nor over one still being written", async () => {
         fs.writeFileSync(path.join(folder, "a.txt"), "mine");
         const downloads = new DownloadFolder();
-        await downloads.pick(window, ["a.txt", "a.txt"]);
-        expect(downloads.pathFor("a.txt")).toBe(path.join(folder, "a (1).txt"));
-        expect(downloads.pathFor("a.txt")).toBe(path.join(folder, "a (2).txt"));
+        const next = async (name: string): Promise<string | undefined> => {
+            // The same folder, picked again for each.
+            downloads.expect(await downloads.pick(window), name);
+            return downloads.pathFor(name);
+        };
+        await expect(next("a.txt")).resolves.toBe(path.join(folder, "a (1).txt"));
+        await expect(next("a.txt")).resolves.toBe(path.join(folder, "a (2).txt"));
+        // Some file systems take these for the same file.
+        await expect(next("A (2).txt")).resolves.toBe(path.join(folder, "A (2) (1).txt"));
+        downloads.release(path.join(folder, "a (1).txt"));
+        await expect(next("a.txt")).resolves.toBe(path.join(folder, "a (1).txt"));
+    });
+
+    it("sends each file to the folder that was picked for it", async () => {
+        const other = path.join(folder, "other");
+        const downloads = new DownloadFolder();
+        const first = await downloads.pick(window);
+        vi.mocked(dialog.showOpenDialog).mockResolvedValue({ canceled: false, filePaths: [other] });
+        const second = await downloads.pick(window);
+        downloads.expect(second, "b.txt");
+        downloads.expect(first, "a.txt");
+        expect(downloads.pathFor("a.txt")).toBe(path.join(folder, "a.txt"));
+        expect(downloads.pathFor("b.txt")).toBe(path.join(other, "b.txt"));
     });
 
     it("stays in the folder", async () => {
         const downloads = new DownloadFolder();
-        await downloads.pick(window, ["../../up.txt"]);
+        downloads.expect(await downloads.pick(window), "../../up.txt");
         expect(downloads.pathFor("../../up.txt")).toBe(path.join(folder, "up.txt"));
     });
 
-    it("picks nothing when the dialog is cancelled or the names are not names", async () => {
+    it("takes nothing without a folder that was picked", async () => {
         const downloads = new DownloadFolder();
-        await expect(downloads.pick(window, "a.txt")).resolves.toBe(false);
-        await expect(downloads.pick(window, [1])).resolves.toBe(false);
-        expect(dialog.showOpenDialog).not.toHaveBeenCalled();
         vi.mocked(dialog.showOpenDialog).mockResolvedValue({ canceled: true, filePaths: [] });
-        await expect(downloads.pick(window, ["a.txt"])).resolves.toBe(false);
+        const id = await downloads.pick(window);
+        expect(id).toBeNull();
+        for (const unknown of [id, 1, "/etc"]) downloads.expect(unknown, "a.txt");
         expect(downloads.pathFor("a.txt")).toBeUndefined();
     });
 
-    it("forgets the folder after a while", async () => {
+    it("stops waiting for a file that does not come", async () => {
         vi.useFakeTimers();
         const downloads = new DownloadFolder();
-        await downloads.pick(window, ["a.txt"]);
-        vi.advanceTimersByTime(31 * 60_000);
+        downloads.expect(await downloads.pick(window), "a.txt");
+        vi.advanceTimersByTime(61_000);
         expect(downloads.pathFor("a.txt")).toBeUndefined();
     });
 });

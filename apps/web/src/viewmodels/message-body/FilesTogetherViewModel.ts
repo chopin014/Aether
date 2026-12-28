@@ -64,7 +64,8 @@ export class FilesTogetherViewModel
         const wanted = this.missing.length ? this.missing : this.props.events;
         const missing: MatrixEvent[] = [];
         try {
-            if (!(await PlatformPeg.get()?.prepareDownloads(wanted.map(nameOf)))) return;
+            const announce = await PlatformPeg.get()?.prepareDownloads();
+            if (!announce) return;
             // One at a time, so that only one of them is held in memory. It goes on when the line leaves the screen.
             for (const [i, event] of wanted.entries()) {
                 if (!this.isDisposed) {
@@ -72,7 +73,9 @@ export class FilesTogetherViewModel
                 }
                 try {
                     const blob = await new MediaEventHelper(event).sourceBlob.value;
-                    await this.downloader.download({ blob, name: nameOf(event) });
+                    const name = nameOf(event);
+                    await announce(name);
+                    await this.downloader.download({ blob, name });
                 } catch (error) {
                     logger.warn("Could not download one of several files", error);
                     missing.push(event);

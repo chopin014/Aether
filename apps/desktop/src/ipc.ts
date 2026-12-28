@@ -98,7 +98,11 @@ async function handleIpcCall(_ev: IpcMainEvent, payload: any): Promise<void> {
             break;
         case "pickDownloadFolder":
             if (_ev.sender !== global.mainWindow.webContents || _ev.senderFrame !== _ev.sender.mainFrame) return;
-            ret = await downloadFolder.pick(global.mainWindow, args[0]);
+            ret = await downloadFolder.pick(global.mainWindow);
+            break;
+        case "expectDownload":
+            if (_ev.sender !== global.mainWindow.webContents || _ev.senderFrame !== _ev.sender.mainFrame) return;
+            downloadFolder.expect(args[0], args[1]);
             break;
         case "getSystemLanguages":
             ret = app.getPreferredSystemLanguages();

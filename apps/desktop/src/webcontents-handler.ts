@@ -311,9 +311,9 @@ export default (webContents: WebContents): void => {
 
     webContents.session.on("will-download", (event: Event, item: DownloadItem): void => {
         // One of several files the user already picked a folder for needs no dialog.
-        const savePath = downloadFolder.pathFor(item.getFilename());
-        if (savePath) {
-            item.setSavePath(savePath);
+        const folderPath = downloadFolder.pathFor(item.getFilename());
+        if (folderPath) {
+            item.setSavePath(folderPath);
         } else {
             // Electron only offers "All Files" unless it is told otherwise, so say what this download is
             // before it puts the save dialog up.
@@ -322,6 +322,7 @@ export default (webContents: WebContents): void => {
         }
 
         item.once("done", (event, state) => {
+            if (folderPath) downloadFolder.release(folderPath);
             if (state === "completed") {
                 const savePath = item.getSavePath();
                 const id = userDownloadIndex++;

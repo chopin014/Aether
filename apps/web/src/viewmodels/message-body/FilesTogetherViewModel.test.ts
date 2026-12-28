@@ -32,16 +32,18 @@ function file(name: string, size?: unknown): MatrixEvent {
 describe("FilesTogetherViewModel", () => {
     let save: MockInstance<FileDownloader["download"]>;
     const prepareDownloads = vi.fn();
+    const announce = vi.fn();
 
     beforeEach(() => {
         save = vi.spyOn(FileDownloader.prototype, "download").mockResolvedValue(undefined);
-        prepareDownloads.mockResolvedValue(true);
+        prepareDownloads.mockResolvedValue(announce);
         vi.spyOn(PlatformPeg, "get").mockReturnValue({ prepareDownloads } as unknown as BasePlatform);
     });
 
     afterEach(() => {
         vi.restoreAllMocks();
         prepareDownloads.mockReset();
+        announce.mockReset();
         sources.clear();
     });
 
@@ -59,7 +61,8 @@ describe("FilesTogetherViewModel", () => {
         vm.downloadAll();
         vm.downloadAll();
         await vi.waitFor(() => expect(vm.getSnapshot().downloading).toBe(2));
-        expect(prepareDownloads).toHaveBeenCalledExactlyOnceWith(["a", "b"]);
+        expect(prepareDownloads).toHaveBeenCalledOnce();
+        expect(announce.mock.calls).toEqual([["a"]]);
         expect(save).toHaveBeenCalledExactlyOnceWith({ blob, name: "a" });
         second.resolve(blob);
         await vi.waitFor(() => expect(vm.getSnapshot().downloading).toBeUndefined());
@@ -68,7 +71,7 @@ describe("FilesTogetherViewModel", () => {
     });
 
     it("does nothing when the user changes their mind", async () => {
-        prepareDownloads.mockResolvedValue(false);
+        prepareDownloads.mockResolvedValue(undefined);
         const vm = new FilesTogetherViewModel({ events: [file("a"), file("b")] });
         vm.downloadAll();
         await vi.waitFor(() => expect(prepareDownloads).toHaveBeenCalled());
@@ -86,12 +89,14 @@ describe("FilesTogetherViewModel", () => {
         vm.downloadAll();
         await vi.waitFor(() => expect(vm.getSnapshot().failed).toBe(1));
         expect(save).toHaveBeenCalledTimes(2);
+        // The desktop host must not wait for a file that will not come.
+        expect(announce.mock.calls).toEqual([["a"], ["c"]]);
 
         sources.set("b", () => Promise.resolve(blob));
         vm.downloadAll();
         await vi.waitFor(() => expect(vm.getSnapshot().failed).toBeUndefined());
         expect(save).toHaveBeenLastCalledWith({ blob, name: "b" });
-        expect(prepareDownloads).toHaveBeenLastCalledWith(["b"]);
+        expect(announce.mock.calls).toEqual([["a"], ["c"], ["b"]]);
     });
 
     it("finishes the files after the line has left the screen", async () => {
