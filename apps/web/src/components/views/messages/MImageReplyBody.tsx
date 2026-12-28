@@ -35,6 +35,7 @@ import MediaProcessingError from "./shared/MediaProcessingError";
 import { DecryptError, DownloadError } from "../../../utils/DecryptFile";
 import { useMediaVisible } from "../../../hooks/useMediaVisible";
 import { isMimeTypeAllowed } from "../../../utils/blobs.ts";
+import { drawnPicture } from "../../../utils/drawnPicture";
 import { FileBodyFactory, renderMBody } from "./MBodyFactory";
 
 enum Placeholder {
@@ -124,6 +125,7 @@ export class ImageBodyBaseInner extends React.Component<ImageBodyBaseProps, ISta
                     positionX: clientRect.x,
                     positionY: clientRect.y,
                 };
+                params.preview = drawnPicture(this.image.current);
             }
 
             Modal.createDialog(ImageView, params, "mx_Dialog_lightbox", undefined, true);

@@ -27,9 +27,11 @@ $button-gap: var(--cpd-space-3x);
     align-items: center;
     height: 100%;
     overflow: hidden;
+    position: relative;
 }
 
-.mx_ImageView_image {
+.mx_ImageView_image,
+.mx_ImageView_preview {
     flex-shrink: 0;
 
     &.mx_ImageView_image_animating {
@@ -39,6 +41,11 @@ $button-gap: var(--cpd-space-3x);
     &.mx_ImageView_image_animatingLoading {
         transition: transform 300ms ease 0s;
     }
+}
+
+.mx_ImageView_preview {
+    /* Keeps the centered place that it has in the wrapper, under the image */
+    position: absolute;
 }
 
 .mx_ImageView_panel {

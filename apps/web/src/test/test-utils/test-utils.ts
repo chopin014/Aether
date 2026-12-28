@@ -137,6 +137,7 @@ export function createTestClient(): MatrixClient {
             getVerificationRequestsToDeviceInProgress: vi.fn().mockReturnValue([]),
             setDeviceIsolationMode: vi.fn(),
             prepareToEncrypt: vi.fn(),
+            aetherFetchKeys: vi.fn(),
             bootstrapCrossSigning: vi.fn(),
             getActiveSessionBackupVersion: vi.fn().mockResolvedValue(null),
             isKeyBackupTrusted: vi.fn().mockResolvedValue({}),
@@ -402,8 +403,12 @@ export function createStubMatrixRTC(): MatrixRTCSessionManager {
     mockGetRoomSession.mockImplementation((roomId) => {
         const session = new EventEmitter() as MatrixRTCSession;
         session.memberships = [];
+        Object.assign(session, { aetherInitialMembershipKnown: true, initialMembershipCalculated: Promise.resolve() });
+        session.ensureRecalculateSessionMembers = () => Promise.resolve();
         session.getConsensusCallIntent = () => "video";
         session.isJoined = () => false;
+        session.aetherSayBye = vi.fn();
+        session.aetherLeftOnPurpose = () => false;
         return session;
     });
     return {

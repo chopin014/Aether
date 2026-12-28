@@ -8,6 +8,7 @@ import { type MatrixClient, type RoomMember, RoomEvent } from "matrix-js-sdk/src
 import { logger } from "matrix-js-sdk/src/logger";
 
 import { CallEvent, ElementCall } from "../../models/Call";
+import { emptyCallConnectionStats } from "../../models/CallConnectionStats";
 import { type CallStore, CallStoreEvent } from "../../stores/CallStore";
 import type SpaceStore from "../../stores/spaces/SpaceStore";
 import { SDKContextClass } from "../../contexts/SDKContextClass";
@@ -52,6 +53,10 @@ export const PARTICIPANT_LEAVE_GRACE_MS = 6000;
  * are still being listed then, and announcing them would be noise rather than news.
  */
 export const PARTICIPANT_SETTLE_MS = 2000;
+
+/** The connection shown without a call. One object each, so refreshing with nothing changed does not re-render the dock. */
+const NOT_CONNECTED = emptyCallConnectionStats("disconnected");
+const CONNECTING = emptyCallConnectionStats("connecting");
 
 /** Persistent desktop voice controls, using Element Call's device and audio-output host APIs. */
 export class DesktopVoiceControlsViewModel
@@ -107,21 +112,14 @@ export class DesktopVoiceControlsViewModel
             audioOutputId: MediaDeviceHandler.getAudioOutput(),
             microphoneVolume: SettingsStore.getValue("desktopMicrophoneVolume"),
             speakerVolume: SettingsStore.getValue("desktopSpeakerVolume"),
-            connection: {
-                state: "disconnected",
-                quality: "unknown",
-                rttMs: null,
-                averageRttMs: null,
-                outboundPacketLossPercent: null,
-                history: [],
-            },
+            connection: NOT_CONNECTED,
         });
         this.disposables.track(() => this.releaseSoundboard?.());
         props.callStore.on(CallStoreEvent.ConnectedCalls, this.onCallsChanged);
         this.disposables.track(() => props.callStore.off(CallStoreEvent.ConnectedCalls, this.onCallsChanged));
         props.callStore.on(CallStoreEvent.JoiningCalls, this.onCallsChanged);
         this.disposables.track(() => props.callStore.off(CallStoreEvent.JoiningCalls, this.onCallsChanged));
-        this.disposables.trackListener(props.client, RoomEvent.Name, this.refresh);
+        this.disposables.trackListener(props.client, RoomEvent.Name, this.onRoomName);
         this.disposables.track(onServerVoiceMutesChanged(props.client, this.refresh));
         for (const setting of [
             "audioInputMuted",
@@ -180,6 +178,11 @@ export class DesktopVoiceControlsViewModel
         );
         super.dispose();
     }
+
+    /** Only a call shows room names, and at start every room gets its name. */
+    private readonly onRoomName = (): void => {
+        if (this.call) this.refresh();
+    };
 
     private readonly onSettingsChanged = (): void => {
         this.refresh();
@@ -265,14 +268,9 @@ export class DesktopVoiceControlsViewModel
                 // A call that was asked for is connecting from the click, before Element Call reports anything.
                 call && call.connectionStats.state !== "disconnected"
                     ? call.connectionStats
-                    : {
-                          state: call ? "connecting" : "disconnected",
-                          quality: "unknown",
-                          rttMs: null,
-                          averageRttMs: null,
-                          outboundPacketLossPercent: null,
-                          history: [],
-                      },
+                    : call
+                      ? CONNECTING
+                      : NOT_CONNECTED,
         });
         const mediaConnected = call?.connectionStats.state === "connected";
         if (!mediaConnected) this.mediaConnectedAt = undefined;
@@ -484,14 +482,22 @@ export class DesktopVoiceControlsViewModel
                 this.pendingLeaves.delete(id);
             } else joined = true;
         }
+        let leftOnPurpose = false;
         for (const id of before) {
             if (now.has(id) || this.pendingLeaves.has(id)) continue;
+            // Someone whose device said it is leaving will not be back: the cue plays as they disappear.
+            if (this.call.leftOnPurpose(id)) {
+                leftOnPurpose = true;
+                continue;
+            }
             this.pendingLeaves.set(
                 id,
                 window.setTimeout(() => this.announceLeave(id), PARTICIPANT_LEAVE_GRACE_MS),
             );
         }
         if (joined) void playDesktopVoiceSound("userJoined");
+        // Others still within their grace period may yet come back, so their cue is not folded into this one.
+        if (leftOnPurpose) void playDesktopVoiceSound("userLeft");
     };
 
     /** Plays the leave cue for somebody who is still gone once the grace period ends. */
@@ -499,7 +505,11 @@ export class DesktopVoiceControlsViewModel
         this.pendingLeaves.delete(id);
         if (this.participantIds.has(id) || !this.call || this.call.locallyLeaving) return;
         if (this.snapshot.current.deafened || !this.announcesParticipants) return;
-        // Several people leaving together get one cue.
+        this.playLeaveCue();
+    }
+
+    /** Plays the leave cue, for everyone gone at this moment: several people leaving together get one cue. */
+    private playLeaveCue(): void {
         for (const [other, timer] of this.pendingLeaves) {
             if (this.participantIds.has(other)) continue;
             window.clearTimeout(timer);

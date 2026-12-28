@@ -12,6 +12,47 @@ import { _t } from "./languageHandler";
 import { getUserLanguage } from "./i18n/settings";
 import { getUserTimezone } from "./TimezoneHandler";
 
+/** Date formatters made so far, by locale and options. */
+const dateTimeFormats = new Map<string, Intl.DateTimeFormat>();
+
+/** How long the system time zone is trusted before it is read again. */
+const SYSTEM_TIME_ZONE_TTL_MS = 1000;
+let systemTimeZone: string | undefined;
+let systemTimeZoneReadAt = -Infinity;
+
+/**
+ * The system time zone, read at most once a second. Reading it makes a formatter, which costs as much as the cache
+ * saves, but it can change while the app is open.
+ */
+function getSystemTimeZone(): string | undefined {
+    const now = Date.now();
+    // Also read it again if the clock went backwards, which a time zone or clock change can cause.
+    if (now < systemTimeZoneReadAt || now - systemTimeZoneReadAt >= SYSTEM_TIME_ZONE_TTL_MS) {
+        systemTimeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+        systemTimeZoneReadAt = now;
+    }
+    return systemTimeZone;
+}
+
+/**
+ * A date formatter for a locale and options, made once and then reused. Making one is far slower than formatting a
+ * date with it, and a timeline formats several dates for every message it draws.
+ */
+function dateTimeFormat(locale: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+    // Options come from the literals below, so the same options always give the same key. A formatter without a time
+    // zone keeps the system zone it was made in, so that zone is part of the key, and the formatter is made in the
+    // zone its key names: the system may have changed zone since it was last read.
+    const systemZone = options.timeZone === undefined ? getSystemTimeZone() : undefined;
+    const zone = options.timeZone ?? `system:${systemZone}`;
+    const key = `${locale}|${zone}|${JSON.stringify(options)}`;
+    let format = dateTimeFormats.get(key);
+    if (!format) {
+        format = new Intl.DateTimeFormat(locale, systemZone ? { ...options, timeZone: systemZone } : options);
+        dateTimeFormats.set(key, format);
+    }
+    return format;
+}
+
 export { formatSeconds } from "@element-hq/web-shared-components";
 
 export const MINUTE_MS = 60000;
@@ -24,8 +65,8 @@ export const DAY_MS = HOUR_MS * 24;
  */
 export function getDaysArray(weekday: Intl.DateTimeFormatOptions["weekday"] = "short"): string[] {
     const sunday = 1672574400000; // 2023-01-01 12:00 UTC
-    const dateTimeFormat = new Intl.DateTimeFormat(getUserLanguage(), { weekday, timeZone: "UTC" });
-    return [...Array(7).keys()].map((day) => dateTimeFormat.format(sunday + day * DAY_MS));
+    const format = dateTimeFormat(getUserLanguage(), { weekday, timeZone: "UTC" });
+    return [...Array(7).keys()].map((day) => format.format(sunday + day * DAY_MS));
 }
 
 // XXX: Ideally we could just specify `hour12: boolean` but it has issues on Chrome in the `en` locale
@@ -57,7 +98,7 @@ export function formatDate(date: Date, showTwelveHour = false, locale?: string):
         return formatTime(date, showTwelveHour, _locale);
     } else if (now.getTime() - date.getTime() < 6 * DAY_MS) {
         // Time is within the last 6 days (or in the future)
-        return new Intl.DateTimeFormat(_locale, {
+        return dateTimeFormat(_locale, {
             ...getTwelveHourOptions(showTwelveHour),
             weekday: "short",
             hour: "numeric",
@@ -65,7 +106,7 @@ export function formatDate(date: Date, showTwelveHour = false, locale?: string):
             timeZone: getUserTimezone(),
         }).format(date);
     } else if (now.getFullYear() === date.getFullYear()) {
-        return new Intl.DateTimeFormat(_locale, {
+        return dateTimeFormat(_locale, {
             ...getTwelveHourOptions(showTwelveHour),
             weekday: "short",
             month: "short",
@@ -86,7 +127,7 @@ export function formatDate(date: Date, showTwelveHour = false, locale?: string):
  * @param locale - the locale string to use, in BCP 47 format, defaulting to user's selected application locale
  */
 export function formatFullDateNoTime(date: Date, locale?: string): string {
-    return new Intl.DateTimeFormat(locale ?? getUserLanguage(), {
+    return dateTimeFormat(locale ?? getUserLanguage(), {
         weekday: "short",
         month: "short",
         day: "numeric",
@@ -106,7 +147,7 @@ export function formatFullDateNoTime(date: Date, locale?: string): string {
  * @param locale - the locale string to use, in BCP 47 format, defaulting to user's selected application locale
  */
 export function formatFullDate(date: Date, showTwelveHour = false, showSeconds = true, locale?: string): string {
-    return new Intl.DateTimeFormat(locale ?? getUserLanguage(), {
+    return dateTimeFormat(locale ?? getUserLanguage(), {
         ...getTwelveHourOptions(showTwelveHour),
         weekday: "short",
         month: "short",
@@ -130,7 +171,7 @@ export function formatFullDate(date: Date, showTwelveHour = false, showSeconds =
  * @param locale - the locale string to use, in BCP 47 format, defaulting to user's selected application locale
  */
 export function formatFullTime(date: Date, showTwelveHour = false, locale?: string): string {
-    return new Intl.DateTimeFormat(locale ?? getUserLanguage(), {
+    return dateTimeFormat(locale ?? getUserLanguage(), {
         ...getTwelveHourOptions(showTwelveHour),
         hour: "numeric",
         minute: "2-digit",
@@ -150,7 +191,7 @@ export function formatFullTime(date: Date, showTwelveHour = false, locale?: stri
  * @param locale - the locale string to use, in BCP 47 format, defaulting to user's selected application locale
  */
 export function formatTime(date: Date, showTwelveHour = false, locale?: string): string {
-    return new Intl.DateTimeFormat(locale ?? getUserLanguage(), {
+    return dateTimeFormat(locale ?? getUserLanguage(), {
         ...getTwelveHourOptions(showTwelveHour),
         hour: "numeric",
         minute: "2-digit",
@@ -160,7 +201,7 @@ export function formatTime(date: Date, showTwelveHour = false, locale?: string):
 
 /** The calendar day a date falls on in the user's time zone, as `YYYY-MM-DD`, for comparing days. */
 function calendarDay(date: Date): string {
-    return new Intl.DateTimeFormat("en-CA", {
+    return dateTimeFormat("en-CA", {
         year: "numeric",
         month: "2-digit",
         day: "2-digit",
@@ -190,7 +231,7 @@ export function formatMessageSentTime(
     if (day === calendarDay(now)) return time;
     if (day === calendarDay(new Date(now.getTime() - DAY_MS))) return _t("time|yesterday_at", { time });
     // A whole, unambiguous date: two-digit day and month and the full year, in the locale's order.
-    const fullDate = new Intl.DateTimeFormat(_locale, {
+    const fullDate = dateTimeFormat(_locale, {
         day: "2-digit",
         month: "2-digit",
         year: "numeric",
@@ -274,7 +315,7 @@ export function formatFullDateNoDayISO(date: Date): string {
  * @param locale - the locale string to use, in BCP 47 format, defaulting to user's selected application locale
  */
 export function formatFullDateNoDayNoTime(date: Date, locale?: string): string {
-    return new Intl.DateTimeFormat(locale ?? getUserLanguage(), {
+    return dateTimeFormat(locale ?? getUserLanguage(), {
         year: "numeric",
         month: "numeric",
         day: "numeric",
@@ -296,7 +337,7 @@ export function formatRelativeTime(date: Date, showTwelveHour = false, locale?: 
     if (withinCurrentDay(date, now)) {
         return formatTime(date, showTwelveHour, _locale);
     }
-    return new Intl.DateTimeFormat(_locale, {
+    return dateTimeFormat(_locale, {
         month: "short",
         day: "numeric",
         year: withinCurrentYear(date, now) ? undefined : "numeric",
@@ -355,7 +396,7 @@ export function formatPreciseDuration(durationMs: number): string {
  * @returns {string} formattedDate
  */
 export const formatLocalDateShort = (timestamp: number, locale?: string): string =>
-    new Intl.DateTimeFormat(locale ?? getUserLanguage(), {
+    dateTimeFormat(locale ?? getUserLanguage(), {
         day: "2-digit",
         month: "2-digit",
         year: "2-digit",

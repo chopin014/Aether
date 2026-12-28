@@ -33,6 +33,7 @@ import RoomAvatar from "../components/views/avatars/RoomAvatar";
 import { ModuleNotificationDecoration } from "../modules/components/ModuleNotificationDecoration";
 import Login from "../Login.ts";
 import { startOAuthLogin } from "../utils/oauth/authorize.ts";
+import { provisionalServerConfig, setPendingServerConfigCheck } from "../utils/ServerConfigCheck.ts";
 
 // oxlint-disable-next-line node/no-process-env
 logger.log(`Application is running in ${process.env.NODE_ENV} mode`);
@@ -104,14 +105,35 @@ export async function loadApp(urlParams: URLParams, matrixChatRef: React.Ref<Mat
 
     platform?.startUpdater();
 
-    // Don't bother loading the app until the config is verified
-    const config = await verifyServerConfig();
-    const snakedConfig = new SnakedObject<IConfigOptions>(config);
-
-    // Before we continue, let's see if we're supposed to do an SSO redirect
-    const [userId] = await Lifecycle.getStoredSessionOwner();
-    const hasPossibleToken = !!userId;
     const isReturningFromSso = !!urlParams.legacy_sso || !!urlParams.oauth2;
+    let config: IConfigOptions;
+    let hasPossibleToken: boolean;
+    const provisional =
+        !isReturningFromSso && hasSignedInSession() ? provisionalServerConfig(SdkConfig.get()) : undefined;
+    if (provisional) {
+        // Someone signed in opens their chats straight away: their session has its own homeserver, so nothing they
+        // see first waits on asking the default server about itself. That check still runs, in the background, and
+        // anything offering to sign in waits for it (see serverConfigChecked).
+        SdkConfig.add({ validated_server_config: provisional });
+        config = SdkConfig.get();
+        hasPossibleToken = true;
+        setPendingServerConfigCheck(
+            verifyServerConfig().then(
+                (checked) => checked.validated_server_config,
+                (e) => {
+                    logger.warn("Could not check the default homeserver's configuration", e);
+                    return undefined;
+                },
+            ),
+        );
+    } else {
+        // Don't bother loading the app until the config is verified
+        config = await verifyServerConfig();
+        // Before we continue, let's see if we're supposed to do an SSO redirect
+        const [userId] = await Lifecycle.getStoredSessionOwner();
+        hasPossibleToken = !!userId;
+    }
+    const snakedConfig = new SnakedObject<IConfigOptions>(config);
     const ssoRedirects = config.sso_redirect_options || {};
     let autoRedirect = ssoRedirects.immediate === true;
     // XXX: This path matching is a bit brittle, but better to do it early instead of in the app code.
@@ -157,6 +179,24 @@ export async function loadApp(urlParams: URLParams, matrixChatRef: React.Ref<Mat
             />
         </StrictMode>
     );
+}
+
+/**
+ * Whether this device has a session that is signed in, as far as can be told without reading its tokens: the same
+ * test as {@link Lifecycle.getStoredSessionOwner} for any session since `mx_has_access_token` was introduced. A session
+ * logged out by its server is left out: signing in again needs what the server says about itself.
+ */
+function hasSignedInSession(): boolean {
+    try {
+        return (
+            !!localStorage.getItem("mx_hs_url") &&
+            !!localStorage.getItem("mx_user_id") &&
+            localStorage.getItem("mx_has_access_token") === "true" &&
+            !Lifecycle.isSoftLogout()
+        );
+    } catch {
+        return false;
+    }
 }
 
 async function verifyServerConfig(): Promise<IConfigOptions> {

@@ -8,7 +8,7 @@ Please see LICENSE files in the repository root for full details.
 // @vitest-environment happy-dom
 // @vitest-environment-options {"url": "https://app.element.io/#/room/#room:server"}
 
-import { vi, describe, it, expect, afterAll, beforeEach } from "vitest";
+import { vi, describe, it, expect, afterAll, afterEach, beforeEach } from "vitest";
 import fetchMock from "@fetch-mock/vitest";
 import { MatrixClient } from "matrix-js-sdk/src/matrix";
 import { mockPlatformPeg, unmockPlatformPeg } from "test-utils";
@@ -18,6 +18,7 @@ import { type RefCallback } from "react";
 import { loadApp } from "./app.tsx";
 import SdkConfig from "../SdkConfig.ts";
 import PlatformPeg from "../PlatformPeg.ts";
+import { serverConfigChecked, setPendingServerConfigCheck } from "../utils/ServerConfigCheck.ts";
 import type MatrixChat from "../components/structures/MatrixChat.tsx";
 
 const defaultConfig = {
@@ -108,6 +109,67 @@ describe("sso_redirect_options", () => {
             SdkConfig.put({ default_server_config: { "m.homeserver": { base_url: "banana" } } });
             await expect(loadApp({}, vi.fn() as RefCallback<MatrixChat>)).rejects.toThrow();
             expect(fetchMock.callHistory.called("https://synapse/_matrix/client/v1/auth_metadata")).toBe(false);
+        });
+
+        describe("with a signed-in session", () => {
+            beforeEach(() => {
+                localStorage.setItem("mx_hs_url", "https://session.example");
+                localStorage.setItem("mx_user_id", "@alice:session.example");
+                localStorage.setItem("mx_has_access_token", "true");
+                SdkConfig.put({
+                    default_server_config: {
+                        "m.homeserver": { base_url: "https://synapse/", server_name: "matrix.org" },
+                    },
+                });
+            });
+
+            afterEach(() => {
+                localStorage.clear();
+                setPendingServerConfigCheck(undefined);
+            });
+
+            it("starts the app before the default server answers, and checks it in the background", async () => {
+                const versions = Promise.withResolvers<{ versions: string[] }>();
+                fetchMock.get("https://synapse/_matrix/client/versions", () => versions.promise);
+                fetchMock.get("https://synapse/_matrix/client/v1/auth_metadata", makeDelegatedAuthMetadata(issuer));
+
+                await loadApp({}, vi.fn() as RefCallback<MatrixChat>);
+                expect(SdkConfig.get("validated_server_config")).toEqual({
+                    hsUrl: "https://synapse",
+                    hsName: "matrix.org",
+                    hsNameIsDifferent: true,
+                    isUrl: "",
+                    isDefault: true,
+                    isNameResolvable: true,
+                    warning: "",
+                });
+
+                versions.resolve({ versions: ["v1.1", "v1.15"] });
+                await serverConfigChecked();
+                expect(SdkConfig.get("validated_server_config")).toEqual(
+                    expect.objectContaining({
+                        hsUrl: "https://synapse",
+                        delegatedAuthentication: expect.objectContaining({ issuer }),
+                    }),
+                );
+            });
+
+            it("waits for the default server when the session was logged out by its server", async () => {
+                localStorage.setItem("mx_soft_logout", "true");
+                const versions = Promise.withResolvers<{ versions: string[] }>();
+                fetchMock.get("https://synapse/_matrix/client/versions", () => versions.promise);
+                fetchMock.get("https://synapse/_matrix/client/v1/auth_metadata", makeDelegatedAuthMetadata(issuer));
+
+                let loaded = false;
+                const loading = loadApp({}, vi.fn() as RefCallback<MatrixChat>).then(() => (loaded = true));
+                await vi.waitFor(() =>
+                    expect(fetchMock.callHistory.called("https://synapse/_matrix/client/versions")).toBe(true),
+                );
+                expect(loaded).toBe(false);
+                versions.resolve({ versions: ["v1.1", "v1.15"] });
+                await loading;
+                expect(SdkConfig.get("validated_server_config")?.delegatedAuthentication).toBeDefined();
+            });
         });
     });
 });

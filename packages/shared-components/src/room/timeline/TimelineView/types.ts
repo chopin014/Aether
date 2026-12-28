@@ -305,6 +305,17 @@ export interface TimelineViewProps {
      * again.
      */
     execution?: TimelineViewExecution;
+    /**
+     * Whether what follows the first placement waits for a task after the timeline is first shown: telling the view
+     * model that the reader is placed, and drawing the buttons over the timeline. The placed rows are shown at once
+     * either way. Omitted, it all happens before the first paint.
+     */
+    settleAfterPaint?: boolean;
+    /**
+     * Whether the first rows are drawn by a render that React can split into short tasks, rather than in one go in the
+     * task that published them. Later snapshots are drawn as they are published. Omitted, the first rows are too.
+     */
+    deferFirstRows?: boolean;
 }
 
 /**

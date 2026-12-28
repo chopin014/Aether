@@ -38,12 +38,14 @@ Please see LICENSE files in the repository root for full details.
 
 import {
     type MatrixClient,
+    type IContent,
     type MatrixEvent,
     ClientEvent,
     EventType,
     type Room,
     RoomEvent,
     RoomStateEvent,
+    RoomType,
     SyncState,
 } from "matrix-js-sdk/src/matrix";
 import { KnownMembership } from "matrix-js-sdk/src/types";
@@ -59,10 +61,12 @@ import {
     MSC3575_STATE_KEY_ME,
     SlidingSync,
     SlidingSyncEvent,
+    type SlidingSyncResume,
     SlidingSyncState,
     type SlidingSyncSnapshot,
 } from "matrix-js-sdk/src/sliding-sync";
 import { logger } from "matrix-js-sdk/src/logger";
+import { DEFAULT_EXPIRE_DURATION } from "matrix-js-sdk/src/matrixrtc";
 import { sleep } from "matrix-js-sdk/src/utils";
 
 import SettingsStore from "./settings/SettingsStore";
@@ -89,7 +93,12 @@ import {
     requiredStateIncludes,
 } from "./sliding-sync/RoomStateDemands";
 import { SlidingSyncCache } from "./sliding-sync/SlidingSyncCache";
+import { type AnsweredLists, type ResumeCheckpoint, type ResumeContext } from "./sliding-sync/ResumeCheckpoint";
+import { ResumeSession } from "./sliding-sync/ResumeSession";
+import { CheckpointResponses } from "./sliding-sync/CheckpointResponses";
+import { HistoryAnchorRepair } from "./sliding-sync/HistoryAnchorRepair";
 import { NotificationCountEngine } from "./sliding-sync/notification-counts/NotificationCountEngine";
+import { markStartup } from "./performance/StartupTimings";
 
 // how long to long poll for
 const SLIDING_SYNC_TIMEOUT_MS = 20 * 1000;
@@ -97,6 +106,10 @@ const SLIDING_SYNC_TIMEOUT_MS = 20 * 1000;
 // Most rooms are listed with only their latest event: enough for the room list, and small enough to list every room
 // quickly. The rooms someone is most likely to open next get more, through the "recent" lists and subscriptions.
 const LIST_TIMELINE_LIMIT = 1;
+
+// The last events of a voice channel are mostly people joining and leaving its call. The server sends the member of each
+// event's sender along, without whom someone in the call is not shown.
+const CALLS_TIMELINE_LIMIT = 10;
 
 // The most recently active rooms are listed with enough history to open them before a subscription returns.
 const RECENT_TIMELINE_LIMIT = 20;
@@ -160,6 +173,17 @@ const sssLists: Record<string, MSC3575List> = {
             not_room_types: ["m.space"],
         },
     },
+    // Voice channels, asked for by themselves from the first request on: homeservers order rooms by their latest message,
+    // and a voice channel seldom has one, so the other lists reach them last while people wait to see who is in a call.
+    calls: {
+        ranges: [[0, 49]],
+        timeline_limit: CALLS_TIMELINE_LIMIT,
+        required_state: CATALOG_STATE,
+        filters: {
+            is_invite: false,
+            room_types: [RoomType.UnstableCall, RoomType.ElementVideo],
+        },
+    },
     spaces: {
         ranges: [[0, 10]],
         timeline_limit: 0, // we don't care about the most recent message for spaces
@@ -203,8 +227,51 @@ const sssLists: Record<string, MSC3575List> = {
     },
 };
 
+/**
+ * A session's saved rows adopted for a resumable start: the cache, the snapshot to show and, if the rows matched,
+ * the checkpoint to resume from. Built once, before the manager is set up, and used once.
+ */
+export interface ResumeAdoption {
+    client: MatrixClient;
+    cache: SlidingSyncCache;
+    context: ResumeContext;
+    snapshot: SlidingSyncSnapshot | null;
+    /** Absent when nothing matched: the connection starts without a position and earns its first checkpoint. */
+    checkpoint?: ResumeCheckpoint;
+    /** The owner generation the adoption belongs to. */
+    generation: number;
+}
+
 /** Lists whose range stays at its first page while the others grow to every room. */
 const FIXED_LISTS = new Set(["recent"]);
+
+/** Lists whose whole first page is part of the first request, even of a start that opens a room. */
+const FIRST_LISTS = new Set(["calls"]);
+
+/** The most rooms with an ongoing call shown with the first ones saved: each takes time from the first drawing. */
+const MAX_CALLS_SHOWN_FIRST = 20;
+
+/** Whether a call membership is of someone who has not left and whose membership has not expired. */
+function isInCall(content: IContent | undefined, sentAt: number): boolean {
+    // Saved events are not checked when they are read, so one may lack its content.
+    const { application, created_ts: createdTs, expires } = content ?? {};
+    if (!application) return false;
+    return (createdTs ?? sentAt) + (expires ?? DEFAULT_EXPIRE_DURATION) > Date.now();
+}
+
+/** The saved rooms with someone in a call as far as this device knows, the most recently active first. */
+function roomsInCall(rooms: Record<string, MSC3575RoomData>): string[] {
+    return Object.entries(rooms)
+        .filter(([, data]) =>
+            data.required_state?.some(
+                (event) =>
+                    event.type === EventType.GroupCallMemberPrefix && isInCall(event.content, event.origin_server_ts),
+            ),
+        )
+        .sort(([, a], [, b]) => (b.bump_stamp ?? 0) - (a.bump_stamp ?? 0))
+        .slice(0, MAX_CALLS_SHOWN_FIRST)
+        .map(([roomId]) => roomId);
+}
 
 export type PartialSlidingSyncRequest = {
     filters?: MSC3575Filter;
@@ -346,6 +413,8 @@ export class SlidingSyncManager {
     private readQueue: Array<() => void> = [];
     private flushQueued = false;
     private flushTimer?: ReturnType<typeof setTimeout>;
+    // Whether subscriptions changed while the server was working out an answer; see flush.
+    private flushHeld = false;
     // The Space whose channels are subscribed, the rooms met walking its tree, and the Space asked for before the
     // connection existed.
     private activeSpaceId?: string;
@@ -369,6 +438,9 @@ export class SlidingSyncManager {
     // Rooms the response being applied has data for, published once it has been applied.
     private readonly arrivingLiveRooms = new Set<string>();
     private readonly leftWhileAway = new Set<string>();
+    // The rooms of the validated base a resumed connection continues from, fixed before the SDK takes any of them.
+    // An answer without one of them says nothing about it: the server sends only what changed.
+    private savedBase: ReadonlySet<string> = new Set();
     // Told when it changes whether a room may still arrive or has, such as for a channel opened before it arrived.
     private readonly arrivalListeners = new Set<() => void>();
     // What is held while sync applies a batch of rooms, such as the Space store working out every Space's rooms once
@@ -394,20 +466,35 @@ export class SlidingSyncManager {
 
     // What this device keeps of the session's rooms, shown at the next start before the server answers.
     private cache?: SlidingSyncCache;
-    // A cache whose saved rooms are already being read, before the client is set up, and that read.
+    // A cache whose saved rooms are already being read, before the client is set up.
     private prefetched?: {
         client: MatrixClient;
         cache: SlidingSyncCache;
-        snapshot: Promise<SlidingSyncSnapshot | null>;
     };
+    // The saved rows adopted for a resumable start, used by the next setup.
+    private adoption?: ResumeAdoption;
     private detachCache?: () => void;
+    // The resumable connection's starting point, once its cache is attached.
+    private resumeStart?: {
+        client: MatrixClient;
+        slidingSync: SlidingSync;
+        resume: SlidingSyncResume;
+        historyRepair: HistoryAnchorRepair;
+    };
+    // The cache being let go, whose last write a shutdown waits for.
+    private cacheDisposal?: Promise<void>;
     private countEngine?: NotificationCountEngine;
 
     public static get instance(): SlidingSyncManager {
         return SlidingSyncManager.internalInstance;
     }
 
-    private configure(client: MatrixClient, proxyUrl: string, initialRoomId?: string): SlidingSync {
+    private configure(
+        client: MatrixClient,
+        proxyUrl: string,
+        initialRoomId?: string,
+        savedLists?: AnsweredLists,
+    ): SlidingSync {
         this.detachCache?.();
         this.detachCache = undefined;
         this.cancelInitialPreparations?.();
@@ -453,19 +540,36 @@ export class SlidingSyncManager {
         this.failures = 0;
         this.forgotten = 0;
         this.leftWhileAway.clear();
+        this.savedBase = new Set();
         this.spaceTree = new Set();
         this.spaceChannels = new Set();
         this.stopFollowingSpaceTree();
         if (this.flushTimer !== undefined) clearTimeout(this.flushTimer);
         this.flushTimer = undefined;
         this.flushQueued = false;
+        this.flushHeld = false;
         // The client applies retention only if the setting was on when it was created, as it is now.
         this.profiles = roomStateProfiles({ retention: SettingsStore.getValue("feature_retention") });
         // create the set of lists we will use.
         const lists = new Map();
         for (const listName in sssLists) {
+            if (savedLists) {
+                // A resumed connection asks again for the ranges its checkpoint was answered with, even for a deep
+                // link: the server sends only what changed in them. The fixed list keeps its one range.
+                const saved = savedLists[listName]?.ranges[0];
+                const definition = this.listDefinition(listName);
+                lists.set(listName, {
+                    ...definition,
+                    ranges: FIXED_LISTS.has(listName) || !saved ? definition.ranges : [[0, saved[1]]],
+                });
+                continue;
+            }
+            if (FIRST_LISTS.has(listName)) {
+                lists.set(listName, this.listDefinition(listName));
+                continue;
+            }
             // A resolved destination takes priority over background room discovery on the first response.
-            if (initialRoomId?.startsWith("!")) break;
+            if (initialRoomId?.startsWith("!")) continue;
             lists.set(listName, {
                 ...this.listDefinition(listName),
                 ranges: [[0, 0]],
@@ -612,7 +716,7 @@ export class SlidingSyncManager {
                     continue;
                 const expanded = preparation.phase === "expanding" && preparation.received;
                 this.settleInitialTimeline(roomId, expanded);
-                if (!response.rooms[roomId]) this.bootstrapRooms.delete(roomId);
+                if (!response.rooms[roomId] && !this.isSavedBase(roomId)) this.bootstrapRooms.delete(roomId);
             }
             if (this.initialTimelines.size === 0) cancel();
         };
@@ -647,16 +751,41 @@ export class SlidingSyncManager {
             this.flushQueued = true;
             queueMicrotask(() => {
                 this.flushQueued = false;
-                if (this.slidingSync) this.applySubscriptions(this.slidingSync);
+                this.flush();
             });
             return;
         }
         if (this.flushQueued || this.flushTimer !== undefined) return;
         this.flushTimer = setTimeout(() => {
             this.flushTimer = undefined;
-            if (this.slidingSync) this.applySubscriptions(this.slidingSync);
+            this.flush();
         }, SUBSCRIPTION_BATCH_MS);
     };
+
+    /**
+     * Apply subscription changes, but not while the server is working out an answer. A change cancels the request, so
+     * changes that follow each other, as at the start, would keep putting its answer off. They go with the next request
+     * instead, unless someone waits for a room that has no subscription yet. The first request brings the whole start,
+     * so only an opened room with nothing to show is worth sending that again.
+     */
+    private flush(): void {
+        const slidingSync = this.slidingSync;
+        if (!slidingSync) return;
+        const subscribed = slidingSync.aetherAnswerDue ? slidingSync.getRoomSubscriptions() : undefined;
+        const waitedFor = [this.viewLease?.roomId, ...this.callLeases.keys()].some(
+            (roomId) =>
+                roomId && !subscribed?.has(roomId) && (this.answeredConnection || !this.client?.getRoom(roomId)),
+        );
+        this.flushHeld = !!subscribed && !waitedFor;
+        if (!this.flushHeld) this.applySubscriptions(slidingSync);
+    }
+
+    /** Apply the changes held while the server worked out an answer, now that it came or failed. */
+    private releaseHeldFlush(): void {
+        if (!this.flushHeld) return;
+        this.flushHeld = false;
+        if (this.slidingSync) this.applySubscriptions(this.slidingSync);
+    }
 
     /**
      * The subscription a room should have: its profile, from what it is and why it is subscribed, with any demanded
@@ -971,7 +1100,8 @@ export class SlidingSyncManager {
                 }
                 // Only an answer to a request that asked about the room says anything about it.
                 if (!slidingSync.getRequestForResponse(response)?.roomSubscriptions.has(roomId)) return;
-                if (response.rooms?.[roomId]) return;
+                // A saved room the server did not send is unchanged: it is shown once its saved data is applied.
+                if (response.rooms?.[roomId] || this.isSavedBase(roomId)) return;
                 // The server has answered this subscription without the room. Stop asking for its history.
                 logger.log("SlidingSync setRoomVisible: the server did not send", roomId);
                 this.absentRooms.add(roomId);
@@ -1063,6 +1193,17 @@ export class SlidingSyncManager {
             whenReady: (timeoutMs) => (isReady() ? Promise.resolve() : demand.whenReady(timeoutMs)),
             release: () => demand.release(),
         };
+    }
+
+    /**
+     * How many more selectors the state demanded of a room may add to its subscription before that state no longer
+     * fits, counting what open demands and state still asked for after release already add. A reader that needs more
+     * asks for it a part at a time, as earlier parts are let go.
+     * @param roomId - The room.
+     */
+    public demandedSelectorsLeft(roomId: string): number {
+        const used = this.demandedAdditions(roomId, this.profileNameFor(roomId)).size;
+        return Math.max(0, MAX_DEMANDED_SELECTORS_PER_ROOM - used);
     }
 
     /**
@@ -1177,6 +1318,14 @@ export class SlidingSyncManager {
     }
 
     /**
+     * Whether a room is in the saved base a resumed connection continues from, and not known to be left: the server
+     * leaving it out of an answer means it did not change, not that it is gone.
+     */
+    private isSavedBase(roomId: string): boolean {
+        return this.savedBase.has(roomId) && !this.leftWhileAway.has(roomId);
+    }
+
+    /**
      * Whether a room this device saved turned out to be one the user left, or was removed from, while it was away.
      * @param roomId - The room.
      */
@@ -1231,6 +1380,13 @@ export class SlidingSyncManager {
         return end;
     }
 
+    /** Whether rooms this device saved still wait to be put in place. */
+    private hasSavedRoomsLeft(): boolean {
+        for (const roomId of this.savedBase) if (this.slidingSync?.hasSavedRoom(roomId)) return true;
+        return false;
+    }
+
+    /** Hold what is worked out from every room, ending the holds before, which lets what they kept back run. */
     private beginResponseHolds(): void {
         this.endResponseHolds();
         this.releaseResponseHolds = this.startRoomBatchHolds();
@@ -1377,7 +1533,7 @@ export class SlidingSyncManager {
             if (!subscription) continue;
             if (this.client?.getRoom(roomId)) {
                 this.stateDemands.answered(roomId, keptCurrent(roomId, subscription.required_state ?? []));
-            } else if (!response.rooms?.[roomId]) {
+            } else if (!response.rooms?.[roomId] && !this.isSavedBase(roomId)) {
                 // Sliding sync serves only rooms the user is in.
                 this.stateDemands.absent(roomId);
             }
@@ -1400,6 +1556,32 @@ export class SlidingSyncManager {
 
     private notifyArrivals(): void {
         for (const listener of this.arrivalListeners) listener();
+    }
+
+    /**
+     * Ask for the members of a call who are not known yet. The server says who is in each call, but only sends the
+     * members behind a room's latest events, and nobody is shown in a call before they are known to be in its room.
+     */
+    private readUnknownCallers(response: MSC3575SlidingSyncResponse): void {
+        const client = this.client;
+        if (!client) return;
+        for (const [roomId, data] of Object.entries(response.rooms ?? {})) {
+            const events = [...(data.required_state ?? []), ...(data.timeline ?? [])];
+            if (!events.some((event) => event.type === EventType.GroupCallMemberPrefix)) continue;
+            const room = client.getRoom(roomId);
+            if (!room) continue;
+            const unknown = new Set<string>();
+            for (const event of room.currentState.getStateEvents(EventType.GroupCallMemberPrefix)) {
+                const sender = event.getSender();
+                if (sender && !room.getMember(sender) && isInCall(event.getContent(), event.getTs()))
+                    unknown.add(sender);
+            }
+            for (const stateKey of unknown) {
+                this.readRoomState(client, roomId, { type: EventType.RoomMember, stateKey }).catch((error) =>
+                    logger.warn(`SlidingSync: could not read who is in the call in ${roomId}`, error),
+                );
+            }
+        }
     }
 
     /** Redacting a child event, even locally, or cancelling a local redaction, changes it in place. */
@@ -1430,11 +1612,19 @@ export class SlidingSyncManager {
                     this.notifyArrivals();
                 }
                 this.scheduleSpaceTreeRead();
+                this.releaseHeldFlush();
             }
         } else if (state === SlidingSyncState.Complete) {
             this.applyingSince = undefined;
+            // The answer's rooms are in place. Its receipts and typing still wait for the saved rooms they belong to,
+            // which can be most of the account on a resumed start: what the answer brought shows before that.
+            if (this.hasSavedRoomsLeft()) this.beginResponseHolds();
+            this.releaseHeldFlush();
             this.publishLiveRooms();
-            if (response) this.settleDiscoveries(response as MSC3575SlidingSyncResponse);
+            if (response) {
+                this.settleDiscoveries(response as MSC3575SlidingSyncResponse);
+                this.readUnknownCallers(response as MSC3575SlidingSyncResponse);
+            }
             if (this.spaceTreeTimer !== undefined) clearTimeout(this.spaceTreeTimer);
             this.spaceTreeTimer = undefined;
             if (this.listsCoverAccount && this.slidingSync && this.listsOutgrown(this.slidingSync)) {
@@ -1459,7 +1649,7 @@ export class SlidingSyncManager {
         for (const roomId of this.discoveries) {
             if (!asked.has(roomId)) continue;
             this.discoveries.delete(roomId);
-            if (!this.client?.getRoom(roomId)) this.unsuppliedRooms.add(roomId);
+            if (!this.client?.getRoom(roomId) && !this.isSavedBase(roomId)) this.unsuppliedRooms.add(roomId);
             this.spaceTreeChanged = true;
         }
     }
@@ -1468,13 +1658,23 @@ export class SlidingSyncManager {
      * The channels to subscribe, of a Space's: those the lists do not keep up to date. A known channel holds a
      * subscription until the lists cover the account, other than one the user is invited to or knocked on, which
      * the invites list has. A channel nobody has seen is asked about once, a few at a time, as sliding sync serves
-     * no room the user has never been in. At most {@link MAX_CHANNEL_INTERESTS}, in the Space's order.
+     * no room the user has never been in. At most {@link MAX_CHANNEL_INTERESTS}: voice channels first, then the rest,
+     * each in the Space's order.
      * @param candidates - The Space's channels, in its order.
      */
     private channelInterests(candidates: Iterable<string>): Set<string> {
+        // Known voice channels come first, so that in a Space with more channels than are subscribed, who is in its
+        // calls is confirmed as it opens rather than once the lists reach those channels.
+        const voice: string[] = [];
+        const others: string[] = [];
+        for (const roomId of candidates) {
+            const room = this.client?.getRoom(roomId);
+            if (room?.isCallRoom() || room?.isElementVideoRoom()) voice.push(roomId);
+            else others.push(roomId);
+        }
         const interests = new Set<string>();
         let discovering = 0;
-        for (const roomId of candidates) {
+        for (const roomId of [...voice, ...others]) {
             if (interests.size >= MAX_CHANNEL_INTERESTS) break;
             const room = this.client?.getRoom(roomId);
             if (room) {
@@ -1720,6 +1920,7 @@ export class SlidingSyncManager {
                 slidingSync.off(SlidingSyncEvent.Lifecycle, lifecycle);
                 // The open Space's channels the lists now cover need no subscription of their own.
                 this.listsCoverAccount = true;
+                markStartup("account_current");
                 // Every room is known: history may now be fetched to make their counts exact.
                 this.countEngine?.allowRecovery();
                 this.notifyArrivals();
@@ -1744,8 +1945,15 @@ export class SlidingSyncManager {
         client: MatrixClient,
         initialRoomId?: string,
         prefetch?: { roomId?: string; spaceId?: string },
+        adoption?: ResumeAdoption,
     ): Promise<SlidingSync | undefined> {
-        const slidingSync = this.configure(client, client.baseUrl, initialRoomId);
+        // Used by the cache set-up and the snapshot loader, only for the client it was made for.
+        this.adoption = adoption;
+        // A connection resumed from a checkpoint continues with its saved lists, and its saved rooms stand until the
+        // server says otherwise.
+        const resumed = adoption?.client === client && !adoption.cache.isClosed ? adoption.checkpoint : undefined;
+        const slidingSync = this.configure(client, client.baseUrl, initialRoomId, resumed?.lists);
+        if (resumed) this.savedBase = new Set(Object.keys(adoption?.snapshot?.rooms ?? {}));
         this.roomsShownFirst = [initialRoomId, prefetch?.roomId, prefetch?.spaceId].filter(
             (roomId): roomId is string => !!roomId?.startsWith("!"),
         );
@@ -1779,7 +1987,7 @@ export class SlidingSyncManager {
                 slidingSync.off(SlidingSyncEvent.Lifecycle, onFirstResponse);
                 if (this.slidingSync !== slidingSync) return;
                 for (const roomId of hinted) {
-                    if (response.rooms?.[roomId]) continue;
+                    if (response.rooms?.[roomId] || this.isSavedBase(roomId)) continue;
                     this.bootstrapRooms.delete(roomId);
                     this.expectedSpaces.delete(roomId);
                     this.leases.cancelPrefetch(roomId);
@@ -1802,7 +2010,8 @@ export class SlidingSyncManager {
         this.applySubscriptions(slidingSync);
         this.attachCache(client, slidingSync);
         logger.info("Simplified Sliding Sync activated at", client.baseUrl);
-        void this.startSpidering(slidingSync, SPIDER_BATCH_SIZE, SPIDER_GAP_MS, true);
+        // A resumed connection's lists only grow where the account outgrew them.
+        void this.startSpidering(slidingSync, SPIDER_BATCH_SIZE, SPIDER_GAP_MS, !resumed);
         return slidingSync;
     }
 
@@ -1814,20 +2023,64 @@ export class SlidingSyncManager {
     public snapshotLoader(client: MatrixClient): (() => Promise<SlidingSyncSnapshot | null>) | undefined {
         const cache = this.cache;
         if (!cache || this.client !== client) return undefined;
-        // A read started early is used once; a later start reads afresh. One made for another client is let go.
-        const prefetched = this.prefetched?.cache === cache ? this.prefetched.snapshot : undefined;
+        // An early read is used by the cache that made it. One made for another client is let go.
         if (this.prefetched && this.prefetched.cache !== cache) void this.prefetched.cache.dispose();
         this.prefetched = undefined;
+        // A resumable start shows exactly the rows its checkpoint was validated with, once.
+        const adoption = this.adoption?.cache === cache ? this.adoption : undefined;
+        this.adoption = undefined;
+        let consumed = false;
         return async () => {
-            const read = await (prefetched ?? cache.load());
+            if (consumed) throw new Error("The saved snapshot was already consumed");
+            consumed = true;
+            // Fenced since set-up, and its rows could not be deleted: they are not shown.
+            const [userId, deviceId] = [client.getUserId(), client.getDeviceId()];
+            if (userId && deviceId && ResumeSession.instance.isOrphaned(userId, deviceId)) {
+                if (adoption?.checkpoint) throw new Error("The rows of the saved position are gone");
+                return null;
+            }
+            const read = adoption ? adoption.snapshot : await cache.adopt(undefined);
             // Deleted meanwhile, such as by a logout in another window: nothing saved is shown.
             const snapshot = cache.isClosed ? null : read;
+            // A saved position is never resumed without the rows it was saved with.
+            if (adoption?.checkpoint && !snapshot) throw new Error("The rows of the saved position are gone");
             // Restored rooms show the counts they had, worked out from what was saved with them.
             if (snapshot && this.client === client) this.countEngine?.useSaved(cache.restoredCounts);
-            // The room and Space the app opens at start are shown before the rest.
-            if (snapshot) snapshot.priorityRoomIds = [...this.roomsShownFirst];
+            // Saved profiles go in before any profile change the first response brings is applied over them.
+            if (adoption && cache.restoredProfiles.size > 0) {
+                await client.store.storeUserProfiles(new Map(cache.restoredProfiles));
+            }
+            // The room and Space the app opens at start are shown before the rest, then the calls people are in, so a
+            // voice channel does not look empty until its turn comes.
+            if (snapshot) snapshot.priorityRoomIds = [...this.roomsShownFirst, ...roomsInCall(snapshot.rooms)];
             return snapshot;
         };
+    }
+
+    /**
+     * Adopt the rows read early for a resumable start, checked against the owner's context, before {@link setup}.
+     * Rows that do not match are deleted and the start goes without a position.
+     * @param client - The client about to be set up.
+     * @param context - The owner's frozen context.
+     * @returns The adoption to pass to {@link setup}, or undefined when ownership or the cache was lost meanwhile:
+     *     the plan is cancelled.
+     */
+    public async adoptForResume(client: MatrixClient, context: ResumeContext): Promise<ResumeAdoption | undefined> {
+        const session = ResumeSession.instance;
+        const generation = session.generation;
+        const userId = client.getUserId();
+        const deviceId = client.getDeviceId();
+        if (!userId || !deviceId || session.isOrphaned(userId, deviceId)) return undefined;
+        let cache = this.prefetched?.client === client ? this.prefetched.cache : undefined;
+        if (!cache || cache.isClosed) {
+            if (this.prefetched) void this.prefetched.cache.dispose();
+            cache = new SlidingSyncCache(userId, deviceId);
+            this.prefetched = { client, cache };
+        }
+        const snapshot = await cache.adopt(context);
+        if (!session.isOwner || !session.isCurrent(generation) || cache.isClosed) return undefined;
+        const checkpoint = snapshot ? cache.checkpoint : undefined;
+        return { client, cache, context, snapshot, checkpoint, generation };
     }
 
     /**
@@ -1841,8 +2094,18 @@ export class SlidingSyncManager {
         if (!userId || !deviceId) return;
         // An earlier read nobody used is dropped; the cache in use stays.
         if (this.prefetched && this.prefetched.cache !== this.cache) void this.prefetched.cache.dispose();
+        // Rows a fenced session could not delete are never shown: deleting them is tried again instead.
+        if (ResumeSession.instance.isOrphaned(userId, deviceId)) {
+            this.prefetched = undefined;
+            void ResumeSession.instance
+                .invalidate(userId, deviceId)
+                .catch((error) => logger.warn("SlidingSync: could not delete the rows of a fenced session", error));
+            return;
+        }
         const cache = new SlidingSyncCache(userId, deviceId);
-        this.prefetched = { client, cache, snapshot: cache.load() };
+        // Only read here: the rows are checked once it is known whether this start resumes.
+        void cache.read().catch(() => undefined);
+        this.prefetched = { client, cache };
     }
 
     /**
@@ -1853,11 +2116,8 @@ export class SlidingSyncManager {
     public async hasPrefetchedSnapshot(client: MatrixClient): Promise<boolean> {
         const prefetched = this.prefetched;
         if (!prefetched || prefetched.client !== client) return false;
-        try {
-            return (await prefetched.snapshot) !== null;
-        } catch {
-            return false;
-        }
+        // Only rows that could be shown count: anything else makes the server's answer decide.
+        return prefetched.cache.hasUsableRows();
     }
 
     /** Let go of the saved rooms read before set-up, such as when the client syncs without sliding sync after all. */
@@ -1874,16 +2134,58 @@ export class SlidingSyncManager {
         // An early read for this client is adopted, unless its saved data was deleted meanwhile. One for another
         // client, or a deleted one, is let go.
         let prefetched: SlidingSyncCache | undefined;
-        if (this.prefetched?.client === client && !this.prefetched.cache.isClosed) {
+        if (this.adoption?.client === client && !this.adoption.cache.isClosed) {
+            prefetched = this.adoption.cache;
+        } else if (this.prefetched?.client === client && !this.prefetched.cache.isClosed) {
             prefetched = this.prefetched.cache;
         } else if (this.prefetched) {
             void this.prefetched.cache.dispose();
             this.prefetched = undefined;
         }
         if (previous !== prefetched) void previous?.dispose();
-        this.cache = prefetched ?? (userId && deviceId ? new SlidingSyncCache(userId, deviceId) : undefined);
+        // Rows a fenced session could not delete are neither shown nor written to until deleting them succeeds.
+        const orphaned = !!userId && !!deviceId && ResumeSession.instance.isOrphaned(userId, deviceId);
+        if (orphaned) {
+            void prefetched?.dispose();
+            if (this.prefetched?.cache === prefetched) this.prefetched = undefined;
+            prefetched = undefined;
+        }
+        // Only an adopted cache checkpoints: it was checked against the owner's context.
+        const adoption =
+            this.adoption?.client === client && this.adoption.cache === prefetched ? this.adoption : undefined;
+        this.cache = orphaned
+            ? undefined
+            : (prefetched ?? (userId && deviceId ? new SlidingSyncCache(userId, deviceId) : undefined));
+        this.resumeStart = undefined;
         const cache = this.cache;
         if (!cache) return;
+        const responses = adoption
+            ? new CheckpointResponses(client, slidingSync, cache, adoption.context, adoption.generation, {
+                  onGone: (roomIds) => this.markLeftWhileAway(client, cache, roomIds),
+                  onReconciled: (joined) => this.publishConfirmedRooms(slidingSync, joined),
+                  holdRooms: this.holdForSavedRooms,
+              })
+            : undefined;
+        if (responses && adoption) {
+            // Each adopted room's anchor is read now, before a commit can trim its saved timeline and move it.
+            const anchors = new Map<string, string>();
+            for (const roomId of Object.keys(adoption.snapshot?.rooms ?? {})) {
+                const anchor = cache.historyAnchor(roomId);
+                if (anchor) anchors.set(roomId, anchor);
+            }
+            const session = ResumeSession.instance;
+            this.resumeStart = {
+                client,
+                slidingSync,
+                resume: responses.resume(adoption.checkpoint?.pos),
+                historyRepair: new HistoryAnchorRepair(
+                    client,
+                    anchors,
+                    () => session.isOwner && session.isCurrent(adoption.generation) && this.slidingSync === slidingSync,
+                    (roomId) => this.markLeftWhileAway(client, cache, [roomId]),
+                ),
+            };
+        }
 
         const onRoomData = (roomId: string, data: MSC3575RoomData): void => {
             cache.observeRoomData(roomId, data);
@@ -1930,21 +2232,32 @@ export class SlidingSyncManager {
             });
         };
         slidingSync.on(SlidingSyncEvent.RoomData, onRoomData);
-        slidingSync.on(SlidingSyncEvent.Lifecycle, onComplete);
-        client.on(ClientEvent.Sync, onSync);
+        // A checkpointing connection checks which rooms the user left within each response, before committing it.
+        if (!responses) slidingSync.on(SlidingSyncEvent.Lifecycle, onComplete);
+        // A checkpointing connection saves only what the server sent, read from each response: never what the client
+        // announces, such as restored, local or implied events.
+        if (!responses) client.on(ClientEvent.Sync, onSync);
         document.addEventListener("visibilitychange", onPageHidden);
         window.addEventListener("pagehide", onPageHide);
-        // Each room's notification count ledger is saved with it, as its counts were last published.
-        cache.setCountsSource((roomId) => countEngine?.save(roomId));
+        // Each room's notification count ledger is saved with it, as its counts were last published. A checkpoint
+        // waits for the counts a response left to work out, in bounded turns.
+        cache.setCountsSource(
+            (roomId) => countEngine?.save(roomId),
+            responses && countEngine ? () => countEngine.drainPending() : undefined,
+        );
         countEngine?.setChangeListener((roomId) => cache.observeCounts(roomId));
-        // A room changed by a response is written once the whole response is applied, receipts included.
+        // A room changed by a response is written once the whole response is applied, receipts included. A
+        // checkpointing connection commits each response instead, before its position is acknowledged.
         const onResponse = (state: SlidingSyncState, response: unknown, error?: Error): void => {
             if (state === SlidingSyncState.RequestFinished && response && !error) cache.beginResponse();
         };
         const onApplied = (): void => cache.endResponse();
-        slidingSync.on(SlidingSyncEvent.Lifecycle, onResponse);
-        slidingSync.on(SlidingSyncEvent.Applied, onApplied);
+        if (!responses) {
+            slidingSync.on(SlidingSyncEvent.Lifecycle, onResponse);
+            slidingSync.on(SlidingSyncEvent.Applied, onApplied);
+        }
         this.detachCache = (): void => {
+            responses?.detach();
             // The last write still checks each room's counts are ready: those that are, are published first.
             countEngine?.finishPending();
             countEngine?.setChangeListener(undefined);
@@ -1958,8 +2271,48 @@ export class SlidingSyncManager {
             client.off(RoomEvent.Receipt, onReceipt);
             document.removeEventListener("visibilitychange", onPageHidden);
             window.removeEventListener("pagehide", onPageHide);
-            void cache.dispose().finally(() => cache.setCountsSource(undefined));
+            const disposal = cache.dispose().finally(() => cache.setCountsSource(undefined));
+            this.cacheDisposal = disposal.catch((error) =>
+                logger.warn("SlidingSync: could not close the cache", error),
+            );
         };
+    }
+
+    /**
+     * Where a checkpointing connection starts: the saved position, or a new connection that earns its first
+     * checkpoint. Undefined unless the client was set up with an adoption of its saved rows.
+     * @param client - The client set up.
+     */
+    public resumeFor(client: MatrixClient): SlidingSyncResume | undefined {
+        const start = this.resumeStart;
+        return start?.client === client && start.slidingSync === this.slidingSync ? start.resume : undefined;
+    }
+
+    /**
+     * What finds the history tokens a checkpointing connection's restored timelines lost when their saved timelines
+     * were trimmed. Undefined unless the client was set up with an adoption of its saved rows.
+     * @param client - The client set up.
+     */
+    public historyRepairFor(client: MatrixClient): HistoryAnchorRepair | undefined {
+        const start = this.resumeStart;
+        return start?.client === client && start.slidingSync === this.slidingSync ? start.historyRepair : undefined;
+    }
+
+    /** The open cache of the session being started or synced, if any: fencing it beats deleting its database. */
+    public get liveCache(): SlidingSyncCache | undefined {
+        const cache = this.cache ?? this.adoption?.cache ?? this.prefetched?.cache;
+        return cache && !cache.isClosed ? cache : undefined;
+    }
+
+    /**
+     * Stop syncing and let the cache go, waiting for its last write. For handing the session to another window or
+     * logging out, where nothing may be written after this resolves.
+     */
+    public async shutdown(): Promise<void> {
+        this.slidingSync?.stop();
+        this.detachCache?.();
+        this.detachCache = undefined;
+        await this.cacheDisposal;
     }
 
     /**
@@ -2002,18 +2355,37 @@ export class SlidingSyncManager {
             if (reported.has(roomId)) recheck.add(roomId);
             else gone.push(roomId);
         }
-        if (gone.length > 0) {
-            logger.info(`SlidingSync: ${gone.length} saved rooms are no longer joined`);
-            for (const roomId of gone) {
-                this.leftWhileAway.add(roomId);
-                const room = client.getRoom(roomId);
-                if (room && room.getMyMembership() !== KnownMembership.Leave)
-                    room.updateMyMembership(KnownMembership.Leave);
-            }
-            cache.forgetRooms(gone);
-            this.notifyArrivals();
-        }
+        this.markLeftWhileAway(client, cache, gone);
         return recheck;
+    }
+
+    /** Show saved rooms the user is no longer in as left, as regular sync shows them, and stop saving them. */
+    private markLeftWhileAway(client: MatrixClient, cache: SlidingSyncCache, gone: readonly string[]): void {
+        if (gone.length === 0) return;
+        logger.info(`SlidingSync: ${gone.length} saved rooms are no longer joined`);
+        for (const roomId of gone) {
+            this.leftWhileAway.add(roomId);
+            const room = client.getRoom(roomId);
+            if (room && room.getMyMembership() !== KnownMembership.Leave)
+                room.updateMyMembership(KnownMembership.Leave);
+        }
+        cache.forgetRooms(gone);
+        this.notifyArrivals();
+    }
+
+    /**
+     * A resumed connection's saved rooms the server confirmed the user is in are as live as the rooms it sent: it
+     * sends only what changed.
+     */
+    private publishConfirmedRooms(slidingSync: SlidingSync, joined: ReadonlySet<string>): void {
+        if (this.slidingSync !== slidingSync) return;
+        let published = false;
+        for (const roomId of this.savedBase) {
+            if (!joined.has(roomId) || this.liveRooms.has(roomId) || !this.client?.getRoom(roomId)) continue;
+            this.liveRooms.add(roomId);
+            published = true;
+        }
+        if (published) this.notifyArrivals();
     }
 
     /**
@@ -2152,3 +2524,6 @@ export class SlidingSyncManager {
         SlidingSyncManager.serverSupportsSlidingSync = false;
     }
 }
+
+// For debugging in the console, like the client peg: the connection, its saved data and its counts.
+window.mxSlidingSyncManager = SlidingSyncManager.instance;

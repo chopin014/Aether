@@ -19,6 +19,7 @@ import {
     UserEvent,
 } from "matrix-js-sdk/src/matrix";
 import { KnownMembership } from "matrix-js-sdk/src/types";
+import { logger } from "matrix-js-sdk/src/logger";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { throttle } from "lodash";
 
@@ -166,6 +167,49 @@ export function useMemberListViewModel(roomId: string): MemberListViewState {
     const [memberCount, setMemberCount] = useState(0);
     const activeSearch = useRef({ roomId, query: "" });
     const loadSequence = useRef(0);
+    /** The room whose list is loaded, rather than shown as it was last known. */
+    const loadedRoomId = useRef<string>(undefined);
+
+    const showMembers = useCallback(
+        (joinedSdk: SdkRoomMember[], invitedSdk: SdkRoomMember[], searchQuery: string): void => {
+            const threePidInvited = getPending3PidInvites(room, searchQuery);
+
+            const newMemberMap = new Map<string, MemberWithSeparator>();
+
+            // First add the joined room members
+            for (const member of joinedSdk) {
+                const roomMember = sdkRoomMemberToRoomMember(member);
+                newMemberMap.set(member.userId, roomMember);
+            }
+
+            // Then a separator if needed
+            if (joinedSdk.length > 0 && (invitedSdk.length > 0 || threePidInvited.length > 0))
+                newMemberMap.set(SEPARATOR, SEPARATOR);
+
+            // Then add the invited room members
+            for (const member of invitedSdk) {
+                const roomMember = sdkRoomMemberToRoomMember(member);
+                newMemberMap.set(member.userId, roomMember);
+            }
+
+            // Finally add the third party invites
+            for (const invited of threePidInvited) {
+                const key = `threePidInvite-${invited.threePidInvite!.event.getStateKey()}`;
+                newMemberMap.set(key, invited);
+            }
+
+            setMemberMap(newMemberMap);
+            setMemberCount(joinedSdk.length + invitedSdk.length + threePidInvited.length);
+            if (!searchQuery) {
+                /**
+                 * Since searching for members only gives you the relevant
+                 * members matching the query, do not update the totalMemberCount!
+                 **/
+                setTotalMemberCount(joinedSdk.length + invitedSdk.length + threePidInvited.length);
+            }
+        },
+        [room],
+    );
 
     const loadMembers = useMemo(
         () =>
@@ -180,46 +224,13 @@ export function useMemberListViewModel(roomId: string): MemberListViewState {
                         () => sequence === loadSequence.current,
                     );
                     if (sequence !== loadSequence.current) return;
-                    const threePidInvited = getPending3PidInvites(room, searchQuery);
-
-                    const newMemberMap = new Map<string, MemberWithSeparator>();
-
-                    // First add the joined room members
-                    for (const member of joinedSdk) {
-                        const roomMember = sdkRoomMemberToRoomMember(member);
-                        newMemberMap.set(member.userId, roomMember);
-                    }
-
-                    // Then a separator if needed
-                    if (joinedSdk.length > 0 && (invitedSdk.length > 0 || threePidInvited.length > 0))
-                        newMemberMap.set(SEPARATOR, SEPARATOR);
-
-                    // Then add the invited room members
-                    for (const member of invitedSdk) {
-                        const roomMember = sdkRoomMemberToRoomMember(member);
-                        newMemberMap.set(member.userId, roomMember);
-                    }
-
-                    // Finally add the third party invites
-                    for (const invited of threePidInvited) {
-                        const key = `threePidInvite-${invited.threePidInvite!.event.getStateKey()}`;
-                        newMemberMap.set(key, invited);
-                    }
-
-                    setMemberMap(newMemberMap);
-                    setMemberCount(joinedSdk.length + invitedSdk.length + threePidInvited.length);
-                    if (!searchQuery) {
-                        /**
-                         * Since searching for members only gives you the relevant
-                         * members matching the query, do not update the totalMemberCount!
-                         **/
-                        setTotalMemberCount(joinedSdk.length + invitedSdk.length + threePidInvited.length);
-                    }
+                    loadedRoomId.current = roomId;
+                    showMembers(joinedSdk, invitedSdk, searchQuery);
                 },
                 500,
                 { leading: true, trailing: true },
             ),
-        [sdkContext.memberListStore, roomId, room],
+        [sdkContext.memberListStore, roomId, showMembers],
     );
     // Drop any pending trailing call so it cannot run after unmount or against a stale room
     useEffect(
@@ -344,6 +355,16 @@ export function useMemberListViewModel(roomId: string): MemberListViewState {
 
     // Initial load of the memberlist
     useEffect(() => {
+        let current = true;
+        // Loading can wait for the server. Until then, show the list as this device knows it.
+        const showKnown = async (): Promise<void> => {
+            const known = await sdkContext.memberListStore.loadKnownMemberList(roomId);
+            const search = activeSearch.current.roomId === roomId && activeSearch.current.query;
+            if (!known || !current || search || loadedRoomId.current === roomId) return;
+            showMembers(known.joined, known.invited, "");
+            setIsLoading(false);
+        };
+        showKnown().catch((e) => logger.warn("Could not show the known members", e));
         (async () => {
             await loadMembers();
             /**
@@ -353,7 +374,10 @@ export function useMemberListViewModel(roomId: string): MemberListViewState {
              */
             setIsLoading(false);
         })();
-    }, [loadMembers]);
+        return () => {
+            current = false;
+        };
+    }, [loadMembers, roomId, sdkContext.memberListStore, showMembers]);
 
     return {
         members: Array.from(memberMap.values()),

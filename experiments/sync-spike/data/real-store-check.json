@@ -1,0 +1,28 @@
+{
+    "storeEncrypted": false,
+    "databases": [
+        "aether-sliding-sync:@spike:localhost:JSDEVICE@1",
+        "matrix-js-sdk::matrix-sdk-crypto@107",
+        "matrix-js-sdk:riot-web-sync@5",
+        "matrix-react-sdk@1"
+    ],
+    "cryptoCrateVersion": "0.21.0",
+    "identity": {
+        "curve25519": "x+aE2P6oW69DXLb9K38aocwYSHwtKC4I74DmSKTgm14",
+        "ed25519": "LoC9RH4pBBoBPFiA/Ckhzd9Nd7Tf7mGFz6Jk52IXGfQ"
+    },
+    "roomKeyCount": 50,
+    "decryptedBody": "enc seed 14",
+    "databasesAfter": [
+        "aether-sliding-sync:@spike:localhost:JSDEVICE@1",
+        "matrix-js-sdk::matrix-sdk-crypto@107",
+        "matrix-js-sdk:riot-web-sync@5",
+        "matrix-react-sdk@1"
+    ],
+    "serverIdentity": {
+        "curve25519": "x+aE2P6oW69DXLb9K38aocwYSHwtKC4I74DmSKTgm14",
+        "ed25519": "LoC9RH4pBBoBPFiA/Ckhzd9Nd7Tf7mGFz6Jk52IXGfQ"
+    },
+    "identityMatchesServer": true,
+    "decryptsRealEvent": true
+}

@@ -70,4 +70,28 @@ describe("setLanguage", () => {
         expect(getLocale()).toBe("en");
         expect(platform.setLanguage).toHaveBeenCalledWith(["en"]);
     });
+
+    it("should fetch non-English and fallback translations in parallel without waiting on platform IPC", async () => {
+        const platformDeferred = Promise.withResolvers<void>();
+        const platform = mockPlatformPeg({ setLanguage: vi.fn(() => platformDeferred.promise) });
+        const chosenDeferred = Promise.withResolvers<Record<string, string>>();
+        fetchMock.modifyRoute("languages", {
+            response: { en: "en_EN.json", fr: "fr_FR.json" },
+        });
+        fetchMock.get("end:fr_FR.json", () => chosenDeferred.promise);
+
+        const loading = setLanguage("fr");
+        // Both fr_FR.json and en_EN.json should be requested before fr_FR.json resolves.
+        await vi.waitFor(() => {
+            expect(fetchMock.callHistory.called("end:fr_FR.json")).toBe(true);
+            expect(fetchMock.callHistory.called("end:en_EN.json")).toBe(true);
+        });
+        chosenDeferred.resolve({});
+
+        // setLanguage should settle even though platform.setLanguage IPC has not resolved yet.
+        await loading;
+        expect(getLocale()).toBe("fr");
+        expect(platform.setLanguage).toHaveBeenCalledWith(["fr"]);
+        platformDeferred.resolve();
+    });
 });

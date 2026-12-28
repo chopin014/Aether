@@ -34,7 +34,7 @@ exports[`DevtoolsDialog > renders the devtools dialog 1`] = `
     >
       Room ID: !id
       <button
-        aria-labelledby="react-use-id-1"
+        aria-label="Copy"
         class="_icon-button mx_CopyableText_copyButton"
         data-kind="primary"
         role="button"
@@ -292,7 +292,7 @@ exports[`DevtoolsDialog > renders the devtools dialog 1`] = `
             </label>
             <span
               class="_message _help-message"
-              id="radix-react-use-id-2"
+              id="radix-react-use-id-1"
             >
               <span>
                 <span
@@ -345,7 +345,7 @@ exports[`DevtoolsDialog > renders the devtools dialog 1`] = `
         >
           <label
             class="_label"
-            for="radix-react-use-id-3"
+            for="radix-react-use-id-2"
           >
             Element Call URL
           </label>
@@ -354,7 +354,7 @@ exports[`DevtoolsDialog > renders the devtools dialog 1`] = `
           >
             <input
               class="_control"
-              id="radix-react-use-id-3"
+              id="radix-react-use-id-2"
               name="input"
               title=""
               value=""

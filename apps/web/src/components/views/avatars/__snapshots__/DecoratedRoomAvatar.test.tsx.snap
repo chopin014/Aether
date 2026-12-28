@@ -16,7 +16,7 @@ exports[`DecoratedRoomAvatar > shows an avatar with globe icon and tooltip for p
       r
     </span>
     <div
-      aria-labelledby="react-use-id-1"
+      aria-label="This room is public"
       class="mx_DecoratedRoomAvatar_icon mx_DecoratedRoomAvatar_icon_globe"
       tabindex="0"
     >
@@ -52,7 +52,7 @@ exports[`DecoratedRoomAvatar > shows the presence indicator in a DM room that al
       r
     </span>
     <div
-      aria-labelledby="react-use-id-1"
+      aria-label="Online"
       class="mx_DecoratedRoomAvatar_icon mx_DecoratedRoomAvatar_icon_online"
       tabindex="0"
     />
