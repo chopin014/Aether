@@ -1101,6 +1101,19 @@ body.mx_DesktopShell [class*="_arrow_"]:has(~ [class*="_caption_"] > [data-serve
     }
 
     /*
+     * Files sent together read as one card, each in its own message: this takes back the room between two messages
+     * from one person, at both ends so that neither message paints over the other's card. Set here rather than on the
+     * card, which this element would cut off.
+     */
+    .mx_EventTile_content:is([data-file-place="first"], [data-file-place="middle"]) {
+        margin-block-end: -3px;
+    }
+
+    .mx_EventTile_content:is([data-file-place="middle"], [data-file-place="last"]) {
+        margin-block-start: -2px;
+    }
+
+    /*
      * Pictures sent together (see GalleryGrouper): the first is an ordinary message, and the rest fill a grid as wide
      * as a picture under it, cropped to squares when they share a row.
      */
@@ -1364,7 +1377,14 @@ body.mx_DesktopShell [class*="_arrow_"]:has(~ [class*="_caption_"] > [data-serve
         }
     }
 
-    .mx_EventTile :is(.mx_MAudioBody, .mx_MVoiceMessageBody) .mx_MediaBody {
+    /* As tall as its card will be, so the messages below stay where they are when the audio is here. */
+    .mx_MAudioBody_loading {
+        display: flex;
+        align-items: center;
+        height: 78px;
+    }
+
+    .mx_EventTile .mx_MVoiceMessageBody .mx_MediaBody {
         /*
          * The seek bar and the unplayed waveform paint with these Compound greys. The border colour they used to
          * take is a faint tint in most themes, so the waveform all but vanished; the muted text colour stays

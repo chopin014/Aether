@@ -185,8 +185,8 @@
     "timeline": {
         "m.audio": {
             "audio_player": "Reprodutor de Áudio",
-            "error_downloading_audio": "Erro ao baixar o áudio",
-            "unnamed_audio": "Áudio sem nome"
+            "unnamed_audio": "Áudio sem nome",
+            "error_playing": "Não foi possível reproduzir"
         },
         "call_tile": {
             "declined": {
@@ -323,7 +323,19 @@
                 "other": "%(count)s linhas"
             },
             "show_less": "Mostrar menos",
-            "show_more": "Mostrar mais"
+            "show_more": "Mostrar mais",
+            "together": {
+                "one": "%(count)s arquivo",
+                "other": "%(count)s arquivos"
+            },
+            "download_all": "Baixar todos",
+            "downloading_all": "Baixando %(number)s de %(total)s",
+            "download_all_failed": {
+                "one": "Não foi possível baixar %(count)s arquivo",
+                "other": "Não foi possível baixar %(count)s arquivos"
+            },
+            "show_preview": "Mostrar prévia",
+            "hide_preview": "Ocultar prévia"
         },
         "m.room.avatar": {
             "changed_img": "%(senderDisplayName)s alterou o avatar da sala para <img/>",

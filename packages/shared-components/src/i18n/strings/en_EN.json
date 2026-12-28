@@ -2428,7 +2428,7 @@
         "e2e_state": "State of the end-to-end encryption",
         "m.audio": {
             "audio_player": "Audio player",
-            "error_downloading_audio": "Error downloading audio",
+            "error_playing": "Couldn't play it",
             "unnamed_audio": "Unnamed audio"
         },
         "m.file": {
@@ -2437,16 +2437,28 @@
                 "one": "Only the first line is shown here. Download the file for the rest.",
                 "other": "Only the first %(count)s lines are shown here. Download the file for the rest."
             },
+            "download_all": "Download all",
+            "download_all_failed": {
+                "one": "Couldn't download %(count)s file",
+                "other": "Couldn't download %(count)s files"
+            },
             "download_failed": "Couldn't download it",
             "downloading": "Downloading",
+            "downloading_all": "Downloading %(number)s of %(total)s",
             "error_invalid": "Invalid file",
+            "hide_preview": "Hide preview",
             "lines": {
                 "one": "1 line",
                 "other": "%(count)s lines"
             },
             "show_less": "Show less",
             "show_more": "Show more",
-            "size_unknown": "Size unknown"
+            "show_preview": "Show preview",
+            "size_unknown": "Size unknown",
+            "together": {
+                "one": "%(count)s file",
+                "other": "%(count)s files"
+            }
         },
         "m.room.avatar": {
             "changed_img": "%(senderDisplayName)s changed the room avatar to <img/>",

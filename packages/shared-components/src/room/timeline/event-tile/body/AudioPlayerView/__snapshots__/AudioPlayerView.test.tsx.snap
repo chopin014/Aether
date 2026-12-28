@@ -4,18 +4,17 @@ exports[`AudioPlayerView > renders the audio player in default state 1`] = `
 <div>
   <div
     aria-label="Audio player"
-    class="mx_MediaBody MediaBody-module_mediaBody AudioPlayerView-module_audioPlayer"
+    class="FileCard-module_card AudioPlayerView-module_audioPlayer"
     role="region"
     tabindex="0"
   >
     <div
-      class="Flex-module_flex"
-      style="--mx-flex-display: flex; --mx-flex-direction: row; --mx-flex-align: center; --mx-flex-justify: start; --mx-flex-gap: var(--cpd-space-2x); --mx-flex-wrap: nowrap;"
+      class="FileCard-module_row"
     >
       <button
         aria-disabled="false"
         aria-label="Play"
-        class="_icon-button_1215g_8 PlayPauseButton-module_button"
+        class="_icon-button_1215g_8 PlayPauseButton-module_button AudioPlayerView-module_play"
         data-kind="primary"
         role="button"
         style="--cpd-icon-button-size: 32px;"
@@ -39,52 +38,88 @@ exports[`AudioPlayerView > renders the audio player in default state 1`] = `
         </div>
       </button>
       <div
-        class="Flex-module_flex AudioPlayerView-module_mediaInfo"
-        style="--mx-flex-display: flex; --mx-flex-direction: column; --mx-flex-align: start; --mx-flex-justify: start; --mx-flex-gap: 0; --mx-flex-wrap: nowrap;"
+        class="FileCard-module_titles"
       >
         <span
-          class="AudioPlayerView-module_mediaName"
           data-testid="audio-player-name"
         >
-          Sample Audio
+          <span
+            class="FileCard-module_name"
+            dir="auto"
+            title="Sample Audio"
+          >
+            <span
+              class="FileCard-module_wholeName"
+            >
+              Sample Audio
+            </span>
+            <span
+              class="FileCard-module_nameStart"
+              data-text="Sample Audio"
+            />
+          </span>
         </span>
         <div
-          class="Flex-module_flex AudioPlayerView-module_byline"
-          style="--mx-flex-display: flex; --mx-flex-direction: row; --mx-flex-align: start; --mx-flex-justify: start; --mx-flex-gap: var(--cpd-space-1-5x); --mx-flex-wrap: nowrap;"
+          class="AudioPlayerView-module_seek"
+          data-testid="audio-player-seek"
         >
+          <input
+            aria-label="Audio seek bar"
+            class="SeekBar-module_seekBar"
+            max="100"
+            min="0"
+            step="1"
+            style="--fillTo: 0.3;"
+            tabindex="-1"
+            type="range"
+            value="30"
+          />
+        </div>
+      </div>
+      <div
+        class="AudioPlayerView-module_about"
+      >
+        <span>
+          <time
+            class="mx_Clock"
+            datetime="PT2M"
+            role="timer"
+          >
+            02:00
+          </time>
+           / 
           <time
             class="mx_Clock"
             datetime="PT5M"
           >
             05:00
           </time>
-          (3.42 KB)
-        </div>
+        </span>
+        <span>
+          3.42 KB
+        </span>
       </div>
-    </div>
-    <div
-      class="Flex-module_flex"
-      data-testid="audio-player-seek"
-      style="--mx-flex-display: flex; --mx-flex-direction: row; --mx-flex-align: center; --mx-flex-justify: start; --mx-flex-gap: var(--cpd-space-1x); --mx-flex-wrap: nowrap;"
-    >
-      <input
-        aria-label="Audio seek bar"
-        class="SeekBar-module_seekBar"
-        max="100"
-        min="0"
-        step="1"
-        style="--fillTo: 0.3;"
-        tabindex="-1"
-        type="range"
-        value="30"
-      />
-      <time
-        class="mx_Clock AudioPlayerView-module_clock"
-        datetime="PT2M"
-        role="timer"
+      <div
+        class="FileCard-module_actions"
       >
-        02:00
-      </time>
+        <button
+          aria-label="Download"
+          class="FileCard-module_iconButton FileCard-module_plain"
+          type="button"
+        >
+          <svg
+            fill="currentColor"
+            height="1em"
+            viewBox="0 0 24 24"
+            width="1em"
+            xmlns="http://www.w3.org/2000/svg"
+          >
+            <path
+              d="M12 15.575q-.2 0-.375-.062a.9.9 0 0 1-.325-.213l-3.6-3.6a.95.95 0 0 1-.275-.7q0-.425.275-.7.274-.275.712-.288t.713.263L11 12.15V5q0-.424.287-.713A.97.97 0 0 1 12 4q.424 0 .713.287Q13 4.576 13 5v7.15l1.875-1.875q.274-.274.713-.263.437.014.712.288a.95.95 0 0 1 .275.7.95.95 0 0 1-.275.7l-3.6 3.6q-.15.15-.325.212a1.1 1.1 0 0 1-.375.063M6 20q-.824 0-1.412-.587A1.93 1.93 0 0 1 4 18v-2q0-.424.287-.713A.97.97 0 0 1 5 15q.424 0 .713.287Q6 15.576 6 16v2h12v-2q0-.424.288-.713A.97.97 0 0 1 19 15q.424 0 .712.287.288.288.288.713v2q0 .824-.587 1.413A1.93 1.93 0 0 1 18 20z"
+            />
+          </svg>
+        </button>
+      </div>
     </div>
   </div>
 </div>
@@ -94,18 +129,17 @@ exports[`AudioPlayerView > renders the audio player in error state 1`] = `
 <div>
   <div
     aria-label="Audio player"
-    class="mx_MediaBody MediaBody-module_mediaBody AudioPlayerView-module_audioPlayer"
+    class="FileCard-module_card AudioPlayerView-module_audioPlayer"
     role="region"
     tabindex="0"
   >
     <div
-      class="Flex-module_flex"
-      style="--mx-flex-display: flex; --mx-flex-direction: row; --mx-flex-align: center; --mx-flex-justify: start; --mx-flex-gap: var(--cpd-space-2x); --mx-flex-wrap: nowrap;"
+      class="FileCard-module_row"
     >
       <button
-        aria-disabled="false"
+        aria-disabled="true"
         aria-label="Play"
-        class="_icon-button_1215g_8 PlayPauseButton-module_button"
+        class="_icon-button_1215g_8 PlayPauseButton-module_button AudioPlayerView-module_play"
         data-kind="primary"
         role="button"
         style="--cpd-icon-button-size: 32px;"
@@ -113,7 +147,7 @@ exports[`AudioPlayerView > renders the audio player in error state 1`] = `
       >
         <div
           class="_indicator-icon_j097f_17"
-          style="--cpd-icon-button-size: 100%;"
+          style="--cpd-icon-button-size: 100%; --cpd-color-icon-tertiary: var(--cpd-color-icon-disabled);"
         >
           <svg
             fill="currentColor"
@@ -129,59 +163,85 @@ exports[`AudioPlayerView > renders the audio player in error state 1`] = `
         </div>
       </button>
       <div
-        class="Flex-module_flex AudioPlayerView-module_mediaInfo"
-        style="--mx-flex-display: flex; --mx-flex-direction: column; --mx-flex-align: start; --mx-flex-justify: start; --mx-flex-gap: 0; --mx-flex-wrap: nowrap;"
+        class="FileCard-module_titles"
       >
         <span
-          class="AudioPlayerView-module_mediaName"
           data-testid="audio-player-name"
         >
-          Sample Audio
+          <span
+            class="FileCard-module_name"
+            dir="auto"
+            title="Sample Audio"
+          >
+            <span
+              class="FileCard-module_wholeName"
+            >
+              Sample Audio
+            </span>
+            <span
+              class="FileCard-module_nameStart"
+              data-text="Sample Audio"
+            />
+          </span>
         </span>
         <div
-          class="Flex-module_flex AudioPlayerView-module_byline"
-          style="--mx-flex-display: flex; --mx-flex-direction: row; --mx-flex-align: start; --mx-flex-justify: start; --mx-flex-gap: var(--cpd-space-1-5x); --mx-flex-wrap: nowrap;"
+          class="FileCard-module_status"
+          data-tone="critical"
+          role="status"
         >
+          <span
+            class="FileCard-module_statusText"
+          >
+            Couldn't play it
+          </span>
+        </div>
+      </div>
+      <div
+        class="AudioPlayerView-module_about"
+      >
+        <span>
+          <time
+            class="mx_Clock"
+            datetime="PT2M"
+            role="timer"
+          >
+            02:00
+          </time>
+           / 
           <time
             class="mx_Clock"
             datetime="PT5M"
           >
             05:00
           </time>
-          (3.42 KB)
-        </div>
+        </span>
+        <span>
+          3.42 KB
+        </span>
+      </div>
+      <div
+        class="FileCard-module_actions"
+      >
+        <button
+          aria-label="Download"
+          class="FileCard-module_iconButton FileCard-module_plain"
+          type="button"
+        >
+          <svg
+            fill="currentColor"
+            height="1em"
+            viewBox="0 0 24 24"
+            width="1em"
+            xmlns="http://www.w3.org/2000/svg"
+          >
+            <path
+              d="M12 15.575q-.2 0-.375-.062a.9.9 0 0 1-.325-.213l-3.6-3.6a.95.95 0 0 1-.275-.7q0-.425.275-.7.274-.275.712-.288t.713.263L11 12.15V5q0-.424.287-.713A.97.97 0 0 1 12 4q.424 0 .713.287Q13 4.576 13 5v7.15l1.875-1.875q.274-.274.713-.263.437.014.712.288a.95.95 0 0 1 .275.7.95.95 0 0 1-.275.7l-3.6 3.6q-.15.15-.325.212a1.1 1.1 0 0 1-.375.063M6 20q-.824 0-1.412-.587A1.93 1.93 0 0 1 4 18v-2q0-.424.287-.713A.97.97 0 0 1 5 15q.424 0 .713.287Q6 15.576 6 16v2h12v-2q0-.424.288-.713A.97.97 0 0 1 19 15q.424 0 .712.287.288.288.288.713v2q0 .824-.587 1.413A1.93 1.93 0 0 1 18 20z"
+            />
+          </svg>
+        </button>
       </div>
     </div>
-    <div
-      class="Flex-module_flex"
-      data-testid="audio-player-seek"
-      style="--mx-flex-display: flex; --mx-flex-direction: row; --mx-flex-align: center; --mx-flex-justify: start; --mx-flex-gap: var(--cpd-space-1x); --mx-flex-wrap: nowrap;"
-    >
-      <input
-        aria-label="Audio seek bar"
-        class="SeekBar-module_seekBar"
-        max="100"
-        min="0"
-        step="1"
-        style="--fillTo: 0.3;"
-        tabindex="-1"
-        type="range"
-        value="30"
-      />
-      <time
-        class="mx_Clock AudioPlayerView-module_clock"
-        datetime="PT2M"
-        role="timer"
-      >
-        02:00
-      </time>
-    </div>
   </div>
-  <span
-    class="AudioPlayerView-module_error"
-  >
-    Error downloading audio
-  </span>
 </div>
 `;
 
@@ -189,18 +249,17 @@ exports[`AudioPlayerView > renders the audio player without media name 1`] = `
 <div>
   <div
     aria-label="Audio player"
-    class="mx_MediaBody MediaBody-module_mediaBody AudioPlayerView-module_audioPlayer"
+    class="FileCard-module_card AudioPlayerView-module_audioPlayer"
     role="region"
     tabindex="0"
   >
     <div
-      class="Flex-module_flex"
-      style="--mx-flex-display: flex; --mx-flex-direction: row; --mx-flex-align: center; --mx-flex-justify: start; --mx-flex-gap: var(--cpd-space-2x); --mx-flex-wrap: nowrap;"
+      class="FileCard-module_row"
     >
       <button
         aria-disabled="false"
         aria-label="Play"
-        class="_icon-button_1215g_8 PlayPauseButton-module_button"
+        class="_icon-button_1215g_8 PlayPauseButton-module_button AudioPlayerView-module_play"
         data-kind="primary"
         role="button"
         style="--cpd-icon-button-size: 32px;"
@@ -224,52 +283,88 @@ exports[`AudioPlayerView > renders the audio player without media name 1`] = `
         </div>
       </button>
       <div
-        class="Flex-module_flex AudioPlayerView-module_mediaInfo"
-        style="--mx-flex-display: flex; --mx-flex-direction: column; --mx-flex-align: start; --mx-flex-justify: start; --mx-flex-gap: 0; --mx-flex-wrap: nowrap;"
+        class="FileCard-module_titles"
       >
         <span
-          class="AudioPlayerView-module_mediaName"
           data-testid="audio-player-name"
         >
-          Unnamed audio
+          <span
+            class="FileCard-module_name"
+            dir="auto"
+            title="Unnamed audio"
+          >
+            <span
+              class="FileCard-module_wholeName"
+            >
+              Unnamed audio
+            </span>
+            <span
+              class="FileCard-module_nameStart"
+              data-text="Unnamed audio"
+            />
+          </span>
         </span>
         <div
-          class="Flex-module_flex AudioPlayerView-module_byline"
-          style="--mx-flex-display: flex; --mx-flex-direction: row; --mx-flex-align: start; --mx-flex-justify: start; --mx-flex-gap: var(--cpd-space-1-5x); --mx-flex-wrap: nowrap;"
+          class="AudioPlayerView-module_seek"
+          data-testid="audio-player-seek"
         >
+          <input
+            aria-label="Audio seek bar"
+            class="SeekBar-module_seekBar"
+            max="100"
+            min="0"
+            step="1"
+            style="--fillTo: 0.3;"
+            tabindex="-1"
+            type="range"
+            value="30"
+          />
+        </div>
+      </div>
+      <div
+        class="AudioPlayerView-module_about"
+      >
+        <span>
+          <time
+            class="mx_Clock"
+            datetime="PT2M"
+            role="timer"
+          >
+            02:00
+          </time>
+           / 
           <time
             class="mx_Clock"
             datetime="PT5M"
           >
             05:00
           </time>
-          (3.42 KB)
-        </div>
+        </span>
+        <span>
+          3.42 KB
+        </span>
       </div>
-    </div>
-    <div
-      class="Flex-module_flex"
-      data-testid="audio-player-seek"
-      style="--mx-flex-display: flex; --mx-flex-direction: row; --mx-flex-align: center; --mx-flex-justify: start; --mx-flex-gap: var(--cpd-space-1x); --mx-flex-wrap: nowrap;"
-    >
-      <input
-        aria-label="Audio seek bar"
-        class="SeekBar-module_seekBar"
-        max="100"
-        min="0"
-        step="1"
-        style="--fillTo: 0.3;"
-        tabindex="-1"
-        type="range"
-        value="30"
-      />
-      <time
-        class="mx_Clock AudioPlayerView-module_clock"
-        datetime="PT2M"
-        role="timer"
+      <div
+        class="FileCard-module_actions"
       >
-        02:00
-      </time>
+        <button
+          aria-label="Download"
+          class="FileCard-module_iconButton FileCard-module_plain"
+          type="button"
+        >
+          <svg
+            fill="currentColor"
+            height="1em"
+            viewBox="0 0 24 24"
+            width="1em"
+            xmlns="http://www.w3.org/2000/svg"
+          >
+            <path
+              d="M12 15.575q-.2 0-.375-.062a.9.9 0 0 1-.325-.213l-3.6-3.6a.95.95 0 0 1-.275-.7q0-.425.275-.7.274-.275.712-.288t.713.263L11 12.15V5q0-.424.287-.713A.97.97 0 0 1 12 4q.424 0 .713.287Q13 4.576 13 5v7.15l1.875-1.875q.274-.274.713-.263.437.014.712.288a.95.95 0 0 1 .275.7.95.95 0 0 1-.275.7l-3.6 3.6q-.15.15-.325.212a1.1 1.1 0 0 1-.375.063M6 20q-.824 0-1.412-.587A1.93 1.93 0 0 1 4 18v-2q0-.424.287-.713A.97.97 0 0 1 5 15q.424 0 .713.287Q6 15.576 6 16v2h12v-2q0-.424.288-.713A.97.97 0 0 1 19 15q.424 0 .712.287.288.288.288.713v2q0 .824-.587 1.413A1.93 1.93 0 0 1 18 20z"
+            />
+          </svg>
+        </button>
+      </div>
     </div>
   </div>
 </div>
@@ -279,18 +374,17 @@ exports[`AudioPlayerView > renders the audio player without size 1`] = `
 <div>
   <div
     aria-label="Audio player"
-    class="mx_MediaBody MediaBody-module_mediaBody AudioPlayerView-module_audioPlayer"
+    class="FileCard-module_card AudioPlayerView-module_audioPlayer"
     role="region"
     tabindex="0"
   >
     <div
-      class="Flex-module_flex"
-      style="--mx-flex-display: flex; --mx-flex-direction: row; --mx-flex-align: center; --mx-flex-justify: start; --mx-flex-gap: var(--cpd-space-2x); --mx-flex-wrap: nowrap;"
+      class="FileCard-module_row"
     >
       <button
         aria-disabled="false"
         aria-label="Play"
-        class="_icon-button_1215g_8 PlayPauseButton-module_button"
+        class="_icon-button_1215g_8 PlayPauseButton-module_button AudioPlayerView-module_play"
         data-kind="primary"
         role="button"
         style="--cpd-icon-button-size: 32px;"
@@ -314,51 +408,85 @@ exports[`AudioPlayerView > renders the audio player without size 1`] = `
         </div>
       </button>
       <div
-        class="Flex-module_flex AudioPlayerView-module_mediaInfo"
-        style="--mx-flex-display: flex; --mx-flex-direction: column; --mx-flex-align: start; --mx-flex-justify: start; --mx-flex-gap: 0; --mx-flex-wrap: nowrap;"
+        class="FileCard-module_titles"
       >
         <span
-          class="AudioPlayerView-module_mediaName"
           data-testid="audio-player-name"
         >
-          Sample Audio
+          <span
+            class="FileCard-module_name"
+            dir="auto"
+            title="Sample Audio"
+          >
+            <span
+              class="FileCard-module_wholeName"
+            >
+              Sample Audio
+            </span>
+            <span
+              class="FileCard-module_nameStart"
+              data-text="Sample Audio"
+            />
+          </span>
         </span>
         <div
-          class="Flex-module_flex AudioPlayerView-module_byline"
-          style="--mx-flex-display: flex; --mx-flex-direction: row; --mx-flex-align: start; --mx-flex-justify: start; --mx-flex-gap: var(--cpd-space-1-5x); --mx-flex-wrap: nowrap;"
+          class="AudioPlayerView-module_seek"
+          data-testid="audio-player-seek"
         >
+          <input
+            aria-label="Audio seek bar"
+            class="SeekBar-module_seekBar"
+            max="100"
+            min="0"
+            step="1"
+            style="--fillTo: 0.3;"
+            tabindex="-1"
+            type="range"
+            value="30"
+          />
+        </div>
+      </div>
+      <div
+        class="AudioPlayerView-module_about"
+      >
+        <span>
+          <time
+            class="mx_Clock"
+            datetime="PT2M"
+            role="timer"
+          >
+            02:00
+          </time>
+           / 
           <time
             class="mx_Clock"
             datetime="PT5M"
           >
             05:00
           </time>
-        </div>
+        </span>
       </div>
-    </div>
-    <div
-      class="Flex-module_flex"
-      data-testid="audio-player-seek"
-      style="--mx-flex-display: flex; --mx-flex-direction: row; --mx-flex-align: center; --mx-flex-justify: start; --mx-flex-gap: var(--cpd-space-1x); --mx-flex-wrap: nowrap;"
-    >
-      <input
-        aria-label="Audio seek bar"
-        class="SeekBar-module_seekBar"
-        max="100"
-        min="0"
-        step="1"
-        style="--fillTo: 0.3;"
-        tabindex="-1"
-        type="range"
-        value="30"
-      />
-      <time
-        class="mx_Clock AudioPlayerView-module_clock"
-        datetime="PT2M"
-        role="timer"
+      <div
+        class="FileCard-module_actions"
       >
-        02:00
-      </time>
+        <button
+          aria-label="Download"
+          class="FileCard-module_iconButton FileCard-module_plain"
+          type="button"
+        >
+          <svg
+            fill="currentColor"
+            height="1em"
+            viewBox="0 0 24 24"
+            width="1em"
+            xmlns="http://www.w3.org/2000/svg"
+          >
+            <path
+              d="M12 15.575q-.2 0-.375-.062a.9.9 0 0 1-.325-.213l-3.6-3.6a.95.95 0 0 1-.275-.7q0-.425.275-.7.274-.275.712-.288t.713.263L11 12.15V5q0-.424.287-.713A.97.97 0 0 1 12 4q.424 0 .713.287Q13 4.576 13 5v7.15l1.875-1.875q.274-.274.713-.263.437.014.712.288a.95.95 0 0 1 .275.7.95.95 0 0 1-.275.7l-3.6 3.6q-.15.15-.325.212a1.1 1.1 0 0 1-.375.063M6 20q-.824 0-1.412-.587A1.93 1.93 0 0 1 4 18v-2q0-.424.287-.713A.97.97 0 0 1 5 15q.424 0 .713.287Q6 15.576 6 16v2h12v-2q0-.424.288-.713A.97.97 0 0 1 19 15q.424 0 .712.287.288.288.288.713v2q0 .824-.587 1.413A1.93 1.93 0 0 1 18 20z"
+            />
+          </svg>
+        </button>
+      </div>
     </div>
   </div>
 </div>

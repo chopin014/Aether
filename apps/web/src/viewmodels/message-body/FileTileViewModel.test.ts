@@ -160,6 +160,21 @@ describe("FileTileViewModel", () => {
             expect(vm.getSnapshot()).toMatchObject({ preview: undefined, lineCount: undefined });
         });
 
+        it("waits to be asked for in a card with other files", async () => {
+            const { vm } = createFile("lojas.csv", async () => new Blob([csv]));
+            vm.setPreviewOnDemand(true);
+            expect(vm.getSnapshot()).toMatchObject({ previewOnDemand: true });
+            expect(vm.getSnapshot().preview).toBeUndefined();
+            vm.askForPreview();
+            await vi.waitFor(() => expect(vm.getSnapshot().preview?.contents).toBeDefined());
+            vm.askForPreview();
+            expect(vm.getSnapshot().preview).toBeUndefined();
+
+            const { vm: archive } = createFile("foto.zip", async () => undefined);
+            archive.setPreviewOnDemand(true);
+            expect(archive.getSnapshot().previewOnDemand).toBeUndefined();
+        });
+
         it("does not come back after being hidden", async () => {
             const { vm } = createFile("lojas.csv", async () => new Blob([csv]));
             const shown = vm.showPreview();

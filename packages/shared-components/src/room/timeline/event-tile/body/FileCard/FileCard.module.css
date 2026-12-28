@@ -18,6 +18,19 @@
     font: var(--cpd-font-body-md-regular);
 }
 
+/* Files sent together read as one card, each in its own message. The timeline leaves no room between them. */
+.card:is([data-place="first"], [data-place="middle"]) {
+    margin-bottom: 0;
+    border-end-start-radius: 0;
+    border-end-end-radius: 0;
+}
+
+.card:is([data-place="middle"], [data-place="last"]) {
+    border-top: 0;
+    border-start-start-radius: 0;
+    border-start-end-radius: 0;
+}
+
 .card[data-quiet] > .row {
     opacity: 0.62;
 }

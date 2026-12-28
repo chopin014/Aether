@@ -534,6 +534,39 @@ describe("ElectronPlatform", () => {
         await expect(template).resolves.toEqual({ status: 200, body: { code: "abc" } });
     });
 
+    describe("several downloads at once", () => {
+        const answer = async (reply: object): Promise<((name: string) => Promise<void>) | undefined> => {
+            const platform = new ElectronPlatform();
+            mockElectron.send.mockClear();
+            const ready = platform.prepareDownloads();
+            const [, { id, name }] = mockElectron.send.mock.calls[0];
+            expect(name).toBe("pickDownloadFolder");
+            const [, onReply] = getElectronEventHandlerCall("ipcReply")!;
+            onReply({}, { id, ...reply });
+            return ready;
+        };
+
+        it("tells the host which file goes to the folder that was picked", async () => {
+            const announce = await answer({ reply: 3 });
+            mockElectron.send.mockClear();
+            void announce!("a.psd");
+            const [, { name, args }] = mockElectron.send.mock.calls[0];
+            expect(name).toBe("expectDownload");
+            expect(args).toEqual([3, "a.psd"]);
+        });
+
+        it("stops when the dialog is cancelled", async () => {
+            await expect(answer({ reply: null })).resolves.toBeUndefined();
+        });
+
+        it("lets each file ask where to go when an older desktop host cannot ask for a folder", async () => {
+            const announce = await answer({ error: "Unknown IPC Call" });
+            mockElectron.send.mockClear();
+            await announce!("a.psd");
+            expect(mockElectron.send).not.toHaveBeenCalled();
+        });
+    });
+
     it("keeps notification sounds when an older desktop host cannot read Do Not Disturb", async () => {
         const platform = new ElectronPlatform();
         mockElectron.send.mockClear();

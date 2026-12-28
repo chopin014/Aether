@@ -26,6 +26,7 @@ import path from "node:path";
 import { _t } from "./language-helper.js";
 import { saveImageToFile } from "./save-image.js";
 import { getConfig } from "./config.js";
+import { downloadFolder } from "./download-folder.js";
 
 const MAILTO_PREFIX = "mailto:";
 
@@ -309,12 +310,19 @@ export default (webContents: WebContents): void => {
     });
 
     webContents.session.on("will-download", (event: Event, item: DownloadItem): void => {
-        // Electron only offers "All Files" unless it is told otherwise, so say what this download is
-        // before it puts the save dialog up.
-        const filters = saveDialogFilters(item.getFilename());
-        if (filters) item.setSaveDialogOptions({ filters });
+        // One of several files the user already picked a folder for needs no dialog.
+        const folderPath = downloadFolder.pathFor(item.getFilename());
+        if (folderPath) {
+            item.setSavePath(folderPath);
+        } else {
+            // Electron only offers "All Files" unless it is told otherwise, so say what this download is
+            // before it puts the save dialog up.
+            const filters = saveDialogFilters(item.getFilename());
+            if (filters) item.setSaveDialogOptions({ filters });
+        }
 
         item.once("done", (event, state) => {
+            if (folderPath) downloadFolder.release(folderPath);
             if (state === "completed") {
                 const savePath = item.getSavePath();
                 const id = userDownloadIndex++;

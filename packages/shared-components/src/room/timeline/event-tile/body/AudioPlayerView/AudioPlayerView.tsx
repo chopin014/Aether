@@ -5,12 +5,22 @@
  * Please see LICENSE files in the repository root for full details.
  */
 
-import React, { type ChangeEventHandler, type JSX, type KeyboardEventHandler, type MouseEventHandler } from "react";
+import React, {
+    type ChangeEventHandler,
+    type CSSProperties,
+    type JSX,
+    type KeyboardEvent,
+    type KeyboardEventHandler,
+    type MouseEventHandler,
+} from "react";
+import DownloadIcon from "@vector-im/compound-design-tokens/assets/web/icons/download";
+import RestartIcon from "@vector-im/compound-design-tokens/assets/web/icons/restart";
+import classNames from "classnames";
 
 import { type ViewModel, useViewModel } from "../../../../../core/viewmodel";
-import { MediaBody } from "../MediaBody";
-import { Flex } from "../../../../../core/utils/Flex";
 import styles from "./AudioPlayerView.module.css";
+import cardStyles from "../FileCard/FileCard.module.css";
+import { FileCardIconButton, FileCardProgress, FileName } from "../FileCard";
 import { PlayPauseButton } from "../../../../../audio/PlayPauseButton";
 import { type PlaybackState } from "../../../../../audio/playback";
 import { useI18n } from "../../../../../core/i18n/i18nContext";
@@ -30,7 +40,7 @@ export interface AudioPlayerViewSnapshot {
     mediaName?: string;
     /**
      * Size of the audio file in bytes.
-     * Hided if not provided.
+     * Hidden if not provided.
      */
     sizeBytes?: number;
     /**
@@ -50,6 +60,15 @@ export interface AudioPlayerViewSnapshot {
      * Indicates if there was an error downloading the audio.
      */
     error: boolean;
+    /**
+     * How loud it is from its start to its end, each part from 0 to 1.
+     * Without it, a plain line stands for the audio, as for one too long to be measured.
+     */
+    waveform?: number[];
+    /**
+     * How saving the file is going. Without it, there is no button to save it.
+     */
+    downloadState?: "idle" | "busy" | "failed";
 }
 
 export interface AudioPlayerViewActions {
@@ -65,6 +84,10 @@ export interface AudioPlayerViewActions {
      * Handles changes to the seek bar.
      */
     onSeekbarChange: ChangeEventHandler<HTMLInputElement>;
+    /**
+     * Saves the file on this computer.
+     */
+    download: () => void;
 }
 
 /**
@@ -77,6 +100,23 @@ interface AudioPlayerViewProps {
      * The view model for the audio player.
      */
     vm: AudioPlayerViewModel;
+}
+
+/** How loud the audio is over time, filled up to where it is playing. */
+function Waveform({ heights, percent }: { heights: number[]; percent: number }): JSX.Element {
+    return (
+        <span className={styles.waveform} aria-hidden>
+            {heights.map((height, i) => (
+                <span
+                    // Its place is all that tells a bar from the others.
+                    // oxlint-disable-next-line react/no-array-index-key
+                    key={i}
+                    data-played={(i + 0.5) / heights.length <= percent / 100 || undefined}
+                    style={{ "--height": height } as CSSProperties}
+                />
+            ))}
+        </span>
+    );
 }
 
 /**
@@ -99,46 +139,92 @@ export function AudioPlayerView({ vm }: Readonly<AudioPlayerViewProps>): JSX.Ele
         playedSeconds,
         percentComplete,
         error,
+        waveform,
+        downloadState,
     } = useViewModel(vm);
-    const fileSize = sizeBytes ? `(${formatBytes(sizeBytes)})` : null;
-    const disabled = playbackState === "decoding";
+    const disabled = playbackState === "decoding" || error;
+    const problem = error
+        ? _t("timeline|m.audio|error_playing")
+        : downloadState === "failed"
+          ? _t("timeline|m.file|download_failed")
+          : undefined;
+
+    const onKeyDown = (ev: KeyboardEvent<HTMLDivElement>): void => {
+        // Space presses the button that has the focus, such as the one to download, and must not play as well.
+        if (ev.key === " " && (ev.target as Element).closest("button")) return;
+        vm.onKeyDown(ev);
+    };
 
     // tabIndex=0 to ensure that the whole component becomes a tab stop, where we handle keyboard
     // events for accessibility
     return (
-        <>
-            <MediaBody
-                className={styles.audioPlayer}
-                tabIndex={0}
-                onKeyDown={vm.onKeyDown}
-                aria-label={_t("timeline|m.audio|audio_player")}
-                role="region"
-            >
-                <Flex gap="var(--cpd-space-2x)" align="center">
-                    <PlayPauseButton
-                        // Prevent tabbing into the button
-                        // Keyboard navigation is handled at the MediaBody level
-                        tabIndex={-1}
-                        disabled={disabled}
-                        playing={playbackState === "playing"}
-                        togglePlay={vm.togglePlay}
-                    />
-                    <Flex direction="column" className={styles.mediaInfo}>
-                        <span className={styles.mediaName} data-testid="audio-player-name">
-                            {mediaName}
-                        </span>
-                        <Flex className={styles.byline} gap="var(--cpd-space-1-5x)">
-                            <Clock seconds={durationSeconds} />
-                            {fileSize}
-                        </Flex>
-                    </Flex>
-                </Flex>
-                <Flex align="center" gap="var(--cpd-space-1x)" data-testid="audio-player-seek">
-                    <SeekBar tabIndex={-1} disabled={disabled} value={percentComplete} onChange={vm.onSeekbarChange} />
-                    <Clock className={styles.clock} seconds={playedSeconds} role="timer" />
-                </Flex>
-            </MediaBody>
-            {error && <span className={styles.error}>{_t("timeline|m.audio|error_downloading_audio")}</span>}
-        </>
+        <div
+            className={classNames(cardStyles.card, styles.audioPlayer)}
+            // The keys of the player work wherever in it the focus is, so it is one stop for all its controls.
+            // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+            tabIndex={0}
+            onKeyDown={onKeyDown}
+            aria-label={_t("timeline|m.audio|audio_player")}
+            role="region"
+        >
+            <div className={cardStyles.row}>
+                <PlayPauseButton
+                    // Prevent tabbing into the button
+                    // Keyboard navigation is handled at the region's level
+                    tabIndex={-1}
+                    disabled={disabled}
+                    playing={playbackState === "playing"}
+                    togglePlay={vm.togglePlay}
+                    className={styles.play}
+                />
+                <div className={cardStyles.titles}>
+                    <span data-testid="audio-player-name">
+                        <FileName name={mediaName} />
+                    </span>
+                    {problem ? (
+                        <div className={cardStyles.status} data-tone="critical" role="status">
+                            <span className={cardStyles.statusText}>{problem}</span>
+                        </div>
+                    ) : (
+                        <div
+                            className={styles.seek}
+                            data-waveform={waveform ? true : undefined}
+                            data-testid="audio-player-seek"
+                        >
+                            {waveform && <Waveform heights={waveform} percent={percentComplete} />}
+                            <SeekBar
+                                tabIndex={-1}
+                                disabled={disabled}
+                                value={percentComplete}
+                                onChange={vm.onSeekbarChange}
+                            />
+                        </div>
+                    )}
+                </div>
+                <div className={styles.about}>
+                    <span className={styles.clock}>
+                        <Clock seconds={playedSeconds} role="timer" /> / <Clock seconds={durationSeconds} />
+                    </span>
+                    {!!sizeBytes && <span>{formatBytes(sizeBytes)}</span>}
+                </div>
+                {downloadState && (
+                    <div className={cardStyles.actions}>
+                        {downloadState === "busy" ? (
+                            <FileCardProgress label={_t("timeline|m.file|downloading")} progress={null}>
+                                <DownloadIcon />
+                            </FileCardProgress>
+                        ) : (
+                            <FileCardIconButton
+                                plain
+                                label={downloadState === "failed" ? _t("action|retry") : _t("action|download")}
+                                onClick={vm.download}
+                            >
+                                {downloadState === "failed" ? <RestartIcon /> : <DownloadIcon />}
+                            </FileCardIconButton>
+                        )}
+                    </div>
+                )}
+            </div>
+        </div>
     );
 }

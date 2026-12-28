@@ -6,6 +6,7 @@ export {
     FileCardLine,
     type FileCardLineProps,
     FileCardLink,
+    type FileCardPlace,
     FileCardPresence,
 } from "./FileCard";
 export { FileCardProgress } from "./FileCardProgress";

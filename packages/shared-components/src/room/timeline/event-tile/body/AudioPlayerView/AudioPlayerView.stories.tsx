@@ -18,12 +18,14 @@ const AudioPlayerViewWrapperImpl = ({
     togglePlay,
     onKeyDown,
     onSeekbarChange,
+    download,
     ...rest
 }: AudioPlayerProps): JSX.Element => {
     const vm = useMockedViewModel(rest, {
         togglePlay,
         onKeyDown,
         onSeekbarChange,
+        download,
     });
     return <AudioPlayerView vm={vm} />;
 };
@@ -50,6 +52,8 @@ const meta = {
         togglePlay: fn(),
         onKeyDown: fn(),
         onSeekbarChange: fn(),
+        download: fn(),
+        downloadState: "idle",
     },
 } satisfies Meta<typeof AudioPlayerViewWrapper>;
 
@@ -75,3 +79,18 @@ export const HasError: Story = {
         error: true,
     },
 };
+
+const heights = [5, 9, 14, 8, 18, 22, 12, 16, 9, 20, 14, 7, 11, 19, 22, 15, 8, 12, 17, 10, 6, 13, 21, 16, 9, 14, 8, 5];
+
+export const WithWaveform: Story = {
+    args: {
+        mediaName: "Trilha_v3.mp3",
+        playbackState: "playing",
+        durationSeconds: 128,
+        playedSeconds: 42,
+        percentComplete: 33,
+        waveform: [...heights, 11, 17, 12, 7, 10, 15, 8, 5, 9, 6, 4].map((height) => height / 22),
+    },
+};
+
+export const DownloadFailed: Story = { args: { ...WithWaveform.args, downloadState: "failed" } };

@@ -14,13 +14,13 @@ import { AudioPlayerView, useCreateAutoDisposedViewModel } from "@element-hq/web
 
 import { type Playback } from "../../../audio/Playback";
 import InlineSpinner from "../elements/InlineSpinner";
+import { FileDownloader } from "../../../utils/FileDownloader";
 import { _t } from "../../../languageHandler";
 import { type IBodyProps } from "./IBodyProps";
 import { PlaybackManager } from "../../../audio/PlaybackManager";
 import RoomContext, { TimelineRenderingType } from "../../../contexts/RoomContext";
 import MediaProcessingError from "./shared/MediaProcessingError";
 import { AudioPlayerViewModel } from "../../../viewmodels/room/timeline/event-tile/body/AudioPlayerViewModel";
-import { FileBodyFactory, renderMBody } from "./MBodyFactory";
 import { presentableTextForFile } from "../../../utils/FileUtils";
 
 interface IState {
@@ -80,6 +80,14 @@ export default class MAudioBody extends React.PureComponent<IBodyProps, IState> 
         );
     }
 
+    private save = async (): Promise<void> => {
+        const { mediaEventHelper } = this.props;
+        await new FileDownloader().download({
+            blob: await mediaEventHelper!.sourceBlob.value,
+            name: mediaEventHelper!.fileName,
+        });
+    };
+
     public render(): React.ReactNode {
         if (this.state.error) {
             return (
@@ -102,7 +110,7 @@ export default class MAudioBody extends React.PureComponent<IBodyProps, IState> 
 
         if (!this.state.playback) {
             return (
-                <span className="mx_MAudioBody">
+                <span className="mx_MAudioBody mx_MAudioBody_loading">
                     <InlineSpinner />
                 </span>
             );
@@ -118,8 +126,8 @@ export default class MAudioBody extends React.PureComponent<IBodyProps, IState> 
                         undefined,
                         false,
                     )}
+                    save={this.save}
                 />
-                {this.showFileBody && renderMBody({ ...this.props, showFileInfo: false }, FileBodyFactory)}
             </span>
         );
     }
@@ -134,16 +142,20 @@ interface AudioPlayerProps {
      * The name of the media being played
      */
     mediaName: string;
+    /**
+     * Saves the file on this computer.
+     */
+    save: () => Promise<void>;
 }
 
 /**
  * AudioPlayer component that initializes the AudioPlayerViewModel and renders the AudioPlayerView.
  */
-function AudioPlayer({ playback, mediaName }: AudioPlayerProps): JSX.Element {
-    const vm = useCreateAutoDisposedViewModel(() => new AudioPlayerViewModel({ playback, mediaName }));
+function AudioPlayer({ playback, mediaName, save }: AudioPlayerProps): JSX.Element {
+    const vm = useCreateAutoDisposedViewModel(() => new AudioPlayerViewModel({ playback, mediaName, save }));
     useEffect(() => {
-        vm.setProps({ playback, mediaName });
-    }, [playback, mediaName, vm]);
+        vm.setProps({ playback, mediaName, save });
+    }, [playback, mediaName, save, vm]);
 
     return <AudioPlayerView vm={vm} />;
 }
