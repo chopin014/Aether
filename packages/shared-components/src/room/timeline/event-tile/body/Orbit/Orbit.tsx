@@ -38,6 +38,8 @@ export interface OrbitProps {
     warning?: boolean;
     /** The people the files are with; the first few are shown. */
     people: OrbitPerson[];
+    /** Says who all of them are, for assistive technology; the ring only shows them. */
+    peopleLabel?: string;
     /** Whether the files come from here to those people, which puts the first of them where the ring starts. */
     outgoing?: boolean;
     /** The coloured parts of the ring, from its left tip along the front. */
@@ -82,6 +84,7 @@ export function Orbit({
     ghost,
     warning,
     people,
+    peopleLabel,
     outgoing,
     parts,
     ringColour,
@@ -119,15 +122,7 @@ export function Orbit({
                 width={size.width}
                 height={size.height}
                 strokeWidth={size.stroke}
-                {...(percent === undefined
-                    ? { "aria-hidden": true }
-                    : {
-                          "role": "progressbar",
-                          "aria-label": progressLabel,
-                          "aria-valuemin": 0,
-                          "aria-valuemax": 100,
-                          "aria-valuenow": percent,
-                      })}
+                aria-hidden
             >
                 <mask id={maskId} maskUnits="userSpaceOnUse" x="-20" y="-20" width="200" height="136">
                     <rect x="-20" y="-20" width="200" height="136" fill="#fff" />
@@ -175,13 +170,24 @@ export function Orbit({
                     )}
                 </g>
             </svg>
+            {/* Apart from the ring, which is not there in little room. */}
+            {percent !== undefined && (
+                <span
+                    className={styles.unseen}
+                    role="progressbar"
+                    aria-label={progressLabel}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={percent}
+                />
+            )}
+            {peopleLabel && <span className={styles.unseen}>{peopleLabel}</span>}
             {seated.map((person, index) => (
                 <span
                     key={person.id}
                     className={styles.person}
                     data-away={person.away || undefined}
                     title={person.name}
-                    // The line beside the ring says who they are.
                     aria-hidden
                     style={
                         {

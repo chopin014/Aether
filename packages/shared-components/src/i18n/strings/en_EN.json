@@ -2366,6 +2366,7 @@
                 "other": "%(count)s files · %(size)s"
             },
             "from_person": "From %(name)s",
+            "getting_it": "Getting it: %(names)s",
             "helping_now": {
                 "one": "sending to %(count)s person",
                 "other": "sending to %(count)s people"
@@ -2403,6 +2404,7 @@
             "unsupported": "Open Aether for desktop to download it",
             "waiting": "Starts when %(name)s is back",
             "waiting_any": "Starts when someone is back",
+            "who_has_it": "Who has it: %(names)s",
             "why": "Why?"
         },
         "download_action_decrypting": "Decrypting",

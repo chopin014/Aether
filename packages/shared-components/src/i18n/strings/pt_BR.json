@@ -268,6 +268,7 @@
                 "one": "enviando a %(count)s pessoa",
                 "other": "enviando a %(count)s pessoas"
             },
+            "getting_it": "Recebendo: %(names)s",
             "hours_short": "%(count)s h",
             "is_offline": "%(name)s está offline",
             "is_online": "%(name)s está online",
@@ -301,6 +302,7 @@
             "unsupported": "Abra o Aether para desktop para baixar",
             "waiting": "Começa quando %(name)s voltar",
             "waiting_any": "Começa quando alguém voltar",
+            "who_has_it": "Quem tem: %(names)s",
             "why": "Por quê?"
         },
         "download_action_decrypting": "Descriptografando",

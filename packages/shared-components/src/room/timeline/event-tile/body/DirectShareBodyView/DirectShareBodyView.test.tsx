@@ -168,6 +168,30 @@ describe("DirectShareBodyView", () => {
         expect(vm.explain).toHaveBeenCalled();
         fireEvent.click(screen.getByRole("button", { name: "Try again now" }));
         expect(vm.resume).toHaveBeenCalled();
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        expect(vm.cancel).toHaveBeenCalled();
+    });
+
+    it("says who the people on the ring are", () => {
+        renderCard({ kind: "ready" }, { people: [ALICE, BOB] });
+        expect(screen.getByText("Who has it: Alice, Bob")).toBeInTheDocument();
+        renderCard({ kind: "sharing", to: [{ person: BOB, progress: 0.5 }], rate: 1 }, { mine: true });
+        expect(screen.getByText("Getting it: Bob")).toBeInTheDocument();
+    });
+
+    it("says how far along it is in little room too", () => {
+        const { container } = render(<div style={{ width: 280 }} />);
+        const vm = new TestViewModel({
+            ...file,
+            size: 2 * GB,
+            mine: false,
+            sharerName: "Alice",
+            people: [ALICE],
+            state: { kind: "downloading", done: GB, rate: 0, eta: null, from: [] },
+        });
+        render(<DirectShareBodyView vm={vm} />, { container: container.firstElementChild as HTMLElement });
+        expect(document.querySelector("svg[stroke-width]")).not.toBeVisible();
+        expect(screen.getByRole("progressbar", { name: "world.zip" })).toHaveAttribute("aria-valuenow", "50");
     });
 
     it("says how much space to free up, and retries", () => {

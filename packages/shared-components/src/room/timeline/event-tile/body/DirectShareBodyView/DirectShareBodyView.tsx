@@ -233,7 +233,13 @@ function usePresentation(vm: DirectShareBodyViewModel, s: DirectShareBodyViewSna
             return {
                 status: _t("timeline|direct_share|unreachable", { name }),
                 tone: "warning",
-                links: <FileCardLink onClick={vm.explain}>{_t("timeline|direct_share|why")}</FileCardLink>,
+                links: (
+                    <>
+                        <FileCardLink onClick={vm.explain}>{_t("timeline|direct_share|why")}</FileCardLink>
+                        {/* It goes on trying by itself until then. */}
+                        {cancel}
+                    </>
+                ),
                 orbit: {
                     icon: <RestartIcon />,
                     label: _t("timeline|direct_share|try_now"),
@@ -413,14 +419,20 @@ export function DirectShareBodyView({
     className?: string;
 }): JSX.Element {
     const s = useViewModel(vm);
+    const { translate: _t } = useI18n();
     const { orbit, actions, ...line } = usePresentation(vm, s);
+    const names = (orbit?.people ?? s.people).map((person) => person.name).join(", ");
+    const peopleLabel =
+        orbit?.people && s.state.kind === "sharing"
+            ? _t("timeline|direct_share|getting_it", { names })
+            : _t("timeline|direct_share|who_has_it", { names });
     return (
         <FileCard
             name={s.name}
             mimetype={s.mimetype}
             folder={s.kind === "folder"}
             className={className}
-            actions={orbit ? <Orbit people={s.people} {...orbit} /> : actions}
+            actions={orbit ? <Orbit people={s.people} peopleLabel={names && peopleLabel} {...orbit} /> : actions}
             {...line}
         />
     );
