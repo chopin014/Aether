@@ -51,7 +51,9 @@
 }
 
 .video {
-    position: relative;
+    /* Over the frame's own shape, which it must not change while its size is not known. */
+    position: absolute;
+    inset: 0;
     display: block;
     width: 100%;
     height: 100%;
@@ -77,6 +79,13 @@
     transition: opacity 120ms ease-out;
 }
 
+.corner[data-orbit] {
+    padding: 4px 6px;
+    border-radius: 12px;
+    background: rgb(20 21 26 / 62%);
+}
+
+.corner[data-stays],
 .frame:hover .corner,
 .corner:focus-within {
     opacity: 1;

@@ -10,6 +10,7 @@ import { type MatrixClient, type MatrixEvent, type User, UserEvent } from "matri
 import { logger as rootLogger } from "matrix-js-sdk/src/logger";
 
 import { type DirectShareInfo, parseDirectShare } from "../../direct-share/content";
+import { isPlayable } from "../../direct-share/playable";
 import { type DirectShareView, DirectShareEvent, DirectShareManager } from "../../direct-share/DirectShareManager";
 import { directSharePerson, msUntilPresenceFades } from "../../direct-share/people";
 import { type TransferStatus } from "../../direct-share/Transfer";
@@ -20,6 +21,12 @@ import { RoleStore, RoleStoreEvent } from "../../roles/RoleStore";
 import { askDirectShareConsent, explainDirectShare } from "../../components/views/direct-share/DirectShareDialog";
 
 const logger = rootLogger.getChild("DirectShare");
+
+/**
+ * How long after pressing play a video may start by itself. The people who have it may be reached much later, when a
+ * sudden sound would only startle.
+ */
+const PLAY_WITHIN_MS = 30_000;
 
 export interface DirectShareBodyViewModelProps {
     client: MatrixClient;
@@ -69,18 +76,50 @@ export function cardState(status: TransferStatus, person: (userId: string) => Di
     }
 }
 
+/** What the user has done about a video, and what the app found out about it. */
+interface Watching {
+    /** Whether it turned out not to play here, which the card then no longer tries. */
+    unplayable?: boolean;
+    /** Whether it starts by itself as soon as it can, as the user just asked to play it. */
+    autoplay?: boolean;
+    /** Its size, in pixels, for a video whose message does not say. */
+    size?: { width: number; height: number };
+}
+
 /**
- * The video a share is shown as: a hint of it while its file is elsewhere, and the video itself once it is here.
+ * The video a share is shown as: a hint of it while its file is elsewhere, and the video itself as it comes.
  * @returns The video, or undefined for anything that is shown as a card.
  */
-function videoOf(info: DirectShareInfo, view?: DirectShareView): DirectShareVideoInfo | undefined {
+function videoOf(info: DirectShareInfo, watching: Watching, view?: DirectShareView): DirectShareVideoInfo | undefined {
     const { preview } = info;
-    if (!preview) return undefined;
+    if (watching.unplayable) return undefined;
+    const src = view?.mediaUrl;
+    const playing = { src, autoplay: !!src && !!watching.autoplay };
+    if (!preview) return src && watching.size ? { ...watching.size, ...playing } : undefined;
     const here = view?.status.state === "complete" || view?.status.state === "sharing";
     // An app that cannot play it at least opens it from its card.
-    if (here && !view.mediaUrl) return undefined;
+    if (here && !src) return undefined;
     const { image, width, height, duration } = preview;
-    return { width, height, duration, poster: `data:image/webp;base64,${image}`, src: view?.mediaUrl };
+    return { width, height, duration, poster: `data:image/webp;base64,${image}`, ...playing };
+}
+
+/** Finds out the size of a video from its file. */
+function measure(src: string): Promise<{ width: number; height: number }> {
+    return new Promise((resolve, reject) => {
+        const video = document.createElement("video");
+        const done = (): void => {
+            const { videoWidth: width, videoHeight: height } = video;
+            video.onloadedmetadata = video.onerror = null;
+            video.removeAttribute("src");
+            video.load();
+            // A file with only sound in it has no size.
+            if (width && height) resolve({ width, height });
+            else reject(new Error("There is no video to show"));
+        };
+        video.onloadedmetadata = video.onerror = done;
+        video.preload = "metadata";
+        video.src = src;
+    });
 }
 
 /** The card of a message that shares files directly: see {@link DirectShareManager}. */
@@ -92,20 +131,22 @@ export class DirectShareBodyViewModel
     private readonly manager: DirectShareManager;
     private readonly supported: boolean;
     private fading: ReturnType<typeof setTimeout> | undefined;
-    /** Whether the video turned out not to play here, which the card then no longer tries. */
-    private unplayable = false;
+    private readonly watching: Watching = {};
+    private measuring = false;
+    private autoplayTimer: ReturnType<typeof setTimeout> | undefined;
 
     public constructor(props: DirectShareBodyViewModelProps) {
         const info = parseDirectShare(props.mxEvent.getContent());
         const manager = props.manager ?? DirectShareManager.instance;
         const supported = props.supported ?? DirectShareManager.isSupported;
-        super(props, DirectShareBodyViewModel.snapshotOf(props, info, manager, supported));
+        super(props, DirectShareBodyViewModel.snapshotOf(props, info, manager, supported, {}));
         this.info = info;
         this.manager = manager;
         this.supported = supported;
         if (!info) return;
         manager.on(DirectShareEvent.Update, this.onUpdate);
         this.disposables.track(() => manager.off(DirectShareEvent.Update, this.onUpdate));
+        this.disposables.track(() => clearTimeout(this.autoplayTimer));
         // The transfers of the last run may still be coming back.
         void manager.ready.then(() => this.refresh());
         if (!supported) return;
@@ -146,6 +187,7 @@ export class DirectShareBodyViewModel
         info: DirectShareInfo | null,
         manager: DirectShareManager,
         supported: boolean,
+        watching: Watching,
     ): DirectShareBodyViewSnapshot {
         const sender = props.mxEvent.getSender() ?? "";
         const roomId = props.mxEvent.getRoomId() ?? "";
@@ -173,14 +215,21 @@ export class DirectShareBodyViewModel
             sharerName,
         };
         if (!supported) {
-            return { ...base, mine: false, people: [sharer], video: videoOf(info), state: { kind: "unsupported" } };
+            return {
+                ...base,
+                mine: false,
+                people: [sharer],
+                video: videoOf(info, watching),
+                state: { kind: "unsupported" },
+            };
         }
         const view: DirectShareView = manager.viewOf(info, props.mxEvent.getId(), sender);
         return {
             ...base,
             mine: view.mine,
             people: view.people.map((userId) => (userId === sender ? sharer : person(userId))),
-            video: videoOf(info, view),
+            video: videoOf(info, watching, view),
+            playable: isPlayable(info) && !watching.unplayable && manager.canPlay(info),
             state: cardState(view.status, person),
         };
     }
@@ -191,18 +240,61 @@ export class DirectShareBodyViewModel
 
     private refresh(): void {
         if (this.isDisposed) return;
-        const snapshot = DirectShareBodyViewModel.snapshotOf(this.props, this.info, this.manager, this.supported);
-        this.snapshot.set(this.unplayable ? { ...snapshot, video: undefined } : snapshot);
+        this.snapshot.set(
+            DirectShareBodyViewModel.snapshotOf(this.props, this.info, this.manager, this.supported, this.watching),
+        );
+        if (this.watching.autoplay) void this.measureVideo();
         if (this.supported) this.refreshOnFade();
     }
 
+    /** Where the video plays from now, as the snapshot may be a moment behind. */
+    private get mediaUrl(): string | undefined {
+        const { mxEvent } = this.props;
+        return this.info ? this.manager.viewOf(this.info, mxEvent.getId(), mxEvent.getSender()).mediaUrl : undefined;
+    }
+
+    /** A video without a preview, from an older app, is shown as a card until it is played and its size is known. */
+    private async measureVideo(): Promise<void> {
+        const { info } = this;
+        if (!info || info.preview || this.watching.size || this.watching.unplayable || this.measuring) return;
+        const src = this.mediaUrl;
+        if (!src) return;
+        this.measuring = true;
+        try {
+            this.watching.size = await measure(src);
+        } catch (error) {
+            logger.info("Could not play a video", error);
+            this.watching.unplayable = true;
+        } finally {
+            this.measuring = false;
+        }
+        this.refresh();
+    }
+
     public download = (): void => {
+        void this.startDownload().catch((error) => logger.warn("Could not start the download", error));
+    };
+
+    /** @returns Whether the user agreed to it. */
+    private async startDownload(): Promise<boolean> {
+        const { sharerName } = this.snapshot.current;
+        if (!(await askDirectShareConsent({ mode: "download", sharerName }))) return false;
+        await this.manager.download(this.props.mxEvent);
+        return true;
+    }
+
+    public play = (): void => {
         void (async (): Promise<void> => {
-            if (!(await askDirectShareConsent({ mode: "download", sharerName: this.snapshot.current.sharerName }))) {
-                return;
-            }
-            await this.manager.download(this.props.mxEvent);
-        })().catch((error) => logger.warn("Could not start the download", error));
+            if (this.snapshot.current.state.kind === "ready" && !(await this.startDownload())) return;
+            if (this.isDisposed) return;
+            this.watching.autoplay = true;
+            clearTimeout(this.autoplayTimer);
+            this.autoplayTimer = setTimeout(() => {
+                this.watching.autoplay = false;
+                this.refresh();
+            }, PLAY_WITHIN_MS);
+            this.refresh();
+        })().catch((error) => logger.warn("Could not play a video", error));
     };
 
     public pause = (): void => {
@@ -240,7 +332,9 @@ export class DirectShareBodyViewModel
     };
 
     public videoFailed = (): void => {
-        this.unplayable = true;
-        this.snapshot.merge({ video: undefined });
+        // A download that was cancelled takes the video away while it is being read.
+        if (!this.mediaUrl) return;
+        this.watching.unplayable = true;
+        this.refresh();
     };
 }
