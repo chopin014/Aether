@@ -1,3 +1,4 @@
+import { logger } from "matrix-js-sdk/src/logger";
 import type { ReactNode } from "react";
 import {
     BaseViewModel,
@@ -1132,13 +1133,15 @@ export class DesktopCallStageViewModel
         });
     };
 
-    public toggleFullscreen = (stageElement?: HTMLElement | null): void => {
+    public toggleFullscreen = async (stageElement?: HTMLElement | null): Promise<void> => {
         if (typeof document === "undefined") return;
         const ownerDocument = stageElement?.ownerDocument ?? document;
         if (ownerDocument.fullscreenElement) {
-            void ownerDocument.exitFullscreen().catch(() => {});
+            await ownerDocument.exitFullscreen().catch(() => {});
         } else if (stageElement?.requestFullscreen) {
-            void stageElement.requestFullscreen().catch(() => {});
+            await stageElement
+                .requestFullscreen()
+                .catch((error) => logger.warn("Could not show the call fullscreen", error));
         }
     };
 

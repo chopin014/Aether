@@ -1623,14 +1623,14 @@ describe("DesktopCallStageViewModel", () => {
         expect(vm.getSnapshot().miniMode).toBe(true);
         const stage = document.createElement("div");
         stage.requestFullscreen = vi.fn().mockResolvedValue(undefined);
-        vm.toggleFullscreen(stage);
+        void vm.toggleFullscreen(stage);
         expect(stage.requestFullscreen).toHaveBeenCalledOnce();
         const exit = vi.fn().mockResolvedValue(undefined);
         Object.defineProperty(document, "exitFullscreen", { configurable: true, value: exit });
         Object.defineProperty(document, "fullscreenElement", { configurable: true, value: stage });
         document.dispatchEvent(new Event("fullscreenchange"));
         expect(vm.getSnapshot().isFullscreen).toBe(true);
-        vm.toggleFullscreen(stage);
+        void vm.toggleFullscreen(stage);
         expect(exit).toHaveBeenCalledOnce();
         vm.dispose();
         Object.defineProperty(document, "fullscreenElement", { configurable: true, value: null });

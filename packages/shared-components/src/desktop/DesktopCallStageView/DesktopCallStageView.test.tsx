@@ -1,5 +1,5 @@
 import React from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@test-utils";
 import userEvent from "@testing-library/user-event";
 
@@ -384,6 +384,97 @@ describe("DesktopCallStageView", () => {
             // Only watching: the call's controls stay at hand.
             render(<DesktopCallStageView vm={spotlightOn({})} />);
             expect(screen.getByTestId("aether-call-stage")).not.toHaveAttribute("data-immersive");
+        });
+
+        describe("with a game in the window", () => {
+            afterEach(() => {
+                // The browser's own functions, which some of these tests stand in for.
+                vi.restoreAllMocks();
+            });
+
+            const playing = (): TestCallStageViewModel =>
+                new TestCallStageViewModel({
+                    screenShares: [makeScreenShare({ id: "share-bob", sharerIdentity: "@bob:example.org:BOB" })],
+                    remotePlay: makeRemotePlay({
+                        guests: {
+                            "@bob:example.org:BOB": {
+                                kind: "playing",
+                                hostName: "Bob",
+                                seat: 2,
+                                status: "applying",
+                                roundTripMs: 20,
+                                controllerConnected: true,
+                                stalled: false,
+                                reconnecting: false,
+                                control: false,
+                                captured: false,
+                                direct: null,
+                            },
+                        },
+                    }),
+                    isFullscreen: false,
+                    spotlightTileId: "share-bob",
+                    layoutMode: "spotlight",
+                });
+
+            it("leaves the top layer before going fullscreen, which the browser would refuse", async () => {
+                const vm = playing();
+                let refuse!: () => void;
+                const openAtRequest: boolean[] = [];
+                vm.toggleFullscreen = vi.fn((element: HTMLElement) => {
+                    openAtRequest.push(element.matches(":popover-open"));
+                    return new Promise<void>((resolve) => (refuse = resolve));
+                });
+                render(<DesktopCallStageView vm={vm} />);
+                const stage = screen.getByTestId("aether-call-stage");
+                expect(stage.matches(":popover-open")).toBe(true);
+                await userEvent.click(screen.getByRole("button", { name: "Game controls" }));
+                await userEvent.click(screen.getByRole("switch", { name: /Fullscreen/ }));
+                expect(openAtRequest).toEqual([false]);
+                // Still out of it while the browser starts fullscreen.
+                expect(stage.matches(":popover-open")).toBe(false);
+                // Refused after all: the game fills the window again.
+                await act(async () => refuse());
+                expect(stage.matches(":popover-open")).toBe(true);
+            });
+
+            it("leaves the fullscreen that joining a game started once the game is over", async () => {
+                const vm = playing();
+                const [identity, state] = Object.entries(vm.getSnapshot().remotePlay!.getSnapshot().guests)[0];
+                const matches = HTMLElement.prototype.matches;
+                vi.spyOn(HTMLElement.prototype, "matches").mockImplementation(function (this: HTMLElement, selector) {
+                    if (selector === ":fullscreen") return vm.getSnapshot().isFullscreen;
+                    return matches.call(this, selector);
+                });
+                vm.toggleFullscreen = vi.fn(() => vm.updateSnapshot({ isFullscreen: !vm.getSnapshot().isFullscreen }));
+                render(<DesktopCallStageView vm={vm} />);
+                await userEvent.click(screen.getByRole("button", { name: "Game controls" }));
+                await userEvent.click(screen.getByRole("button", { name: "Show the call" }));
+                await userEvent.click(screen.getByRole("button", { name: "Back to the game" }));
+                expect(vm.getSnapshot().isFullscreen).toBe(true);
+                // The sharer stops: nothing the guest pressed.
+                act(() => vm.updateSnapshot({ remotePlay: makeRemotePlay({ guests: {} }) }));
+                expect(vm.getSnapshot().isFullscreen).toBe(false);
+
+                // Fullscreen the person chose before the game stays theirs.
+                act(() => vm.updateSnapshot({ isFullscreen: true }));
+                act(() => vm.updateSnapshot({ remotePlay: makeRemotePlay({ guests: { [identity]: state } }) }));
+                act(() => vm.updateSnapshot({ remotePlay: makeRemotePlay({ guests: {} }) }));
+                expect(vm.getSnapshot().isFullscreen).toBe(true);
+            });
+
+            it("keeps the call when the stage is fullscreen before the snapshot says so", () => {
+                const matches = HTMLElement.prototype.matches;
+                vi.spyOn(HTMLElement.prototype, "matches").mockImplementation(function (this: HTMLElement, selector) {
+                    return selector === ":fullscreen" || matches.call(this, selector);
+                });
+                // As the browser does for an element that is already fullscreen.
+                vi.spyOn(HTMLElement.prototype, "showPopover").mockImplementation(() => {
+                    throw new DOMException("This element is already in fullscreen mode", "InvalidStateError");
+                });
+                render(<DesktopCallStageView vm={playing()} />);
+                expect(screen.getByTestId("aether-call-stage")).toHaveAttribute("data-immersive");
+            });
         });
 
         it("is not offered where this device cannot share its computer", () => {

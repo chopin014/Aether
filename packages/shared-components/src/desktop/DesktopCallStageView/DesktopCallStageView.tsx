@@ -280,7 +280,8 @@ export interface DesktopCallStageViewActions {
     /** Rings the people of a conversation who are not in its call again. */
     ringAgain?(): void;
     showRoomChat(): void;
-    toggleFullscreen(stageElement?: HTMLElement | null): void;
+    /** Gives a promise that settles once the change happened or was refused, when the host can tell. */
+    toggleFullscreen(stageElement?: HTMLElement | null): void | Promise<void>;
     renderAudioElement(): ReactNode;
 }
 
@@ -559,32 +560,50 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
     const [hoveredTileId, setHoveredTileId] = useState<string | null>(null);
     /** Whether the person asked to see the call around the game they play, rather than the game alone. */
     const [callShown, setCallShown] = useState(false);
+    const [enteringFullscreen, setEnteringFullscreen] = useState(false);
+    /** Whether joining a game is what made the call fullscreen. */
+    const sessionFullscreen = useRef(false);
+    /**
+     * Goes fullscreen, or leaves it. The browser refuses fullscreen to an element shown as a popover, also when it
+     * becomes one before fullscreen has started, so a windowed game leaves the top layer first and stays out of it
+     * until the browser has answered.
+     */
+    const toggleFullscreen = (): void => {
+        const stageElement = stageRef.current;
+        if (!snapshot.isFullscreen && stageElement?.matches(":popover-open")) stageElement.hidePopover();
+        const change = vm.toggleFullscreen(stageElement);
+        if (snapshot.isFullscreen || !change) return;
+        setEnteringFullscreen(true);
+        void change.finally(() => setEnteringFullscreen(false));
+    };
     const [participantMenuPoint, setParticipantMenuPoint] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
     /** Opens a person's menu at a point: the pointer for a right click, or below the tile's options button. */
     /** Double-clicking a tile shows it alone, fullscreen, as in a video player; doing it again goes back. */
     const focusFullscreen = (tileId: string): void => {
         if (!snapshot.isFullscreen) vm.setSpotlightTileId(tileId);
-        vm.toggleFullscreen(stageRef.current);
+        toggleFullscreen();
     };
     /** What a game played on a screen share tile can do with the stage around it. */
     const remotePlayStage = (tile: DesktopCallStageScreenShareTile): RemotePlayStage => ({
         fullscreen: snapshot.isFullscreen,
         toggleFullscreen: () => {
             vm.setSpotlightTileId(tile.id);
-            vm.toggleFullscreen(stageRef.current);
+            toggleFullscreen();
         },
         session: immersive && snapshot.spotlightTileId === tile.id,
         openSession: () => {
             setCallShown(false);
             vm.setSpotlightTileId(tile.id);
-            if (!snapshot.isFullscreen) vm.toggleFullscreen(stageRef.current);
+            if (snapshot.isFullscreen) return;
+            sessionFullscreen.current = true;
+            toggleFullscreen();
         },
         showCall: () => {
             setCallShown(true);
-            if (snapshot.isFullscreen) vm.toggleFullscreen(stageRef.current);
+            if (snapshot.isFullscreen) toggleFullscreen();
         },
         closeSession: () => {
-            if (snapshot.isFullscreen) vm.toggleFullscreen(stageRef.current);
+            if (snapshot.isFullscreen) toggleFullscreen();
         },
         volumePercent: tile.hasStreamAudioVolumeControl
             ? tile.streamAudioMuted
@@ -1155,15 +1174,23 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
         !!spotlightShare &&
         !spotlightShare.local &&
         (spotlightShare.sharerIdentity ?? spotlightShare.userId) === sessionShare;
+    // Fullscreen that came with joining a game goes with it, also when the sharer ends it or its share stops.
+    useEffect(() => {
+        if (immersive || !sessionFullscreen.current) return;
+        sessionFullscreen.current = false;
+        if (stageRef.current?.matches(":fullscreen")) void vm.toggleFullscreen(stageRef.current);
+    }, [immersive, vm]);
     // Windowed, the game fills the window from the top layer, above the app around the call, as fullscreen would.
-    const windowedSession = immersive && !snapshot.isFullscreen;
+    const windowedSession = immersive && !snapshot.isFullscreen && !enteringFullscreen;
     useEffect(() => {
         const stageElement = stageRef.current;
         if (!windowedSession || !stageElement || typeof stageElement.showPopover !== "function") return;
+        // The stage can be fullscreen already, before the snapshot says so. Opening it as a popover would throw then,
+        // which takes the whole call down.
+        if (stageElement.matches(":fullscreen")) return;
         stageElement.popover = "manual";
         stageElement.showPopover();
         return () => {
-            // Going fullscreen takes the stage out of the popover by itself.
             if (stageElement.matches(":popover-open")) stageElement.hidePopover();
             stageElement.removeAttribute("popover");
         };
@@ -1457,7 +1484,7 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
                     fullscreen={snapshot.isFullscreen}
                     onToggleFullscreen={() => {
                         if (!snapshot.isFullscreen) vm.setSpotlightTileId(WATCH_TOGETHER_TILE_ID);
-                        vm.toggleFullscreen(stageRef.current);
+                        toggleFullscreen();
                     }}
                     onFocus={() => vm.setSpotlightTileId(WATCH_TOGETHER_TILE_ID)}
                     onOpenQueue={() => vm.setActiveMenu("watch_together")}
@@ -1909,7 +1936,7 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
                                     ? _t("desktop|call_stage|exit_fullscreen")
                                     : _t("desktop|call_stage|fullscreen")
                             }
-                            onClick={() => vm.toggleFullscreen(stageRef.current)}
+                            onClick={() => toggleFullscreen()}
                         >
                             {snapshot.isFullscreen ? <CollapseIcon /> : <ExpandIcon />}
                         </button>
