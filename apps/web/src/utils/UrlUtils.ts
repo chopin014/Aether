@@ -45,24 +45,6 @@ export function unabbreviateUrl(u?: string): string {
     return longUrl;
 }
 
-/**
- * Find the URLs in a block of text.
- *
- * Links are inserted in the order they appear in the text, which guarantees
- * iteration order to be the same.
- *
- * @param content The text to search, e.g. plaintext from the message composer.
- * @returns The set of whitespace-separated words which parse as a URL.
- */
-export function linksIn(content: string): Set<string> {
-    return new Set(
-        content
-            .split(/\s+/)
-            .map((w) => w.trim())
-            .filter(linkPreviewable),
-    );
-}
-
 export function linkPreviewable(s: string): boolean {
     if (!s || !URL.canParse(s)) return false;
 

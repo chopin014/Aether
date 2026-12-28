@@ -11,44 +11,44 @@ import { type MatrixClientProps } from "../../../contexts/MatrixClientContext";
 import { useSettingValue } from "../../../hooks/useSettings";
 import type EditorStateTransfer from "../../../utils/EditorStateTransfer";
 import { EditWysiwygComposer } from "./wysiwyg_composer";
-import { MessageComposerUrlPreviewViewModel } from "../../../viewmodels/composer/MessageComposerUrlPreviewViewModel";
+import { ComposerLinkPreviewsViewModel } from "../../../viewmodels/composer/ComposerLinkPreviewsViewModel";
 import { useCreateAutoDisposedViewModel, useViewModel } from "@element-hq/web-shared-components";
-import { MessageComposerUrlPreviewWrapper } from "./MessageComposerUrlPreview";
+import { ComposerLinkPreviews } from "./ComposerLinkPreviews";
 import EditMessageComposer from "./EditMessageComposer";
 import type EditorModel from "../../../editor/model";
-import { type RoomMessageEventContent } from "../../../../@types/url-preview";
-import { attachUrlPreviews } from "../../../utils/messages";
-import { linksIn } from "../../../utils/UrlUtils";
+import { type RoomMessageEventContent } from "matrix-js-sdk/src/types";
+import { attachLinkPreviews } from "../../../link-previews/attachLinkPreviews";
+import { textOfHtml } from "../../../link-previews/findLinks";
 import { ModuleApi } from "../../../modules/Api";
 
 interface IEditMessageComposerProps extends MatrixClientProps {
-    showUrlPreview: boolean;
     editState: EditorStateTransfer;
     className?: string;
 }
 
 export function EditMessageComposerWrapper(props: IEditMessageComposerProps): JSX.Element {
-    const vm = useCreateAutoDisposedViewModel(() =>
-        MessageComposerUrlPreviewViewModel.restoreFromMessage({
-            client: props.mxClient,
-            moduleUrlPreviewApi: ModuleApi.instance.urlPreviews,
-            visible: props.showUrlPreview,
-            mxEvent: props.editState.getEvent(),
-        }),
+    const vm = useCreateAutoDisposedViewModel(
+        () =>
+            new ComposerLinkPreviewsViewModel({
+                client: props.mxClient,
+                roomId: props.editState.getEvent().getRoomId(),
+                modulePreviews: ModuleApi.instance.urlPreviews,
+                editing: props.editState.getEvent(),
+            }),
     );
 
-    const { isModified: isUrlPreviewsModified } = useViewModel(vm);
+    const { changed: isUrlPreviewsModified } = useViewModel(vm);
 
     const onWysiwygChange = useCallback(
         (content: string): void => {
-            vm.updateWithText({ content, debounced: true });
+            vm.setText(textOfHtml(content));
         },
         [vm],
     );
 
     const onChange = useCallback(
         (model: EditorModel): void => {
-            vm.updateWithText({ content: model.contentPlainText, debounced: true });
+            vm.setText(model.contentPlainText);
         },
         [vm],
     );
@@ -58,14 +58,7 @@ export function EditMessageComposerWrapper(props: IEditMessageComposerProps): JS
             const room = props.mxClient.getRoom(props.editState.getEvent().getRoomId());
             if (!room) return false;
 
-            return await attachUrlPreviews(
-                props.mxClient,
-                room,
-                vm.getSnapshot(),
-                newContent,
-                linksIn(newContent.body).size !== 0,
-                vm.getEncryptedImageCache(),
-            );
+            return await attachLinkPreviews(props.mxClient, room, vm.take(), newContent, { edited: true });
         },
         [vm, props.mxClient, props.editState],
     );
@@ -91,7 +84,7 @@ export function EditMessageComposerWrapper(props: IEditMessageComposerProps): JS
 
     return (
         <div className="mx_EditMessageComposerWrapper">
-            <MessageComposerUrlPreviewWrapper urlPreviewVm={vm} />
+            <ComposerLinkPreviews vm={vm} />
             {editor}
         </div>
     );

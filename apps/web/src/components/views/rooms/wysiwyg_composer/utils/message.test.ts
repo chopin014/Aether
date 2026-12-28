@@ -25,12 +25,12 @@ import * as Commands from "../../../../../editor/commands";
 import * as Reply from "../../../../../utils/Reply";
 import { MatrixClientPeg } from "../../../../../MatrixClientPeg";
 import { Action } from "../../../../../dispatcher/actions";
-import { attachUrlPreviews } from "../../../../../utils/messages";
+import { attachLinkPreviews } from "../../../../../link-previews/attachLinkPreviews";
 
 // Wrapped rather than replaced: only the cancellation test below overrides it.
-vi.mock("../../../../../utils/messages", async (importOriginal) => {
-    const actual = await importOriginal<typeof import("../../../../../utils/messages")>();
-    return { ...actual, attachUrlPreviews: vi.fn(actual.attachUrlPreviews) };
+vi.mock("../../../../../link-previews/attachLinkPreviews", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("../../../../../link-previews/attachLinkPreviews")>();
+    return { ...actual, attachLinkPreviews: vi.fn(actual.attachLinkPreviews) };
 });
 
 describe("message", () => {
@@ -76,7 +76,6 @@ describe("message", () => {
             await sendMessage("", true, {
                 roomContext: defaultRoomContext,
                 mxClient: mockClient,
-                urlPreviewSnapshot: { entries: [], content: "", contentLinks: new Set<string>(), isModified: false },
             });
 
             // Then
@@ -92,7 +91,6 @@ describe("message", () => {
             await sendMessage(message, true, {
                 roomContext: mockRoomContextWithoutId,
                 mxClient: mockClient,
-                urlPreviewSnapshot: { entries: [], content: "", contentLinks: new Set<string>(), isModified: false },
             });
 
             // Then
@@ -106,12 +104,6 @@ describe("message", () => {
                 await sendMessage(message, true, {
                     roomContext: defaultRoomContext,
                     mxClient: mockClient,
-                    urlPreviewSnapshot: {
-                        entries: [],
-                        content: "",
-                        contentLinks: new Set<string>(),
-                        isModified: false,
-                    },
                 });
 
                 // Then
@@ -123,12 +115,6 @@ describe("message", () => {
                     roomContext: defaultRoomContext,
                     mxClient: mockClient,
                     relation: {},
-                    urlPreviewSnapshot: {
-                        entries: [],
-                        content: "",
-                        contentLinks: new Set<string>(),
-                        isModified: false,
-                    },
                 });
 
                 // Then
@@ -142,12 +128,6 @@ describe("message", () => {
                     relation: {
                         event_id: "valid_id",
                         rel_type: "m.does_not_match",
-                    },
-                    urlPreviewSnapshot: {
-                        entries: [],
-                        content: "",
-                        contentLinks: new Set<string>(),
-                        isModified: false,
                     },
                 });
 
@@ -164,12 +144,6 @@ describe("message", () => {
                         event_id: "valid_id",
                         rel_type: "m.thread",
                     },
-                    urlPreviewSnapshot: {
-                        entries: [],
-                        content: "",
-                        contentLinks: new Set<string>(),
-                        isModified: false,
-                    },
                 });
 
                 // Then
@@ -182,7 +156,6 @@ describe("message", () => {
             await sendMessage(message, true, {
                 roomContext: defaultRoomContext,
                 mxClient: mockClient,
-                urlPreviewSnapshot: { entries: [], content: "", contentLinks: new Set<string>(), isModified: false },
             });
 
             // Then
@@ -210,7 +183,6 @@ describe("message", () => {
                 roomContext: defaultRoomContext,
                 mxClient: mockClient,
                 replyToEvent: mockReplyEvent,
-                urlPreviewSnapshot: { entries: [], content: "", contentLinks: new Set<string>(), isModified: false },
             });
 
             // Then
@@ -240,7 +212,6 @@ describe("message", () => {
             await sendMessage(message, true, {
                 roomContext: defaultRoomContext,
                 mxClient: mockClient,
-                urlPreviewSnapshot: { entries: [], content: "", contentLinks: new Set<string>(), isModified: false },
             });
 
             // Then
@@ -255,7 +226,6 @@ describe("message", () => {
             await sendMessage("🎉", false, {
                 roomContext: defaultRoomContext,
                 mxClient: mockClient,
-                urlPreviewSnapshot: { entries: [], content: "", contentLinks: new Set<string>(), isModified: false },
             });
 
             // Then
@@ -271,12 +241,6 @@ describe("message", () => {
                 await sendMessage(validCommand, true, {
                     roomContext: defaultRoomContext,
                     mxClient: mockClient,
-                    urlPreviewSnapshot: {
-                        entries: [],
-                        content: "",
-                        contentLinks: new Set<string>(),
-                        isModified: false,
-                    },
                 });
 
                 // Then
@@ -289,12 +253,6 @@ describe("message", () => {
                 await sendMessage(invalidPrefixCommand, true, {
                     roomContext: defaultRoomContext,
                     mxClient: mockClient,
-                    urlPreviewSnapshot: {
-                        entries: [],
-                        content: "",
-                        contentLinks: new Set<string>(),
-                        isModified: false,
-                    },
                 });
 
                 // Then
@@ -312,12 +270,6 @@ describe("message", () => {
                 const result = await sendMessage(validCommand, true, {
                     roomContext: defaultRoomContext,
                     mxClient: mockClient,
-                    urlPreviewSnapshot: {
-                        entries: [],
-                        content: "",
-                        contentLinks: new Set<string>(),
-                        isModified: false,
-                    },
                 });
 
                 // Then
@@ -332,12 +284,6 @@ describe("message", () => {
                     await sendMessage(inputText, true, {
                         roomContext: defaultRoomContext,
                         mxClient: mockClient,
-                        urlPreviewSnapshot: {
-                            entries: [],
-                            content: "",
-                            contentLinks: new Set<string>(),
-                            isModified: false,
-                        },
                     });
                     expect(mockClient.sendMessage).toHaveBeenCalledWith(
                         "myfakeroom",
@@ -357,12 +303,6 @@ describe("message", () => {
                         roomContext: defaultRoomContext,
                         mxClient: mockClient,
                         relation: mockRelation,
-                        urlPreviewSnapshot: {
-                            entries: [],
-                            content: "",
-                            contentLinks: new Set<string>(),
-                            isModified: false,
-                        },
                     });
 
                     expect(mockClient.sendMessage).toHaveBeenCalledWith(
@@ -379,12 +319,6 @@ describe("message", () => {
                     roomContext: defaultRoomContext,
                     mxClient: mockClient,
                     replyToEvent: mockEvent,
-                    urlPreviewSnapshot: {
-                        entries: [],
-                        content: "",
-                        contentLinks: new Set<string>(),
-                        isModified: false,
-                    },
                 });
 
                 expect(addReplySpy).toHaveBeenCalledTimes(1);
@@ -399,12 +333,6 @@ describe("message", () => {
                         roomContext: defaultRoomContext,
                         mxClient: mockClient,
                         replyToEvent: mockEvent,
-                        urlPreviewSnapshot: {
-                            entries: [],
-                            content: "",
-                            contentLinks: new Set<string>(),
-                            isModified: false,
-                        },
                     });
 
                     expect(result).toBeUndefined();
@@ -419,12 +347,6 @@ describe("message", () => {
                 await sendMessage(invalidCommandInput, true, {
                     roomContext: defaultRoomContext,
                     mxClient: mockClient,
-                    urlPreviewSnapshot: {
-                        entries: [],
-                        content: "",
-                        contentLinks: new Set<string>(),
-                        isModified: false,
-                    },
                 });
 
                 // we expect the message to have been sent
@@ -445,12 +367,6 @@ describe("message", () => {
                 const result = await sendMessage(invalidCommandInput, true, {
                     roomContext: defaultRoomContext,
                     mxClient: mockClient,
-                    urlPreviewSnapshot: {
-                        entries: [],
-                        content: "",
-                        contentLinks: new Set<string>(),
-                        isModified: false,
-                    },
                 });
 
                 expect(result).toBeUndefined();
@@ -459,12 +375,11 @@ describe("message", () => {
         // Attaching the previews can take a while in an encrypted room, and the user may cancel the
         // pending message in the meantime; the message must then not be sent after all.
         it("Should not send the message when attaching the previews reports a cancellation", async () => {
-            vi.mocked(attachUrlPreviews).mockResolvedValueOnce(true);
+            vi.mocked(attachLinkPreviews).mockResolvedValueOnce(true);
 
             await sendMessage(message, true, {
                 roomContext: defaultRoomContext,
                 mxClient: mockClient,
-                urlPreviewSnapshot: { entries: [], content: "", contentLinks: new Set<string>(), isModified: false },
             });
 
             expect(mockClient.sendMessage).not.toHaveBeenCalled();

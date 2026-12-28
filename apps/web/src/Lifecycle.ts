@@ -95,6 +95,7 @@ import { checkBrowserSupport } from "./SupportedBrowser";
 import { type URLParams } from "./vector/url_utils.ts";
 import { type OnLoggedInPayload } from "./dispatcher/payloads/OnLoggedInPayload.ts";
 import { clearUploadedMediaCache } from "./utils/UploadedMediaCache";
+import { forgetLinkPreviews } from "./link-previews/forgetLinkPreviews";
 import { CallStatusListener } from "./CallStatusListener.ts";
 import { CallStore } from "./stores/CallStore.ts";
 import { createPresenceHints } from "./presence/createPresenceHints";
@@ -1339,6 +1340,8 @@ let loggedOutStorageCleared: Promise<void> | undefined;
 async function clearLoggedOutStorage(): Promise<void> {
     await clearStorage({ deleteEverything: true });
     clearUploadedMediaCache();
+    // Again, for what was still being looked up when it was signed out.
+    forgetLinkPreviews();
     await PlatformPeg.get()?.clearStorage();
     SettingsStore.reset();
 }
@@ -1367,6 +1370,8 @@ export async function clearStorage(opts?: { deleteEverything?: boolean }): Promi
     // Clearing local storage removes every login's resume nonce, which fences what they saved to resume. Nothing
     // started before it may save or resume meanwhile.
     ResumeSession.instance.retire();
+    // Before local storage is cleared, or a save that was about to happen would bring the links back.
+    forgetLinkPreviews();
 
     if (window.localStorage) {
         // get the currently defined device language, if set, so we can restore it later

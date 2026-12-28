@@ -14,6 +14,7 @@ import { type JsonDocument, type JsonValue } from "shared-types";
 // Import these directly from shared-components to avoid circular deps
 import { _t, _td } from "@element-hq/web-shared-components";
 
+import { type EncryptedLinkPreviews } from "../link-previews/missingPreviewPolicy";
 import { type MediaPreviewConfig } from "../@types/media_preview.ts";
 import { type PdfViewerState } from "../@types/pdf-viewer.ts";
 import DeviceIsolationModeController from "./controllers/DeviceIsolationModeController.ts";
@@ -231,7 +232,6 @@ export interface Settings {
     "feature_user_status": IFeature;
     "showProfileAppearance": IBaseSetting<boolean>;
     "feature_login_with_qr": IFeature;
-    "feature_msc4095_url_preview_bundle": IFeature;
     // These are in the feature namespace but aren't actually features
     "feature_hidebold": IBaseSetting<boolean>;
 
@@ -315,8 +315,9 @@ export interface Settings {
     "readMarkerOutOfViewThresholdMs": IBaseSetting<number>;
     "blacklistUnverifiedDevices": IBaseSetting<boolean>;
     "urlPreviewsEnabled": IBaseSetting<boolean>;
-    "urlPreviewsEnabled_e2ee": IBaseSetting<boolean>;
-    "urlPreviewsEnabled_e2ee_bundled_only": IBaseSetting<boolean>;
+    "encryptedLinkPreviews": IBaseSetting<EncryptedLinkPreviews>;
+    "sendLinkPreviews": IBaseSetting<boolean>;
+    "linkPreviewsAlwaysAnswered": IBaseSetting<boolean>;
     "notificationsEnabled": IBaseSetting<boolean>;
     "deviceNotificationsEnabled": IBaseSetting<boolean>;
     "notificationSound": IBaseSetting<NotificationSound | false>;
@@ -408,7 +409,6 @@ export interface Settings {
     "RoomList.SectionExpansionState": IBaseSetting<SectionExpansionState>;
     "RoomList.showSections": IBaseSetting<boolean>;
     "RoomList.showPeopleSection": IBaseSetting<boolean>;
-    "composerUrlPreviewCollapsed": IBaseSetting<boolean>;
 }
 
 export type SettingKey = keyof Settings;
@@ -753,15 +753,6 @@ export const SETTINGS: Settings & { test_setting: IBaseSetting<string> } = {
         labsGroup: LabGroup.Ui,
         displayName: _td("labs|login_with_qr"),
         description: _td("labs|config_only"),
-        isFeature: true,
-        default: false,
-    },
-    "feature_msc4095_url_preview_bundle": {
-        labsGroup: LabGroup.Messaging,
-        displayName: _td("labs|url_preview_bundle"),
-        description: _td("labs|url_preview_bundle_description"),
-        supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS_WITH_CONFIG_PRIORITISED,
-        supportedLevelsAreOrdered: true,
         isFeature: true,
         default: false,
     },
@@ -1270,43 +1261,32 @@ export const SETTINGS: Settings & { test_setting: IBaseSetting<string> } = {
         controller: new UIFeatureController(UIFeature.AdvancedEncryption),
     },
     "urlPreviewsEnabled": {
-        // Enabled by default and client configurable as this setting only allows unencrypted
-        // messages to be previewed.
         supportedLevels: [SettingLevel.ROOM_DEVICE, SettingLevel.DEVICE, SettingLevel.ACCOUNT, SettingLevel.CONFIG],
         supportedLevelsAreOrdered: true,
-        displayName: _td("settings|inline_url_previews_default"),
+        displayName: _td("settings|link_previews|show"),
+        description: _td("settings|link_previews|show_description"),
         default: true,
-        controller: new RequiresSettingsController([UIFeature.URLPreviews], false, (c) => {
-            // Prefer the stable capability, falling back to the unstable MSC4452 prefix for older servers.
-            const previewUrlCapability = c["m.preview_url"] ?? c["io.element.msc4452.preview_url"];
-            if (previewUrlCapability?.enabled !== false) {
-                // If the capability is not listed, or explicitly true then do not disable.
-                return false;
-            }
-            return _t("common|disabled_by_homeserver");
-        }),
+        controller: new RequiresSettingsController([UIFeature.URLPreviews]),
     },
-    "urlPreviewsEnabled_e2ee": {
-        // Can only be enabled per-device to ensure neither the homeserver nor client config
-        // can impact the user's choices.
-        supportedLevels: [SettingLevel.DEVICE],
+    "encryptedLinkPreviews": {
+        // Only set on the device, so that neither the homeserver nor the client config can make it tell anyone about
+        // the links in encrypted conversations.
+        supportedLevels: [SettingLevel.ROOM_DEVICE, SettingLevel.DEVICE],
         supportedLevelsAreOrdered: true,
-        displayName: _td("settings|inline_url_previews_encrypted"),
+        displayName: _td("settings|link_previews|encrypted"),
+        default: "ask",
+    },
+    "sendLinkPreviews": {
+        supportedLevels: [SettingLevel.DEVICE],
+        displayName: _td("settings|link_previews|send"),
+        description: _td("settings|link_previews|send_description"),
+        default: true,
+        controller: new UIFeatureController(UIFeature.URLPreviews),
+    },
+    "linkPreviewsAlwaysAnswered": {
+        // Not really a setting: whether the question about always showing previews in a conversation was answered.
+        supportedLevels: [SettingLevel.ROOM_DEVICE],
         default: false,
-        controller: new RequiresSettingsController([UIFeature.URLPreviews, "urlPreviewsEnabled"]),
-    },
-    "urlPreviewsEnabled_e2ee_bundled_only": {
-        // Can only be enabled per-device to ensure neither the homeserver nor client config
-        // can impact the user's choices.
-        supportedLevels: [SettingLevel.DEVICE],
-        supportedLevelsAreOrdered: true,
-        displayName: _td("settings|inline_url_previews_encrypted_bundled_only"),
-        default: true,
-        controller: new RequiresSettingsController([
-            UIFeature.URLPreviews,
-            "feature_msc4095_url_preview_bundle",
-            "urlPreviewsEnabled_e2ee",
-        ]),
     },
     "notificationsEnabled": {
         supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS,
@@ -1425,10 +1405,6 @@ export const SETTINGS: Settings & { test_setting: IBaseSetting<string> } = {
             new AnalyticsController("WebRoomListPeopleSectionToggle"),
             new RequiresSettingsController(["RoomList.showSections"]),
         ],
-    },
-    "composerUrlPreviewCollapsed": {
-        supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS,
-        default: true,
     },
     "RightPanel.phasesGlobal": {
         supportedLevels: [SettingLevel.DEVICE],

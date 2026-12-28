@@ -20,7 +20,6 @@ export * from "./room/composer/UploadButton";
 export * from "./room/composer/AttachmentTrayView";
 export * from "./room/composer/StickerPickerView";
 export * from "./room/composer/ComposerLinkPreviewsView";
-export * from "./room/composer/MessageComposerUrlPreview/index.ts";
 export * from "./crypto/SasEmoji";
 export * from "./crypto/LegacyCryptoUnsupportedView";
 export * from "./menus/UserMenu";

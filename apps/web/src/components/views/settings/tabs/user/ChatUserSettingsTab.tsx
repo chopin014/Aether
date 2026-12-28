@@ -10,7 +10,7 @@ Please see LICENSE files in the repository root for full details.
 import React, { type JSX } from "react";
 
 import { _t } from "../../../../../languageHandler";
-import SettingsStore from "../../../../../settings/SettingsStore";
+import { LinkPreviewSettings } from "./LinkPreviewSettings";
 import { SettingLevel } from "../../../../../settings/SettingLevel";
 import { type BooleanSettingKey } from "../../../../../settings/Settings.tsx";
 import SettingsFlag from "../../../elements/SettingsFlag";
@@ -74,25 +74,8 @@ export function ChatUserSettingsTab(): JSX.Element {
                     {flags(MEDIA_SETTINGS)}
                 </SettingsSubsection>
 
-                <SettingsSubsection
-                    heading={_t("settings|preferences|link_previews_heading")}
-                    description={_t("settings|preferences|link_previews_description")}
-                    formWrap
-                    card
-                >
-                    <SettingsFlag name="urlPreviewsEnabled" level={SettingLevel.DEVICE} />
-                    <SettingsFlag
-                        name="urlPreviewsEnabled_e2ee"
-                        level={SettingLevel.DEVICE}
-                        requires={["urlPreviewsEnabled"]}
-                    />
-                    {SettingsStore.getValue("feature_msc4095_url_preview_bundle") && (
-                        <SettingsFlag
-                            name="urlPreviewsEnabled_e2ee_bundled_only"
-                            level={SettingLevel.DEVICE}
-                            requires={["urlPreviewsEnabled", "urlPreviewsEnabled_e2ee"]}
-                        />
-                    )}
+                <SettingsSubsection heading={_t("settings|link_previews|heading")} formWrap card>
+                    <LinkPreviewSettings />
                 </SettingsSubsection>
 
                 <SettingsSubsection heading={_t("settings|preferences|code_blocks_heading")} formWrap card>

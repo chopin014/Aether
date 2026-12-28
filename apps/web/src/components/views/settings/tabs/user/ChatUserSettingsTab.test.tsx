@@ -9,12 +9,11 @@ Please see LICENSE files in the repository root for full details.
 // @vitest-environment happy-dom
 
 import React from "react";
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
 import { render, type RenderResult, screen } from "test-utils-rtl";
 import { getMockClientWithEventEmitter, mockClientMethodsServer, mockClientMethodsUser } from "test-utils";
 
 import { ChatUserSettingsTab } from "./ChatUserSettingsTab";
-import SettingsStore from "../../../../../settings/SettingsStore";
 import MatrixClientBackedController from "../../../../../settings/controllers/MatrixClientBackedController";
 
 describe("<ChatUserSettingsTab />", () => {
@@ -58,30 +57,5 @@ describe("<ChatUserSettingsTab />", () => {
     it("offers joining server channels automatically", () => {
         renderTab();
         expect(screen.getByRole("switch", { name: "Join server channels automatically" })).toBeInTheDocument();
-    });
-
-    describe("bundled url previews only", () => {
-        const LABEL = "Only show bundled previews in encrypted rooms";
-
-        afterEach(() => {
-            vi.restoreAllMocks();
-        });
-
-        // The setting only makes sense alongside the bundle lab flag, so it stays hidden until
-        // that flag is on rather than showing a control that cannot do anything.
-        it("is not offered when the bundle feature is disabled", () => {
-            renderTab();
-            expect(screen.queryByText(LABEL)).not.toBeInTheDocument();
-        });
-
-        it("is offered when the bundle feature is enabled", () => {
-            const original = SettingsStore.getValue;
-            vi.spyOn(SettingsStore, "getValue").mockImplementation((setting, ...rest) =>
-                setting === "feature_msc4095_url_preview_bundle" ? true : original(setting, ...rest),
-            );
-
-            renderTab();
-            expect(screen.getByText(LABEL)).toBeInTheDocument();
-        });
     });
 });

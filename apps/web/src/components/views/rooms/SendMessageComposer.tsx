@@ -24,10 +24,9 @@ import {
 } from "matrix-js-sdk/src/matrix";
 import { type DebouncedFunc, throttle } from "lodash";
 import { logger } from "matrix-js-sdk/src/logger";
-import { type RoomMessageTextEventContent } from "matrix-js-sdk/src/types";
+import { type RoomMessageEventContent, type RoomMessageTextEventContent } from "matrix-js-sdk/src/types";
 import { type Composer as ComposerEvent } from "@matrix-org/analytics-events/types/typescript/Composer";
 
-import { type RoomMessageEventContent } from "../../../../@types/url-preview";
 import dis from "../../../dispatcher/dispatcher";
 import EditorModel from "../../../editor/model";
 import {
@@ -67,12 +66,11 @@ import { type Caret } from "../../../editor/caret";
 import { type IDiff } from "../../../editor/diff";
 import { getBlobSafeMimeType } from "../../../utils/blobs";
 import { EMOJI_REGEX } from "../../../HtmlUtils";
-import { attachMentions, attachRelation, attachUrlPreviews } from "../../../utils/messages";
+import { attachLinkPreviews, type LinkPreviewToSend } from "../../../link-previews/attachLinkPreviews";
+import { attachMentions, attachRelation } from "../../../utils/messages";
 import { RoomUploadViewModel, useRoomUploadViewModel } from "../../../viewmodels/room/RoomUploadViewModel";
 import { type MediaCaption } from "../../../ContentMessages";
-import { type MessageComposerUrlPreviewViewModel } from "../../../viewmodels/composer/MessageComposerUrlPreviewViewModel";
-import { linksIn } from "../../../utils/UrlUtils";
-import { type MessageComposerUrlPreviewSnapshot } from "@element-hq/web-shared-components";
+import { type ComposerLinkPreviewsViewModel } from "../../../viewmodels/composer/ComposerLinkPreviewsViewModel";
 
 // The prefix used when persisting editor drafts to localstorage.
 export const EDITOR_STATE_STORAGE_PREFIX = "mx_cider_state_";
@@ -149,11 +147,12 @@ interface ISendMessageComposerProps extends MatrixClientProps {
     disabled?: boolean;
     onChange?(model: EditorModel): void;
     toggleStickerPickerOpen: () => void;
-    urlPreviewVm: MessageComposerUrlPreviewViewModel;
+    linkPreviewsVm: ComposerLinkPreviewsViewModel;
 }
 
 interface ISendMessageActionProps {
-    urlPreviewSnapshot: MessageComposerUrlPreviewSnapshot;
+    /** The previews of the links in the message, taken before the composer is cleared. */
+    linkPreviews?: LinkPreviewToSend[];
 }
 
 export class SendMessageComposer extends React.Component<ISendMessageComposerProps> {
@@ -330,8 +329,7 @@ export class SendMessageComposer extends React.Component<ISendMessageComposerPro
         const action = getKeyBindingsManager().getMessageComposerAction(event);
         switch (action) {
             case KeyBindingAction.SendMessage: {
-                const urlPreviewSnapshot = this.props.urlPreviewVm.getSnapshot();
-                void this.sendMessage({ urlPreviewSnapshot });
+                void this.sendMessage({ linkPreviews: this.props.linkPreviewsVm.take() });
                 event.preventDefault();
                 break;
             }
@@ -464,10 +462,7 @@ export class SendMessageComposer extends React.Component<ISendMessageComposerPro
         }
     }
 
-    /*
-     * The URL preview VM snapshot before the composer is cleared
-     */
-    public async sendMessage({ urlPreviewSnapshot }: ISendMessageActionProps): Promise<void> {
+    public async sendMessage({ linkPreviews }: ISendMessageActionProps): Promise<void> {
         const model = this.model;
 
         if (this.sendWithAttachments()) return;
@@ -580,22 +575,9 @@ export class SendMessageComposer extends React.Component<ISendMessageComposerPro
             // don't bother sending an empty message
             if (!content.body.trim()) return;
 
-            // must be read before the composer is cleared out from under us
-            const messageHasLinks = linksIn(this.model.contentPlainText).size !== 0;
-
-            // clear composer first so the user doesn't actually see the delay of attach URL preview image files
+            // The composer is cleared first, as it can take a moment until the previews are ready.
             clearComposerAndPushHistory();
-            if (
-                await attachUrlPreviews(
-                    this.props.mxClient,
-                    this.props.room,
-                    urlPreviewSnapshot,
-                    content,
-                    messageHasLinks,
-                )
-            ) {
-                return;
-            }
+            if (await attachLinkPreviews(this.props.mxClient, this.props.room, linkPreviews, content)) return;
 
             if (SettingsStore.getValue("Performance.addSendMessageTimingMetadata")) {
                 decorateStartSendingTime(content);

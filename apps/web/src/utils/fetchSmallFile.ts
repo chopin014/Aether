@@ -5,8 +5,12 @@ import { type MediaEventContent } from "matrix-js-sdk/src/types";
 import { mediaFromContent } from "../customisations/Media";
 import { queryUploadedMediaCache } from "./UploadedMediaCache";
 
-/** Reads a response, and stops the download as soon as there is more of it than wanted. */
-async function readUpTo(response: Response, limit: number): Promise<ArrayBuffer | undefined> {
+/**
+ * Reads a response, and stops the download as soon as there is more of it than wanted.
+ *
+ * @returns the bytes, or undefined if there are more than the limit
+ */
+export async function readUpTo(response: Response, limit: number): Promise<ArrayBuffer | undefined> {
     if (Number(response.headers.get("content-length")) > limit) {
         await response.body?.cancel();
         return undefined;

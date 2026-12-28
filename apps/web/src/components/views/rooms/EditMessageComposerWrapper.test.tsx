@@ -8,7 +8,7 @@ Please see LICENSE in the repository root for full details.
 // @vitest-environment happy-dom
 
 import React from "react";
-import { act, render, screen, waitFor } from "test-utils-rtl";
+import { act, render, screen } from "test-utils-rtl";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { MatrixClient } from "matrix-js-sdk/src/matrix";
 import type { I18nApi } from "@element-hq/element-web-module-api";
@@ -25,25 +25,17 @@ import {
 import MatrixClientContext from "../../../contexts/MatrixClientContext";
 import { ScopedRoomContextProvider } from "../../../contexts/ScopedRoomContext";
 import EditorStateTransfer from "../../../utils/EditorStateTransfer";
+import BasePlatform from "../../../BasePlatform";
 import SettingsStore from "../../../settings/SettingsStore";
 import type { ModuleApi } from "../../../modules/Api";
-import type EditorModel from "../../../editor/model";
-import { type RoomMessageEventContent } from "../../../../@types/url-preview";
+import { type RoomMessageEventContent } from "matrix-js-sdk/src/types";
 import { EditMessageComposerWrapper } from "./EditMessageComposerWrapper";
 
-const BASIC_PREVIEW_OGDATA = {
-    "og:title": "This is an example!",
-    "og:description": "This is a description",
-    "og:type": "document",
-    "og:url": "https://example.org",
-    "og:site_name": "Example.org",
-};
-
+const LINK = "https://example.org/bundled";
 const BUNDLE_ENTRY = {
-    "matched_url": "https://example.org/bundled",
+    "matrix:matched_url": LINK,
     "og:title": "Bundled preview",
     "og:description": "Came from the event",
-    "og:url": "https://example.org/bundled",
 };
 
 /**
@@ -54,7 +46,7 @@ const BUNDLE_ENTRY = {
  */
 interface ComposerProps {
     updateUrlPreviews?: (arg: never) => void;
-    attachBundles?: (content: RoomMessageEventContent) => void;
+    attachBundles?: (content: RoomMessageEventContent) => Promise<boolean>;
     isUrlPreviewsModified?: boolean;
 }
 const plainComposerProps = vi.fn<(props: ComposerProps) => void>();
@@ -98,17 +90,12 @@ describe("<EditMessageComposerWrapper />", () => {
 
         client = getMockClientWithEventEmitter({
             ...mockClientMethodsUser(),
-            getUrlPreview: vi.fn().mockResolvedValue(BASIC_PREVIEW_OGDATA),
-            // attachUrlPreviews looks the room up to decide whether it has to encrypt
-            // the preview images.
             getRoom: vi.fn().mockReturnValue(null),
         });
 
         const realGetValue = SettingsStore.getValue;
         vi.spyOn(SettingsStore, "getValue").mockImplementation((settingName, roomId, excludeDefault) => {
             if (enabledSettings.includes(settingName)) return true;
-            // Keep the composer previews expanded so they are rendered.
-            if (settingName === "composerUrlPreviewCollapsed") return false;
             return realGetValue(settingName, roomId, excludeDefault);
         });
     });
@@ -125,7 +112,7 @@ describe("<EditMessageComposerWrapper />", () => {
         );
         const room = mkRoom(client, "!foo:bar");
         vi.mocked(client.getRoom).mockReturnValue(room);
-        render(<EditMessageComposerWrapper mxClient={client} editState={editState} showUrlPreview={true} />, {
+        render(<EditMessageComposerWrapper mxClient={client} editState={editState} />, {
             wrapper: ({ children }) => (
                 <MatrixClientContext.Provider value={client}>
                     <ScopedRoomContextProvider roomId="!foo:bar" {...getRoomContext(room, { showUrlPreview: true })}>
@@ -151,107 +138,59 @@ describe("<EditMessageComposerWrapper />", () => {
         expect(lastProps(wysiwygComposerProps).isUrlPreviewsModified).toBe(false);
     });
 
-    it("should preview links the plain composer reports", async () => {
-        renderWrapper();
-        act(() => {
-            lastProps(plainComposerProps).updateUrlPreviews!({
-                contentPlainText: "Look at https://example.org",
-            } as EditorModel as never);
-        });
+    const attached = async (body: string): Promise<unknown> => {
+        const newContent = { msgtype: "m.text", body } as RoomMessageEventContent;
+        await expect(lastProps(plainComposerProps).attachBundles!(newContent)).resolves.toBe(false);
+        return (newContent as unknown as Record<string, unknown>)["m.url_previews"];
+    };
+    const sent = { "msgtype": "m.text", "body": `Look at ${LINK}`, "m.url_previews": [BUNDLE_ENTRY] };
 
-        await waitFor(() => {
-            expect(client.getUrlPreview).toHaveBeenCalledWith("https://example.org", expect.anything());
-        });
-        // The edit now differs from the event, so the composer is told it is modified.
-        await waitFor(() => {
-            expect(lastProps(plainComposerProps).isUrlPreviewsModified).toBe(true);
-        });
-    });
-
-    it("should preview links the wysiwyg composer reports", async () => {
-        enabledSettings.push("feature_wysiwyg_composer");
-        renderWrapper();
-        act(() => {
-            lastProps(wysiwygComposerProps).updateUrlPreviews!("Look at https://example.org" as never);
-        });
-
-        await waitFor(() => {
-            expect(client.getUrlPreview).toHaveBeenCalledWith("https://example.org", expect.anything());
-        });
-        await waitFor(() => {
-            expect(lastProps(wysiwygComposerProps).isUrlPreviewsModified).toBe(true);
-        });
-    });
-
-    it("should attach the previewed links as a bundle on the edited content", async () => {
-        enabledSettings.push("feature_msc4095_url_preview_bundle");
-        renderWrapper();
-        act(() => {
-            lastProps(plainComposerProps).updateUrlPreviews!({
-                contentPlainText: "https://example.org",
-            } as EditorModel as never);
-        });
-        await waitFor(() => {
-            expect(client.getUrlPreview).toHaveBeenCalled();
-        });
-
-        const newContent = { msgtype: "m.text", body: "https://example.org" } as RoomMessageEventContent;
-        await waitFor(() => {
-            lastProps(plainComposerProps).attachBundles!(newContent);
-            expect(newContent["com.beeper.linkpreviews"]).toEqual([
-                expect.objectContaining({
-                    "matched_url": "https://example.org",
-                    "og:title": "This is an example!",
-                    "og:description": "This is a description",
-                }),
-            ]);
-        });
-    });
-
-    it("should attach an empty bundle when every preview has been removed", async () => {
-        enabledSettings.push("feature_msc4095_url_preview_bundle");
-        // The edited event opted out of previews, so its links are seeded as excluded.
-        renderWrapper({
-            "msgtype": "m.text",
-            "body": "https://example.org",
-            "com.beeper.linkpreviews": [],
-        });
-
-        const newContent = { msgtype: "m.text", body: "https://example.org" } as RoomMessageEventContent;
-        await waitFor(() => {
-            lastProps(plainComposerProps).attachBundles!(newContent);
-            expect(newContent["com.beeper.linkpreviews"]).toEqual([]);
-        });
-        expect(client.getUrlPreview).not.toHaveBeenCalled();
-    });
-
-    it("should seed the previews from the edited event's own bundle", async () => {
-        enabledSettings.push("feature_msc4095_url_preview_bundle");
-        renderWrapper({
-            "msgtype": "m.text",
-            "body": `Look at ${BUNDLE_ENTRY.matched_url}`,
-            "com.beeper.linkpreviews": [BUNDLE_ENTRY],
-        });
-
-        expect(await screen.findByText("Bundled preview")).toBeInTheDocument();
-        // The bundle carries the metadata, so re-opening the edit composer does not refetch it.
-        expect(client.getUrlPreview).not.toHaveBeenCalled();
-        // Restoring an event's own previews is not a user modification.
+    it("shows the previews that the message was sent with", () => {
+        renderWrapper(sent);
+        expect(screen.getByText("Bundled preview")).toBeInTheDocument();
         expect(lastProps(plainComposerProps).isUrlPreviewsModified).toBe(false);
     });
 
-    it("should ask the platform whether links need tooltips", async () => {
-        const platform = mockPlatformPeg({ needsUrlTooltips: vi.fn().mockReturnValue(true) });
-        renderWrapper();
-        act(() => {
-            lastProps(plainComposerProps).updateUrlPreviews!({
-                contentPlainText: "https://example.org",
-            } as EditorModel as never);
-        });
+    it("sends them again as they were", async () => {
+        renderWrapper(sent);
+        await expect(attached(`See ${LINK}`)).resolves.toEqual([BUNDLE_ENTRY]);
+    });
 
-        await waitFor(() => {
-            expect(client.getUrlPreview).toHaveBeenCalled();
+    it("sends the message without a preview that was removed", async () => {
+        renderWrapper(sent);
+        act(() => screen.getByRole("button", { name: "Send without the preview" }).click());
+        expect(screen.queryByText("Bundled preview")).not.toBeInTheDocument();
+        expect(lastProps(plainComposerProps).isUrlPreviewsModified).toBe(true);
+        await expect(attached(sent.body)).resolves.toEqual([]);
+    });
+
+    it("sends the message without the preview of a link that was deleted", async () => {
+        renderWrapper(sent);
+        act(() => lastProps(plainComposerProps).updateUrlPreviews!({ contentPlainText: "No link" } as never));
+        expect(screen.queryByText("Bundled preview")).not.toBeInTheDocument();
+        await expect(attached("No link")).resolves.toEqual([]);
+    });
+
+    it("says nothing about previews in a message that did not", async () => {
+        renderWrapper({ msgtype: "m.text", body: LINK });
+        await expect(attached(LINK)).resolves.toBeUndefined();
+    });
+
+    it("makes a preview for a link that is new, from what the rich text editor reports", async () => {
+        const body = new TextEncoder().encode(
+            "<html><head><title>A new page to read</title></head><body></body></html>",
+        );
+        vi.spyOn(BasePlatform.prototype, "canFetchLinkPreviews", "get").mockReturnValue(true);
+        mockPlatformPeg({
+            fetchForLinkPreview: vi.fn(async (url, kind) =>
+                kind === "page"
+                    ? { status: 200, url, contentType: "text/html", body }
+                    : { status: 404, url, contentType: "", body: new Uint8Array() },
+            ),
         });
-        expect(platform.needsUrlTooltips).toHaveBeenCalled();
+        enabledSettings.push("feature_wysiwyg_composer");
+        renderWrapper();
+        act(() => lastProps(wysiwygComposerProps).updateUrlPreviews!("<p>https://example.org/new</p>" as never));
+        await expect(screen.findByText("A new page to read")).resolves.toBeInTheDocument();
     });
 });

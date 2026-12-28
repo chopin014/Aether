@@ -1569,8 +1569,6 @@
         },
         "login_with_qr": "Entrar com código QR",
         "new_timeline": "Melhorias na rolagem e navegação do histórico",
-        "url_preview_bundle": "Pré-visualizações de URLs agrupadas (MSC4095)",
-        "url_preview_bundle_description": "Envia pré-visualizações de URLs junto com o conteúdo da mensagem",
         "activities": "Atividades: mostre o que você está jogando",
         "activities_description": "Compartilhe o que você joga, ouve e assiste, veja o que seus amigos estão fazendo e controle quem vê. Usa dados de exemplo até a detecção de jogos ficar pronta."
     },
@@ -2659,7 +2657,6 @@
             "username": "Nome de usuário",
             "danger_zone": "Zona de perigo"
         },
-        "inline_url_previews_default": "Ativar, por padrão, a visualização de resumo de links",
         "insert_trailing_colon_mentions": "Insira dois pontos à direita após o usuário mencionar no início de uma mensagem",
         "invite_controls": {
             "default_label": "Permitir que usuários convidem você para salas"
@@ -2713,6 +2710,22 @@
         },
         "labs_mjolnir": {
             "dialog_title": "<strong>Configurações:</strong> Usuários ignorados"
+        },
+        "link_previews": {
+            "encrypted": "Quando chega um link sem prévia em conversa criptografada",
+            "encrypted_ask": "Só quando eu tocar em Mostrar",
+            "encrypted_ask_description": "Nada é carregado até você pedir.",
+            "encrypted_device": "Sempre, pelo meu computador",
+            "encrypted_device_description": "O servidor não vê o link. O site vê o seu IP mesmo que você nunca clique.",
+            "encrypted_never": "Nunca",
+            "encrypted_never_description": "Só o link, sem cartão.",
+            "encrypted_server": "Sempre, pelo servidor",
+            "encrypted_server_description": "O site não vê o seu IP. O servidor fica sabendo do link.",
+            "heading": "Prévias de links",
+            "send": "Enviar a prévia junto",
+            "send_description": "O seu computador abre o site e monta a prévia. O site vê o seu IP, como quando você abre o link. O servidor não fica sabendo do link em conversas criptografadas.",
+            "show": "Mostrar prévias",
+            "show_description": "Nas conversas sem criptografia, o servidor já lê as mensagens, então ele busca as prévias que faltam."
         },
         "media_preview": {
             "hide_avatars": "Ocultar avatares da sala e do convidador",
@@ -2804,9 +2817,7 @@
             "startup_window_behaviour_label": "Inicialização e comportamento da janela",
             "surround_text": "Circule o texto selecionado ao digitar caracteres especiais",
             "time_heading": "Exibindo tempo",
-            "user_timezone": "Definir fuso horário",
-            "link_previews_description": "Mostra informações sobre links abaixo das mensagens",
-            "link_previews_heading": "Pré-visualizações de links"
+            "user_timezone": "Definir fuso horário"
         },
         "prompt_invite": "Avisar antes de enviar convites para IDs da Matrix potencialmente inválidas",
         "replace_plain_emoji": "Substituir automaticamente os emojis em texto",
@@ -3027,8 +3038,6 @@
             "title": "Perfil"
         },
         "activityIsUnread": "Considerar toda nova atividade como uma mensagem não lida",
-        "inline_url_previews_encrypted": "Ativar pré-visualizações em salas criptografadas",
-        "inline_url_previews_encrypted_bundled_only": "Mostrar apenas pré-visualizações agrupadas em salas criptografadas",
         "show_people_sections": "Mostrar Pessoas como uma seção",
         "show_sections": "Mostrar seções",
         "groups": {
@@ -3831,10 +3840,7 @@
             "two_users": "%(names)s e %(lastPerson)s estão digitando…"
         },
         "undecryptable_tooltip": "Esta mensagem não pôde ser descriptografada",
-        "read_marker_new": "Novo",
-        "url_preview": {
-            "open_link": "Abrir link"
-        }
+        "read_marker_new": "Novo"
     },
     "truncated_list_n_more": {
         "other": "E %(count)s mais..."

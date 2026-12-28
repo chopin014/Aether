@@ -10,7 +10,7 @@ Please see LICENSE files in the repository root for full details.
 
 import { describe, it, expect } from "vitest";
 
-import { abbreviateUrl, linkPreviewable, linksIn, parseUrl, unabbreviateUrl } from "./UrlUtils";
+import { abbreviateUrl, linkPreviewable, parseUrl, unabbreviateUrl } from "./UrlUtils";
 
 describe("abbreviateUrl", () => {
     it("should return empty string if passed falsey", () => {
@@ -43,49 +43,6 @@ describe("unabbreviateUrl", () => {
 describe("parseUrl", () => {
     it("should not throw on no proto", () => {
         expect(() => parseUrl("test")).not.toThrow();
-    });
-});
-
-describe("linksIn", () => {
-    it("should return nothing for text without a link", () => {
-        expect(linksIn("no links here")).toEqual(new Set());
-    });
-
-    it("should find a link surrounded by text", () => {
-        expect(linksIn("look at https://example.org/page please")).toEqual(new Set(["https://example.org/page"]));
-    });
-
-    // Composer content is multi-line, so splitting on spaces alone left the newline glued to the
-    // URL and it stopped parsing as one.
-    it.each([
-        ["newlines", "https://one.example.org\nhttps://two.example.org"],
-        ["tabs", "https://one.example.org\thttps://two.example.org"],
-        ["runs of spaces", "https://one.example.org    https://two.example.org"],
-        ["mixed whitespace", "https://one.example.org \n\t https://two.example.org"],
-    ])("should split links on %s", (_name, content) => {
-        expect(linksIn(content)).toEqual(new Set(["https://one.example.org", "https://two.example.org"]));
-    });
-
-    it("should find a link at the very start and end of the text", () => {
-        expect(linksIn("https://start.example.org and https://end.example.org")).toEqual(
-            new Set(["https://start.example.org", "https://end.example.org"]),
-        );
-    });
-
-    it("should deduplicate repeated links", () => {
-        expect(linksIn("https://example.org and again https://example.org")).toEqual(new Set(["https://example.org"]));
-    });
-
-    // The set is iterated to build the preview list, so the order has to follow the text.
-    it("should keep the links in the order they appear", () => {
-        expect(Array.from(linksIn("https://b.example.org https://a.example.org"))).toEqual([
-            "https://b.example.org",
-            "https://a.example.org",
-        ]);
-    });
-
-    it("should ignore words that are not http(s) urls", () => {
-        expect(linksIn("mailto:someone@example.org ftp://example.org matrix.to example.org")).toEqual(new Set());
     });
 });
 
