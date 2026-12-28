@@ -105,7 +105,10 @@ export function isVideoPage(url: string, og: Record<string, unknown>): boolean {
     // The other types are pages about films and series.
     if (type === "video" || type === "video.other") return true;
     if (isOnSite(url, ["tiktok.com"])) return TIKTOK_VIDEO.test(pathname) || /^v[mt]\./.test(hostname);
-    if (isOnSite(url, ["x.com", "twitter.com"])) return X_VIDEO_PICTURE.test(String(og["og:image"]));
+    if (isOnSite(url, ["x.com", "twitter.com"])) {
+        const picture = og["og:image"];
+        return typeof picture === "string" && X_VIDEO_PICTURE.test(picture);
+    }
     // Many ordinary pages carry a video, so having one only counts on sites that are about them.
     return isOnSite(url, VIDEO_SITES) && !!(og["og:video"] || og["og:video:url"] || og["og:video:type"]);
 }

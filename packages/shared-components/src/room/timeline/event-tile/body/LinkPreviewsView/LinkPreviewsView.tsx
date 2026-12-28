@@ -280,7 +280,7 @@ function LinkCard({ item, vm }: LinkCardProps): JSX.Element {
     // Many are a pixel or two away from it.
     const square = picture && picture.width < picture.height * 1.2;
     // Without a picture of its own, a post comes with the avatar of whoever wrote it.
-    const avatar = post && square && picture.width <= MAX_AVATAR_WIDTH ? picture : undefined;
+    const avatar = post && !item.video && square && picture.width <= MAX_AVATAR_WIDTH ? picture : undefined;
     return (
         <div className={styles.card} data-narrow={(square && !avatar) || undefined}>
             {picture && !avatar && (

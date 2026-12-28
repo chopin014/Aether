@@ -123,6 +123,12 @@ describe("LinkPreviewsView", () => {
             expect(play).toHaveBeenCalledWith(video.url);
             unmount();
             const [post] = VideoPost.args!.items!;
+            // A small square one is not taken for the face of whoever wrote it.
+            const small = render(
+                <VideoPost items={[{ ...post, picture: { ...post.picture!, width: 320, height: 320 } }]} />,
+            );
+            expect(screen.getByRole("button", { name: "Play Never gonna give you up" })).toBeInTheDocument();
+            small.unmount();
             render(<VideoPost items={[{ ...post, player: "about:blank" }]} />);
             expect(screen.getByTitle("Never gonna give you up")).toHaveAttribute("src", "about:blank");
             expect(screen.getByText(post.description!)).toBeInTheDocument();

@@ -13,6 +13,8 @@ describe("isVideoPage", () => {
         ["https://x.com/a/status/1", { "og:image": "https://pbs.twimg.com/media/A7?format=webp" }, false],
         ["https://x.com/a/status/1", { "og:type": "video.other" }, true],
         ["https://x.com/a/status/1", { "og:type": "article" }, false],
+        // Something that cannot be made into text, from a sender who means harm.
+        ["https://x.com/a/status/1", { "og:image": { toString: null } }, false],
         ["https://tenor.com/view/cat", { "og:type": "video.other" }, false],
         ["https://www.tiktok.com/@ann/video/123", {}, true],
         ["https://vm.tiktok.com/abc", {}, true],
