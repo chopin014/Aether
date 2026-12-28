@@ -36,6 +36,7 @@ import {
     session,
     protocol,
     desktopCapturer,
+    webFrameMain,
 } from "electron";
 import path from "node:path";
 import { homedir } from "node:os";
@@ -58,6 +59,7 @@ import { _t, AppLocalization } from "./language-helper.js";
 import { setDisplayMediaCallback } from "./displayMediaCallback.js";
 import { setupMacosTitleBar } from "./macos-titlebar.js";
 import { setupMediaAuth } from "./media-auth.js";
+import { startXPlayers } from "./x-player.js";
 import { setupHomeserverFetch } from "./homeserver-fetch.js";
 import { warmHomeserverConnection } from "./homeserver-preconnect.js";
 import { setupSiteView } from "./site-view.js";
@@ -514,6 +516,7 @@ app.on("ready", async () => {
     }
 
     webContentsHandler(global.mainWindow.webContents);
+    startXPlayers(global.mainWindow.webContents, webFrameMain.fromId);
 
     // Auto-recover from an upstream renderer/GPU-process crash (white screen, element-web#32222). This
     // is a MITIGATION of an upstream Electron/Chromium defect, not a root-cause fix — without it a dead
