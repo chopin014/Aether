@@ -60,6 +60,13 @@ describe("FileTileViewModel", () => {
         expect(create(Promise.resolve(blob), makeEvent()).getSnapshot().size).toBeUndefined();
     });
 
+    it("is there for a message whose details are not what they should be", () => {
+        const mxEvent = makeEvent({ mimetype: {}, size: -1 });
+        const mediaEventHelper = { fileName: ["a"], sourceBlob: {} } as unknown as MediaEventHelper;
+        const vm = new FileTileViewModel({ mxEvent, mediaEventHelper, documentPreviewsEnabled: false });
+        expect(vm.getSnapshot()).toMatchObject({ name: "Attachment", mimetype: undefined, size: undefined });
+    });
+
     it("opens documents only with previews on", () => {
         const vm = create(Promise.resolve(blob));
         vm.setDocumentPreviewsEnabled(true);

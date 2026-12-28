@@ -4,7 +4,6 @@ import {
     type FileTileViewSnapshot,
 } from "@element-hq/web-shared-components";
 import { type MatrixEvent } from "matrix-js-sdk/src/matrix";
-import { type MediaEventContent } from "matrix-js-sdk/src/types";
 import { logger } from "matrix-js-sdk/src/logger";
 
 import { _t } from "../../languageHandler";
@@ -27,11 +26,13 @@ export class FileTileViewModel
     private readonly downloader = new FileDownloader();
 
     public constructor(props: FileTileViewModelProps) {
-        const { info } = props.mxEvent.getContent<MediaEventContent>();
+        // Whoever sent it wrote these, so they may be anything at all.
+        const info: Record<string, unknown> | undefined = props.mxEvent.getContent().info;
+        const name: unknown = props.mediaEventHelper.fileName;
         super(props, {
-            name: props.mediaEventHelper.fileName || _t("common|attachment"),
-            mimetype: info?.mimetype,
-            size: typeof info?.size === "number" ? info.size : undefined,
+            name: typeof name === "string" && name ? name : _t("common|attachment"),
+            mimetype: typeof info?.mimetype === "string" ? info.mimetype : undefined,
+            size: typeof info?.size === "number" && info.size >= 0 ? info.size : undefined,
             openLabel: FileTileViewModel.openLabel(props.mxEvent, props.documentPreviewsEnabled),
             downloadState: "idle",
         });
