@@ -86,10 +86,8 @@ export interface DirectShareView {
     status: TransferStatus;
     /** Whether this device shares it (it was shared from here). */
     mine: boolean;
-    /** Whether this device helps share it with others once downloaded. */
-    helping: boolean;
-    /** How many other people's devices say they have it. */
-    peopleWithIt: number;
+    /** The user IDs of everyone else who has it: the sharer, then those whose devices say so. */
+    people: string[];
 }
 
 /**
@@ -117,6 +115,8 @@ export class DirectShareManager extends TypedEventEmitter<DirectShareEvent, Hand
     private readonly tasks = new Map<string, Transfer>();
     /** Who says they have each share, by the share message's event ID: user and device. */
     private readonly havers = new Map<string, Map<string, SignalSender & { eventId: string }>>();
+    /** The shares whose havers were asked for because a card shows them: their IDs, by their message's event ID. */
+    private readonly lookedUp = new Map<string, string>();
     /** Have events, by their own event ID, to forget them when redacted. */
     private readonly haveEvents = new Map<string, { shareEventId: string; key: string }>();
     private readonly pendingUpdates = new Set<string>();
@@ -180,6 +180,7 @@ export class DirectShareManager extends TypedEventEmitter<DirectShareEvent, Hand
         for (const task of this.tasks.values()) task.dispose();
         this.tasks.clear();
         this.havers.clear();
+        this.lookedUp.clear();
         this.haveEvents.clear();
         this.answeredOnline.clear();
         this.client = undefined;
@@ -291,12 +292,14 @@ export class DirectShareManager extends TypedEventEmitter<DirectShareEvent, Hand
         const task = this.tasks.get(info.id);
         const self = this.context.self;
         const mine = task instanceof ShareTask || (sender === self.userId && info.device_id === self.deviceId);
-        const others = eventId ? [...(this.havers.get(eventId)?.values() ?? [])] : [];
+        const havers = eventId ? [...(this.havers.get(eventId)?.values() ?? [])] : [];
+        const people = new Set(havers.map(({ userId }) => userId));
+        // This person's other devices are not other people, except for one the files were shared from.
+        people.delete(self.userId);
         return {
             status: task?.status ?? (mine ? { state: "stopped" } : { state: "idle" }),
             mine,
-            helping: task instanceof DownloadTask ? task.help && task.isComplete : false,
-            peopleWithIt: new Set(others.filter((h) => h.userId !== self.userId).map((h) => h.userId)).size,
+            people: [...new Set([...(sender && !mine ? [sender] : []), ...people])],
         };
     }
 
@@ -551,6 +554,8 @@ export class DirectShareManager extends TypedEventEmitter<DirectShareEvent, Hand
         }
         havers.set(key, { ...sender, eventId: haveEventId });
         this.haveEvents.set(haveEventId, { shareEventId, key });
+        const shown = this.lookedUp.get(shareEventId);
+        if (shown) this.queueUpdate(shown);
         for (const task of this.tasks.values()) {
             if (task.eventId === shareEventId) {
                 if (task instanceof DownloadTask) task.addHolder(sender);
@@ -569,6 +574,16 @@ export class DirectShareManager extends TypedEventEmitter<DirectShareEvent, Hand
         if (relation?.rel_type !== RelationType.Reference || !relation.event_id || !sender || !eventId) return;
         if (typeof content.device_id !== "string") return;
         this.addHaver(relation.event_id, eventId, { userId: sender, deviceId: content.device_id });
+    }
+
+    /** Finds out who has a share's files, for a card that shows them; once per share. */
+    public async lookUpPeople(info: DirectShareInfo, roomId: string, eventId: string): Promise<void> {
+        await this.restored;
+        // One being downloaded or shared here has been looked up already.
+        if (!this.client || this.lookedUp.has(eventId) || this.tasks.has(info.id)) return;
+        this.lookedUp.set(eventId, info.id);
+        await this.loadHavers(roomId, eventId);
+        this.queueUpdate(info.id);
     }
 
     private async loadHavers(roomId: string, eventId: string): Promise<void> {
@@ -609,6 +624,8 @@ export class DirectShareManager extends TypedEventEmitter<DirectShareEvent, Hand
             this.haveEvents.delete(redacted);
             const haver = this.havers.get(have.shareEventId)?.get(have.key);
             this.havers.get(have.shareEventId)?.delete(have.key);
+            const shown = this.lookedUp.get(have.shareEventId);
+            if (shown) this.queueUpdate(shown);
             for (const task of this.tasks.values()) {
                 if (task.eventId === have.shareEventId) {
                     if (task instanceof DownloadTask && haver) task.removeHolder(haver);
@@ -702,9 +719,8 @@ export class DirectShareManager extends TypedEventEmitter<DirectShareEvent, Hand
         for (const task of this.tasks.values()) {
             const state = task.status.state;
             if (state === "downloading" || state === "checking") return true;
-            if ((state === "sharing" || state === "complete") && "peers" in task.status && task.status.peers > 0) {
-                return true;
-            }
+            if (task.status.state === "sharing" && task.status.to.length > 0) return true;
+            if (task.status.state === "complete" && task.status.peers > 0) return true;
         }
         return false;
     }

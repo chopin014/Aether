@@ -151,7 +151,7 @@ describe("DirectShareManager", () => {
             }),
         );
         expect(manager.viewOf(sharedInfo(), "$share", ME)).toEqual(
-            expect.objectContaining({ mine: true, status: { state: "sharing", peers: 0, rate: 0 } }),
+            expect.objectContaining({ mine: true, status: { state: "sharing", to: [], rate: 0 } }),
         );
         // Kept, with the account it belongs to, to pick up after a restart.
         await vi.waitFor(() => expect(api.setState).toHaveBeenCalled());
@@ -183,7 +183,7 @@ describe("DirectShareManager", () => {
         expect(api.remove).toHaveBeenCalledWith("bundle");
     });
 
-    it("counts the other people whose devices say they have the files", async () => {
+    it("names the other people whose devices say they have the files", async () => {
         await share();
         const have = (sender: string, eventId: string): MatrixEvent =>
             new MatrixEvent({
@@ -196,11 +196,45 @@ describe("DirectShareManager", () => {
         client.emit(RoomEvent.Timeline, have(BOB, "$h1"), client.getRoom(ROOM), false);
         client.emit(RoomEvent.Timeline, have(ME, "$h2"), client.getRoom(ROOM), false);
 
-        expect(manager.viewOf(sharedInfo(), "$share", ME).peopleWithIt).toBe(1);
+        expect(manager.viewOf(sharedInfo(), "$share", ME).people).toEqual([BOB]);
 
-        // Taking back a have event takes the person off the count.
+        // Taking back a have event takes the person off again.
         client.emit(RoomEvent.Redaction, new MatrixEvent({ type: "m.room.redaction", redacts: "$h1", room_id: ROOM }));
-        expect(manager.viewOf(sharedInfo(), "$share", ME).peopleWithIt).toBe(0);
+        expect(manager.viewOf(sharedInfo(), "$share", ME).people).toEqual([]);
+    });
+
+    it("finds out once who has a share that is only being looked at", async () => {
+        await share();
+        const info = { ...sharedInfo(), id: "bobs", device_id: "BOBDEVICE" };
+        const carol = "@carol:x";
+        vi.mocked(client.relations).mockResolvedValue({
+            events: [
+                new MatrixEvent({
+                    type: DIRECT_SHARE_HAVE_EVENT_TYPE,
+                    sender: carol,
+                    event_id: "$h1",
+                    room_id: ROOM,
+                    content: { "m.relates_to": { rel_type: "m.reference", event_id: "$bobs" }, "device_id": "D" },
+                }),
+            ],
+        });
+        vi.mocked(client.relations).mockClear();
+        const updated = vi.fn();
+        manager.on(DirectShareEvent.Update, updated);
+        // The person who shared it comes first, and is known without asking.
+        expect(manager.viewOf(info, "$bobs", BOB).people).toEqual([BOB]);
+
+        await manager.lookUpPeople(info, ROOM, "$bobs");
+        await manager.lookUpPeople(info, ROOM, "$bobs");
+
+        expect(client.relations).toHaveBeenCalledTimes(1);
+        expect(manager.viewOf(info, "$bobs", BOB).people).toEqual([BOB, carol]);
+        await vi.waitFor(() => expect(updated).toHaveBeenCalledWith("bobs"));
+
+        updated.mockClear();
+        client.emit(RoomEvent.Redaction, new MatrixEvent({ type: "m.room.redaction", redacts: "$h1", room_id: ROOM }));
+        expect(manager.viewOf(info, "$bobs", BOB).people).toEqual([BOB]);
+        await vi.waitFor(() => expect(updated).toHaveBeenCalledWith("bobs"));
     });
 
     it("stops sharing when the share's message is removed", async () => {
@@ -363,7 +397,11 @@ describe("DirectShareManager", () => {
         await new Promise((resolve) => setTimeout(resolve, 300));
         expect(api.keepAwake).not.toHaveBeenCalled();
 
-        vi.spyOn(task, "status", "get").mockReturnValue({ state: "sharing", peers: 1, rate: 1000 });
+        vi.spyOn(task, "status", "get").mockReturnValue({
+            state: "sharing",
+            to: [{ userId: BOB, progress: 0.5 }],
+            rate: 1000,
+        });
         update();
         await vi.waitFor(() => expect(api.keepAwake).toHaveBeenCalledTimes(1));
         update();

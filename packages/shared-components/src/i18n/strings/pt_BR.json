@@ -230,11 +230,10 @@
             "unable_to_decrypt": "Não foi possível descriptografar a mensagem"
         },
         "direct_share": {
-            "cancel": "Cancelar download",
-            "changed_mine": "Isto mudou no seu computador depois que você compartilhou. Compartilhe de novo para enviar a versão nova.",
-            "changed_other": "%(name)s alterou estes arquivos depois de compartilhá-los, então não dá para baixá-los.",
-            "checking": "Verificando cada arquivo…",
-            "connecting": "Conectando ao computador de %(name)s…",
+            "changed_mine": "Você mudou depois de compartilhar. Compartilhe de novo.",
+            "changed_other": "%(name)s mudou depois de compartilhar",
+            "checking": "Conferindo cada arquivo…",
+            "connecting": "Conectando a %(name)s…",
             "connecting_many": {
                 "one": "Conectando a %(name)s e mais %(count)s pessoa…",
                 "other": "Conectando a %(name)s e mais %(count)s pessoas…"
@@ -259,61 +258,49 @@
                 "title_send": "Enviar direto para as pessoas"
             },
             "downloaded": "Baixado",
-            "error": "Algo deu errado com este download.",
-            "folder_meta": {
-                "one": "Pasta · %(count)s arquivo · %(size)s",
-                "other": "Pasta · %(count)s arquivos · %(size)s"
-            },
-            "from_computer": "Compartilhado do computador de %(name)s",
-            "from_people": {
-                "one": "De %(name)s e mais %(count)s pessoa",
-                "other": "De %(name)s e mais %(count)s pessoas"
+            "error": "O download parou",
+            "folder_size": {
+                "one": "%(count)s arquivo · %(size)s",
+                "other": "%(count)s arquivos · %(size)s"
             },
             "from_person": "De %(name)s",
-            "helping": "Você está ajudando a compartilhar enquanto o Aether estiver aberto",
             "helping_now": {
-                "one": "Compartilhando com %(count)s pessoa agora",
-                "other": "Compartilhando com %(count)s pessoas agora"
+                "one": "enviando a %(count)s pessoa",
+                "other": "enviando a %(count)s pessoas"
             },
-            "hours_left": {
-                "one": "cerca de %(count)s hora restante",
-                "other": "cerca de %(count)s horas restantes"
-            },
-            "keep_open": "Deixe o Aether aberto para as pessoas poderem baixar",
-            "local_network": "Na sua rede",
-            "minutes_left": {
-                "one": "cerca de %(count)s minuto restante",
-                "other": "cerca de %(count)s minutos restantes"
-            },
-            "no_space": "Sem espaço suficiente: precisa de %(needed)s e há %(free)s livres.",
-            "no_space_unknown": "Sem espaço suficiente: precisa de %(needed)s.",
+            "hours_short": "%(count)s h",
+            "is_offline": "%(name)s está offline",
+            "is_online": "%(name)s está online",
+            "minutes_short": "%(count)s min",
+            "no_space": "Libere mais %(missing)s para baixar",
+            "no_space_unknown": "Sem espaço: precisa de %(needed)s",
             "open": "Abrir",
             "pause": "Pausar",
-            "paused": "Pausado · %(done)s de %(total)s",
+            "paused_at": "Pausado em %(percent)s",
             "people_have_it": {
                 "one": "%(count)s pessoa já tem",
                 "other": "%(count)s pessoas já têm"
             },
-            "progress": "%(done)s de %(total)s",
+            "person_has_it": "%(name)s já tem",
+            "progress": "<strong>%(done)s</strong> de %(total)s",
             "resume": "Continuar",
-            "seconds_left": {
-                "one": "%(count)s segundo restante",
-                "other": "%(count)s segundos restantes"
-            },
+            "seconds_short": "%(count)s s",
             "sending_to": {
                 "one": "Enviando para %(count)s pessoa · %(rate)s",
                 "other": "Enviando para %(count)s pessoas · %(rate)s"
             },
-            "sharing_from_here": "Compartilhando deste computador",
+            "sending_to_person": "Enviando a %(name)s · %(rate)s",
+            "shared_from_here": "Compartilhado daqui",
             "show_in_folder": "Mostrar na pasta",
             "stop_sharing": "Parar compartilhamento",
-            "stopped_mine": "Você parou de compartilhar isto.",
-            "stopped_other": "%(name)s parou de compartilhar isto.",
-            "unreachable": "Ainda não dá para alcançar o computador de %(name)s por esta rede. Tentando de novo…",
-            "unsupported": "Compartilhado do computador de %(name)s. Abra o Aether para desktop para baixar.",
-            "waiting": "Esperando %(name)s ficar online",
-            "waiting_any": "Esperando alguém que tenha os arquivos ficar online",
-            "waiting_detail": "Vai começar sozinho. Você pode fechar esta conversa.",
+            "stop_sharing_short": "Parar",
+            "stopped_mine": "Você parou de compartilhar",
+            "stopped_other": "%(name)s parou de compartilhar",
+            "try_now": "Tentar agora",
+            "unreachable": "Sem conexão com %(name)s ainda",
+            "unsupported": "Abra o Aether para desktop para baixar",
+            "waiting": "Começa quando %(name)s voltar",
+            "waiting_any": "Começa quando alguém voltar",
             "why": "Por quê?"
         },
         "download_action_decrypting": "Descriptografando",

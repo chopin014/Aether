@@ -3,13 +3,19 @@ import {
     type DirectShareBodyState,
     type DirectShareBodyViewModel as DirectShareBodyViewModelInterface,
     type DirectShareBodyViewSnapshot,
+    type DirectSharePerson,
 } from "@element-hq/web-shared-components";
-import { type MatrixClient, type MatrixEvent } from "matrix-js-sdk/src/matrix";
+import { type MatrixClient, type MatrixEvent, type User, UserEvent } from "matrix-js-sdk/src/matrix";
 import { logger as rootLogger } from "matrix-js-sdk/src/logger";
 
 import { type DirectShareInfo, parseDirectShare } from "../../direct-share/content";
 import { type DirectShareView, DirectShareEvent, DirectShareManager } from "../../direct-share/DirectShareManager";
+import { directSharePerson } from "../../direct-share/people";
 import { type TransferStatus } from "../../direct-share/Transfer";
+import { ActivityTrackerEvent } from "../../presence/ActivityTracker";
+import { AetherPresenceService } from "../../presence/AetherPresenceService";
+import { AetherPresenceStoreEvent } from "../../presence/AetherPresenceStore";
+import { RoleStore, RoleStoreEvent } from "../../roles/RoleStore";
 import { askDirectShareConsent, explainDirectShare } from "../../components/views/direct-share/DirectShareDialog";
 
 const logger = rootLogger.getChild("DirectShare");
@@ -23,11 +29,19 @@ export interface DirectShareBodyViewModelProps {
     supported?: boolean;
 }
 
-/** The card's state for a transfer's status. */
-export function cardState(status: TransferStatus, names: (userId: string) => string): DirectShareBodyState {
+/**
+ * The card's state for a transfer's status.
+ * @param status - The transfer's status.
+ * @param person - Someone by their user ID.
+ */
+export function cardState(status: TransferStatus, person: (userId: string) => DirectSharePerson): DirectShareBodyState {
     switch (status.state) {
         case "sharing":
-            return { kind: "sharing", downloading: status.peers, rate: status.rate };
+            return {
+                kind: "sharing",
+                to: status.to.map(({ userId, progress }) => ({ person: person(userId), progress })),
+                rate: status.rate,
+            };
         case "idle":
             return { kind: "ready" };
         case "downloading":
@@ -36,8 +50,7 @@ export function cardState(status: TransferStatus, names: (userId: string) => str
                 done: status.done,
                 rate: status.rate,
                 eta: status.eta,
-                sources: status.sources.map(names),
-                localNetwork: status.localNetwork,
+                from: status.from.map(({ userId, bytes }) => ({ id: userId, bytes })),
             };
         case "complete":
             return { kind: "complete", uploading: status.peers };
@@ -49,7 +62,7 @@ export function cardState(status: TransferStatus, names: (userId: string) => str
         case "paused":
             return { kind: "paused", done: status.done };
         case "connecting":
-            return { kind: "connecting", to: status.to.map(names) };
+            return { kind: "connecting", to: status.to.map((userId) => person(userId).name) };
         default:
             return { kind: status.state };
     }
@@ -77,11 +90,25 @@ export class DirectShareBodyViewModel
         this.disposables.track(() => manager.off(DirectShareEvent.Update, this.onUpdate));
         // The transfers of the last run may still be coming back.
         void manager.ready.then(() => this.refresh());
+        if (!supported) return;
+        this.followPeople();
+        const [roomId, eventId] = [props.mxEvent.getRoomId(), props.mxEvent.getId()];
+        // A message still being sent has an ID of this app's own making, and nobody has its files yet.
+        if (roomId && eventId?.startsWith("$")) void manager.lookUpPeople(info, roomId, eventId);
     }
 
-    private static nameOf(props: DirectShareBodyViewModelProps, userId: string): string {
-        const room = props.client.getRoom(props.mxEvent.getRoomId());
-        return room?.getMember(userId)?.name || props.client.getUser(userId)?.displayName || userId;
+    /** Keeps up with whether the people who have the files are around, and with the colours of their names. */
+    private followPeople(): void {
+        const onPerson = (userId: string | undefined): void => {
+            if (this.snapshot.current.people.some((person) => person.id === userId)) this.refresh();
+        };
+        const onPresence = (_: unknown, user?: User): void => onPerson(user?.userId);
+        const { store, activity } = AetherPresenceService.instance;
+        const { client } = this.props;
+        if (store) this.disposables.trackListener(store, AetherPresenceStoreEvent.Update, onPerson as never);
+        if (activity) this.disposables.trackListener(activity, ActivityTrackerEvent.Update, onPerson as never);
+        this.disposables.trackListener(client, UserEvent.Presence, onPresence as never);
+        this.disposables.trackListener(RoleStore.instance, RoleStoreEvent.Changed, () => this.refresh());
     }
 
     private static snapshotOf(
@@ -91,7 +118,10 @@ export class DirectShareBodyViewModel
         supported: boolean,
     ): DirectShareBodyViewSnapshot {
         const sender = props.mxEvent.getSender() ?? "";
-        const sharerName = DirectShareBodyViewModel.nameOf(props, sender);
+        const roomId = props.mxEvent.getRoomId() ?? "";
+        const person = (userId: string): DirectSharePerson => directSharePerson(props.client, roomId, userId);
+        const sharer = person(sender);
+        const sharerName = sharer.name;
         if (!info) {
             return {
                 name: "",
@@ -100,28 +130,27 @@ export class DirectShareBodyViewModel
                 fileCount: 0,
                 mine: false,
                 sharerName,
-                peopleWithIt: 0,
-                helping: false,
+                people: [],
                 state: { kind: "error" },
             };
         }
         const base = {
             name: info.name,
             kind: info.kind,
+            mimetype: info.mimetype,
             size: info.size,
             fileCount: info.files,
             sharerName,
         };
         if (!supported) {
-            return { ...base, mine: false, peopleWithIt: 0, helping: false, state: { kind: "unsupported" } };
+            return { ...base, mine: false, people: [sharer], state: { kind: "unsupported" } };
         }
         const view: DirectShareView = manager.viewOf(info, props.mxEvent.getId(), sender);
         return {
             ...base,
             mine: view.mine,
-            peopleWithIt: view.peopleWithIt,
-            helping: view.helping,
-            state: cardState(view.status, (userId) => DirectShareBodyViewModel.nameOf(props, userId)),
+            people: view.people.map((userId) => (userId === sender ? sharer : person(userId))),
+            state: cardState(view.status, person),
         };
     }
 

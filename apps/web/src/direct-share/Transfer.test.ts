@@ -77,10 +77,6 @@ class FakeLink {
 
     public async waitForDrain(): Promise<void> {}
 
-    public async isLocalNetwork(): Promise<boolean> {
-        return true;
-    }
-
     public close(reason: PeerLinkCloseReason = "closed"): void {
         if (this.closed) return;
         this.closed = true;
@@ -304,6 +300,39 @@ describe("direct transfers", { timeout: 30_000 }, () => {
         second.start();
         await vi.waitFor(() => expect(second.status.state).toBe("complete"), { timeout: 10_000 });
         expect(sameBytes(downloaded(bia), bytes)).toBe(true);
+    });
+
+    it("shows both sides how far along it is and who it comes from, also after a restart", async () => {
+        const network = new Network();
+        const caio = network.add("@caio:hs");
+        const ana = network.add("@ana:hs");
+        const info = await shareFrom(caio, "world.zip", randomBytes(6_000_000));
+        const share = caio.tasks.get(info.id)!;
+        const task = download(ana, info, "@caio:hs", false);
+        const progress: number[] = [];
+        const from: unknown[] = [];
+        const write = ana.disk.write;
+        ana.disk.write = async (...args) => {
+            const [{ status }, theirs] = [task, share.status];
+            if (status.state === "downloading") from.push(...status.from.map(({ userId }) => userId));
+            if (theirs.state === "sharing") progress.push(...theirs.to.map((person) => person.progress));
+            await write(...args);
+        };
+        task.start();
+        await vi.waitFor(() => expect(progress.length).toBeGreaterThan(3), { timeout: 10_000 });
+        task.pause();
+        await vi.waitFor(() => expect(task.status.state).toBe("paused"));
+
+        // Someone who does not help share it does not say what they have, so this comes from what was sent.
+        expect(progress).toEqual([...progress].sort((a, b) => a - b));
+        expect(progress.at(-1)).toBeGreaterThan(0);
+        expect(progress.at(-1)).toBeLessThanOrEqual(1);
+        expect(new Set(from)).toEqual(new Set(["@caio:hs"]));
+        await vi.waitFor(() => {
+            const stored = JSON.parse([...ana.disk.bundles.values()][0].bundle.state!);
+            expect(stored.status).toBe("paused");
+            expect(stored.from["@caio:hs"]).toBeGreaterThan(0);
+        });
     });
 
     it("waits while everyone who has it is offline, and starts when they come back", async () => {
