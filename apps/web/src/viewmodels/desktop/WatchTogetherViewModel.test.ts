@@ -7,6 +7,7 @@ import type { MatrixClient } from "matrix-js-sdk/src/matrix";
 import { stubClient } from "test-utils";
 
 import { WatchTogetherViewModel } from "./WatchTogetherViewModel";
+import { WatchTogetherInCall } from "../../activities/watch-together/WatchTogetherInCall";
 import { CallEvent, type ElementCall } from "../../models/Call";
 import SettingsStore from "../../settings/SettingsStore";
 import type { SoundboardTransport } from "../../audio/soundboard/SoundboardTransport";
@@ -130,6 +131,19 @@ describe("WatchTogetherViewModel", () => {
     afterEach(() => {
         vm.dispose();
         vi.restoreAllMocks();
+    });
+
+    it("can be found from the chat while the call is open", async () => {
+        const { vm: shared, release } = WatchTogetherViewModel.acquire({ client, call });
+        const link = "https://youtu.be/aqz-KE-bpKQ";
+        expect(WatchTogetherInCall.instance.linkFor(link)).toBe(link);
+        await expect(WatchTogetherInCall.instance.show(link)).resolves.toBe(true);
+        expect(shared.getSnapshot().active).toBe(true);
+        await expect(WatchTogetherInCall.instance.show(link)).resolves.toBe(true);
+        expect(shared.getSnapshot().queue).toHaveLength(2);
+        await expect(shared.showLink("not a link")).resolves.toBe(false);
+        release();
+        expect(WatchTogetherInCall.instance.linkFor(link)).toBeUndefined();
     });
 
     it("plays a pasted YouTube link for everyone, with its title", async () => {

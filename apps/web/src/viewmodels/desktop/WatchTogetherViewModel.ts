@@ -15,6 +15,7 @@ import {
     WatchTogetherSessionEvent,
     WatchQueueFullError,
 } from "../../activities/watch-together/WatchTogetherSession";
+import { WatchTogetherInCall } from "../../activities/watch-together/WatchTogetherInCall";
 import { WatchPlayerSync } from "../../activities/watch-together/WatchPlayerSync";
 import { YouTubeEmbedPlayer } from "../../activities/watch-together/YouTubeEmbedPlayer";
 import { HtmlMediaPlayer } from "../../activities/watch-together/HtmlMediaPlayer";
@@ -100,6 +101,7 @@ export class WatchTogetherViewModel
         if (!entry) {
             entry = { vm: new WatchTogetherViewModel(props), owners: 0 };
             this.shared.set(props.call, entry);
+            WatchTogetherInCall.instance.addPlayer(props.call, entry.vm);
         }
         entry.owners++;
         let released = false;
@@ -111,6 +113,7 @@ export class WatchTogetherViewModel
                 if (--entry.owners === 0) {
                     entry.vm.dispose();
                     this.shared.delete(props.call);
+                    WatchTogetherInCall.instance.removePlayer(props.call);
                 }
             },
         };
@@ -235,6 +238,15 @@ export class WatchTogetherViewModel
         void this.add(link, this.session.active ? "queue" : "play");
         return "added";
     };
+
+    /**
+     * Plays a link for everyone, or adds it after what is playing.
+     * @returns whether it could be added.
+     */
+    public async showLink(text: string): Promise<boolean> {
+        const link = parsePlayableLink(text, { sites: this.canOpenSites });
+        return !!link && this.add(link, this.session.active ? "queue" : "play");
+    }
 
     public cancelAdd = (): void => {
         if (this.snapshot.current.addingPlaylist) this.cancelPendingAdd();
