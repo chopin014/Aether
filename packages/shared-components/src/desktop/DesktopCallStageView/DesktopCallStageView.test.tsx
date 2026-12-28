@@ -1081,17 +1081,35 @@ describe("DesktopCallStageView", () => {
         expect(vm.ringAgain).toHaveBeenCalledOnce();
     });
 
-    it("shows mute and deafen on a conversation's avatars instead of names", () => {
-        const vm = new TestCallStageViewModel({
-            presentation: "conversation",
-            participants: [makeParticipant({ audioEnabled: false, deafened: true })],
-        });
+    it("shows one badge on a conversation's avatars instead of names: the state that says the most", () => {
+        const muted = makeParticipant({ audioEnabled: false });
+        const vm = new TestCallStageViewModel({ presentation: "conversation", participants: [muted] });
         render(<DesktopCallStageView vm={vm} />);
         expect(screen.getByTestId("name_tag")).not.toBeVisible();
         expect(screen.getByLabelText("Microphone muted")).toBeVisible();
-        expect(screen.getByLabelText("Deafened")).toBeVisible();
         // The name is still there for assistive technology.
         expect(screen.getByRole("button", { name: "Participant Alice" })).toBeInTheDocument();
+
+        act(() => vm.updateSnapshot({ participants: [{ ...muted, deafened: true }] }));
+        expect(screen.getByLabelText("Deafened")).toBeVisible();
+        expect(screen.queryByLabelText("Microphone muted")).not.toBeInTheDocument();
+
+        act(() => vm.updateSnapshot({ participants: [{ ...muted, deafened: true, locallyMuted: true }] }));
+        expect(screen.getByLabelText("Muted by you")).toBeVisible();
+        expect(screen.queryByLabelText("Deafened")).not.toBeInTheDocument();
+    });
+
+    it.each([
+        ["a voice channel", { presentation: "channel" as const }, {}],
+        ["a conversation with video", { presentation: "conversation" as const }, { videoEnabled: true }],
+    ])("shows mute and deafen side by side in %s", (_, stage, participant) => {
+        const vm = new TestCallStageViewModel({
+            ...stage,
+            participants: [makeParticipant({ audioEnabled: false, deafened: true, ...participant })],
+        });
+        render(<DesktopCallStageView vm={vm} />);
+        expect(screen.getByLabelText("Microphone muted")).toBeVisible();
+        expect(screen.getByLabelText("Deafened")).toBeVisible();
     });
 
     it("exposes fatal recovery only for recoverable engine failures", () => {

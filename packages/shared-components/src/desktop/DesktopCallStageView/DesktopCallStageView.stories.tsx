@@ -272,12 +272,13 @@ export const ConversationDeclined: Story = {
         callees: [{ userId: "@bob:example.org", displayName: "Bob", initialLetter: "B", ringing: false }],
     },
 };
+/** Alice is muted. Bob is deafened too, which his one badge shows instead. */
 export const ConversationMuted: Story = {
     args: {
         presentation: "conversation",
         participants: [
             { ...participants[0], audioEnabled: false },
-            { ...participants[1], deafened: true },
+            { ...participants[1], audioEnabled: false, deafened: true },
         ],
     },
 };
