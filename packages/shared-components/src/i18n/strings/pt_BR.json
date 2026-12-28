@@ -935,7 +935,6 @@
             "show_members": "Mostrar membros",
             "start_stream_btn": "Iniciar transmissão",
             "stop_sharing": "Parar compartilhamento",
-            "stop_stream_btn": "Encerrar transmissão",
             "stream_of_user": "Transmissão de %(name)s",
             "stream_quality_settings": "Qualidade da transmissão",
             "stream_tile_aria": "Transmissão de %(name)s",

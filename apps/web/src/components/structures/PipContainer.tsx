@@ -9,7 +9,7 @@ Please see LICENSE files in the repository root for full details.
 import React, { type RefObject, type ReactNode, useRef, useEffect } from "react";
 import { CallEvent, CallState, type MatrixCall } from "matrix-js-sdk/src/webrtc/call";
 import { logger } from "matrix-js-sdk/src/logger";
-import { useCreateAutoDisposedViewModel, WidgetPipView } from "@element-hq/web-shared-components";
+import { StreamPipView, useCreateAutoDisposedViewModel, WidgetPipView } from "@element-hq/web-shared-components";
 
 import LegacyCallView from "../views/voip/LegacyCallView";
 import { LegacyCallHandlerEvent } from "../../LegacyCallHandler";
@@ -22,7 +22,9 @@ import { type ViewRoomPayload } from "../../dispatcher/payloads/ViewRoomPayload"
 import { UPDATE_EVENT } from "../../stores/AsyncStore";
 import RoomAvatar from "../views/avatars/RoomAvatar";
 import { WidgetPipViewModel, type Props as WidgetPipViewModelProps } from "../../viewmodels/room/WidgetPipViewModel";
-import { type Call, CallEvent as RoomCallEvent } from "../../models/Call";
+import { type Call, CallEvent as RoomCallEvent, ElementCall } from "../../models/Call";
+import { StreamWatchingEvent } from "../../utils/call/StreamWatching";
+import { StreamPipViewModel, type StreamPipViewModelProps } from "../../viewmodels/desktop/StreamPipViewModel";
 import { CallStore } from "../../stores/CallStore";
 import { SDKContext } from "../../contexts/SDKContext.ts";
 import PersistentApp from "../views/elements/PersistentApp";
@@ -57,6 +59,8 @@ interface IState {
     persistentWidgetId: string | null;
     persistentRoomId: string | null;
     showWidgetInPip: boolean;
+    /** The call whose watched stream floats on its own while the call is off screen, if any. */
+    streamPipCall: ElementCall | null;
     /** Whether an off-screen call that has never been shown needs its first, hidden mount. */
     mountOffScreen: boolean;
 }
@@ -85,6 +89,7 @@ class PipContainerInner extends React.Component<IProps, IState> {
             persistentWidgetId: ActiveWidgetStore.instance.getPersistentWidgetId(),
             persistentRoomId: ActiveWidgetStore.instance.getPersistentRoomId(),
             showWidgetInPip: false,
+            streamPipCall: null,
             mountOffScreen: false,
         };
     }
@@ -244,6 +249,14 @@ class PipContainerInner extends React.Component<IProps, IState> {
         // A call that does not float stays mounted, hidden, so it carries on while off screen.
         this.watchCall(persistentRoomId, persistentWidgetId);
         const showWidgetInPip = offScreen && (this.watchedCall?.floatsOffScreen ?? true);
+        // Aether's call stage stays hidden off screen; a stream the user watches in it floats on its own, as in Discord.
+        const streamPipCall =
+            offScreen &&
+            !showWidgetInPip &&
+            this.watchedCall instanceof ElementCall &&
+            this.watchedCall.streamWatching.watchedStream !== null
+                ? this.watchedCall
+                : null;
         // A call joined from the channel list without opening it has never been in a tile: it is mounted once,
         // hidden, and then carries on like any call the user has navigated away from.
         const app =
@@ -256,7 +269,7 @@ class PipContainerInner extends React.Component<IProps, IState> {
             !!app &&
             !PersistedElement.isMounted(getPersistKey(WidgetUtils.getWidgetUid(app)));
 
-        this.setState({ showWidgetInPip, mountOffScreen, persistentWidgetId, persistentRoomId });
+        this.setState({ showWidgetInPip, streamPipCall, mountOffScreen, persistentWidgetId, persistentRoomId });
     }
 
     /** The call behind the persistent widget, if any, which decides whether it floats. */
@@ -267,8 +280,12 @@ class PipContainerInner extends React.Component<IProps, IState> {
         const next = call?.widget.id === widgetId ? call : null;
         if (next === this.watchedCall) return;
         this.watchedCall?.off(RoomCallEvent.ScreenShare, this.onScreenShare);
+        if (this.watchedCall instanceof ElementCall) {
+            this.watchedCall.streamWatching.off(StreamWatchingEvent.Changed, this.onScreenShare);
+        }
         this.watchedCall = next;
         next?.on(RoomCallEvent.ScreenShare, this.onScreenShare);
+        if (next instanceof ElementCall) next.streamWatching.on(StreamWatchingEvent.Changed, this.onScreenShare);
     }
 
     private onScreenShare = (): void => {
@@ -304,6 +321,20 @@ class PipContainerInner extends React.Component<IProps, IState> {
                     viewingRoom={this.state.viewedRoomId === this.state.persistentRoomId}
                     onStartMoving={onStartMoving}
                     movePersistedElement={this.props.movePersistedElement}
+                />
+            ));
+        }
+
+        if (this.state.streamPipCall && this.context.client) {
+            const call = this.state.streamPipCall;
+            const client = this.context.client;
+            pipContent.push(({ onStartMoving, onResize }) => (
+                <StreamPipWrappedView
+                    key="stream-pip"
+                    client={client}
+                    call={call}
+                    onStartMoving={onStartMoving}
+                    onResize={() => onResize(new Event("resize"))}
                 />
             ));
         }
@@ -365,6 +396,12 @@ export const PipContainer: React.FC = () => {
     const movePersistedElement = useRef<() => void>(null);
 
     return <PipContainerInner movePersistedElement={movePersistedElement} />;
+};
+
+/** The floating window of the stream the user watches in a call that is off screen. */
+const StreamPipWrappedView: React.FC<StreamPipViewModelProps> = (props) => {
+    const vm = useCreateAutoDisposedViewModel(() => new StreamPipViewModel(props));
+    return <StreamPipView vm={vm} />;
 };
 
 type Props = { viewingRoom: boolean } & WidgetPipViewModelProps;
