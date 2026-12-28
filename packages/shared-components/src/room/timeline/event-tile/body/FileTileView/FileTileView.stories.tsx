@@ -8,8 +8,8 @@ import { withViewDocs } from "../../../../../../.storybook/withViewDocs";
 
 type Props = FileTileViewSnapshot & FileTileViewActions;
 
-const WrapperImpl = ({ download, open, togglePreview, ...snapshot }: Props): ReactNode => {
-    const vm = useMockedViewModel(snapshot, { download, open, togglePreview });
+const WrapperImpl = ({ download, open, togglePreview, askForPreview, ...snapshot }: Props): ReactNode => {
+    const vm = useMockedViewModel(snapshot, { download, open, togglePreview, askForPreview });
     return <FileTileView vm={vm} />;
 };
 
@@ -26,6 +26,7 @@ const meta = {
         download: fn(),
         open: fn(),
         togglePreview: fn(),
+        askForPreview: fn(),
     },
 } satisfies Meta<Props>;
 
@@ -45,6 +46,8 @@ export const LongName: Story = {
 export const NoExtension: Story = { args: { name: "Dockerfile", size: undefined } };
 
 export const Downloading: Story = { args: { downloadState: "busy" } };
+
+export const PreviewOnDemand: Story = { args: { previewOnDemand: true } };
 
 export const Failed: Story = { args: { downloadState: "failed" } };
 

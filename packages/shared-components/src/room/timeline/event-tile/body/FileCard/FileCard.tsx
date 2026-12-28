@@ -105,6 +105,8 @@ interface FileCardIconButtonProps {
     /** Whether it has no surface of its own, as when a more important button is beside it. */
     plain?: boolean;
     disabled?: boolean;
+    /** Whether what it shows is there, for a button that shows and hides something. */
+    expanded?: boolean;
     children: ReactNode;
 }
 
@@ -114,6 +116,7 @@ export function FileCardIconButton({
     onClick,
     plain,
     disabled,
+    expanded,
     children,
 }: FileCardIconButtonProps): JSX.Element {
     return (
@@ -124,6 +127,7 @@ export function FileCardIconButton({
                 onClick={onClick}
                 aria-label={label}
                 aria-disabled={disabled || undefined}
+                aria-expanded={expanded}
             >
                 {children}
             </button>

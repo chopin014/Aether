@@ -1102,10 +1102,15 @@ body.mx_DesktopShell [class*="_arrow_"]:has(~ [class*="_caption_"] > [data-serve
 
     /*
      * Files sent together read as one card, each in its own message: this takes back the room between two messages
-     * from one person. Set here rather than on the card, which this element would cut off.
+     * from one person, at both ends so that neither message paints over the other's card. Set here rather than on the
+     * card, which this element would cut off.
      */
     .mx_EventTile_content:is([data-file-place="first"], [data-file-place="middle"]) {
-        margin-block-end: -5px;
+        margin-block-end: -3px;
+    }
+
+    .mx_EventTile_content:is([data-file-place="middle"], [data-file-place="last"]) {
+        margin-block-start: -2px;
     }
 
     /*

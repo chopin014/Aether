@@ -61,11 +61,17 @@ export class FileTileViewModel
         void this.save();
     };
 
+    /** Whether it is a small file of text, going by its message. */
+    private get canPreview(): boolean {
+        const { name, mimetype, size } = this.snapshot.current;
+        return !!filePeekKind(name, mimetype) && !!size && size <= MAX_PEEK_SIZE;
+    }
+
     /** Shows how the file starts, if it is a small one of text. Fetches it the first time. */
     public showPreview = async (): Promise<void> => {
-        const { name, mimetype, size, preview } = this.snapshot.current;
+        const { name, mimetype, preview } = this.snapshot.current;
         const kind = filePeekKind(name, mimetype);
-        if (preview || !kind || !size || size > MAX_PEEK_SIZE) return;
+        if (preview || !kind || !this.canPreview) return;
         this.snapshot.merge({ preview: { hasMore: false, expanded: false } });
         try {
             const data = await fetchSmallFile(this.props.mxEvent, MAX_PEEK_SIZE);
@@ -90,6 +96,16 @@ export class FileTileViewModel
     public hidePreview = (): void => {
         this.peek = undefined;
         if (!this.isDisposed) this.snapshot.merge({ preview: undefined, lineCount: undefined });
+    };
+
+    /** Whether the preview waits to be asked for, for files that share a card with others and stay short in it. */
+    public setPreviewOnDemand(onDemand: boolean): void {
+        this.snapshot.merge({ previewOnDemand: (onDemand && this.canPreview) || undefined });
+    }
+
+    public askForPreview = (): void => {
+        if (this.snapshot.current.preview) this.hidePreview();
+        else void this.showPreview();
     };
 
     public togglePreview = (): void => {

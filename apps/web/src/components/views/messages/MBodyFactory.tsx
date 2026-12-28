@@ -119,11 +119,15 @@ function FileTile({ mxEvent, mediaEventHelper }: FileTileProps): JSX.Element {
     }, [documentPreviewsEnabled, vm]);
 
     const run = useContext(FileRunsContext).get(mxEvent);
+    const joined = !!run;
+    useEffect(() => {
+        vm.setPreviewOnDemand(joined);
+    }, [joined, vm]);
 
-    // A list of files is for finding one, so there they stay short, as they do in a card with several.
+    // A list of files is for finding one, so there they stay short, as they do at first in a card with several.
     const { timelineRenderingType } = useContext(RoomContext);
     const [mediaVisible] = useMediaVisible(mxEvent);
-    const previewVisible = mediaVisible && timelineRenderingType !== TimelineRenderingType.File && !run;
+    const previewVisible = mediaVisible && timelineRenderingType !== TimelineRenderingType.File && !joined;
     useEffect(() => {
         if (previewVisible) void vm.showPreview();
         else vm.hidePreview();

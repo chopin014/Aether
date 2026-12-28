@@ -333,7 +333,9 @@
             "download_all_failed": {
                 "one": "Não foi possível baixar %(count)s arquivo",
                 "other": "Não foi possível baixar %(count)s arquivos"
-            }
+            },
+            "show_preview": "Mostrar prévia",
+            "hide_preview": "Ocultar prévia"
         },
         "m.room.avatar": {
             "changed_img": "%(senderDisplayName)s alterou o avatar da sala para <img/>",

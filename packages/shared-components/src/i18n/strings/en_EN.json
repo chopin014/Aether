@@ -2430,12 +2430,14 @@
             "downloading": "Downloading",
             "downloading_all": "Downloading %(number)s of %(total)s",
             "error_invalid": "Invalid file",
+            "hide_preview": "Hide preview",
             "lines": {
                 "one": "1 line",
                 "other": "%(count)s lines"
             },
             "show_less": "Show less",
             "show_more": "Show more",
+            "show_preview": "Show preview",
             "size_unknown": "Size unknown",
             "together": {
                 "one": "%(count)s file",

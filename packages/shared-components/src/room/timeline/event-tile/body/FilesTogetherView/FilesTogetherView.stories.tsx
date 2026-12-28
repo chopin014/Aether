@@ -13,15 +13,15 @@ type Props = FilesTogetherViewSnapshot & FilesTogetherViewActions;
 function File({ name, size, place }: { name: string; size: number; place: FileCardPlace }): ReactNode {
     const vm = useMockedViewModel(
         { name, size, downloadState: "idle" as const },
-        { download: fn(), open: fn(), togglePreview: fn() },
+        { download: fn(), open: fn(), togglePreview: fn(), askForPreview: fn() },
     );
     return <FileTileView vm={vm} place={place} />;
 }
 
 const WrapperImpl = ({ downloadAll, ...snapshot }: Props): ReactNode => {
     const last = useMockedViewModel(
-        { name: "tokens.json", size: 18_400, downloadState: "idle" as const },
-        { download: fn(), open: fn(), togglePreview: fn() },
+        { name: "tokens.json", size: 18_400, downloadState: "idle" as const, previewOnDemand: true },
+        { download: fn(), open: fn(), togglePreview: fn(), askForPreview: fn() },
     );
     const vm = useMockedViewModel(snapshot, { downloadAll });
     return (

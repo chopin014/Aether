@@ -9,6 +9,7 @@ class TestViewModel extends MockViewModel<FileTileViewSnapshot> implements FileT
     public download = vi.fn();
     public open = vi.fn();
     public togglePreview = vi.fn();
+    public askForPreview = vi.fn();
 }
 
 function renderTile(overrides: Partial<FileTileViewSnapshot> = {}): TestViewModel {
@@ -32,6 +33,14 @@ describe("FileTileView", () => {
         expect(screen.getByText("Size unknown")).toBeInTheDocument();
         fireEvent.click(screen.getByRole("button", { name: "Open PDF" }));
         expect(vm.open).toHaveBeenCalled();
+    });
+
+    it("shows and hides a preview that is there on demand", () => {
+        const vm = renderTile({ previewOnDemand: true });
+        fireEvent.click(screen.getByRole("button", { name: "Show preview", expanded: false }));
+        expect(vm.askForPreview).toHaveBeenCalled();
+        renderTile({ previewOnDemand: true, preview: { hasMore: false, expanded: false } });
+        expect(screen.getByRole("button", { name: "Hide preview", expanded: true })).toBeInTheDocument();
     });
 
     it("shows a download going on, without a second one on offer", () => {
