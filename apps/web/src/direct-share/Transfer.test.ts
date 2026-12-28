@@ -361,6 +361,26 @@ describe("direct transfers", { timeout: 30_000 }, () => {
         await vi.waitFor(() => expect(task.status.state).toBe("complete"), { timeout: 5_000 });
     });
 
+    it("does not keep asking someone whose answers always come too late", async () => {
+        const network = new Network();
+        const caio = network.add("@caio:hs");
+        const ana = network.add("@ana:hs");
+        const info = await shareFrom(caio, "map.zip", randomBytes(10_000));
+        let offers = 0;
+        vi.useFakeTimers();
+        caio.receive = async (_from, signal) => {
+            offers++;
+            const late = { ...signal, kind: "answer" as const };
+            setTimeout(() => void task.onSignal(caio.self, late), 20_000);
+        };
+        const task = download(ana, info, "@caio:hs");
+        task.start();
+        await vi.advanceTimersByTimeAsync(5 * 60_000);
+        // Asked again at once a single time, then less and less often.
+        expect(offers).toBeLessThanOrEqual(6);
+        task.dispose();
+    });
+
     it("asks again at once, but only once, when its offer looks too old to the device that has the files", async () => {
         const network = new Network();
         const caio = network.add("@caio:hs");
@@ -369,9 +389,13 @@ describe("direct transfers", { timeout: 30_000 }, () => {
         const { receive } = caio;
         let offers = 0;
         let tooOld = 1;
+        const replaces: Array<string | undefined> = [];
+        const sessions: string[] = [];
         // Like a device whose clock is ahead: it says it is online instead of answering.
         caio.receive = async (from, signal) => {
             offers++;
+            replaces.push(signal.replaces);
+            sessions.push(signal.session);
             if (offers > tooOld) return receive.call(caio, from, signal);
             await caio.context.sendSignal(from, {
                 share: signal.share,
@@ -384,6 +408,8 @@ describe("direct transfers", { timeout: 30_000 }, () => {
         task.start();
         await vi.waitFor(() => expect(task.status.state).toBe("complete"), { timeout: 5_000 });
         expect(offers).toBe(2);
+        // The second says which one it replaces, so that a clock that is off does not matter.
+        expect(replaces).toEqual([undefined, sessions[0]]);
 
         // One that never gets past that is not asked over and over.
         offers = 0;

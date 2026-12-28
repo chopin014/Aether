@@ -294,7 +294,7 @@ describe("DirectShareManager", () => {
     });
 
     describe("connection requests", () => {
-        function offer(from: string, ts: number, encrypted = true): void {
+        function offer(from: string, ts: number, encrypted = true, session = "session", replaces?: string): void {
             const message = {
                 type: DIRECT_SHARE_SIGNAL_TYPE,
                 sender: from,
@@ -302,10 +302,11 @@ describe("DirectShareManager", () => {
                     v: 1,
                     share: sharedInfo().id,
                     room: ROOM,
-                    session: "session",
+                    session,
                     kind: "offer",
                     sdp: "v=0",
                     ts,
+                    replaces,
                 },
             };
             client.emit(ClientEvent.ReceivedToDeviceMessage, {
@@ -333,8 +334,13 @@ describe("DirectShareManager", () => {
             offer(BOB, Date.now() - 60_000);
             await vi.waitFor(() => expect(client.encryptAndSendToDevice).toHaveBeenCalledTimes(1));
             expect(acceptOffer).not.toHaveBeenCalled();
-            // Their next request comes at once, and looks just as old.
-            offer(BOB, Date.now() - 60_000);
+            // Others that waited here too, or claim to replace one never seen, are still old.
+            offer(BOB, Date.now() - 60_000, true, "other");
+            offer(BOB, Date.now() - 60_000, true, "made up", "never sent");
+            await vi.waitFor(() => expect(client.encryptAndSendToDevice).toHaveBeenCalledTimes(3));
+            expect(acceptOffer).not.toHaveBeenCalled();
+            // Their next request looks just as old, but answers this device's.
+            offer(BOB, Date.now() - 60_000, true, "again", "session");
             await vi.waitFor(() => expect(acceptOffer).toHaveBeenCalledTimes(1));
         });
 
@@ -363,6 +369,15 @@ describe("DirectShareManager", () => {
         update();
         await new Promise((resolve) => setTimeout(resolve, 300));
         expect(api.keepAwake).toHaveBeenCalledTimes(1);
+
+        // Nothing about the transfer changes, yet it goes on.
+        vi.useFakeTimers();
+        manager.stop();
+        manager.start(client);
+        (manager as unknown as { tasks: Map<string, Transfer> }).tasks.set(task.shareId, task);
+        await vi.advanceTimersByTimeAsync(61_000);
+        expect(api.keepAwake).toHaveBeenCalledTimes(4);
+        vi.useRealTimers();
     });
 
     it("tells the call toast about files shared in a call this device is in", async () => {

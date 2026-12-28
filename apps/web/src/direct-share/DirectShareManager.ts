@@ -27,10 +27,10 @@ import {
     parseDirectShare,
 } from "./content";
 import { iceServersFor } from "./iceServers";
-import { OfferAge } from "./OfferAge";
 import { PeerLink } from "./PeerLink";
 import { decodeManifest, encodeManifest, type Manifest, manifestDigest, pieceSizeFor } from "./manifest";
 import { type DirectShareSignal, type SignalSender, Signaling } from "./Signaling";
+import { clearSteadyTimer, setSteadyInterval, type SteadyTimer } from "../utils/steadyTimers";
 import {
     DownloadTask,
     ownerOf,
@@ -45,6 +45,10 @@ import { CallStore, CallStoreEvent } from "../stores/CallStore";
 
 const logger = rootLogger.getChild("DirectShare");
 
+/** An offer older than this was sent while this device was offline; it is answered with "online" instead. */
+const STALE_OFFER_MS = 45_000;
+/** How many of the offers answered with "online" are remembered, for the ones that replace them. */
+const MAX_ANSWERED_ONLINE = 256;
 /** How often people looking at a transfer hear about it, at most. */
 const UPDATE_INTERVAL_MS = 250;
 /** How often the desktop host is asked to keep the computer awake while files move; each time lasts a minute. */
@@ -118,8 +122,10 @@ export class DirectShareManager extends TypedEventEmitter<DirectShareEvent, Hand
     private readonly pendingUpdates = new Set<string>();
     private updateTimer: ReturnType<typeof setTimeout> | undefined;
     private calm = false;
-    private readonly offerAge = new OfferAge();
+    /** The offers answered with "online", by who sent them and their session. */
+    private readonly answeredOnline = new Set<string>();
     private keptAwakeAt = 0;
+    private keepAwakeTimer: SteadyTimer | undefined;
     private restored: Promise<void> = Promise.resolve();
     /** The share messages of the downloads in {@link WAITING_DOWNLOADS_KEY}. */
     private readonly waiting = new Set<string>();
@@ -157,10 +163,13 @@ export class DirectShareManager extends TypedEventEmitter<DirectShareEvent, Hand
         CallStore.instance.on(CallStoreEvent.ConnectedCalls, this.onConnectedCalls);
         this.calm = CallStore.instance.connectedCalls.size > 0;
         this.restored = this.restore();
+        // Not only when something about a transfer changes: a long upload can go minutes without that.
+        this.keepAwakeTimer = setSteadyInterval(this.keepAwake, KEEP_AWAKE_INTERVAL_MS);
     }
 
     public stop(): void {
         if (!this.client) return;
+        clearSteadyTimer(this.keepAwakeTimer);
         this.client.off(RoomEvent.Timeline, this.onTimelineEvent);
         this.client.off(MatrixEventEvent.Decrypted, this.onDecrypted);
         this.client.off(RoomEvent.Redaction, this.onRedaction);
@@ -172,6 +181,7 @@ export class DirectShareManager extends TypedEventEmitter<DirectShareEvent, Hand
         this.tasks.clear();
         this.havers.clear();
         this.haveEvents.clear();
+        this.answeredOnline.clear();
         this.client = undefined;
     }
 
@@ -269,12 +279,12 @@ export class DirectShareManager extends TypedEventEmitter<DirectShareEvent, Hand
     }
 
     /** A computer nobody is using would otherwise fall asleep in the middle of a transfer, for both sides. */
-    private keepAwake(): void {
+    private readonly keepAwake = (): void => {
         const now = Date.now();
-        if (!this.client || !this.busy || now - this.keptAwakeAt < KEEP_AWAKE_INTERVAL_MS) return;
+        if (!this.client || !this.busy || now - this.keptAwakeAt < KEEP_AWAKE_INTERVAL_MS / 2) return;
         this.keptAwakeAt = now;
         void this.api.keepAwake?.().catch((error) => logger.warn("Could not keep the computer awake", error));
-    }
+    };
 
     /** What a share's card shows on this device. */
     public viewOf(info: DirectShareInfo, eventId: string | undefined, sender: string | undefined): DirectShareView {
@@ -672,8 +682,15 @@ export class DirectShareManager extends TypedEventEmitter<DirectShareEvent, Hand
         }
         const reply = { share: signal.share, room: signal.room, session: signal.session };
         // Whoever sent an offer that waited here while this device was offline has given up on it; they try again once
-        // they hear this device is online.
-        if (this.offerAge.isStale(`${from.userId}|${from.deviceId}`, signal.ts, Date.now())) {
+        // they hear this device is online. The clocks alone do not tell: an offer from a clock that is behind always
+        // looks old, but one that replaces an offer answered with "online" has just been sent.
+        const offerKey = (session: string): string => `${from.userId}|${from.deviceId}|${session}`;
+        const fresh = signal.replaces !== undefined && this.answeredOnline.delete(offerKey(signal.replaces));
+        if (!fresh && Date.now() - signal.ts > STALE_OFFER_MS) {
+            this.answeredOnline.add(offerKey(signal.session));
+            if (this.answeredOnline.size > MAX_ANSWERED_ONLINE) {
+                this.answeredOnline.delete(this.answeredOnline.values().next().value!);
+            }
             await this.signaling?.send(from, { ...reply, kind: "online" });
             return;
         }

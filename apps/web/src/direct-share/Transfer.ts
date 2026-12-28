@@ -379,8 +379,10 @@ interface Holder extends SignalSender {
     pending?: { session: string; link: PeerLink; timer: SteadyTimer };
     /** Whether a connection attempt is being set up, before it waits for an answer. */
     connecting?: boolean;
-    /** Whether an offer they found too old was sent again at once, so a wrong clock cannot make that go on forever. */
-    askedAgain?: boolean;
+    /** The session of the last offer they found too old and answered with "online", for the offer that replaces it. */
+    foundOld?: string;
+    /** Whether they were asked again at once after an answer that came too late, which is only worth doing once. */
+    triedAfterLate?: boolean;
     /** Whether they ever answered, meaning they were online. */
     answered: boolean;
     /** Whether the last connection with them could not be opened. */
@@ -602,6 +604,7 @@ export class DownloadTask extends Transfer {
                 ...this.signalBase(session),
                 kind: "offer",
                 sdp,
+                ...(holder.foundOld !== undefined ? { replaces: holder.foundOld } : {}),
             });
             if (!sent && holder.pending?.session === session) {
                 clearSteadyTimer(timer);
@@ -651,12 +654,14 @@ export class DownloadTask extends Transfer {
                     holder.pending.link.close();
                     holder.pending = undefined;
                     holder.answered = true;
-                    if (holder.askedAgain) {
+                    if (holder.foundOld !== undefined) {
+                        // Even the offer that said it replaces an old one: an app that does not know about that yet.
+                        holder.foundOld = signal.session;
                         this.retryLater(holder);
                         return;
                     }
-                    holder.askedAgain = true;
                 }
+                holder.foundOld = signal.session;
                 this.tryNow(holder);
                 return;
             case "decline":
@@ -676,8 +681,10 @@ export class DownloadTask extends Transfer {
             case "answer": {
                 const pending = holder.pending;
                 if (!pending && !holder.connecting && !this.isConnectedTo(holder)) {
-                    // Their answer came after this side stopped waiting for it. They are online, only slow to hear
-                    // from (their homeserver is far behind, say), so ask again now rather than minutes later.
+                    // Their answer came after this side stopped waiting for it. They are online, so ask again now
+                    // rather than minutes later; once, as someone who is always this slow would be asked forever.
+                    if (holder.triedAfterLate) return;
+                    holder.triedAfterLate = true;
                     this.tryNow(holder);
                     return;
                 }
@@ -685,7 +692,8 @@ export class DownloadTask extends Transfer {
                 clearSteadyTimer(pending.timer);
                 holder.pending = undefined;
                 holder.answered = true;
-                holder.askedAgain = false;
+                holder.foundOld = undefined;
+                holder.triedAfterLate = false;
                 try {
                     await pending.link.acceptAnswer(signal.sdp);
                 } catch (error) {
