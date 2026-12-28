@@ -145,6 +145,8 @@ describe("serveMedia", () => {
 
         it("fails when the download is cancelled", async () => {
             const read = (await ask(id)).body!.getReader().read();
+            // It fails before the check below gets to it.
+            read.catch(() => {});
             await vi.waitFor(() => expect(wanted).toHaveBeenCalled());
             await store.remove(id);
             await expect(read).rejects.toThrow("direct-share:unknown");
