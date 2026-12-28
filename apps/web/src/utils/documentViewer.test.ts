@@ -29,6 +29,12 @@ describe("documentViewerForEvent", () => {
         expect(documentViewerForEvent(mkFileEvent("notes.txt", { mimetype: "text/plain" }))).toBeUndefined();
     });
 
+    it("offers nothing for a message whose name and type are not text", () => {
+        const mxEvent = mkFileEvent(["README.md"] as never, { mimetype: { type: "application/pdf" } });
+
+        expect(documentViewerForEvent(mxEvent)).toBeUndefined();
+    });
+
     it("picks the PDF viewer for a PDF", () => {
         const mxEvent = mkFileEvent("spec.pdf", { mimetype: "application/pdf" });
 
