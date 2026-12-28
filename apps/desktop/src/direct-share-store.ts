@@ -605,6 +605,17 @@ export class DirectShareStore {
         await this.save();
     }
 
+    /**
+     * The path of a single file that is all here, to play it in the app.
+     * Fails for folders, for downloads still going on, and for a shared file that changed since.
+     */
+    public async playablePathOf(id: unknown): Promise<string> {
+        const bundle = await this.get(id);
+        if (bundle.kind !== "file" || !bundle.complete) throw new DirectShareError("unknown");
+        await this.checkUnchanged(bundle, bundle.files[0]);
+        return DirectShareStore.filePath(bundle, bundle.files[0]);
+    }
+
     /** The path to reveal in the file manager, or to open, for a bundle. */
     public async pathOf(id: unknown): Promise<string> {
         return DirectShareStore.toPublic(await this.get(id)).location;

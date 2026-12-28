@@ -81,4 +81,9 @@ export interface DirectShareApi {
      * turn off. Call it again while they still are. Missing in older versions of the desktop app.
      */
     keepAwake?: () => Promise<void>;
+    /**
+     * Where a video element can play a bundle from, once it is all here and if it is a single video file. Missing in
+     * older versions of the desktop app.
+     */
+    mediaUrl?: (id: string) => string;
 }

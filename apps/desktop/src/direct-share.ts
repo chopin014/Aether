@@ -1,8 +1,18 @@
 import path from "node:path";
-import { app, type BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent, powerSaveBlocker, shell } from "electron";
+import {
+    app,
+    type BrowserWindow,
+    dialog,
+    ipcMain,
+    type IpcMainInvokeEvent,
+    powerSaveBlocker,
+    protocol,
+    shell,
+} from "electron";
 
 import type { DirectShareFile } from "shared-types";
 
+import { MEDIA_SCHEME, serveMedia } from "./direct-share-media.js";
 import { DirectShareStore } from "./direct-share-store.js";
 
 /** How often hashing progress is sent to the page. */
@@ -113,6 +123,8 @@ export function setupDirectShare(getWindow: () => BrowserWindow | null): DirectS
     });
     handle("aether:direct-share-free-space", () => store.freeSpace());
     handle("aether:direct-share-keep-awake", makeKeepAwake());
+
+    protocol.handle(MEDIA_SCHEME, (request) => serveMedia(store, request));
 
     return store;
 }
