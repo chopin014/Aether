@@ -47,6 +47,8 @@ const logger = rootLogger.getChild("DirectShare");
 
 /** How often people looking at a transfer hear about it, at most. */
 const UPDATE_INTERVAL_MS = 250;
+/** How often the desktop host is asked to keep the computer awake while files move; each time lasts a minute. */
+const KEEP_AWAKE_INTERVAL_MS = 20_000;
 /**
  * Downloads still waiting for someone who has the files. A download is kept with its files once their list arrives;
  * until then it is only kept here, so that it still starts by itself after a restart.
@@ -117,6 +119,7 @@ export class DirectShareManager extends TypedEventEmitter<DirectShareEvent, Hand
     private updateTimer: ReturnType<typeof setTimeout> | undefined;
     private calm = false;
     private readonly offerAge = new OfferAge();
+    private keptAwakeAt = 0;
     private restored: Promise<void> = Promise.resolve();
     /** The share messages of the downloads in {@link WAITING_DOWNLOADS_KEY}. */
     private readonly waiting = new Set<string>();
@@ -261,7 +264,16 @@ export class DirectShareManager extends TypedEventEmitter<DirectShareEvent, Hand
             const ids = [...this.pendingUpdates];
             this.pendingUpdates.clear();
             for (const id of ids) this.emit(DirectShareEvent.Update, id);
+            this.keepAwake();
         }, UPDATE_INTERVAL_MS);
+    }
+
+    /** A computer nobody is using would otherwise fall asleep in the middle of a transfer, for both sides. */
+    private keepAwake(): void {
+        const now = Date.now();
+        if (!this.client || !this.busy || now - this.keptAwakeAt < KEEP_AWAKE_INTERVAL_MS) return;
+        this.keptAwakeAt = now;
+        void this.api.keepAwake?.().catch((error) => logger.warn("Could not keep the computer awake", error));
     }
 
     /** What a share's card shows on this device. */

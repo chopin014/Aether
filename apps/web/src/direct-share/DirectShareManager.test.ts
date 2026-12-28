@@ -50,6 +50,7 @@ function makeApi(): DirectShareApi & Record<string, ReturnType<typeof vi.fn>> {
         showInFolder: vi.fn(),
         open: vi.fn(),
         freeSpace: vi.fn(),
+        keepAwake: vi.fn(async () => {}),
     } as unknown as DirectShareApi & Record<string, ReturnType<typeof vi.fn>>;
 }
 
@@ -345,6 +346,23 @@ describe("DirectShareManager", () => {
 
             expect(client.encryptAndSendToDevice).not.toHaveBeenCalled();
         });
+    });
+
+    it("keeps the computer awake while files are moving, and not otherwise", async () => {
+        await share();
+        const task = (manager as unknown as { tasks: Map<string, Transfer> }).tasks.values().next().value!;
+        const update = (): void =>
+            (manager as unknown as { queueUpdate: (id: string) => void }).queueUpdate(task.shareId);
+        update();
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect(api.keepAwake).not.toHaveBeenCalled();
+
+        vi.spyOn(task, "status", "get").mockReturnValue({ state: "sharing", peers: 1, rate: 1000 });
+        update();
+        await vi.waitFor(() => expect(api.keepAwake).toHaveBeenCalledTimes(1));
+        update();
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect(api.keepAwake).toHaveBeenCalledTimes(1);
     });
 
     it("tells the call toast about files shared in a call this device is in", async () => {
