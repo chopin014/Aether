@@ -48,7 +48,7 @@ import {
 } from "./roleEvents";
 import { type Permission } from "./permissions";
 import { channelOverwrites, creatorsOf, hasChannelOverwrites, powerLevelsOf, readServerRoles } from "./RoleStore";
-import { type ServerRoles } from "./ServerRoles";
+import { type RoleEventInput, type ServerRoles } from "./ServerRoles";
 import {
     type ChannelAccessPlan,
     hasAccessWork,
@@ -530,7 +530,7 @@ function moveWrites(
     space: Room,
     moves: ReadonlyMap<string, number>,
     actorId: string,
-): Array<{ id: string; content: RoleEventContent; sender: string }> {
+): Array<RoleEventInput & { content: RoleEventContent }> {
     const roles = readServerRoles(space);
     const writes = [...moves].flatMap(([id, position]) => {
         const role = roles.role(id);
@@ -570,8 +570,8 @@ export function movesKeepPermissions(space: Room, moves: ReadonlyMap<string, num
 
 /** What moving roles came to. */
 export interface MoveResult {
-    /** The roles moved, and where to. */
-    moved: Map<string, number>;
+    /** The role events written, for reading what the roles became before they come back through sync. */
+    written: RoleEventInput[];
     /** The ID of the last event written. */
     eventId?: string;
     /** Why the homeserver refused a move. The roles after it were left where they were. */
@@ -591,33 +591,24 @@ export async function moveRoles(
     moves: ReadonlyMap<string, number>,
 ): Promise<MoveResult> {
     const me = client.getSafeUserId();
-    const result: MoveResult = { moved: new Map() };
+    const result: MoveResult = { written: [] };
     try {
         for (const { id } of moveWrites(space, moves, me)) {
+            let content: RoleEventContent | undefined;
             const { event_id: eventId } = await withRetries(roleWriteLimit, async () => {
-                const content = moveWrites(space, moves, me).find((write) => write.id === id)?.content;
+                content = moveWrites(space, moves, me).find((write) => write.id === id)?.content;
                 if (!content || !movesKeepPermissions(space, moves, me)) {
                     throw new Error("The roles changed while they were being moved");
                 }
                 return client.sendStateEvent(space.roomId, ROLE_EVENT_TYPE as keyof StateEvents, content as never, id);
             });
             result.eventId = eventId;
-            result.moved.set(id, moves.get(id)!);
+            result.written.push({ id, content, sender: me });
         }
     } catch (error) {
         result.error = error;
     }
     return result;
-}
-
-/** These roles with some roles at new positions. For previews and checks. */
-export function withMoves(roles: ServerRoles, moves: ReadonlyMap<string, number>): ServerRoles {
-    let moved = roles;
-    for (const [roleId, position] of moves) {
-        const role = moved.role(roleId);
-        if (role) moved = moved.withRole({ ...role, position });
-    }
-    return moved;
 }
 
 /**

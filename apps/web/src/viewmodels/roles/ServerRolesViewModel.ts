@@ -27,7 +27,7 @@ import {
     type RoleIcon,
 } from "../../roles/roleEvents";
 import { PERMISSION_CATEGORIES, PERMISSION_INFO, PERMISSIONS, type Permission } from "../../roles/permissions";
-import { RoleStore, RoleStoreEvent } from "../../roles/RoleStore";
+import { readServerRoles, RoleStore, RoleStoreEvent } from "../../roles/RoleStore";
 import { type ServerRoles } from "../../roles/ServerRoles";
 import {
     applyServerRoles,
@@ -39,7 +39,6 @@ import {
     moveRoles,
     movesKeepPermissions,
     placeRole,
-    withMoves,
     proposeRoleSetup,
     saveRole,
     setRoleHeld,
@@ -383,23 +382,23 @@ export class ServerRolesViewModel
     }
 
     /**
-     * After writing role state, carry the roles into the server's rooms. `preview` is what the roles become with the
-     * write, used only if it doesn't come back in time.
+     * After writing role state, carry the roles into the server's rooms, also when the settings were closed meanwhile.
+     * `preview` is what the roles become with the write, used only if it doesn't come back in time.
      */
     private async afterWrite(eventId: string, preview: () => ServerRoles): Promise<void> {
         const echoed = await waitForStateEcho(this.props.client, this.props.space, eventId);
-        if (this.isDisposed) return;
         await this.apply(echoed ? undefined : preview());
     }
 
     /** Write the levels of every room whose levels don't match the roles. */
     private apply(roles?: ServerRoles): Promise<void> {
         const run = async (): Promise<void> => {
-            if (this.isDisposed) return;
             const status = (): ServerRolesViewSnapshot["status"] => this.getSnapshot().status;
-            this.snapshot.merge({
-                status: { ...status(), error: undefined, progress: { done: 0, total: 0, waiting: false } },
-            });
+            if (!this.isDisposed) {
+                this.snapshot.merge({
+                    status: { ...status(), error: undefined, progress: { done: 0, total: 0, waiting: false } },
+                });
+            }
             let result: ApplyResult | undefined;
             try {
                 result = await applyServerRoles(
@@ -473,6 +472,8 @@ export class ServerRolesViewModel
                 RoleStore.instance.on(RoleStoreEvent.Changed, check);
                 check();
             });
+            // Closed before they came back: without them, applying would give everyone the defaults.
+            if (!this.rolesInUse) return;
             await this.apply();
         });
     };
@@ -563,16 +564,15 @@ export class ServerRolesViewModel
      */
     private async writeNew(role: Role, moves: ReadonlyMap<string, number>, onWritten?: () => void): Promise<void> {
         const { client, space } = this.props;
-        const before = this.roles;
         const others = new Map([...moves].filter(([id]) => id !== role.id));
-        const { moved, eventId, error } = await moveRoles(client, space, others);
+        const { written, eventId, error } = await moveRoles(client, space, others);
         try {
             if (error) throw error;
             role.position = moves.get(role.id)!;
             await saveRole(client, space, role);
             onWritten?.();
         } finally {
-            if (eventId) await this.afterWrite(eventId, () => withMoves(before, moved));
+            if (eventId) await this.afterWrite(eventId, () => readServerRoles(space, written));
         }
     }
 
@@ -611,9 +611,9 @@ export class ServerRolesViewModel
             return;
         }
         void this.write(async () => {
-            const { moved: done, eventId, error } = await moveRoles(this.props.client, this.props.space, moves);
+            const { written, eventId, error } = await moveRoles(this.props.client, this.props.space, moves);
             // Even when a move was refused, the rooms follow the ones that went through.
-            if (eventId) await this.afterWrite(eventId, () => withMoves(roles, done));
+            if (eventId) await this.afterWrite(eventId, () => readServerRoles(this.props.space, written));
             if (error) throw error;
         });
     };
@@ -798,13 +798,14 @@ export class ServerRolesViewModel
         void (async (): Promise<void> => {
             try {
                 const eventId = await saveRole(this.props.client, this.props.space, saved);
-                if (this.isDisposed) return;
-                if (this.draft?.id === saved.id) {
-                    this.original = saved;
-                    this.draft = cloneRole(saved);
+                if (!this.isDisposed) {
+                    if (this.draft?.id === saved.id) {
+                        this.original = saved;
+                        this.draft = cloneRole(saved);
+                    }
+                    this.saving = false;
+                    this.updateEditor();
                 }
-                this.saving = false;
-                this.updateEditor();
                 await this.afterWrite(eventId, () => before.withRole(saved));
             } catch (error) {
                 logger.warn("Could not save a role", error);

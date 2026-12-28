@@ -325,7 +325,7 @@ describe("applyServerRoles", () => {
             beforeWrite = () => role("source", 9, []);
 
             const result = await moveRoles(client, space(), moves);
-            expect([...result.moved.keys()]).toEqual(["a"]);
+            expect(result.written.map(({ id }) => id)).toEqual(["a"]);
             expect(result.error).toBeDefined();
             expect([...readServerRoles(space()).role("b")!.permissions]).toEqual(["ban_members"]);
         });
@@ -342,7 +342,7 @@ describe("applyServerRoles", () => {
                 ["b", 5],
             ]);
             const result = await moveRoles(client, space(), moves);
-            expect(result.moved).toEqual(new Map([["a", 7]]));
+            expect(result.written).toEqual([{ id: "a", content: content("a"), sender: OWNER }]);
             expect(result.eventId).toBe(space().currentState.getStateEvents(ROLE_EVENT_TYPE, "a")!.getId());
             expect(result.error).toBeInstanceOf(MatrixError);
             expect(content("b").position).toBe(1);
