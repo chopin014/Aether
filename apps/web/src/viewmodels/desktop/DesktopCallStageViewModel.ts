@@ -964,7 +964,15 @@ export class DesktopCallStageViewModel
     };
 
     public toggleLocalAudio = (): void => {
-        if (this.snapshot.current.localDeafened && !this.snapshot.current.localAudioEnabled) {
+        const { localDeafened, localAudioEnabled, connected, phase } = this.snapshot.current;
+        if (localDeafened && !localAudioEnabled) {
+            if (connected && phase === "in_call") {
+                // Unmuting also undeafens. The voice controls own that: they turn the call's sound back on, which
+                // clearing the setting alone would not, and tell the others.
+                defaultDispatcher.dispatch({ action: Action.ToggleDesktopMicrophone });
+                return;
+            }
+            // Before the call connects there is no sound to turn back on: it starts as the setting says.
             void SettingsStore.setValue("desktopDeafened", null, SettingLevel.DEVICE, false);
         }
         this.bridge.actions.toggleLocalAudio();
