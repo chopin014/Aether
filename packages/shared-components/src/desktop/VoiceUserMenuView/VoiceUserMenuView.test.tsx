@@ -268,4 +268,20 @@ describe("VoiceUserMenuView", () => {
         expect(names()).not.toContain("Change nickname");
         expect(names()).toContain("Stop ignoring");
     });
+
+    it("offers watching the person's stream first while they are live, and closes for it", () => {
+        const vm = Object.assign(makeVm({ live: true }), { watchStream: vi.fn() });
+        const onClose = vi.fn();
+        render(<VoiceUserMenuView vm={vm} position={{ x: 10, y: 10 }} onClose={onClose} />);
+        expect(names()[0]).toBe("Watch Stream");
+        fireEvent.click(screen.getByTestId("voice-user-menu-watch-stream"));
+        expect(vm.watchStream).toHaveBeenCalledOnce();
+        expect(onClose).toHaveBeenCalled();
+    });
+
+    it("offers no stream to watch while the person is not live", () => {
+        const vm = Object.assign(makeVm({ live: false }), { watchStream: vi.fn() });
+        render(<VoiceUserMenuView vm={vm} position={{ x: 10, y: 10 }} onClose={vi.fn()} />);
+        expect(names()).not.toContain("Watch Stream");
+    });
 });

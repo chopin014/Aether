@@ -18,6 +18,7 @@ import { RemotePlaySound } from "../../activities/remote-play/RemotePlaySound";
 import { NO_STATS } from "../../activities/remote-play/RemotePlayStreamStats";
 import type { Routes } from "../../activities/remote-play/RemotePlayTransport";
 import SettingsStore from "../../settings/SettingsStore";
+import { StreamWatching } from "../../utils/call/StreamWatching";
 
 const me = { userId: "@me:example.org", deviceId: "ME" };
 const alice = { userId: "@alice:example.org", deviceId: "ALICE" };
@@ -32,6 +33,7 @@ class FakeElementCall extends EventEmitter {
         remoteSharerIdentities: [] as string[],
     };
     public remotePlayTransport: FakeTransport | null = null;
+    public readonly streamWatching = new StreamWatching();
     /** The people in the call, by member. */
     public participants = new Map<string, Set<string>>([[me.userId, new Set([me.deviceId])]]);
     public readonly session: {
@@ -1009,6 +1011,29 @@ describe("RemotePlayViewModel", () => {
             call.remoteShare(alice, true);
         });
 
+        it("is left when the user stops watching its stream, and by nothing else", () => {
+            const guest = (vm as unknown as { guest: RemotePlayGuest }).guest;
+            vi.spyOn(guest, "phase", "get").mockReturnValue({
+                kind: "requesting",
+                host: alice,
+                requestId: "request",
+                control: false,
+            });
+            const leave = vi.spyOn(guest, "leave");
+            const cancel = vi.spyOn(guest, "cancel").mockImplementation(() => {});
+            guest.emit(GuestEvent.Changed);
+            call.streamWatching.watch(aliceShare);
+            // The call losing sight of her device for a while changes nothing.
+            network.members = network.members.filter((member) => !sameDevice(member, alice));
+            guest.emit(GuestEvent.Changed);
+            call.streamWatching.watch("@carol:example.org:CAROL");
+            call.streamWatching.stopWatching("@carol:example.org:CAROL");
+            expect(cancel).not.toHaveBeenCalled();
+            call.streamWatching.stopWatching(aliceShare);
+            expect(cancel).toHaveBeenCalledOnce();
+            expect(leave).toHaveBeenCalledOnce();
+        });
+
         it("shows its picture, and its figures, while it comes that way", () => {
             const guest = (vm as unknown as { guest: RemotePlayGuest }).guest;
             const picture = new MediaStream();
@@ -1035,10 +1060,15 @@ describe("RemotePlayViewModel", () => {
             expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ kind: "playing", direct: null });
             expect(video.srcObject).toBeNull();
 
+            expect(vm.directPictureOf(aliceShare)).toBeNull();
+
             direct = picture;
             guest.emit(GuestEvent.Changed);
             expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ kind: "playing", direct: stats });
             expect(video.srcObject).toBe(picture);
+            // Other views of the share show it too, and only for the share it comes from.
+            expect(vm.directPictureOf(aliceShare)).toBe(picture);
+            expect(vm.directPictureOf("@someone:example.org:ELSE")).toBeNull();
 
             // The direct connection closed: back to the call's picture.
             direct = null;
@@ -1176,9 +1206,11 @@ describe("RemotePlayViewModel", () => {
         create();
         const second = RemotePlayViewModel.acquire({ client: fakeClient(), call: call as unknown as ElementCall });
         expect(second.vm).toBe(vm);
+        expect(RemotePlayViewModel.of(call as unknown as ElementCall)).toBe(vm);
         second.release();
         expect(vm.isDisposed).toBe(false);
         release();
         expect(vm.isDisposed).toBe(true);
+        expect(RemotePlayViewModel.of(call as unknown as ElementCall)).toBeNull();
     });
 });

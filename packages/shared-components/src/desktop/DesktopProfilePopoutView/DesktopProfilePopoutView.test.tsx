@@ -41,6 +41,9 @@ function makeVm(snapshot: Partial<DesktopProfilePopoutViewSnapshot> = {}) {
             openFullProfile: vi.fn(),
             openRoom: vi.fn(),
             editProfile: vi.fn(),
+            addRole: vi.fn(),
+            removeRole: vi.fn(),
+            manageRoles: vi.fn(),
             close: vi.fn(),
         } satisfies DesktopProfilePopoutViewActions,
     );
@@ -133,6 +136,58 @@ describe("DesktopProfilePopoutView", () => {
     it("uses the avatar directly when there is no preview", () => {
         render(<DesktopProfilePopoutView vm={makeVm({ avatarUrl: "https://hs/large" })} />);
         expect(document.querySelector("img")?.getAttribute("src")).toBe("https://hs/large");
+    });
+
+    it("gives a role from the role picker above the card, as Discord does", async () => {
+        const vm = makeVm({
+            canManageRoles: true,
+            assignableRoles: [
+                { key: "vip", label: "VIP", colours: { primary: "#e91e63" } },
+                { key: "helper", label: "Helper" },
+            ],
+        });
+        render(<DesktopProfilePopoutView vm={vm} />);
+        await userEvent.click(screen.getByRole("button", { name: "Add role" }));
+        const picker = screen.getByRole("dialog", { name: "Add role" });
+        // It lives outside the card, in a layer hosts treat as part of it, so the card's own clipping can't hide it.
+        expect(picker).toHaveAttribute("data-profile-layer");
+        expect(screen.getByRole("searchbox", { name: "Role" })).toHaveFocus();
+        expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["VIP", "Helper"]);
+
+        await userEvent.keyboard("help");
+        expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Helper"]);
+        await userEvent.keyboard("{Enter}");
+        expect(vm.addRole).toHaveBeenCalledWith("helper");
+        expect(screen.queryByRole("dialog", { name: "Add role" })).toBeNull();
+
+        await userEvent.click(screen.getByRole("button", { name: "Add role" }));
+        await userEvent.click(screen.getByRole("option", { name: "VIP" }));
+        expect(vm.addRole).toHaveBeenCalledWith("vip");
+    });
+
+    it("offers the role picker with a way to the role settings even when no role is left to give", async () => {
+        const vm = makeVm({ canManageRoles: true, assignableRoles: [] });
+        render(<DesktopProfilePopoutView vm={vm} />);
+        await userEvent.click(screen.getByRole("button", { name: "Add role" }));
+        expect(screen.getByText("There are no more roles you can give")).toBeVisible();
+        await userEvent.click(screen.getByRole("button", { name: "Manage roles" }));
+        expect(vm.manageRoles).toHaveBeenCalled();
+        expect(screen.queryByRole("dialog", { name: "Add role" })).toBeNull();
+    });
+
+    it("closes the role picker on Escape without closing anything else", async () => {
+        const vm = makeVm({ canManageRoles: true, assignableRoles: [{ key: "vip", label: "VIP" }] });
+        render(<DesktopProfilePopoutView vm={vm} />);
+        await userEvent.click(screen.getByRole("button", { name: "Add role" }));
+        await userEvent.keyboard("{Escape}");
+        expect(screen.queryByRole("dialog", { name: "Add role" })).toBeNull();
+        expect(screen.getByRole("button", { name: "Add role" })).toHaveFocus();
+        expect(vm.close).not.toHaveBeenCalled();
+    });
+
+    it("offers no role picker to people who can't give roles", () => {
+        render(<DesktopProfilePopoutView vm={makeVm({ canManageRoles: false, assignableRoles: [] })} />);
+        expect(screen.queryByRole("button", { name: "Add role" })).toBeNull();
     });
 
     it("omits the presence badge and role list when neither is known", () => {

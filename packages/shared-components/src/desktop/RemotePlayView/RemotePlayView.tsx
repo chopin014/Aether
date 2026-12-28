@@ -589,6 +589,8 @@ export interface RemotePlayTileOverlayProps {
     local: boolean;
     /** The call stage around the tile, for playing in a game session. */
     stage?: RemotePlayStage;
+    /** Takes a place of its own below the tile's content, rather than lying over the bottom of the picture. */
+    inline?: boolean;
 }
 
 /**
@@ -620,7 +622,13 @@ export function RemotePlayDetachedStatus({
  * someone else's, how to join their game and how it is going.
  */
 export function RemotePlayTileOverlay(props: RemotePlayTileOverlayProps): JSX.Element | null {
-    return props.local ? <HostControls {...props} /> : <GuestStatus {...props} />;
+    if (props.local) return <HostControls {...props} />;
+    if (!props.inline) return <GuestStatus {...props} />;
+    return (
+        <div className={styles.inline}>
+            <GuestStatus {...props} />
+        </div>
+    );
 }
 
 function unavailableText(_t: ReturnType<typeof useI18n>["translate"], reason: RemotePlayUnavailableReason): string {

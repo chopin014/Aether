@@ -18,6 +18,7 @@ export const PDF_MIMETYPE = "application/pdf";
  */
 export function isPdfEvent(mxEvent: MatrixEvent): boolean {
     if (!MediaEventHelper.isEligible(mxEvent)) return false;
-    const mimetype = mxEvent.getContent<MediaEventContent>().info?.mimetype;
-    return mimetype?.split(";")[0].trim().toLowerCase() === PDF_MIMETYPE;
+    // Whoever sent it wrote this, so it may be anything at all.
+    const mimetype: unknown = mxEvent.getContent<MediaEventContent>().info?.mimetype;
+    return typeof mimetype === "string" && mimetype.split(";")[0].trim().toLowerCase() === PDF_MIMETYPE;
 }

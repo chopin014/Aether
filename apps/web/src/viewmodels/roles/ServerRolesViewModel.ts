@@ -27,7 +27,7 @@ import {
     type RoleIcon,
 } from "../../roles/roleEvents";
 import { PERMISSION_CATEGORIES, PERMISSION_INFO, PERMISSIONS, type Permission } from "../../roles/permissions";
-import { RoleStore, RoleStoreEvent } from "../../roles/RoleStore";
+import { readServerRoles, RoleStore, RoleStoreEvent } from "../../roles/RoleStore";
 import { type ServerRoles } from "../../roles/ServerRoles";
 import {
     applyServerRoles,
@@ -36,7 +36,9 @@ import {
     newRole,
     needsWrite,
     planServerRoles,
-    positionBetween,
+    moveRoles,
+    movesKeepPermissions,
+    placeRole,
     proposeRoleSetup,
     saveRole,
     setRoleHeld,
@@ -380,23 +382,23 @@ export class ServerRolesViewModel
     }
 
     /**
-     * After writing role state, carry the roles into the server's rooms. `preview` is what the roles become with the
-     * write, used only if it doesn't come back in time.
+     * After writing role state, carry the roles into the server's rooms, also when the settings were closed meanwhile.
+     * `preview` is what the roles become with the write, used only if it doesn't come back in time.
      */
     private async afterWrite(eventId: string, preview: () => ServerRoles): Promise<void> {
         const echoed = await waitForStateEcho(this.props.client, this.props.space, eventId);
-        if (this.isDisposed) return;
         await this.apply(echoed ? undefined : preview());
     }
 
     /** Write the levels of every room whose levels don't match the roles. */
     private apply(roles?: ServerRoles): Promise<void> {
         const run = async (): Promise<void> => {
-            if (this.isDisposed) return;
             const status = (): ServerRolesViewSnapshot["status"] => this.getSnapshot().status;
-            this.snapshot.merge({
-                status: { ...status(), error: undefined, progress: { done: 0, total: 0, waiting: false } },
-            });
+            if (!this.isDisposed) {
+                this.snapshot.merge({
+                    status: { ...status(), error: undefined, progress: { done: 0, total: 0, waiting: false } },
+                });
+            }
             let result: ApplyResult | undefined;
             try {
                 result = await applyServerRoles(
@@ -470,6 +472,8 @@ export class ServerRolesViewModel
                 RoleStore.instance.on(RoleStoreEvent.Changed, check);
                 check();
             });
+            // Closed before they came back: without them, applying would give everyone the defaults.
+            if (!this.rolesInUse) return;
             await this.apply();
         });
     };
@@ -486,10 +490,12 @@ export class ServerRolesViewModel
             return;
         }
         const role = newRole(roles, _t("roles|new_role"), this.me);
+        const moves = this.placeNew(roles, role, undefined);
+        if (!moves) return;
         void this.write(async () => {
-            await saveRole(this.props.client, this.props.space, role);
-            // A new role grants nothing and nobody holds it, so no room's levels change.
-            this.open(this.roles.role(role.id) ?? role);
+            await this.writeNew(role, moves, () => {
+                if (!this.isDisposed) this.open(this.roles.role(role.id) ?? role);
+            });
         });
     };
 
@@ -529,13 +535,46 @@ export class ServerRolesViewModel
         }
         const name = _t("roles|copy_name", { name: role.name }).slice(0, ROLE_NAME_MAX_LENGTH);
         const copy = newRole(roles, name, this.me, role);
-        // A copy above the editor's own highest role would be one they can't manage.
-        if (!roles.isOwner(this.me) && !roles.canManageRole(this.me, role))
-            copy.position = newRole(roles, name, this.me).position;
+        // The copy goes just above the role, unless that would be a role the editor can't manage: then at the bottom.
+        const moves = this.placeNew(roles, copy, roles.canManageRole(this.me, role) ? role.id : undefined);
+        if (!moves) return;
         void this.write(async () => {
-            await saveRole(this.props.client, this.props.space, copy);
+            await this.writeNew(copy, moves);
         });
     };
+
+    /**
+     * Where a new role goes, just above `aboveOf`, or above the everyone role without it, and which roles move to make
+     * room. Shows an error and gives undefined when the editor can't make room.
+     */
+    private placeNew(roles: ServerRoles, role: Role, aboveOf: string | undefined): Map<string, number> | undefined {
+        const order = roles.roles.map((r) => r.id);
+        const index = aboveOf ? order.indexOf(aboveOf) : -1;
+        order.splice(index < 0 ? order.length : index, 0, role.id);
+        const moves = placeRole(roles, order, role.id, this.me);
+        if (moves && movesKeepPermissions(this.props.space, moves, this.me)) return moves;
+        this.snapshot.merge({ status: { ...this.getSnapshot().status, error: _t("roles|error_no_room") } });
+        return undefined;
+    }
+
+    /**
+     * Make room for a new role, then write it at its place. `onWritten` is called once it is, before the rooms are
+     * brought in line. Nobody holds the new role, so they only need it when other roles moved: that can change whose
+     * grants count, even with the roles in the same order.
+     */
+    private async writeNew(role: Role, moves: ReadonlyMap<string, number>, onWritten?: () => void): Promise<void> {
+        const { client, space } = this.props;
+        const others = new Map([...moves].filter(([id]) => id !== role.id));
+        const { written, eventId, error } = await moveRoles(client, space, others);
+        try {
+            if (error) throw error;
+            role.position = moves.get(role.id)!;
+            await saveRole(client, space, role);
+            onWritten?.();
+        } finally {
+            if (eventId) await this.afterWrite(eventId, () => readServerRoles(space, written));
+        }
+    }
 
     public deleteRole = (roleId: string): void => {
         const roles = this.roles;
@@ -558,20 +597,24 @@ export class ServerRolesViewModel
         const moved = movedRole(before, order);
         const role = moved ? roles.role(moved) : undefined;
         if (!role || !roles.canManageRole(this.me, role)) return;
-        const index = order.indexOf(role.id);
-        const above = roles.role(order[index - 1] ?? "");
-        const below = roles.role(order[index + 1] ?? "");
-        const position = positionBetween(above?.position, below?.position ?? 0);
+        const moves = placeRole(roles, order, role.id, this.me);
         // Nobody but an owner may lift a role to or above their own highest role.
         const mine = roles.highestRole(this.me);
-        if (!roles.isOwner(this.me) && (!mine || position >= mine.position)) {
+        if (!roles.isOwner(this.me) && (!mine || !moves || moves.get(role.id)! >= mine.position)) {
             this.snapshot.merge({ status: { ...this.getSnapshot().status, error: _t("roles|error_above_own") } });
             return;
         }
-        const placed = { ...role, position };
+        if (!moves || !movesKeepPermissions(this.props.space, moves, this.me)) {
+            this.snapshot.merge({
+                status: { ...this.getSnapshot().status, error: _t("roles|error_move_permissions") },
+            });
+            return;
+        }
         void this.write(async () => {
-            const eventId = await saveRole(this.props.client, this.props.space, placed);
-            await this.afterWrite(eventId, () => roles.withRole(placed));
+            const { written, eventId, error } = await moveRoles(this.props.client, this.props.space, moves);
+            // Even when a move was refused, the rooms follow the ones that went through.
+            if (eventId) await this.afterWrite(eventId, () => readServerRoles(this.props.space, written));
+            if (error) throw error;
         });
     };
 
@@ -755,13 +798,14 @@ export class ServerRolesViewModel
         void (async (): Promise<void> => {
             try {
                 const eventId = await saveRole(this.props.client, this.props.space, saved);
-                if (this.isDisposed) return;
-                if (this.draft?.id === saved.id) {
-                    this.original = saved;
-                    this.draft = cloneRole(saved);
+                if (!this.isDisposed) {
+                    if (this.draft?.id === saved.id) {
+                        this.original = saved;
+                        this.draft = cloneRole(saved);
+                    }
+                    this.saving = false;
+                    this.updateEditor();
                 }
-                this.saving = false;
-                this.updateEditor();
                 await this.afterWrite(eventId, () => before.withRole(saved));
             } catch (error) {
                 logger.warn("Could not save a role", error);

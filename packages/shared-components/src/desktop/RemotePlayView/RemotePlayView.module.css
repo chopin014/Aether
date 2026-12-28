@@ -107,6 +107,24 @@
     transform: none;
 }
 
+/* An offered stream has its own button in the middle: the invitation to play goes below it, in the same column. */
+.inline {
+    display: flex;
+    justify-content: center;
+    box-sizing: border-box;
+    max-width: 100%;
+    padding: 0 var(--cpd-space-2x);
+}
+.inline:empty {
+    display: none;
+}
+.inline .guestBar {
+    position: static;
+    max-width: 100%;
+    transform: none;
+    animation: none;
+}
+
 /* Host answer cards, stacked at the top right of the stage, above the tiles. */
 .requests {
     position: absolute;

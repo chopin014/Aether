@@ -131,6 +131,7 @@ export * from "./desktop/DesktopVoiceControlsView";
 export * from "./desktop/DesktopVoiceVideoSettingsView";
 export * from "./desktop/MicrophoneInputWarningView";
 export * from "./desktop/DesktopCallStageView";
+export * from "./desktop/StreamPipView";
 export * from "./desktop/DesktopScreenSharePickerView";
 export * from "./desktop/DesktopRoomSettingsView";
 export * from "./desktop/ColorThemeView";
