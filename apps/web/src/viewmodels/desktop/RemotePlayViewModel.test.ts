@@ -284,6 +284,30 @@ describe("RemotePlayViewModel", () => {
             expect(vm.getSnapshot().host).toEqual({ kind: "off", unavailable: null, starting: false, driver: null });
         });
 
+        it("does not let others play once turned off while it was starting, or before the share comes back", async () => {
+            letOthersPlaySetting = null;
+            create();
+            call.share(true);
+            expect(vm.getSnapshot().shareComputer).toBe("starting");
+            vm.setLetOthersPlay(false);
+            await settle();
+            expect(vm.getSnapshot().shareComputer).toBe("off");
+
+            // Off and on again while it starts: the last choice counts.
+            vm.setLetOthersPlay(true);
+            vm.setLetOthersPlay(false);
+            vm.setLetOthersPlay(true);
+            await settle();
+            expect(vm.getSnapshot().shareComputer).toBe("on");
+
+            // The share stops, and starts again at once after the person turned it off.
+            call.share(false);
+            vm.setLetOthersPlay(false);
+            call.share(true);
+            await settle();
+            expect(vm.getSnapshot().shareComputer).toBe("off");
+        });
+
         it("changes nothing for a share already on when the call's views open", async () => {
             letOthersPlaySetting = null;
             call.share(true);
