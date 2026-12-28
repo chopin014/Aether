@@ -312,7 +312,18 @@
             "error_invalid": "Arquivo inválido",
             "download_failed": "Não foi possível baixar",
             "downloading": "Baixando",
-            "size_unknown": "Tamanho desconhecido"
+            "size_unknown": "Tamanho desconhecido",
+            "contents": "Início do arquivo",
+            "cut_at": {
+                "one": "Só a primeira linha aparece aqui. Baixe o arquivo para ver o resto.",
+                "other": "Só as primeiras %(count)s linhas aparecem aqui. Baixe o arquivo para ver o resto."
+            },
+            "lines": {
+                "one": "1 linha",
+                "other": "%(count)s linhas"
+            },
+            "show_less": "Mostrar menos",
+            "show_more": "Mostrar mais"
         },
         "m.room.avatar": {
             "changed_img": "%(senderDisplayName)s alterou o avatar da sala para <img/>",

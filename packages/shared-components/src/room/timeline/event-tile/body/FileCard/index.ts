@@ -9,4 +9,12 @@ export {
     FileCardPresence,
 } from "./FileCard";
 export { FileCardProgress } from "./FileCardProgress";
+export { type FileKind, fileExtension, fileKind } from "./fileKind";
 export { FileName } from "./FileName";
+export {
+    FilePeek,
+    type FilePeekContents,
+    type FilePeekPreview,
+    type FilePeekToken,
+    type FilePeekTone,
+} from "./FilePeek";

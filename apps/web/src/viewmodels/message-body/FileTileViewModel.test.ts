@@ -97,4 +97,90 @@ describe("FileTileViewModel", () => {
         await vi.waitFor(() => expect(vm.getSnapshot().downloadState).toBe("idle"));
         expect(save).toHaveBeenCalledWith({ blob, name: "report.pdf" });
     });
+
+    describe("preview", () => {
+        const csv = `Loja,Perfil\n${"Aurora,@aurora\n".repeat(8)}`;
+
+        function createFile(name: string, source: () => Promise<Blob>, size = 200) {
+            const value = vi.fn(source);
+            const mediaEventHelper = {
+                fileName: name,
+                sourceBlob: {
+                    get value() {
+                        return value();
+                    },
+                },
+            } as unknown as MediaEventHelper;
+            const vm = new FileTileViewModel({
+                mxEvent: makeEvent({ size }),
+                mediaEventHelper,
+                documentPreviewsEnabled: false,
+            });
+            return { vm, value };
+        }
+
+        it("keeps the space while the file is on its way, then shows how it starts", async () => {
+            const { vm } = createFile("lojas.csv", async () => new Blob([csv]));
+            const shown = vm.showPreview();
+            expect(vm.getSnapshot().preview).toEqual({ hasMore: false, expanded: false });
+            await shown;
+            expect(vm.getSnapshot()).toMatchObject({
+                lineCount: 8,
+                preview: { hasMore: true, expanded: false, contents: { kind: "table" } },
+            });
+            const rows = () => {
+                const contents = vm.getSnapshot().preview?.contents;
+                return contents?.kind === "table" ? contents.rows.length : 0;
+            };
+            expect(rows()).toBe(5);
+
+            vm.togglePreview();
+            await vi.waitFor(() => expect(vm.getSnapshot().preview?.expanded).toBe(true));
+            expect(rows()).toBe(9);
+            vm.togglePreview();
+            await vi.waitFor(() => expect(vm.getSnapshot().preview?.expanded).toBe(false));
+            expect(rows()).toBe(5);
+        });
+
+        it.each([
+            ["a big file", "lojas.csv", 5_000_000],
+            ["a file that is not text", "foto.zip", 200],
+        ])("does not fetch %s", async (_, name, size) => {
+            const { vm, value } = createFile(name, async () => new Blob([csv]), size);
+            await vm.showPreview();
+            expect(value).not.toHaveBeenCalled();
+            expect(vm.getSnapshot().preview).toBeUndefined();
+        });
+
+        it.each([
+            ["is not text after all", new Blob([new Uint8Array([0, 1, 2, 3])])],
+            ["is larger than its message said", new Blob(["a".repeat(70_000)])],
+            ["is empty", new Blob([" ".repeat(0)])],
+        ])("goes away when the file %s", async (_, blob) => {
+            const { vm } = createFile("notas.txt", async () => blob);
+            await vm.showPreview();
+            expect(vm.getSnapshot()).toMatchObject({ preview: undefined, lineCount: undefined });
+        });
+
+        it("does not come back after being hidden", async () => {
+            const { vm } = createFile("lojas.csv", async () => new Blob([csv]));
+            const shown = vm.showPreview();
+            vm.hidePreview();
+            await shown;
+            expect(vm.getSnapshot().preview).toBeUndefined();
+        });
+
+        it("leaves the download working after it could not be fetched", async () => {
+            const { vm } = createFile("notas.txt", () => Promise.reject(new Error("offline")));
+            await vm.showPreview();
+            expect(vm.getSnapshot()).toMatchObject({ preview: undefined, downloadState: "idle" });
+
+            again.source = async () => blob;
+            // The helper made after the failure is used, not the one that failed.
+            const { vm: retried } = createFile("notas.txt", () => Promise.reject(new Error("offline")));
+            await retried.showPreview();
+            retried.download();
+            await vi.waitFor(() => expect(save).toHaveBeenCalledWith({ blob, name: "notas.txt" }));
+        });
+    });
 });

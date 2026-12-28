@@ -1,0 +1,174 @@
+.peek {
+    /* The same colours as the kinds of files. */
+    --code-keyword: #3a5fbf;
+    --code-name: #1b7a50;
+    --code-value: #95591c;
+
+    position: relative;
+    border-top: 1px solid var(--cpd-color-border-interactive-secondary);
+    font: var(--cpd-font-body-sm-regular);
+    font-size: 12.5px;
+    color: var(--cpd-color-text-secondary);
+}
+
+:global(.cpd-theme-dark) .peek {
+    --code-keyword: #94a8ff;
+    --code-name: #a7f0c9;
+    --code-value: #f2c6a0;
+}
+
+/* As tall as the first lines will be, so that the messages below stay where they are when they come in. */
+.peek[data-loading] {
+    height: 112px;
+}
+
+.contents {
+    max-height: 112px;
+    overflow: hidden;
+}
+
+.peek[data-expanded] .contents {
+    max-height: min(420px, 60vh);
+    overflow: auto;
+    /* Room for the button to be under the last line. */
+    padding-bottom: 38px;
+    box-sizing: border-box;
+    overscroll-behavior: contain;
+
+    &:focus-visible {
+        outline: 2px solid var(--cpd-color-border-focused);
+        outline-offset: -2px;
+    }
+}
+
+/* The last line fades out where the file goes on. */
+.peek[data-more] .contents {
+    height: 112px;
+    mask-image: linear-gradient(to top, transparent, black 44px);
+}
+
+.table {
+    min-width: 100%;
+    border-collapse: collapse;
+    line-height: 17px;
+    font-variant-numeric: tabular-nums;
+
+    th,
+    td {
+        max-width: 180px;
+        height: 28px;
+        box-sizing: border-box;
+        padding: 0 var(--cpd-space-3x);
+        overflow: hidden;
+        border-bottom: 1px solid var(--cpd-color-border-interactive-secondary);
+        text-align: start;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        unicode-bidi: plaintext;
+    }
+
+    th {
+        font-weight: var(--cpd-font-weight-medium);
+        color: var(--cpd-color-text-primary);
+    }
+
+    tr:last-child td {
+        border-bottom: 0;
+    }
+}
+
+.lines {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 10px 14px;
+    font: inherit;
+    line-height: 19px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    unicode-bidi: plaintext;
+}
+
+.code {
+    width: max-content;
+    min-width: 100%;
+    font-family: var(--cpd-font-family-mono);
+    white-space: pre;
+    tab-size: 4;
+
+    [data-tone="keyword"] {
+        color: var(--code-keyword);
+    }
+
+    [data-tone="name"] {
+        color: var(--code-name);
+    }
+
+    [data-tone="value"] {
+        color: var(--code-value);
+    }
+
+    [data-tone="comment"] {
+        opacity: 0.75;
+        font-style: italic;
+    }
+}
+
+.cut {
+    margin: 0;
+    padding: var(--cpd-space-2x) 14px var(--cpd-space-3x);
+    position: sticky;
+    left: 0;
+}
+
+.toggle {
+    position: absolute;
+    right: var(--cpd-space-2x);
+    bottom: var(--cpd-space-2x);
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    height: 26px;
+    padding: 0 6px 0 10px;
+    border: 0;
+    border-radius: 13px;
+    /* It lies over the file's own lines. */
+    background: color-mix(in srgb, var(--cpd-color-text-primary) 11%, var(--file-card-background));
+    color: var(--cpd-color-text-primary);
+    font: var(--cpd-font-body-xs-medium);
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 120ms ease-out;
+
+    svg {
+        width: 16px;
+        height: 16px;
+    }
+
+    &:hover {
+        background: color-mix(in srgb, var(--cpd-color-text-primary) 18%, var(--file-card-background));
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--cpd-color-border-focused);
+        outline-offset: 2px;
+    }
+}
+
+.peek:hover .toggle,
+.peek[data-expanded] .toggle,
+.toggle:focus-visible {
+    opacity: 1;
+}
+
+/* Nothing to hover with. */
+@media (hover: none) {
+    .toggle {
+        opacity: 1;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .toggle {
+        transition: none;
+    }
+}

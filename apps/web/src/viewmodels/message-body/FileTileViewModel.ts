@@ -9,6 +9,7 @@ import { logger } from "matrix-js-sdk/src/logger";
 import { _t } from "../../languageHandler";
 import { FileDownloader } from "../../utils/FileDownloader";
 import { documentViewerForEvent, openDocumentViewer } from "../../utils/documentViewer";
+import { decodeText, filePeekKind, FilePeekSource, MAX_PEEK_SIZE } from "../../utils/filePeek";
 import { MediaEventHelper } from "../../utils/MediaEventHelper";
 
 export interface FileTileViewModelProps {
@@ -24,6 +25,9 @@ export class FileTileViewModel
     implements FileTileViewModelInterface
 {
     private readonly downloader = new FileDownloader();
+    /** What fetches the file. It keeps the outcome of its one attempt, so trying again takes a new one. */
+    private helper?: MediaEventHelper;
+    private peek?: FilePeekSource;
 
     public constructor(props: FileTileViewModelProps) {
         // Whoever sent it wrote these, so they may be anything at all.
@@ -36,6 +40,7 @@ export class FileTileViewModel
             openLabel: FileTileViewModel.openLabel(props.mxEvent, props.documentPreviewsEnabled),
             downloadState: "idle",
         });
+        this.helper = props.mediaEventHelper;
     }
 
     private static openLabel(mxEvent: MatrixEvent, enabled: boolean): string | undefined {
@@ -55,16 +60,71 @@ export class FileTileViewModel
         void this.save();
     };
 
+    /** Shows how the file starts, if it is a small one of text. Fetches it the first time. */
+    public showPreview = async (): Promise<void> => {
+        const { name, mimetype, size, preview } = this.snapshot.current;
+        const kind = filePeekKind(name, mimetype);
+        if (preview || !kind || !size || size > MAX_PEEK_SIZE) return;
+        this.snapshot.merge({ preview: { hasMore: false, expanded: false } });
+        try {
+            const blob = await this.fetch();
+            // The message may not have told the truth about its size.
+            const text = blob.size <= MAX_PEEK_SIZE ? decodeText(await blob.arrayBuffer()) : undefined;
+            // It can be hidden meanwhile.
+            if (this.isDisposed || !this.snapshot.current.preview) return;
+            const peek = text === undefined ? undefined : new FilePeekSource(kind, name, text);
+            if (!peek || peek.isEmpty) {
+                this.hidePreview();
+                return;
+            }
+            this.peek = peek;
+            await this.fillPreview(false);
+        } catch (error) {
+            // The card is still there to download it from.
+            logger.warn("Could not show how a file starts", error);
+            this.hidePreview();
+        }
+    };
+
+    /** Leaves only the card's row. */
+    public hidePreview = (): void => {
+        this.peek = undefined;
+        if (!this.isDisposed) this.snapshot.merge({ preview: undefined, lineCount: undefined });
+    };
+
+    public togglePreview = (): void => {
+        const { preview } = this.snapshot.current;
+        if (preview?.contents) void this.fillPreview(!preview.expanded);
+    };
+
+    private async fillPreview(expanded: boolean): Promise<void> {
+        const peek = this.peek;
+        if (!peek) return;
+        const contents = await peek.contents(expanded);
+        if (this.isDisposed || this.peek !== peek) return;
+        this.snapshot.merge({
+            lineCount: peek.count,
+            preview: { contents, hasMore: peek.hasMore, expanded, cutAt: peek.cutAt },
+        });
+    }
+
+    /** The file, decrypted on the way in encrypted rooms. */
+    private async fetch(): Promise<Blob> {
+        this.helper ??= new MediaEventHelper(this.props.mxEvent);
+        try {
+            return await this.helper.sourceBlob.value;
+        } catch (error) {
+            this.helper = undefined;
+            throw error;
+        }
+    }
+
     private async save(): Promise<void> {
-        const { mxEvent, mediaEventHelper } = this.props;
         const { downloadState, name } = this.snapshot.current;
         if (downloadState === "busy") return;
         this.snapshot.merge({ downloadState: "busy" });
-        // A helper keeps the outcome of its one attempt, so trying again takes a new one.
-        const helper = downloadState === "failed" ? new MediaEventHelper(mxEvent) : mediaEventHelper;
         try {
-            // Decrypted on the way, in encrypted rooms.
-            await this.downloader.download({ blob: await helper.sourceBlob.value, name });
+            await this.downloader.download({ blob: await this.fetch(), name });
             if (!this.isDisposed) this.snapshot.merge({ downloadState: "idle" });
         } catch (error) {
             logger.warn("Could not download a file", error);
