@@ -7,8 +7,6 @@ const GATHER_TIMEOUT_MS = 2_500;
 const CONNECT_TIMEOUT_MS = 25_000;
 /** How long a dropped connection may take to come back on its own, such as after a short Wi-Fi blip. */
 const RECONNECT_GRACE_MS = 8_000;
-/** A round trip this short, in seconds, only happens between computers on the same local network. */
-const LOCAL_NETWORK_RTT_S = 0.01;
 
 /**
  * Why a link closed:
@@ -166,33 +164,6 @@ export class PeerLink {
         if (!this.isOpen || this.channel.bufferedAmount <= threshold) return Promise.resolve();
         this.channel.bufferedAmountLowThreshold = threshold;
         return new Promise((resolve) => this.drainWaiters.push(resolve));
-    }
-
-    /**
-     * Whether the connection goes straight across the local network (both ends' chosen addresses are local ones),
-     * as between two computers at home.
-     */
-    public async isLocalNetwork(): Promise<boolean> {
-        try {
-            const stats = await this.pc.getStats();
-            let pair: RTCIceCandidatePairStats | undefined;
-            stats.forEach((report) => {
-                if (report.type === "transport" && report.selectedCandidatePairId) {
-                    pair = stats.get(report.selectedCandidatePairId);
-                }
-            });
-            if (!pair) return false;
-            const local = stats.get(pair.localCandidateId);
-            const remote = stats.get(pair.remoteCandidateId);
-            if (local?.candidateType !== "host") return false;
-            if (remote?.candidateType === "host") return true;
-            // A peer-reflexive address is one the other side was first seen from, which happens on a local network
-            // as well as across the internet; only a local network answers this fast.
-            const rtt = pair.currentRoundTripTime;
-            return remote?.candidateType === "prflx" && rtt !== undefined && rtt < LOCAL_NETWORK_RTT_S;
-        } catch {
-            return false;
-        }
     }
 
     public close(reason: PeerLinkCloseReason = "closed"): void {

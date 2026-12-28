@@ -1,25 +1,46 @@
-import React, { type JSX } from "react";
-import classNames from "classnames";
-import { Button, IconButton, InlineSpinner, Text, Tooltip } from "@vector-im/compound-web";
-import CheckCircleSolidIcon from "@vector-im/compound-design-tokens/assets/web/icons/check-circle-solid";
-import CloseIcon from "@vector-im/compound-design-tokens/assets/web/icons/close";
-import DocumentIcon from "@vector-im/compound-design-tokens/assets/web/icons/document";
-import ErrorSolidIcon from "@vector-im/compound-design-tokens/assets/web/icons/error-solid";
-import ExportArchiveIcon from "@vector-im/compound-design-tokens/assets/web/icons/export-archive";
+import React, { type JSX, type ReactNode } from "react";
+import ArrowUpIcon from "@vector-im/compound-design-tokens/assets/web/icons/arrow-up";
+import CheckIcon from "@vector-im/compound-design-tokens/assets/web/icons/check";
+import DownloadIcon from "@vector-im/compound-design-tokens/assets/web/icons/download";
 import FolderIcon from "@vector-im/compound-design-tokens/assets/web/icons/folder";
-import HomeIcon from "@vector-im/compound-design-tokens/assets/web/icons/home";
 import HourglassIcon from "@vector-im/compound-design-tokens/assets/web/icons/hourglass";
 import PauseSolidIcon from "@vector-im/compound-design-tokens/assets/web/icons/pause-solid";
 import PlaySolidIcon from "@vector-im/compound-design-tokens/assets/web/icons/play-solid";
+import RestartIcon from "@vector-im/compound-design-tokens/assets/web/icons/restart";
 
 import { useI18n } from "../../../../../core/i18n/i18nContext";
 import { useViewModel, type ViewModel } from "../../../../../core/viewmodel";
 import { formatBytes } from "../../../../../core/utils/FormattingUtils";
-import styles from "./DirectShareBodyView.module.css";
+import {
+    FileCard,
+    FileCardButton,
+    FileCardDone,
+    FileCardIconButton,
+    FileCardLink,
+    FileCardPresence,
+    type FileCardTone,
+} from "../FileCard";
+import { Orbit, type OrbitPart, type OrbitPerson, type OrbitProps } from "../Orbit";
+
+/** Someone who has the files of a direct share. */
+export interface DirectSharePerson {
+    /** Their user ID. */
+    id: string;
+    name: string;
+    avatarUrl?: string;
+    /** The colour of their name, as a CSS colour. */
+    colour: string;
+    /**
+     * Whether they seem to be around. Only a hint: the download is always tried, as they may be around without
+     * saying so, or their status may be late.
+     */
+    presence: "online" | "offline" | "unknown";
+}
 
 /**
- * What is happening with a direct share, as the card shows it:
- * - sharing: shared from this computer; `downloading` people are downloading from it now.
+ * What is happening with a direct share, as the card shows it. People are given by their ID, for those in
+ * {@link DirectShareBodyViewSnapshot.people}.
+ * - sharing: shared from this computer; `to` are the people downloading from it now.
  * - stopped / changed: no longer shared, by choice or because the files changed after being shared.
  * - ready: not downloaded here yet.
  * - connecting, waiting (everyone who has it is offline), unreachable (online, but no direct connection).
@@ -28,7 +49,12 @@ import styles from "./DirectShareBodyView.module.css";
  * - unsupported: this app cannot download it (the web app).
  */
 export type DirectShareBodyState =
-    | { kind: "sharing"; downloading: number; rate: number }
+    | {
+          kind: "sharing";
+          /** Everyone downloading now, and how much of it they have, from 0 to 1. */
+          to: Array<{ person: DirectSharePerson; progress: number }>;
+          rate: number;
+      }
     | { kind: "stopped" }
     | { kind: "changed" }
     | { kind: "ready" }
@@ -42,10 +68,8 @@ export type DirectShareBodyState =
           rate: number;
           /** Seconds left, when known. */
           eta: number | null;
-          /** Who it is coming from now. */
-          sources: string[];
-          /** Whether it all comes across the local network, as between two computers at home. */
-          localNetwork: boolean;
+          /** How many bytes came from each person. */
+          from: Array<{ id: string; bytes: number }>;
       }
     | { kind: "paused"; done: number }
     | { kind: "checking" }
@@ -58,6 +82,8 @@ export interface DirectShareBodyViewSnapshot {
     /** The file's name, or the folder's. */
     name: string;
     kind: "file" | "folder";
+    /** The file's MIME type, if known. */
+    mimetype?: string;
     /** The size of everything shared, in bytes. */
     size: number;
     fileCount: number;
@@ -65,10 +91,8 @@ export interface DirectShareBodyViewSnapshot {
     mine: boolean;
     /** The name of the person who shared it. */
     sharerName: string;
-    /** How many other people have it and help share it. */
-    peopleWithIt: number;
-    /** Whether this device shares it on with others after downloading it. */
-    helping: boolean;
+    /** Everyone else who has it: the sharer first, then the people who downloaded it and help share it. */
+    people: DirectSharePerson[];
     state: DirectShareBodyState;
 }
 
@@ -88,48 +112,304 @@ export interface DirectShareBodyViewActions {
 
 export type DirectShareBodyViewModel = ViewModel<DirectShareBodyViewSnapshot, DirectShareBodyViewActions>;
 
-const ARCHIVE_EXTENSIONS = /\.(zip|rar|7z|tar|gz|tgz|xz|bz2|zst|mrpack|jar|iso)$/i;
-
-/** The bytes as a short size, like "1.2 GB". */
+/** The bytes as a short size, like "1.24 GB". */
 export function formatShareSize(bytes: number): string {
-    return formatBytes(bytes, bytes >= 1024 * 1024 * 1024 ? 2 : 1);
+    const [value] = formatBytes(bytes, 0).split(" ");
+    // Three digits already say enough; more only make a moving number harder to read.
+    return formatBytes(bytes, Number(value) >= 100 ? 0 : bytes >= 1024 * 1024 * 1024 ? 2 : 1);
 }
 
-function FileTypeIcon({ kind, name }: Pick<DirectShareBodyViewSnapshot, "kind" | "name">): JSX.Element {
-    if (kind === "folder") return <FolderIcon />;
-    if (ARCHIVE_EXTENSIONS.test(name)) return <ExportArchiveIcon />;
-    return <DocumentIcon />;
-}
-
-/** Time left, rounded the way people say it. */
+/** Time left, as short as it can be said. */
 function useTimeLeft(): (seconds: number) => string {
     const { translate: _t } = useI18n();
     return (seconds) => {
-        if (seconds < 60)
-            return _t("timeline|direct_share|seconds_left", { count: Math.max(5, Math.ceil(seconds / 5) * 5) });
-        if (seconds < 90 * 60) return _t("timeline|direct_share|minutes_left", { count: Math.round(seconds / 60) });
-        return _t("timeline|direct_share|hours_left", { count: Math.round(seconds / 3600) });
+        // In fives while there is more to go, so that it does not flicker.
+        const rounded = seconds > 10 ? Math.ceil(seconds / 5) * 5 : Math.max(1, Math.ceil(seconds));
+        if (rounded < 60) return _t("timeline|direct_share|seconds_short", { count: rounded });
+        if (seconds < 90 * 60) return _t("timeline|direct_share|minutes_short", { count: Math.round(seconds / 60) });
+        return _t("timeline|direct_share|hours_short", { count: Math.round(seconds / 3600) });
     };
 }
 
-function ProgressBar({ done, total, paused }: { done: number; total: number; paused?: boolean }): JSX.Element {
-    const percent = total > 0 ? Math.min(100, (done / total) * 100) : 100;
-    return (
-        <div
-            className={classNames(styles.progress, paused && styles.progressPaused)}
-            role="progressbar"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.floor(percent)}
-        >
-            <div className={styles.progressFill} style={{ width: `${percent}%` }} />
-        </div>
+/** The parts of the ring for what came from each person, in the order people are seen. */
+function partsFrom(
+    snapshot: DirectShareBodyViewSnapshot,
+    done: number,
+    from: Array<{ id: string; bytes: number }>,
+): OrbitPart[] {
+    const { people, size } = snapshot;
+    if (size === 0) return [];
+    const parts: OrbitPart[] = from.map(({ id, bytes }) => ({
+        colour: people.find((person) => person.id === id)?.colour ?? "var(--cpd-color-text-secondary)",
+        share: bytes / size,
+    }));
+    // What came before this app started again, whose source is not known any more.
+    const unknown = done - from.reduce((total, { bytes }) => total + bytes, 0);
+    if (unknown > 0) parts.unshift({ colour: "var(--cpd-color-text-secondary)", share: unknown / size });
+    return parts;
+}
+
+/** What a card says and offers in its current state. */
+interface Presentation {
+    status: ReactNode;
+    links?: ReactNode;
+    tone?: FileCardTone;
+    ticking?: boolean;
+    quiet?: boolean;
+    /** The orbit at its end, while the files are on their way between people. */
+    orbit?: Omit<OrbitProps, "people"> & { people?: OrbitPerson[] };
+    /** Buttons at its end instead. */
+    actions?: ReactNode;
+}
+
+const awayPeople = (people: DirectSharePerson[]): OrbitPerson[] => people.map((person) => ({ ...person, away: true }));
+
+/** Puts the state of a direct share in words, and says what its ring shows. */
+function usePresentation(vm: DirectShareBodyViewModel, s: DirectShareBodyViewSnapshot): Presentation {
+    const { translate: _t } = useI18n();
+    const timeLeft = useTimeLeft();
+    const { state, people } = s;
+    const name = s.sharerName;
+    const total = formatShareSize(s.size);
+    const size =
+        s.kind === "folder" ? _t("timeline|direct_share|folder_size", { count: s.fileCount, size: total }) : total;
+    const byPresence = people.map((person) => ({ ...person, away: person.presence === "offline" }));
+    const cancel = <FileCardLink onClick={vm.cancel}>{_t("action|cancel")}</FileCardLink>;
+    const retry = (
+        <FileCardIconButton label={_t("action|retry")} onClick={vm.retry}>
+            <RestartIcon />
+        </FileCardIconButton>
     );
+
+    switch (state.kind) {
+        case "ready": {
+            const online = people.some((person) => person.presence === "online");
+            const offline = people.length > 0 && people.every((person) => person.presence === "offline");
+            let who: string;
+            if (people.length > 1) who = _t("timeline|direct_share|people_have_it", { count: people.length });
+            else if (online) who = _t("timeline|direct_share|is_online", { name });
+            else if (offline) who = _t("timeline|direct_share|is_offline", { name });
+            else who = _t("timeline|direct_share|from_person", { name });
+            return {
+                status: (
+                    <>
+                        {size}
+                        {" · "}
+                        {(online || offline) && <FileCardPresence online={online} />}
+                        {who}
+                    </>
+                ),
+                orbit: {
+                    icon: <DownloadIcon />,
+                    label: _t("action|download"),
+                    onClick: vm.download,
+                    broken: offline,
+                    people: byPresence,
+                },
+            };
+        }
+        case "connecting": {
+            const to = state.to?.length ? state.to : [name];
+            return {
+                status:
+                    to.length > 1
+                        ? _t("timeline|direct_share|connecting_many", { name: to[0], count: to.length - 1 })
+                        : _t("timeline|direct_share|connecting", { name: to[0] }),
+                links: cancel,
+                orbit: { icon: <DownloadIcon />, ghost: true, busy: true },
+            };
+        }
+        case "waiting":
+            return {
+                // Others who downloaded it can share it too, so it is not only the sharer being waited for.
+                status:
+                    people.length > 1
+                        ? _t("timeline|direct_share|waiting_any")
+                        : _t("timeline|direct_share|waiting", { name }),
+                links: cancel,
+                orbit: { icon: <HourglassIcon />, ghost: true, broken: true, people: awayPeople(people) },
+            };
+        case "unreachable":
+            return {
+                status: _t("timeline|direct_share|unreachable", { name }),
+                tone: "warning",
+                links: (
+                    <>
+                        <FileCardLink onClick={vm.explain}>{_t("timeline|direct_share|why")}</FileCardLink>
+                        {/* It goes on trying by itself until then. */}
+                        {cancel}
+                    </>
+                ),
+                orbit: {
+                    icon: <RestartIcon />,
+                    label: _t("timeline|direct_share|try_now"),
+                    onClick: vm.resume,
+                    ghost: true,
+                    warning: true,
+                    broken: true,
+                },
+            };
+        case "downloading": {
+            const rest = [];
+            if (state.rate > 0) rest.push(`${formatShareSize(state.rate)}/s`);
+            if (state.eta !== null) rest.push(timeLeft(state.eta));
+            return {
+                status: (
+                    <>
+                        {_t(
+                            "timeline|direct_share|progress",
+                            { done: formatShareSize(state.done), total },
+                            { strong: (text) => <strong>{text}</strong> },
+                        )}
+                        {rest.map((part) => ` · ${part}`)}
+                    </>
+                ),
+                ticking: true,
+                orbit: {
+                    icon: <PauseSolidIcon />,
+                    label: _t("timeline|direct_share|pause"),
+                    onClick: vm.pause,
+                    parts: partsFrom(s, state.done, state.from),
+                    progress: s.size > 0 ? state.done / s.size : 1,
+                    progressLabel: s.name,
+                },
+            };
+        }
+        case "paused": {
+            const progress = s.size > 0 ? state.done / s.size : 1;
+            return {
+                status: _t("timeline|direct_share|paused_at", { percent: `${Math.floor(progress * 100)}%` }),
+                links: cancel,
+                orbit: {
+                    icon: <PlaySolidIcon />,
+                    label: _t("timeline|direct_share|resume"),
+                    onClick: vm.resume,
+                    people: awayPeople(people),
+                    parts: [{ colour: "var(--cpd-color-text-secondary)", share: progress }],
+                    progress,
+                    progressLabel: s.name,
+                },
+            };
+        }
+        case "checking":
+            return {
+                status: _t("timeline|direct_share|checking"),
+                orbit: { icon: <CheckIcon />, ghost: true, busy: true },
+            };
+        case "complete":
+            return {
+                status: (
+                    <>
+                        {/* The size gives way to what is going on. */}
+                        {state.uploading === 0 && `${size} · `}
+                        <FileCardDone>{_t("timeline|direct_share|downloaded")}</FileCardDone>
+                        {state.uploading > 0 &&
+                            ` · ${_t("timeline|direct_share|helping_now", { count: state.uploading })}`}
+                    </>
+                ),
+                actions: (
+                    <>
+                        <FileCardIconButton
+                            plain
+                            label={_t("timeline|direct_share|show_in_folder")}
+                            onClick={vm.showInFolder}
+                        >
+                            <FolderIcon />
+                        </FileCardIconButton>
+                        <FileCardButton onClick={vm.open}>{_t("timeline|direct_share|open")}</FileCardButton>
+                    </>
+                ),
+            };
+        case "sharing": {
+            const stop = (
+                <FileCardLink onClick={vm.stopSharing}>
+                    {state.to.length > 0
+                        ? _t("timeline|direct_share|stop_sharing_short")
+                        : _t("timeline|direct_share|stop_sharing")}
+                </FileCardLink>
+            );
+            if (state.to.length === 0) {
+                let status = _t("timeline|direct_share|shared_from_here");
+                if (people.length === 1) status = _t("timeline|direct_share|person_has_it", { name: people[0].name });
+                if (people.length > 1) {
+                    status = _t("timeline|direct_share|people_have_it", { count: people.length });
+                }
+                return {
+                    status,
+                    links: stop,
+                    orbit: {
+                        icon: <ArrowUpIcon />,
+                        ghost: true,
+                        outgoing: true,
+                        ringColour: "var(--cpd-color-text-action-accent)",
+                    },
+                };
+            }
+            const rate = `${formatShareSize(state.rate)}/s`;
+            const receiving = state.to.map(({ person }) => person);
+            return {
+                status:
+                    state.to.length === 1
+                        ? _t("timeline|direct_share|sending_to_person", { name: receiving[0].name, rate })
+                        : _t("timeline|direct_share|sending_to", { count: state.to.length, rate }),
+                links: stop,
+                ticking: true,
+                orbit: {
+                    icon: <ArrowUpIcon />,
+                    ghost: true,
+                    outgoing: true,
+                    people: receiving,
+                    // Everyone gets an equal stretch of the ring, which fills as their copy does.
+                    parts: state.to.flatMap(({ person, progress }) => [
+                        { colour: person.colour, share: progress / state.to.length },
+                        { colour: "transparent", share: (1 - progress) / state.to.length },
+                    ]),
+                },
+            };
+        }
+        case "stopped":
+            return {
+                status: s.mine
+                    ? _t("timeline|direct_share|stopped_mine")
+                    : _t("timeline|direct_share|stopped_other", { name }),
+                quiet: true,
+            };
+        case "changed":
+            return {
+                status: s.mine
+                    ? _t("timeline|direct_share|changed_mine")
+                    : _t("timeline|direct_share|changed_other", { name }),
+                quiet: true,
+            };
+        case "no_space":
+            return {
+                status:
+                    state.free === null
+                        ? _t("timeline|direct_share|no_space_unknown", { needed: formatShareSize(state.needed) })
+                        : _t("timeline|direct_share|no_space", {
+                              missing: formatShareSize(Math.max(1024 * 1024, state.needed - state.free)),
+                          }),
+                tone: "critical",
+                actions: retry,
+            };
+        case "error":
+            return { status: _t("timeline|direct_share|error"), tone: "critical", actions: retry };
+        case "unsupported":
+            return {
+                status: (
+                    <>
+                        {size}
+                        {" · "}
+                        {_t("timeline|direct_share|unsupported")}
+                    </>
+                ),
+            };
+    }
 }
 
 /**
- * The card of a message that shares files directly from someone's computer: what is shared, and the download's
- * progress, in plain words at each step.
+ * The card of a message that shares files directly from someone's computer: what is shared, who has it, and how the
+ * download is going.
  */
 export function DirectShareBodyView({
     vm,
@@ -140,257 +420,20 @@ export function DirectShareBodyView({
 }): JSX.Element {
     const s = useViewModel(vm);
     const { translate: _t } = useI18n();
-    const timeLeft = useTimeLeft();
-    const { state } = s;
-    const name = s.sharerName;
-
-    const meta =
-        s.kind === "folder"
-            ? _t("timeline|direct_share|folder_meta", { count: s.fileCount, size: formatShareSize(s.size) })
-            : formatShareSize(s.size);
-
-    let tone: "neutral" | "live" | "good" | "warning" | "critical" = "neutral";
-    let statusIcon: JSX.Element | null = null;
-    let line: React.ReactNode = null;
-    let detail: React.ReactNode = null;
-    let actions: React.ReactNode = null;
-    let progress: JSX.Element | null = null;
-
-    const cancelButton = (
-        <Tooltip label={_t("timeline|direct_share|cancel")}>
-            <IconButton size="28px" onClick={vm.cancel} aria-label={_t("timeline|direct_share|cancel")}>
-                <CloseIcon />
-            </IconButton>
-        </Tooltip>
-    );
-
-    switch (state.kind) {
-        case "sharing":
-            tone = "live";
-            line =
-                state.downloading > 0
-                    ? _t("timeline|direct_share|sending_to", {
-                          count: state.downloading,
-                          rate: `${formatShareSize(state.rate)}/s`,
-                      })
-                    : _t("timeline|direct_share|sharing_from_here");
-            detail =
-                s.peopleWithIt > 0
-                    ? _t("timeline|direct_share|people_have_it", { count: s.peopleWithIt })
-                    : _t("timeline|direct_share|keep_open");
-            actions = (
-                <Button kind="secondary" size="md" onClick={vm.stopSharing}>
-                    {_t("timeline|direct_share|stop_sharing")}
-                </Button>
-            );
-            break;
-        case "stopped":
-            line = s.mine
-                ? _t("timeline|direct_share|stopped_mine")
-                : _t("timeline|direct_share|stopped_other", { name });
-            break;
-        case "changed":
-            tone = "warning";
-            statusIcon = <ErrorSolidIcon />;
-            line = s.mine
-                ? _t("timeline|direct_share|changed_mine")
-                : _t("timeline|direct_share|changed_other", { name });
-            break;
-        case "ready":
-            line = _t("timeline|direct_share|from_computer", { name });
-            if (s.peopleWithIt > 0) detail = _t("timeline|direct_share|people_have_it", { count: s.peopleWithIt });
-            actions = (
-                <Button kind="primary" size="md" onClick={vm.download}>
-                    {_t("action|download")}
-                </Button>
-            );
-            break;
-        case "connecting":
-            tone = "live";
-            statusIcon = <InlineSpinner size={14} />;
-            line =
-                state.to && state.to.length > 1
-                    ? _t("timeline|direct_share|connecting_many", { name: state.to[0], count: state.to.length - 1 })
-                    : _t("timeline|direct_share|connecting", { name: state.to?.[0] ?? name });
-            actions = cancelButton;
-            break;
-        case "waiting":
-            statusIcon = <HourglassIcon />;
-            // Others who downloaded it can share it too, so it is not only the sharer being waited for.
-            line =
-                s.peopleWithIt > 0
-                    ? _t("timeline|direct_share|waiting_any")
-                    : _t("timeline|direct_share|waiting", { name });
-            detail = _t("timeline|direct_share|waiting_detail");
-            actions = cancelButton;
-            break;
-        case "unreachable":
-            tone = "warning";
-            statusIcon = <InlineSpinner size={14} />;
-            line = _t("timeline|direct_share|unreachable", { name });
-            detail = (
-                <button type="button" className={styles.link} onClick={vm.explain}>
-                    {_t("timeline|direct_share|why")}
-                </button>
-            );
-            actions = cancelButton;
-            break;
-        case "downloading": {
-            tone = "live";
-            progress = <ProgressBar done={state.done} total={s.size} />;
-            const parts = [
-                _t("timeline|direct_share|progress", {
-                    done: formatShareSize(state.done),
-                    total: formatShareSize(s.size),
-                }),
-            ];
-            if (state.rate > 0) parts.push(`${formatShareSize(state.rate)}/s`);
-            if (state.eta !== null) parts.push(timeLeft(state.eta));
-            line = parts.join(" · ");
-            const from =
-                state.sources.length > 1
-                    ? _t("timeline|direct_share|from_people", {
-                          name: state.sources[0],
-                          count: state.sources.length - 1,
-                      })
-                    : _t("timeline|direct_share|from_person", { name: state.sources[0] ?? name });
-            detail = (
-                <>
-                    {from}
-                    {state.localNetwork && (
-                        <span className={styles.badge}>
-                            <HomeIcon width={12} height={12} />
-                            {_t("timeline|direct_share|local_network")}
-                        </span>
-                    )}
-                </>
-            );
-            actions = (
-                <>
-                    <Tooltip label={_t("timeline|direct_share|pause")}>
-                        <IconButton size="28px" onClick={vm.pause} aria-label={_t("timeline|direct_share|pause")}>
-                            <PauseSolidIcon />
-                        </IconButton>
-                    </Tooltip>
-                    {cancelButton}
-                </>
-            );
-            break;
-        }
-        case "paused":
-            progress = <ProgressBar done={state.done} total={s.size} paused />;
-            line = _t("timeline|direct_share|paused", {
-                done: formatShareSize(state.done),
-                total: formatShareSize(s.size),
-            });
-            actions = (
-                <>
-                    <Tooltip label={_t("timeline|direct_share|resume")}>
-                        <IconButton size="28px" onClick={vm.resume} aria-label={_t("timeline|direct_share|resume")}>
-                            <PlaySolidIcon />
-                        </IconButton>
-                    </Tooltip>
-                    {cancelButton}
-                </>
-            );
-            break;
-        case "checking":
-            tone = "live";
-            progress = <ProgressBar done={s.size} total={s.size} />;
-            statusIcon = <InlineSpinner size={14} />;
-            line = _t("timeline|direct_share|checking");
-            break;
-        case "complete":
-            tone = "good";
-            statusIcon = <CheckCircleSolidIcon />;
-            line = _t("timeline|direct_share|downloaded");
-            if (state.uploading > 0) {
-                detail = _t("timeline|direct_share|helping_now", { count: state.uploading });
-            } else if (s.helping) {
-                detail = _t("timeline|direct_share|helping");
-            }
-            actions = (
-                <>
-                    <Tooltip label={_t("timeline|direct_share|show_in_folder")}>
-                        <IconButton
-                            size="28px"
-                            onClick={vm.showInFolder}
-                            aria-label={_t("timeline|direct_share|show_in_folder")}
-                        >
-                            <FolderIcon />
-                        </IconButton>
-                    </Tooltip>
-                    <Button kind="primary" size="md" onClick={vm.open}>
-                        {_t("timeline|direct_share|open")}
-                    </Button>
-                </>
-            );
-            break;
-        case "no_space":
-            tone = "critical";
-            statusIcon = <ErrorSolidIcon />;
-            line =
-                state.free === null
-                    ? _t("timeline|direct_share|no_space_unknown", { needed: formatShareSize(state.needed) })
-                    : _t("timeline|direct_share|no_space", {
-                          needed: formatShareSize(state.needed),
-                          free: formatShareSize(state.free),
-                      });
-            actions = (
-                <Button kind="secondary" size="md" onClick={vm.retry}>
-                    {_t("action|retry")}
-                </Button>
-            );
-            break;
-        case "error":
-            tone = "critical";
-            statusIcon = <ErrorSolidIcon />;
-            line = _t("timeline|direct_share|error");
-            actions = (
-                <Button kind="secondary" size="md" onClick={vm.retry}>
-                    {_t("action|retry")}
-                </Button>
-            );
-            break;
-        case "unsupported":
-            line = _t("timeline|direct_share|unsupported", { name });
-            break;
-    }
-
-    const complete = state.kind === "complete";
-
+    const { orbit, actions, ...line } = usePresentation(vm, s);
+    const names = (orbit?.people ?? s.people).map((person) => person.name).join(", ");
+    const peopleLabel =
+        orbit?.people && s.state.kind === "sharing"
+            ? _t("timeline|direct_share|getting_it", { names })
+            : _t("timeline|direct_share|who_has_it", { names });
     return (
-        <div className={classNames(styles.card, className)} data-state={state.kind}>
-            <div className={styles.top}>
-                <div className={classNames(styles.icon, complete && styles.iconDone)} aria-hidden>
-                    <FileTypeIcon kind={s.kind} name={s.name} />
-                </div>
-                <div className={styles.titles}>
-                    <Text as="div" size="md" weight="semibold" className={styles.name} title={s.name}>
-                        {s.name}
-                    </Text>
-                    <Text as="div" size="sm" className={styles.meta}>
-                        {meta}
-                    </Text>
-                </div>
-                {actions && <div className={styles.actions}>{actions}</div>}
-            </div>
-            {progress}
-            <div className={classNames(styles.status, styles[tone])} aria-live="polite">
-                {statusIcon ? (
-                    <span className={styles.statusIcon}>{statusIcon}</span>
-                ) : (
-                    <span className={styles.dot} aria-hidden />
-                )}
-                <Text as="span" size="sm" className={styles.line}>
-                    {line}
-                </Text>
-            </div>
-            {detail && (
-                <Text as="div" size="sm" className={styles.detail}>
-                    {detail}
-                </Text>
-            )}
-        </div>
+        <FileCard
+            name={s.name}
+            mimetype={s.mimetype}
+            folder={s.kind === "folder"}
+            className={className}
+            actions={orbit ? <Orbit people={s.people} peopleLabel={names && peopleLabel} {...orbit} /> : actions}
+            {...line}
+        />
     );
 }

@@ -2340,11 +2340,10 @@
             "unable_to_decrypt": "Unable to decrypt message"
         },
         "direct_share": {
-            "cancel": "Cancel download",
-            "changed_mine": "This changed on your computer after you shared it. Share it again to send the new version.",
-            "changed_other": "%(name)s changed these files after sharing them, so they can't be downloaded.",
+            "changed_mine": "You changed it after sharing. Share it again.",
+            "changed_other": "%(name)s changed it after sharing",
             "checking": "Checking every file…",
-            "connecting": "Connecting to %(name)s's computer…",
+            "connecting": "Connecting to %(name)s…",
             "connecting_many": {
                 "one": "Connecting to %(name)s and %(count)s other…",
                 "other": "Connecting to %(name)s and %(count)s others…"
@@ -2369,61 +2368,51 @@
                 "title_send": "Send it straight to them"
             },
             "downloaded": "Downloaded",
-            "error": "Something went wrong with this download.",
-            "folder_meta": {
-                "one": "Folder · %(count)s file · %(size)s",
-                "other": "Folder · %(count)s files · %(size)s"
-            },
-            "from_computer": "Shared from %(name)s's computer",
-            "from_people": {
-                "one": "From %(name)s and %(count)s other",
-                "other": "From %(name)s and %(count)s others"
+            "error": "The download stopped",
+            "folder_size": {
+                "one": "%(count)s file · %(size)s",
+                "other": "%(count)s files · %(size)s"
             },
             "from_person": "From %(name)s",
-            "helping": "You're helping share it while Aether is open",
+            "getting_it": "Getting it: %(names)s",
             "helping_now": {
-                "one": "Sharing it with %(count)s person now",
-                "other": "Sharing it with %(count)s people now"
+                "one": "sending to %(count)s person",
+                "other": "sending to %(count)s people"
             },
-            "hours_left": {
-                "one": "about %(count)s hour left",
-                "other": "about %(count)s hours left"
-            },
-            "keep_open": "Keep Aether running so people can download it",
-            "local_network": "On your network",
-            "minutes_left": {
-                "one": "about %(count)s minute left",
-                "other": "about %(count)s minutes left"
-            },
-            "no_space": "Not enough space: it needs %(needed)s and %(free)s is free.",
-            "no_space_unknown": "Not enough space: it needs %(needed)s.",
+            "hours_short": "%(count)s h",
+            "is_offline": "%(name)s is offline",
+            "is_online": "%(name)s is online",
+            "minutes_short": "%(count)s min",
+            "no_space": "Free up %(missing)s more to download it",
+            "no_space_unknown": "Not enough space: it needs %(needed)s",
             "open": "Open",
             "pause": "Pause",
-            "paused": "Paused · %(done)s of %(total)s",
+            "paused_at": "Paused at %(percent)s",
             "people_have_it": {
                 "one": "%(count)s person has it",
                 "other": "%(count)s people have it"
             },
-            "progress": "%(done)s of %(total)s",
+            "person_has_it": "%(name)s has it",
+            "progress": "<strong>%(done)s</strong> of %(total)s",
             "resume": "Resume",
-            "seconds_left": {
-                "one": "%(count)s second left",
-                "other": "%(count)s seconds left"
-            },
+            "seconds_short": "%(count)s s",
             "sending_to": {
                 "one": "Sending to %(count)s person · %(rate)s",
                 "other": "Sending to %(count)s people · %(rate)s"
             },
-            "sharing_from_here": "Sharing from this computer",
+            "sending_to_person": "Sending to %(name)s · %(rate)s",
+            "shared_from_here": "Shared from here",
             "show_in_folder": "Show in folder",
             "stop_sharing": "Stop sharing",
-            "stopped_mine": "You stopped sharing this.",
-            "stopped_other": "%(name)s stopped sharing this.",
-            "unreachable": "Can't reach %(name)s's computer from this network yet. Still trying…",
-            "unsupported": "Shared from %(name)s's computer. Open Aether for desktop to download it.",
-            "waiting": "Waiting for %(name)s to come online",
-            "waiting_any": "Waiting for someone who has it to come online",
-            "waiting_detail": "It will start by itself. You can close this chat.",
+            "stop_sharing_short": "Stop",
+            "stopped_mine": "You stopped sharing it",
+            "stopped_other": "%(name)s stopped sharing it",
+            "try_now": "Try again now",
+            "unreachable": "Can't reach %(name)s yet",
+            "unsupported": "Open Aether for desktop to download it",
+            "waiting": "Starts when %(name)s is back",
+            "waiting_any": "Starts when someone is back",
+            "who_has_it": "Who has it: %(names)s",
             "why": "Why?"
         },
         "download_action_decrypting": "Decrypting",
@@ -2435,7 +2424,10 @@
             "unnamed_audio": "Unnamed audio"
         },
         "m.file": {
-            "error_invalid": "Invalid file"
+            "download_failed": "Couldn't download it",
+            "downloading": "Downloading",
+            "error_invalid": "Invalid file",
+            "size_unknown": "Size unknown"
         },
         "m.room.avatar": {
             "changed_img": "%(senderDisplayName)s changed the room avatar to <img/>",

@@ -4016,8 +4016,7 @@
             "voice_call_unsupported": "%(senderName)s placed a voice call. (not supported by this browser)"
         },
         "m.file": {
-            "error_decrypting": "Error decrypting attachment",
-            "size_unknown": "Size unknown"
+            "error_decrypting": "Error decrypting attachment"
         },
         "m.image": {
             "error": "Unable to show image due to error",

@@ -1,0 +1,163 @@
+/* The sizes match ORBIT_SIZES, which the ring is drawn from. */
+.orbit {
+    --orbit-planet: 36px;
+
+    position: relative;
+    flex: none;
+    width: 110px;
+    height: 60px;
+}
+
+.orbit[data-size="large"] {
+    --orbit-planet: 48px;
+
+    width: 160px;
+    height: 96px;
+}
+
+/* Beside a name, the ring's tips may come closer to the edges than a square button would. */
+.orbit[data-size="small"] {
+    margin: 0 -6px 0 -8px;
+}
+
+.planet {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    display: grid;
+    place-items: center;
+    box-sizing: border-box;
+    width: var(--orbit-planet);
+    height: var(--orbit-planet);
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: var(--cpd-color-text-primary);
+    color: var(--file-card-background, var(--cpd-color-bg-canvas-default));
+
+    > svg {
+        width: 20px;
+        height: 20px;
+    }
+}
+
+.orbit[data-size="large"] .planet > svg {
+    width: 26px;
+    height: 26px;
+}
+
+button.planet {
+    cursor: pointer;
+    transition:
+        transform 160ms ease-out,
+        background-color 120ms ease-out;
+
+    &:hover {
+        transform: translate(-50%, -50%) scale(1.06);
+    }
+
+    &:active {
+        transform: translate(-50%, -50%) scale(0.97);
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--cpd-color-border-focused);
+        outline-offset: 3px;
+    }
+}
+
+.ghost {
+    background: var(--file-card-control, color-mix(in srgb, var(--cpd-color-text-primary) 9%, transparent));
+    color: var(--cpd-color-text-primary);
+}
+
+.warning {
+    color: var(--cpd-color-icon-warning-primary, var(--cpd-color-text-primary));
+}
+
+.ring {
+    /* Drawn over the planet, whose front it crosses, without taking its clicks. */
+    position: absolute;
+    inset: 0;
+    overflow: visible;
+    pointer-events: none;
+    fill: none;
+    stroke-linecap: round;
+}
+
+.track {
+    stroke: var(--cpd-color-text-secondary);
+    stroke-opacity: 0.38;
+    transition: stroke-opacity 160ms ease-out;
+}
+
+.orbit:has(button:hover) .track {
+    stroke-opacity: 0.62;
+}
+
+.part {
+    /* Progress comes about four times a second; this joins the steps. */
+    transition:
+        stroke-dasharray 280ms linear,
+        stroke-dashoffset 280ms linear;
+}
+
+.spark {
+    stroke: var(--cpd-color-text-primary);
+    animation: orbit 1.8s linear infinite;
+}
+
+@keyframes orbit {
+    to {
+        stroke-dashoffset: -100;
+    }
+}
+
+.unseen {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+.person {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    display: grid;
+    border-radius: 50%;
+    box-shadow: 0 0 0 1.75px var(--person-colour);
+}
+
+.person[data-away] {
+    opacity: 0.45;
+    filter: grayscale(1);
+    box-shadow: none;
+}
+
+/* Where there is no room for the ring beside the name, the planet stays. */
+@container file-card (max-width: 300px) {
+    .orbit[data-size="small"] {
+        width: 36px;
+        margin: 0;
+
+        .ring,
+        .person {
+            display: none;
+        }
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .part,
+    .track,
+    button.planet {
+        transition: none;
+    }
+
+    .spark {
+        animation-duration: 8s;
+    }
+}

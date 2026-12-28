@@ -1,0 +1,96 @@
+.sheet {
+    /* The kinds take the colours of the Aether identity, darker on light themes so the small type stays readable. */
+    --kind-colour: var(--cpd-color-text-link-external);
+    --folder-colour: #dca06a;
+
+    display: block;
+    flex: none;
+    /* Text beside it is the accessible name; selecting a message should not pick the letters up. */
+    user-select: none;
+}
+
+.sheet[data-kind="table"] {
+    --kind-colour: #1b7a50;
+}
+
+.sheet[data-kind="document"],
+.sheet[data-kind="video"] {
+    --kind-colour: #b8452f;
+}
+
+.sheet[data-kind="archive"] {
+    --kind-colour: #95591c;
+}
+
+.sheet[data-kind="text"],
+.sheet[data-kind="audio"],
+.sheet[data-kind="other"] {
+    --kind-colour: #1f6577;
+}
+
+.sheet[data-kind="code"],
+.sheet[data-kind="image"] {
+    --kind-colour: #3a5fbf;
+}
+
+:global(.cpd-theme-dark) .sheet {
+    --folder-colour: #f2c6a0;
+
+    &[data-kind="table"] {
+        --kind-colour: #a7f0c9;
+    }
+
+    &[data-kind="document"],
+    &[data-kind="video"] {
+        --kind-colour: #ff9c8a;
+    }
+
+    &[data-kind="archive"] {
+        --kind-colour: #f2c6a0;
+    }
+
+    &[data-kind="text"],
+    &[data-kind="audio"],
+    &[data-kind="other"] {
+        --kind-colour: #8ed8ea;
+    }
+
+    &[data-kind="code"],
+    &[data-kind="image"] {
+        --kind-colour: #94a8ff;
+    }
+}
+
+.page {
+    fill: color-mix(in srgb, var(--cpd-color-text-primary) 11%, var(--file-card-background));
+}
+
+.fold {
+    fill: color-mix(in srgb, var(--cpd-color-text-primary) 25%, var(--file-card-background));
+}
+
+.inside {
+    fill: var(--cpd-color-text-secondary);
+    opacity: 0.55;
+}
+
+.folder {
+    fill: var(--folder-colour);
+}
+
+.crease {
+    fill: none;
+    stroke: var(--file-card-background);
+    stroke-opacity: 0.22;
+    stroke-width: 1.5;
+}
+
+.ink {
+    fill: var(--kind-colour);
+
+    text {
+        font-family: var(--cpd-font-family-sans);
+        font-weight: 600;
+        letter-spacing: 0.3px;
+    }
+}
