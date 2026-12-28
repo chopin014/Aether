@@ -56,7 +56,7 @@ import { type ActionPayload } from "../dispatcher/payloads";
 import { type CancelAskToJoinPayload } from "../dispatcher/payloads/CancelAskToJoinPayload";
 import { type SubmitAskToJoinPayload } from "../dispatcher/payloads/SubmitAskToJoinPayload";
 import { setMarkedUnreadState } from "../utils/notifications";
-import { ConnectionState, ElementCall } from "../models/Call";
+import { type Call, ConnectionState, ElementCall } from "../models/Call";
 import { afterNextPaint } from "../utils/afterNextPaint";
 import { isVideoRoom } from "../utils/video-rooms";
 import { ModuleApi } from "../modules/Api";
@@ -384,14 +384,19 @@ export class RoomViewStore extends EventEmitter {
         return roomId === this.switchingCallToRoomId ? this.callSwitchResult : undefined;
     }
 
+    /** The calls the user is in or joining, other than the one in `roomId`. */
+    private getOtherCalls(roomId: string): Call[] {
+        return [...CallStore.instance.connectedCalls, ...CallStore.instance.joiningCalls].filter(
+            (call) => call.roomId !== roomId,
+        );
+    }
+
     /**
      * Before joining a call in `room`, leaves the user's other calls once they confirm the switch.
      * @returns whether the join may go ahead.
      */
     private async leaveOtherCallsFor(room: Room, viewRequest: number, confirm = true): Promise<boolean> {
-        const otherCalls = [...CallStore.instance.connectedCalls, ...CallStore.instance.joiningCalls].filter(
-            (call) => call.roomId !== room.roomId,
-        );
+        const otherCalls = this.getOtherCalls(room.roomId);
         if (otherCalls.length === 0) return true;
         if (this.switchingCallToRoomId) return false;
         this.switchingCallToRoomId = room.roomId;
@@ -450,9 +455,7 @@ export class RoomViewStore extends EventEmitter {
     public async followVoiceMove(roomId: string): Promise<void> {
         const room = MatrixClientPeg.safeGet().getRoom(roomId);
         if (!room?.isCallRoom()) return;
-        const otherCalls = [...CallStore.instance.connectedCalls, ...CallStore.instance.joiningCalls].filter(
-            (call) => call.roomId !== roomId,
-        );
+        const otherCalls = this.getOtherCalls(roomId);
         const wasWatching = otherCalls.some((call) => call.presented && call.roomId === this.state.roomId);
         // Closing the old stage must not navigate back to its room during the move.
         for (const call of otherCalls) call.presented = false;
@@ -547,7 +550,13 @@ export class RoomViewStore extends EventEmitter {
             if (room && viewingCall) {
                 if (SettingsStore.getValue("feature_desktop_shell")) {
                     // Answering a ring already says the user wants this call: it does not ask again.
-                    if (!(await this.leaveOtherCallsFor(room, viewRequest, !payload.answering))) return;
+                    // Only waited for when there is a call to leave: the app shell draws the room at once, and the room
+                    // view takes its room from here as it mounts, so a wait would leave it on the room before.
+                    if (
+                        this.getOtherCalls(room.roomId).length > 0 &&
+                        !(await this.leaveOtherCallsFor(room, viewRequest, !payload.answering))
+                    )
+                        return;
                 }
                 let call = CallStore.instance.getCall(payload.room_id);
                 // Start a call if not already there
