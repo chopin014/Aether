@@ -98,4 +98,27 @@ describe("AudioPlayerView", () => {
         await user.type(screen.getByLabelText("Audio player"), "{arrowup}");
         expect(onKeyDown).toHaveBeenCalledWith(expect.objectContaining({ key: "ArrowUp" }));
     });
+
+    it("only downloads when Space is pressed on the download button", async () => {
+        const user = userEvent.setup();
+        const vm = new AudioPlayerViewModel({
+            playbackState: "stopped",
+            durationSeconds: 300,
+            playedSeconds: 0,
+            percentComplete: 0,
+            error: false,
+            downloadState: "idle",
+        });
+        render(<AudioPlayerView vm={vm} />, {
+            wrapper: ({ children }) => <I18nContext.Provider value={new I18nApi()}>{children}</I18nContext.Provider>,
+        });
+        screen.getByRole("button", { name: "Download" }).focus();
+        await user.keyboard(" ");
+        expect(vm.download).toHaveBeenCalledOnce();
+        expect(onKeyDown).not.toHaveBeenCalled();
+
+        screen.getByRole("region", { name: "Audio player" }).focus();
+        await user.keyboard(" ");
+        expect(onKeyDown).toHaveBeenCalledOnce();
+    });
 });

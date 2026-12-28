@@ -9,6 +9,7 @@ import React, {
     type ChangeEventHandler,
     type CSSProperties,
     type JSX,
+    type KeyboardEvent,
     type KeyboardEventHandler,
     type MouseEventHandler,
 } from "react";
@@ -148,6 +149,12 @@ export function AudioPlayerView({ vm }: Readonly<AudioPlayerViewProps>): JSX.Ele
           ? _t("timeline|m.file|download_failed")
           : undefined;
 
+    const onKeyDown = (ev: KeyboardEvent<HTMLDivElement>): void => {
+        // Space presses the button that has the focus, such as the one to download, and must not play as well.
+        if (ev.key === " " && (ev.target as Element).closest("button")) return;
+        vm.onKeyDown(ev);
+    };
+
     // tabIndex=0 to ensure that the whole component becomes a tab stop, where we handle keyboard
     // events for accessibility
     return (
@@ -156,7 +163,7 @@ export function AudioPlayerView({ vm }: Readonly<AudioPlayerViewProps>): JSX.Ele
             // The keys of the player work wherever in it the focus is, so it is one stop for all its controls.
             // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex
             tabIndex={0}
-            onKeyDown={vm.onKeyDown}
+            onKeyDown={onKeyDown}
             aria-label={_t("timeline|m.audio|audio_player")}
             role="region"
         >
