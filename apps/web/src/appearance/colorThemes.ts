@@ -10,6 +10,8 @@ interface ColorThemePalette extends ColorThemeColors {
     railIcon: string;
     /** The account dock. */
     dock: string;
+    /** The cards of files in the chat, where they are not the raised colour. */
+    fileCard?: string;
     /** The accent where it is text or an icon rather than a fill, readable on the chat colour. */
     accentForeground: string;
     border: string;
@@ -117,6 +119,7 @@ export const COLOR_THEME_PRESETS: Record<ColorThemePresetId, ColorThemePreset> =
             raised: "#393a41",
             railIcon: "#323339",
             dock: "#36373e",
+            fileCard: "#2c2d32",
             accentForeground: "#94a8ff",
             border: DISCORD_TINT_12,
             selected: DISCORD_TINT_20,
@@ -207,6 +210,7 @@ export const COLOR_THEME_PRESETS: Record<ColorThemePresetId, ColorThemePreset> =
             raised: "#383a40",
             railIcon: "#313338",
             dock: "#232428",
+            fileCard: "#2b2d31",
             accentForeground: "#949cf7",
             border: "#4e50587a",
             hover: "#4e50584d",
@@ -255,6 +259,7 @@ export const COLOR_THEME_PRESETS: Record<ColorThemePresetId, ColorThemePreset> =
             raised: "#40444b",
             railIcon: "#36393f",
             dock: "#292b2f",
+            fileCard: "#2f3136",
             accentForeground: "#949cf7",
             border: "#4f545c7a",
             hover: "#4f545c29",
@@ -366,6 +371,7 @@ function paletteVariables(palette: ColorThemePalette): Record<string, string | u
         "--cpd-color-bg-subtle-secondary": palette.sidebar,
         "--cpd-color-bg-canvas-default": palette.chat,
         "--ae-surface-raised": palette.raised,
+        "--ae-file-card": palette.fileCard ?? palette.raised,
         "--ae-border": palette.border,
         "--cpd-color-bg-action-tertiary-hovered": palette.hover,
         "--cpd-color-bg-action-tertiary-selected": palette.selected,
