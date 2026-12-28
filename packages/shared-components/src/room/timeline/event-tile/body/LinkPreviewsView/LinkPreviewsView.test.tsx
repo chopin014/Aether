@@ -16,7 +16,6 @@ const {
     WithoutPicture,
     Compact,
     SquarePicture,
-    Ask,
     Loading,
     Unavailable,
     OfferAlways,
@@ -51,13 +50,8 @@ describe("LinkPreviewsView", () => {
         expect(container).toBeEmptyDOMElement();
     });
 
-    it("asks before getting a preview, and can be stopped", () => {
-        const show = fn();
+    it("can be stopped from getting a preview", () => {
         const cancel = fn();
-        const { unmount } = render(<Ask show={show} />);
-        fireEvent.click(screen.getByRole("button", { name: "Show" }));
-        expect(show).toHaveBeenCalledWith("https://example.org/brand-kit");
-        unmount();
         render(<Loading cancel={cancel} />);
         fireEvent.click(screen.getByRole("button", { name: "Stop loading the preview" }));
         expect(cancel).toHaveBeenCalledWith("https://example.org/brand-kit");

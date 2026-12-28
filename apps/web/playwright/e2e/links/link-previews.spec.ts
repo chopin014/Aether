@@ -66,7 +66,8 @@ test.describe("Link previews", () => {
             await app.client.sendMessage(room.roomId, `Look at ${LINK}`);
 
             const tile = page.locator(".mx_EventTile").last();
-            const show = tile.getByRole("button", { name: "Show", exact: true });
+            await tile.hover();
+            const show = tile.getByRole("button", { name: "Show preview" });
             await expect(show).toBeVisible();
             expect(asked).toEqual([]);
 

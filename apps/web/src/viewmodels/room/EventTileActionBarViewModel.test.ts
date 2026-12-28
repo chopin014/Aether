@@ -38,6 +38,7 @@ import SettingsStore from "../../settings/SettingsStore";
 import { ModuleApi } from "../../modules/Api";
 import { canCancel, canEditContent, editEvent, isContentActionable } from "../../utils/EventUtils";
 import { shouldDisplayReply } from "../../utils/Reply";
+import { MissingLinkPreviews } from "../../link-previews/MissingLinkPreviews";
 import { MediaEventHelper } from "../../utils/MediaEventHelper";
 import { getMediaVisibility, setMediaVisibility } from "../../utils/media/mediaVisibility";
 
@@ -214,6 +215,23 @@ describe("EventTileActionBarViewModel", () => {
     afterEach(() => {
         getHintsForMessageSpy.mockRestore();
         vi.restoreAllMocks();
+    });
+
+    it("offers the preview of a link that came without one, until it is shown", () => {
+        const mxEvent = createMessageEvent();
+        const vm = createVm({ mxEvent });
+        expect(vm.getSnapshot().actions).not.toContain(ActionBarAction.ShowPreview);
+
+        const show = vi.fn(() => MissingLinkPreviews.instance.remove(mxEvent, show));
+        MissingLinkPreviews.instance.add(createMessageEvent(), vi.fn());
+        expect(vm.getSnapshot().actions).not.toContain(ActionBarAction.ShowPreview);
+        MissingLinkPreviews.instance.add(mxEvent, show);
+        expect(vm.getSnapshot().actions[0]).toBe(ActionBarAction.ShowPreview);
+
+        vm.onShowPreviewClick(null);
+        expect(show).toHaveBeenCalledOnce();
+        expect(vm.getSnapshot().actions).not.toContain(ActionBarAction.ShowPreview);
+        vm.dispose();
     });
 
     it("builds the snapshot for an actionable message", async () => {

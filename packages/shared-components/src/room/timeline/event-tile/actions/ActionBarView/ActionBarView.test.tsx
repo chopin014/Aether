@@ -74,6 +74,24 @@ describe("ActionBarView", () => {
         expect(button).toBeDisabled();
     });
 
+    it("offers the preview of a link", async () => {
+        const vm = Object.assign(
+            new MockViewModel<ActionBarViewSnapshot>({
+                actions: [ActionBarAction.ShowPreview],
+                isDownloadEncrypted: false,
+                isDownloadLoading: false,
+                isPinned: false,
+                isQuoteExpanded: false,
+                isThreadReplyAllowed: true,
+            }),
+            { onShowPreviewClick: vi.fn() },
+        );
+        render(<ActionBarView vm={vm} />);
+
+        await userEvent.click(screen.getByRole("button", { name: "Show preview" }));
+        expect(vm.onShowPreviewClick).toHaveBeenCalledOnce();
+    });
+
     it("renders the pinned message state with an unpin action", () => {
         render(<PinnedMessage />);
 

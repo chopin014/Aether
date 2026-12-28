@@ -66,6 +66,7 @@ import RoomContext, { TimelineRenderingType } from "../../../contexts/RoomContex
 import EndPollDialog from "../dialogs/EndPollDialog";
 import { isPollEnded } from "../messages/MPollBody";
 import { type ViewRoomPayload } from "../../../dispatcher/payloads/ViewRoomPayload";
+import { MissingLinkPreviews } from "../../../link-previews/MissingLinkPreviews";
 import { type GetRelationsForEvent, type IEventTileOps } from "../rooms/EventTile";
 import { type OpenForwardDialogPayload } from "../../../dispatcher/payloads/OpenForwardDialogPayload";
 import { type OpenReportEventDialogPayload } from "../../../dispatcher/payloads/OpenReportEventDialogPayload";
@@ -295,6 +296,7 @@ export default class MessageContextMenu extends React.Component<IProps, IState> 
 
     private onUnhidePreviewClick = (): void => {
         this.props.eventTileOps?.unhideWidget();
+        MissingLinkPreviews.instance.show(this.props.mxEvent);
         this.closeMenu();
     };
 
@@ -492,7 +494,7 @@ export default class MessageContextMenu extends React.Component<IProps, IState> 
         );
 
         let unhidePreviewButton: JSX.Element | undefined;
-        if (eventTileOps?.isWidgetHidden()) {
+        if (eventTileOps?.isWidgetHidden() || MissingLinkPreviews.instance.has(mxEvent)) {
             unhidePreviewButton = (
                 <IconizedContextMenuOption
                     icon={<VisibilityOnIcon />}

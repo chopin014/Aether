@@ -44,6 +44,7 @@ import { _t } from "../../languageHandler";
 import Modal from "../../Modal";
 import ErrorDialog from "../../components/views/dialogs/ErrorDialog";
 import { ModuleApi } from "../../modules/Api";
+import { MissingLinkPreviews } from "../../link-previews/MissingLinkPreviews";
 
 /** Props for the event-tile action bar view model. */
 export interface EventTileActionBarViewModelProps {
@@ -77,6 +78,7 @@ interface LocalActionBarState {
 }
 
 interface DerivedEventState {
+    showPreview: boolean;
     showCancel: boolean;
     showEdit: boolean;
     showPinOrUnpin: boolean;
@@ -149,6 +151,10 @@ export class EventTileActionBarViewModel
             return [ActionBarAction.Resend, ActionBarAction.Cancel];
         }
 
+        // First, so that the others stay where they are when it goes.
+        if (eventState.showPreview) {
+            actions.push(ActionBarAction.ShowPreview);
+        }
         if (mediaState.showHide) {
             actions.push(ActionBarAction.Hide);
         }
@@ -196,6 +202,7 @@ export class EventTileActionBarViewModel
         const relationType = mxEvent.getRelation()?.rel_type;
 
         return {
+            showPreview: MissingLinkPreviews.instance.has(mxEvent),
             showCancel: canCancel(mxEvent.status) || canCancel(editStatus) || canCancel(redactStatus),
             showEdit: canEditContent(client, mxEvent),
             showPinOrUnpin: PinningUtils.canPin(client, mxEvent) || PinningUtils.canUnpin(client, mxEvent),
@@ -257,6 +264,12 @@ export class EventTileActionBarViewModel
         this.trackEvent(mxEvent, MatrixEventEvent.BeforeRedaction, this.refreshSnapshot);
         this.watchSetting("mediaPreviewConfig", roomId ?? null);
         this.watchSetting("showMediaEventIds", null);
+
+        this.addListenerCleanup(
+            MissingLinkPreviews.instance.subscribe((changed) => {
+                if (changed === mxEvent) this.refreshSnapshot();
+            }),
+        );
 
         const roomState = roomId
             ? MatrixClientPeg.safeGet().getRoom(roomId)?.getLiveTimeline().getState(EventTimeline.FORWARDS)
@@ -457,6 +470,11 @@ export class EventTileActionBarViewModel
         } finally {
             this.setDownloadLoading(requestId, mxEvent, false);
         }
+    };
+
+    /** Fetches the previews of the links that came without one. */
+    public onShowPreviewClick = (_anchor: HTMLElement | null): void => {
+        MissingLinkPreviews.instance.show(this.props.mxEvent);
     };
 
     /** Hides the media preview for the current event. */

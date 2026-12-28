@@ -20,6 +20,7 @@ import { getRoomContext } from "test-utils/room";
 import DMRoomMap from "../../../utils/DMRoomMap";
 import { TextualBodyFactory as TextualBody } from "./TextualBodyFactory";
 import MatrixClientContext from "../../../contexts/MatrixClientContext";
+import { MissingLinkPreviews } from "../../../link-previews/MissingLinkPreviews";
 import RoomContext from "../../../contexts/RoomContext";
 import { RoomPermalinkCreator } from "../../../utils/permalinks/Permalinks";
 import { type MediaEventHelper } from "../../../utils/MediaEventHelper";
@@ -629,8 +630,11 @@ describe("<TextualBody />", () => {
         });
 
         it("never tells the homeserver about a link in an encrypted conversation by itself", () => {
-            show(message(), true);
-            expect(screen.getByRole("button", { name: "Show" })).toBeInTheDocument();
+            const mxEvent = message();
+            show(mxEvent, true);
+            // Only the link, while the message's buttons offer the rest.
+            expect(screen.queryByRole("button")).toBeNull();
+            expect(MissingLinkPreviews.instance.has(mxEvent)).toBe(true);
             expect(matrixClient.getUrlPreview).not.toHaveBeenCalled();
         });
 

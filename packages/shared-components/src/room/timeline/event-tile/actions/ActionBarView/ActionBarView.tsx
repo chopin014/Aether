@@ -78,6 +78,7 @@ export interface ActionBarViewActions {
     onReplyClick?: (anchor: HTMLElement | null) => void;
     onReplyInThreadClick?: (anchor: HTMLElement | null) => void;
     onResendClick?: (anchor: HTMLElement | null) => void;
+    onShowPreviewClick?: (anchor: HTMLElement | null) => void;
     onToggleThreadExpanded?: (anchor: HTMLElement | null) => void;
     onViewInRoomClick?: (anchor: HTMLElement | null) => void;
     onViewSourceClick?: (anchor: HTMLElement | null) => void;
@@ -105,6 +106,7 @@ export enum ActionBarAction {
     Reply = "reply",
     ReplyInThread = "replyInThread",
     Resend = "resend",
+    ShowPreview = "showPreview",
     ViewInRoom = "viewInRoom",
     ViewSource = "viewSource",
 }
@@ -257,6 +259,17 @@ export function ActionBarView({ vm, className }: Readonly<ActionBarViewProps>): 
             label={_t("action|hide")}
             onActivate={vm.onHideClick}
             icon={VisibilityOffIcon}
+        />
+    );
+
+    actionButtons[ActionBarAction.ShowPreview] = (
+        <ActionBarButton
+            key={ActionBarAction.ShowPreview}
+            presentation={presentation}
+            buttonRef={actionButtonRefSetters[ActionBarAction.ShowPreview]}
+            label={_t("timeline|mab|show_preview")}
+            onActivate={vm.onShowPreviewClick}
+            icon={VisibilityOnIcon}
         />
     );
 

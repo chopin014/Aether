@@ -34,6 +34,7 @@ import { copyPlainTextToClipboard } from "@element-hq/element-web-shared-utils";
 import { MatrixClientPeg } from "../../../MatrixClientPeg";
 import { type RoomContextType, TimelineRenderingType } from "../../../contexts/RoomContext";
 import { canEditContent } from "../../../utils/EventUtils";
+import { MissingLinkPreviews } from "../../../link-previews/MissingLinkPreviews";
 import { getSelectedText } from "../../../utils/strings";
 import MessageContextMenu from "./MessageContextMenu";
 import dispatcher from "../../../dispatcher/dispatcher";
@@ -81,6 +82,21 @@ describe("MessageContextMenu", () => {
         createMenuWithContent(eventContent);
         const copyLinkButton = document.querySelector('a[aria-label="Copy link"]');
         expect(copyLinkButton).toBeFalsy();
+    });
+
+    it("offers the preview of a link that came without one", () => {
+        const mxEvent = new MatrixEvent({ type: EventType.RoomMessage, content: createMessageEventContent("hello") });
+        const { unmount } = createMenu(mxEvent);
+        expect(screen.queryByRole("menuitem", { name: "Show preview" })).toBeNull();
+        unmount();
+
+        const show = vi.fn();
+        const onFinished = vi.fn();
+        MissingLinkPreviews.instance.add(mxEvent, show);
+        createMenu(mxEvent, { onFinished });
+        fireEvent.click(screen.getByRole("menuitem", { name: "Show preview" }));
+        expect(show).toHaveBeenCalledOnce();
+        expect(onFinished).toHaveBeenCalled();
     });
 
     describe("message pinning", () => {

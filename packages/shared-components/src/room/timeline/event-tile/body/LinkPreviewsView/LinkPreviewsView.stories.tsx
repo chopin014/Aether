@@ -14,8 +14,8 @@ import imageFile from "../../../../../../static/element.png";
 
 type Props = LinkPreviewsViewSnapshot & LinkPreviewsViewActions;
 
-const WrapperImpl = ({ show, cancel, toggleAll, play, watchTogether, answerAlways, ...snapshot }: Props): ReactNode => {
-    const vm = useMockedViewModel(snapshot, { show, cancel, toggleAll, play, watchTogether, answerAlways });
+const WrapperImpl = ({ cancel, toggleAll, play, watchTogether, answerAlways, ...snapshot }: Props): ReactNode => {
+    const vm = useMockedViewModel(snapshot, { cancel, toggleAll, play, watchTogether, answerAlways });
     return <LinkPreviewsView vm={vm} />;
 };
 
@@ -49,7 +49,7 @@ const video: LinkPreviewItem = {
     playable: true,
     picture: { ...picture, height: 675 },
 };
-const bare: LinkPreviewItem = { url: "https://example.org/brand-kit", domain: "example.org", state: "ask" };
+const bare: LinkPreviewItem = { url: "https://example.org/brand-kit", domain: "example.org", state: "loading" };
 
 const meta = {
     title: "Timeline/Timeline Body/LinkPreviewsView",
@@ -59,7 +59,6 @@ const meta = {
         items: [page],
         hiddenCount: 0,
         expanded: false,
-        show: fn(),
         cancel: fn(),
         toggleAll: fn(),
         play: fn(),
@@ -99,9 +98,7 @@ export const SquarePicture: Story = {
     args: { items: [{ ...article, picture: { ...picture, width: 640, height: 640 } }] },
 };
 
-export const Ask: Story = { args: { items: [bare] } };
-
-export const Loading: Story = { args: { items: [{ ...bare, state: "loading" }] } };
+export const Loading: Story = { args: { items: [bare] } };
 
 export const Unavailable: Story = { args: { items: [{ ...bare, state: "unavailable" }] } };
 

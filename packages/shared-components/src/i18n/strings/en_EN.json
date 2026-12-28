@@ -2430,10 +2430,8 @@
                 "one": "%(count)s more link",
                 "other": "%(count)s more links"
             },
-            "none_sent": "Sent without a preview",
             "not_now": "Not now",
             "play": "Play %(title)s",
-            "show": "Show",
             "stop": "Stop loading the preview",
             "unavailable": "No preview for this site",
             "watch_added": "Added to the call",
@@ -2493,6 +2491,7 @@
             "copy_link_thread": "Copy link to thread",
             "expand_reply_chain": "Expand quotes",
             "label": "Message actions",
+            "show_preview": "Show preview",
             "view_in_room": "View in room"
         },
         "message_shared_by": "%(displayName)s (%(userId)s) shared this message since you were not in the room when it was sent.",

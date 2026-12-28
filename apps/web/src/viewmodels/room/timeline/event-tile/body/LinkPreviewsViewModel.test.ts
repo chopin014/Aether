@@ -8,6 +8,7 @@ import { createTestClient, mkEvent } from "test-utils";
 import { WatchTogetherInCall } from "../../../../../activities/watch-together/WatchTogetherInCall";
 import { type LinkPreview } from "../../../../../link-previews/LinkPreview";
 import { LinkPreviewCache } from "../../../../../link-previews/LinkPreviewCache";
+import { MissingLinkPreviews } from "../../../../../link-previews/MissingLinkPreviews";
 import { LinkPictures } from "../../../../../link-previews/LinkPictures";
 import { UrlPreviewApi } from "../../../../../modules/UrlPreviewApi";
 import { SettingLevel } from "../../../../../settings/SettingLevel";
@@ -23,6 +24,7 @@ describe("LinkPreviewsViewModel", () => {
     let client: MatrixClient;
     let vm: LinkPreviewsViewModel;
     let modules: UrlPreviewApi;
+    let shown: MatrixEvent;
     let device: ReturnType<typeof vi.fn<(url: string, signal?: AbortSignal) => Promise<LinkPreview | null>>>;
 
     const event = (content: object = {}, body = A): MatrixEvent =>
@@ -34,9 +36,10 @@ describe("LinkPreviewsViewModel", () => {
             content: { msgtype: "m.text", body, ...content },
         });
     const create = (props: Partial<LinkPreviewsViewModelProps> = {}, links = [A]): LinkPreviewsViewModel => {
+        shown = props.mxEvent ?? event({}, links.join(" "));
         vm = new LinkPreviewsViewModel({
             client,
-            mxEvent: event({}, links.join(" ")),
+            mxEvent: shown,
             visible: true,
             mediaVisible: true,
             encrypted: true,
@@ -50,6 +53,9 @@ describe("LinkPreviewsViewModel", () => {
     };
     const items = (): LinkPreviewItem[] => vm.getSnapshot().items;
     const states = (): string[] => items().map(({ state }) => state);
+    /** Whether the message's buttons offer to fetch what is missing, and pressing them. */
+    const offered = (): boolean => MissingLinkPreviews.instance.has(shown);
+    const showMissing = (): void => MissingLinkPreviews.instance.show(shown);
     const settle = (): Promise<unknown> => new Promise((resolve) => setTimeout(resolve));
     /** A message that is on screen, or far above it. */
     const at = (top: number): Element => {
@@ -167,9 +173,12 @@ describe("LinkPreviewsViewModel", () => {
     describe("in an encrypted conversation", () => {
         it("asks the person first, then the site, never the homeserver", async () => {
             create();
-            expect(states()).toEqual(["ask"]);
-            vm.show(A);
+            expect(states()).toEqual([]);
+            expect(offered()).toBe(true);
+            expect(device).not.toHaveBeenCalled();
+            showMissing();
             expect(states()).toEqual(["loading"]);
+            expect(offered()).toBe(false);
             await settle();
             expect(items()[0]).toMatchObject({ state: "ready", title: "Made here", compact: false });
             expect(client.getUrlPreview).not.toHaveBeenCalled();
@@ -183,8 +192,10 @@ describe("LinkPreviewsViewModel", () => {
         });
 
         it("asks the homeserver when the person wants that and there is no other way", async () => {
-            create({ device: undefined });
-            vm.show(A);
+            create({ device: undefined, missing: "device" });
+            expect(offered()).toBe(true);
+            expect(client.getUrlPreview).not.toHaveBeenCalled();
+            showMissing();
             await settle();
             expect(client.getUrlPreview).toHaveBeenCalledOnce();
             expect(vm.getSnapshot().offerAlways).toBe(false);
@@ -193,7 +204,8 @@ describe("LinkPreviewsViewModel", () => {
         it("does not get a known preview's picture from the homeserver by itself", () => {
             LinkPreviewCache.instance.set(A, { title: "T", image: { mxc: "mxc://a/b", width: 1, height: 1 } }, false);
             create();
-            expect(states()).toEqual(["ask"]);
+            expect(states()).toEqual([]);
+            expect(offered()).toBe(true);
         });
 
         it("does not get a picture that came openly, unless the homeserver may know the link", () => {
@@ -211,13 +223,14 @@ describe("LinkPreviewsViewModel", () => {
             expect(items()[0].picture!.src).toBeTruthy();
             // With nothing else to it, it is like a link without a preview.
             create({ mxEvent: event({ "m.url_previews": [picture] }) });
-            expect(states()).toEqual(["ask"]);
+            expect(states()).toEqual([]);
+            expect(offered()).toBe(true);
         });
 
         it("offers to always show them, once", async () => {
             const set = vi.spyOn(SettingsStore, "setValue").mockResolvedValue();
             create();
-            vm.show(A);
+            showMissing();
             await settle();
             expect(vm.getSnapshot().offerAlways).toBe(true);
             vm.answerAlways(true);
@@ -230,7 +243,7 @@ describe("LinkPreviewsViewModel", () => {
         it("keeps asking when that is what the person wants", async () => {
             const set = vi.spyOn(SettingsStore, "setValue").mockResolvedValue();
             create();
-            vm.show(A);
+            showMissing();
             await settle();
             vm.answerAlways(false);
             expect(set).toHaveBeenCalledOnce();
@@ -240,10 +253,54 @@ describe("LinkPreviewsViewModel", () => {
             device.mockReturnValue(new Promise(() => {}));
             create();
             vm.cancel(A);
-            vm.show(A);
+            showMissing();
             vm.cancel(A);
-            expect(states()).toEqual(["ask"]);
+            expect(states()).toEqual([]);
             expect(device.mock.lastCall![1]!.aborted).toBe(true);
+            showMissing();
+            expect(states()).toEqual(["loading"]);
+            expect(device).toHaveBeenCalledTimes(2);
+        });
+
+        it("shows the links that have a preview, and does not count the others", async () => {
+            const [C, D] = ["https://example.org/c", "https://example.org/d"];
+            const sent = [A, C].map((url) => ({ "matrix:matched_url": url, "og:title": "Sent" }));
+            const bare = [B, D].map((url) => ({ "matrix:matched_url": url }));
+            create({
+                mxEvent: event({ "m.url_previews": [sent[0], bare[0], sent[1], bare[1]] }, [A, B, C, D].join(" ")),
+            });
+            expect(items().map(({ url }) => url)).toEqual([A, C]);
+            expect(vm.getSnapshot().hiddenCount).toBe(0);
+            showMissing();
+            // Only what is shown is looked up, and the last ones when they are.
+            expect(items().map(({ url }) => url)).toEqual([A, B]);
+            expect(vm.getSnapshot().hiddenCount).toBe(2);
+            expect(device.mock.calls.map(([url]) => url)).toEqual([B]);
+            vm.toggleAll();
+            expect(device.mock.calls.map(([url]) => url)).toEqual([B, D]);
+            await settle();
+            expect(states()).toEqual(["ready", "ready", "ready", "ready"]);
+        });
+
+        it("asks again for a link that an edit brings", async () => {
+            create();
+            showMissing();
+            await settle();
+            vm.setContent(null, [A, B]);
+            expect(items().map(({ url }) => url)).toEqual([A]);
+            expect(offered()).toBe(true);
+            expect(device).toHaveBeenCalledOnce();
+        });
+
+        it("offers nothing once the message is gone, or when previews are never shown", () => {
+            create();
+            expect(offered()).toBe(true);
+            vm.dispose();
+            expect(offered()).toBe(false);
+            create({ missing: "never" });
+            expect(offered()).toBe(false);
+            create({ visible: false });
+            expect(offered()).toBe(false);
         });
 
         it("starts over when the choice changes", async () => {
@@ -273,7 +330,7 @@ describe("LinkPreviewsViewModel", () => {
     });
 
     it("shows two links, and the others when asked to", () => {
-        create({}, [A, B, "https://example.org/c", "https://example.org/d"]);
+        create({ missing: "device" }, [A, B, "https://example.org/c", "https://example.org/d"]);
         expect(vm.getSnapshot()).toMatchObject({ hiddenCount: 2, expanded: false });
         expect(items()).toHaveLength(2);
         vm.toggleAll();
