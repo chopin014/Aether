@@ -364,13 +364,14 @@
     gap: var(--cpd-space-1-5x);
     min-height: var(--cpd-space-9x);
     padding: 0 var(--cpd-space-3x);
-    border: 0;
+    border: 1px solid color-mix(in srgb, var(--cpd-color-text-primary) 18%, transparent);
     border-radius: 999px;
-    background: color-mix(in srgb, var(--cpd-color-bg-canvas-default) 70%, transparent);
+    background: color-mix(in srgb, var(--cpd-color-bg-canvas-default) 92%, transparent);
     backdrop-filter: blur(10px);
-    box-shadow: 0 4px 16px rgb(0 0 0 / 30%);
+    box-shadow: 0 4px 16px rgb(0 0 0 / 40%);
     color: var(--cpd-color-text-primary);
-    opacity: 0.55;
+    /* Visible on any game, bright or dark, yet quieter than the game until pointed at. */
+    opacity: 0.85;
     cursor: grab;
     touch-action: none;
     transition: opacity 150ms ease;
@@ -541,4 +542,45 @@
     color: var(--cpd-color-text-primary);
     background: var(--cpd-color-bg-canvas-default);
     pointer-events: none;
+}
+
+/* A plain checkbox drawn as a sliding switch, as in the call's share options. */
+.switch {
+    appearance: none;
+    flex: none;
+    position: relative;
+    width: 36px;
+    height: 20px;
+    margin: 0;
+    border-radius: 10px;
+    background: var(--cpd-color-bg-subtle-secondary);
+    box-shadow: inset 0 0 0 1px var(--cpd-color-border-interactive-secondary);
+    cursor: pointer;
+    transition: background 120ms ease;
+}
+.switch::after {
+    content: "";
+    position: absolute;
+    inset-block-start: 3px;
+    inset-inline-start: 3px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--cpd-color-icon-secondary);
+    transition: transform 120ms ease;
+}
+.switch:checked {
+    background: var(--cpd-color-bg-accent-rest);
+    box-shadow: none;
+}
+.switch:checked::after {
+    background: var(--cpd-color-icon-on-solid-primary);
+    transform: translateX(16px);
+}
+.switch:dir(rtl):checked::after {
+    transform: translateX(-16px);
+}
+.switch:focus-visible {
+    outline: 2px solid var(--cpd-color-border-focused);
+    outline-offset: 2px;
 }

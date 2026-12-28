@@ -104,6 +104,8 @@ export function readPadState(view: DataView, offset: number): PadState | null {
 
 /** The subset of the Gamepad API's `Gamepad` this module reads, so tests can build one. */
 export interface GamepadLike {
+    /** The browser's name for the controller, which includes its maker's USB vendor id. */
+    readonly id?: string;
     readonly vibrationActuator?: Pick<GamepadHapticActuator, "playEffect" | "reset"> | null;
     readonly mapping: string;
     readonly connected: boolean;
@@ -170,21 +172,6 @@ export function padStateFromGamepad(gamepad: GamepadLike, touchpad = false): Pad
         lt: trigger(gamepad.buttons[6]),
         rt: trigger(gamepad.buttons[7]),
     };
-}
-
-/** Bits of {@link pressedControls} for the triggers, above the buttons' own. */
-const LEFT_TRIGGER_PRESSED = 1 << 16;
-const RIGHT_TRIGGER_PRESSED = 1 << 17;
-
-/**
- * What is pressed on a controller, as a bit mask: its buttons, and its triggers when pulled past halfway. A bit that
- * appears is a new press, which is how a guest asks to play. Sticks do not count: they are easily nudged.
- */
-export function pressedControls(state: PadState): number {
-    let pressed = state.buttons;
-    if (state.lt > 128) pressed |= LEFT_TRIGGER_PRESSED;
-    if (state.rt > 128) pressed |= RIGHT_TRIGGER_PRESSED;
-    return pressed;
 }
 
 /**

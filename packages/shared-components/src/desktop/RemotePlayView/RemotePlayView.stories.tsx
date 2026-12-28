@@ -37,7 +37,6 @@ const actions = {
     toggleStatsOverlay: fn(),
     setStreamSettings: fn(),
     attachPicture: fn(),
-    showShares: fn(() => () => {}),
     watchStageWindow: fn(() => () => {}),
     cancelRequest: fn(),
     leaveGame: fn(),
@@ -65,12 +64,14 @@ const members: RemotePlayStage["members"] = [
 
 interface Args extends RemotePlayViewSnapshot {
     local: boolean;
-    /** Whether the stage is fullscreen with this tile in focus. */
+    /** Whether the call is fullscreen. */
     fullscreen: boolean;
+    /** Whether this tile shows as a game session, the game alone filling the window. */
+    session: boolean;
 }
 
 /** A screen share tile, sized like one on the call stage. */
-function Stage({ local, fullscreen, ...snapshot }: Args): JSX.Element {
+function Stage({ local, fullscreen, session, ...snapshot }: Args): JSX.Element {
     const [padType, setPadType] = useState<Args["padType"]>();
     const guest = snapshot.guests[bob.userId];
     const hasDemoCursor = guest?.kind === "playing" && guest.cursor?.status === "visible";
@@ -78,6 +79,10 @@ function Stage({ local, fullscreen, ...snapshot }: Args): JSX.Element {
     const stage: RemotePlayStage = {
         fullscreen,
         toggleFullscreen: fn(),
+        session,
+        openSession: fn(),
+        showCall: fn(),
+        closeSession: fn(),
         volumePercent: 80,
         setVolume: fn(),
         micMuted: false,
@@ -90,9 +95,9 @@ function Stage({ local, fullscreen, ...snapshot }: Args): JSX.Element {
         <div
             style={{
                 position: "relative",
-                width: fullscreen ? 960 : 720,
+                width: session ? 960 : 720,
                 aspectRatio: "16 / 9",
-                borderRadius: fullscreen ? 0 : 8,
+                borderRadius: session ? 0 : 8,
                 overflow: "hidden",
                 background: "linear-gradient(135deg, #1b2735, #3a1c4a)",
             }}
@@ -130,6 +135,7 @@ const meta = {
     args: {
         local: false,
         fullscreen: false,
+        session: false,
         host: null,
         requests: [],
         guests: {},
@@ -160,7 +166,6 @@ const offer = (extra: Partial<Extract<RemotePlayGuestState, { kind: "offer" }>>)
         open: true,
         full: false,
         hasController: true,
-        pressToJoin: false,
         busy: false,
         control: false,
         ...extra,
@@ -315,8 +320,9 @@ export const HostTookBack: Story = {
     args: { local: true, host: hostOn([], "Bob") },
 };
 
+/** Only a controller to join with: "Join in" asks at once. */
 export const GuestInvited: Story = {
-    args: { guests: offer({ pressToJoin: true }) },
+    args: { guests: offer({}) },
 };
 
 export const GuestNoController: Story = {
@@ -324,13 +330,20 @@ export const GuestNoController: Story = {
 };
 
 /** Step 1 for a guest: the sharer can give control, so asking for it sits next to asking to play. */
-export const GuestControlOffer: Story = {
+/** With the keyboard and mouse to ask for too, "Join in" asks how to play. */
+export const GuestJoinSheet: Story = {
     args: { guests: offer({ control: true }) },
+    play: async ({ canvasElement }) => {
+        await userEvent.click(within(canvasElement).getByRole("button", { name: "Join in" }));
+    },
 };
 
-/** Without a controller, control is the way to play, so it leads. */
-export const GuestControlOfferNoController: Story = {
+/** Without a controller, the keyboard and mouse are the way to play. */
+export const GuestJoinSheetNoController: Story = {
     args: { guests: offer({ control: true, hasController: false }) },
+    play: async ({ canvasElement }) => {
+        await userEvent.click(within(canvasElement).getByRole("button", { name: "Join in" }));
+    },
 };
 
 export const GuestRequesting: Story = {
@@ -340,6 +353,15 @@ export const GuestRequesting: Story = {
 /** Step 2 for a guest: waiting for the sharer's answer. */
 export const GuestRequestingControl: Story = {
     args: { guests: { [bob.userId]: { kind: "requesting", hostName: "Bob", control: true } } },
+};
+
+/** Joining goes fullscreen at once: the sharer's answer is awaited there. */
+export const GuestRequestingFullscreen: Story = {
+    args: {
+        fullscreen: true,
+        session: true,
+        guests: { [bob.userId]: { kind: "requesting", hostName: "Bob", control: false } },
+    },
 };
 
 export const GuestPlaying: Story = {
@@ -373,19 +395,19 @@ export const GuestControlReady: Story = {
 
 /** Step 4 for a guest: playing fullscreen, with the voice overlay and the applet out of the way. */
 export const GuestFullscreen: Story = {
-    args: { fullscreen: true, guests: playing({ control: true }) },
+    args: { fullscreen: true, session: true, guests: playing({ control: true }) },
 };
 
 /** The applet opened: input, view, call, and stopping. */
 export const GuestFullscreenApplet: Story = {
-    args: { fullscreen: true, voiceOverlay: "always", guests: playing({ control: true }) },
+    args: { fullscreen: true, session: true, voiceOverlay: "always", guests: playing({ control: true }) },
     play: async ({ canvasElement }) => {
         await userEvent.click(within(canvasElement).getByRole("button", { name: "Game controls" }));
     },
 };
 
 export const GuestFullscreenAppletDirect: Story = {
-    args: { fullscreen: true, voiceOverlay: "off", guests: playing({ roundTripMs: 9, direct: DIRECT }) },
+    args: { fullscreen: true, session: true, voiceOverlay: "off", guests: playing({ roundTripMs: 9, direct: DIRECT }) },
     play: async ({ canvasElement }) => {
         await userEvent.click(within(canvasElement).getByRole("button", { name: "Game controls" }));
     },
@@ -393,6 +415,15 @@ export const GuestFullscreenAppletDirect: Story = {
 
 export const GuestEnded: Story = {
     args: { guests: { [bob.userId]: { kind: "ended", hostName: "Bob", reason: "declined" } } },
+};
+
+/** A session that ends while fullscreen says so there, with the way back to the call. */
+export const GuestEndedFullscreen: Story = {
+    args: {
+        fullscreen: true,
+        session: true,
+        guests: { [bob.userId]: { kind: "ended", hostName: "Bob", reason: "declined" } },
+    },
 };
 
 export const GuestControlReclaimed: Story = {

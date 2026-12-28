@@ -7,6 +7,7 @@ import React, {
     useLayoutEffect,
     useRef,
     useState,
+    useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
 import { Text, useIdColorHash } from "@vector-im/compound-web";
@@ -45,6 +46,7 @@ import {
     RemotePlayRequests,
     RemotePlayTileName,
     RemotePlayTileOverlay,
+    remotePlaySessionShare,
     type RemotePlayShareComputerState,
     type RemotePlayStage,
     type RemotePlayViewModel,
@@ -278,7 +280,8 @@ export interface DesktopCallStageViewActions {
     /** Rings the people of a conversation who are not in its call again. */
     ringAgain?(): void;
     showRoomChat(): void;
-    toggleFullscreen(stageElement?: HTMLElement | null): void;
+    /** Gives a promise that settles once the change happened or was refused, when the host can tell. */
+    toggleFullscreen(stageElement?: HTMLElement | null): void | Promise<void>;
     renderAudioElement(): ReactNode;
 }
 
@@ -535,6 +538,9 @@ function lobbySummary(snapshot: DesktopCallStageViewSnapshot, _t: ReturnType<typ
         : _t("desktop|call_stage|lobby_empty");
 }
 
+/** A subscription that never fires, for a store that is not there. */
+const noSubscription = (): (() => void) => () => {};
+
 /** Aether call presentation. Media capture, publication and playback remain owned by the call engine. */
 export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Element {
     const { translate: _t } = useI18n();
@@ -552,17 +558,53 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
     const tileMenuTriggerRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
     const tileMenuAnchors = useRef<Map<string, RefObject<HTMLElement | null>>>(new Map());
     const [hoveredTileId, setHoveredTileId] = useState<string | null>(null);
+    /** Whether the person asked to see the call around the game they play, rather than the game alone. */
+    const [callShown, setCallShown] = useState(false);
+    const [enteringFullscreen, setEnteringFullscreen] = useState(false);
+    /** Whether joining a game is what made the call fullscreen. */
+    const sessionFullscreen = useRef(false);
+    /**
+     * Goes fullscreen, or leaves it. The browser refuses fullscreen to an element shown as a popover, also when it
+     * becomes one before fullscreen has started, so a windowed game leaves the top layer first and stays out of it
+     * until the browser has answered.
+     */
+    const toggleFullscreen = (): void => {
+        const stageElement = stageRef.current;
+        if (!snapshot.isFullscreen && stageElement?.matches(":popover-open")) stageElement.hidePopover();
+        const change = vm.toggleFullscreen(stageElement);
+        if (snapshot.isFullscreen || !change) return;
+        setEnteringFullscreen(true);
+        void change.finally(() => setEnteringFullscreen(false));
+    };
     const [participantMenuPoint, setParticipantMenuPoint] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
     /** Opens a person's menu at a point: the pointer for a right click, or below the tile's options button. */
     /** Double-clicking a tile shows it alone, fullscreen, as in a video player; doing it again goes back. */
     const focusFullscreen = (tileId: string): void => {
         if (!snapshot.isFullscreen) vm.setSpotlightTileId(tileId);
-        vm.toggleFullscreen(stageRef.current);
+        toggleFullscreen();
     };
     /** What a game played on a screen share tile can do with the stage around it. */
     const remotePlayStage = (tile: DesktopCallStageScreenShareTile): RemotePlayStage => ({
-        fullscreen: snapshot.isFullscreen && snapshot.spotlightTileId === tile.id,
-        toggleFullscreen: () => focusFullscreen(tile.id),
+        fullscreen: snapshot.isFullscreen,
+        toggleFullscreen: () => {
+            vm.setSpotlightTileId(tile.id);
+            toggleFullscreen();
+        },
+        session: immersive && snapshot.spotlightTileId === tile.id,
+        openSession: () => {
+            setCallShown(false);
+            vm.setSpotlightTileId(tile.id);
+            if (snapshot.isFullscreen) return;
+            sessionFullscreen.current = true;
+            toggleFullscreen();
+        },
+        showCall: () => {
+            setCallShown(true);
+            if (snapshot.isFullscreen) toggleFullscreen();
+        },
+        closeSession: () => {
+            if (snapshot.isFullscreen) toggleFullscreen();
+        },
         volumePercent: tile.hasStreamAudioVolumeControl
             ? tile.streamAudioMuted
                 ? 0
@@ -1120,17 +1162,46 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
     const remotePlayVm = snapshot.remotePlay;
     // Sharing the computer includes its screen share: only one of the two modes shows as on.
     const sharingComputer = snapshot.shareComputer === "on" || snapshot.shareComputer === "starting";
+    const sessionShare = useSyncExternalStore(remotePlayVm?.subscribe ?? noSubscription, () =>
+        remotePlayVm ? remotePlaySessionShare(remotePlayVm.getSnapshot()) : null,
+    );
+    // Each new game session starts as the game alone.
+    useEffect(() => setCallShown(false), [sessionShare]);
+    // A game being played is the whole window, fullscreen or not, as on the sharer's own screen: no call around it, and
+    // its own controls in the game's menu, until the person asks to see the call.
+    const immersive =
+        !callShown &&
+        !!spotlightShare &&
+        !spotlightShare.local &&
+        (spotlightShare.sharerIdentity ?? spotlightShare.userId) === sessionShare;
+    // Fullscreen that came with joining a game goes with it, also when the sharer ends it or its share stops.
+    useEffect(() => {
+        if (immersive || !sessionFullscreen.current) return;
+        sessionFullscreen.current = false;
+        if (stageRef.current?.matches(":fullscreen")) void vm.toggleFullscreen(stageRef.current);
+    }, [immersive, vm]);
+    // Windowed, the game fills the window from the top layer, above the app around the call, as fullscreen would.
+    const windowedSession = immersive && !snapshot.isFullscreen && !enteringFullscreen;
+    useEffect(() => {
+        const stageElement = stageRef.current;
+        if (!windowedSession || !stageElement || typeof stageElement.showPopover !== "function") return;
+        // The stage can be fullscreen already, before the snapshot says so. Opening it as a popover would throw then,
+        // which takes the whole call down.
+        if (stageElement.matches(":fullscreen")) return;
+        stageElement.popover = "manual";
+        stageElement.showPopover();
+        return () => {
+            if (stageElement.matches(":popover-open")) stageElement.hidePopover();
+            stageElement.removeAttribute("popover");
+        };
+    }, [windowedSession]);
     const tilesShown = !snapshot.fatalError && snapshot.phase !== "ended" && snapshot.phase !== "lobby";
+    // The remote shares whose tiles show their remote play overlay; a game on any other shows apart from its tile.
     const shownShares = tilesShown
         ? (hasSpotlight ? (spotlightShare ? [spotlightShare] : []) : allScreenShares)
               .filter((tile) => !tile.local)
               .map((tile) => tile.sharerIdentity ?? tile.userId)
         : [];
-    const shownSharesKey = shownShares.join("\n");
-    useEffect(() => {
-        if (!remotePlayVm || !shownSharesKey) return;
-        return remotePlayVm.showShares(shownSharesKey.split("\n"));
-    }, [remotePlayVm, shownSharesKey]);
     useEffect(() => {
         if (!remotePlayVm || !popoutWindow) return;
         return remotePlayVm.watchStageWindow(popoutWindow);
@@ -1169,6 +1240,7 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
             }
             data-mini={snapshot.miniMode ? "true" : undefined}
             data-fullscreen={snapshot.isFullscreen || undefined}
+            data-immersive={immersive || undefined}
             data-idle={idle || undefined}
             data-phase={snapshot.phase}
             data-hovered-tile={hoveredTileId ?? undefined}
@@ -1412,7 +1484,7 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
                     fullscreen={snapshot.isFullscreen}
                     onToggleFullscreen={() => {
                         if (!snapshot.isFullscreen) vm.setSpotlightTileId(WATCH_TOGETHER_TILE_ID);
-                        vm.toggleFullscreen(stageRef.current);
+                        toggleFullscreen();
                     }}
                     onFocus={() => vm.setSpotlightTileId(WATCH_TOGETHER_TILE_ID)}
                     onOpenQueue={() => vm.setActiveMenu("watch_together")}
@@ -1864,7 +1936,7 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
                                     ? _t("desktop|call_stage|exit_fullscreen")
                                     : _t("desktop|call_stage|fullscreen")
                             }
-                            onClick={() => vm.toggleFullscreen(stageRef.current)}
+                            onClick={() => toggleFullscreen()}
                         >
                             {snapshot.isFullscreen ? <CollapseIcon /> : <ExpandIcon />}
                         </button>
