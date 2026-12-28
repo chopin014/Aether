@@ -379,6 +379,8 @@ interface Holder extends SignalSender {
     pending?: { session: string; link: PeerLink; timer: SteadyTimer };
     /** Whether a connection attempt is being set up, before it waits for an answer. */
     connecting?: boolean;
+    /** Whether an offer they found too old was sent again at once, so a wrong clock cannot make that go on forever. */
+    askedAgain?: boolean;
     /** Whether they ever answered, meaning they were online. */
     answered: boolean;
     /** Whether the last connection with them could not be opened. */
@@ -624,17 +626,38 @@ export class DownloadTask extends Transfer {
         this.context.changed(this);
     }
 
+    /** Someone who has the files turned out to be online after an attempt that led nowhere: tries them again now. */
+    private tryNow(holder: Holder): void {
+        holder.answered = true;
+        holder.retryAt = 0;
+        holder.failures = 0;
+        this.tick();
+    }
+
+    private isConnectedTo(holder: Holder): boolean {
+        return [...this.sessions].some((session) => holderKey(session.peer) === holderKey(holder));
+    }
+
     /** An answer, decline or "online" from someone who has the files. */
     public async onSignal(from: SignalSender, signal: DirectShareSignal): Promise<void> {
         const holder = this.holders.get(holderKey(from));
         if (!holder) return;
         switch (signal.kind) {
             case "online":
-                // Their device just came online and found an old offer: try again now.
-                holder.answered = true;
-                holder.retryAt = 0;
-                holder.failures = 0;
-                this.tick();
+                // Their device found an offer too old to answer: it just came online, or its clock is off.
+                if (holder.pending?.session === signal.session) {
+                    // That is the offer still waiting here, which they will not answer any more.
+                    clearSteadyTimer(holder.pending.timer);
+                    holder.pending.link.close();
+                    holder.pending = undefined;
+                    holder.answered = true;
+                    if (holder.askedAgain) {
+                        this.retryLater(holder);
+                        return;
+                    }
+                    holder.askedAgain = true;
+                }
+                this.tryNow(holder);
                 return;
             case "decline":
                 if (holder.pending?.session !== signal.session) return;
@@ -652,10 +675,17 @@ export class DownloadTask extends Transfer {
                 return;
             case "answer": {
                 const pending = holder.pending;
+                if (!pending && !holder.connecting && !this.isConnectedTo(holder)) {
+                    // Their answer came after this side stopped waiting for it. They are online, only slow to hear
+                    // from (their homeserver is far behind, say), so ask again now rather than minutes later.
+                    this.tryNow(holder);
+                    return;
+                }
                 if (pending?.session !== signal.session || !signal.sdp) return;
                 clearSteadyTimer(pending.timer);
                 holder.pending = undefined;
                 holder.answered = true;
+                holder.askedAgain = false;
                 try {
                     await pending.link.acceptAnswer(signal.sdp);
                 } catch (error) {

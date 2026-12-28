@@ -10,6 +10,7 @@ import { type DirectShareApi, type DirectShareBundle } from "shared-types";
 import { DirectShareEvent, DirectShareManager } from "./DirectShareManager";
 import { DIRECT_SHARE_HAVE_EVENT_TYPE, DIRECT_SHARE_SIGNAL_TYPE, parseDirectShare } from "./content";
 import { pieceCount, pieceSizeFor } from "./manifest";
+import { type Transfer } from "./Transfer";
 
 const calls = vi.hoisted(() => ({ active: false, emitter: undefined as EventEmitter | undefined }));
 vi.mock("../stores/CallStore", async () => {
@@ -321,6 +322,19 @@ describe("DirectShareManager", () => {
             expect(type).toBe(DIRECT_SHARE_SIGNAL_TYPE);
             expect(devices).toEqual([{ userId: BOB, deviceId: "BOBDEVICE" }]);
             expect(content).toEqual(expect.objectContaining({ kind: "online", session: "session" }));
+        });
+
+        it("answers someone whose clock is off, instead of always taking their request for an old one", async () => {
+            await share();
+            const task = (manager as unknown as { tasks: Map<string, Transfer> }).tasks.values().next().value!;
+            const acceptOffer = vi.spyOn(task, "acceptOffer").mockResolvedValue(true);
+
+            offer(BOB, Date.now() - 60_000);
+            await vi.waitFor(() => expect(client.encryptAndSendToDevice).toHaveBeenCalledTimes(1));
+            expect(acceptOffer).not.toHaveBeenCalled();
+            // Their next request comes at once, and looks just as old.
+            offer(BOB, Date.now() - 60_000);
+            await vi.waitFor(() => expect(acceptOffer).toHaveBeenCalledTimes(1));
         });
 
         it("ignores requests from people outside the room, and ones not encrypted by their sender", async () => {

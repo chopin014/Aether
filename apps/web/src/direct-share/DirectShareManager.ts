@@ -27,6 +27,7 @@ import {
     parseDirectShare,
 } from "./content";
 import { iceServersFor } from "./iceServers";
+import { OfferAge } from "./OfferAge";
 import { PeerLink } from "./PeerLink";
 import { decodeManifest, encodeManifest, type Manifest, manifestDigest, pieceSizeFor } from "./manifest";
 import { type DirectShareSignal, type SignalSender, Signaling } from "./Signaling";
@@ -44,8 +45,6 @@ import { CallStore, CallStoreEvent } from "../stores/CallStore";
 
 const logger = rootLogger.getChild("DirectShare");
 
-/** An offer older than this was sent while this device was offline; it is answered with "online" instead. */
-const STALE_OFFER_MS = 45_000;
 /** How often people looking at a transfer hear about it, at most. */
 const UPDATE_INTERVAL_MS = 250;
 /**
@@ -117,6 +116,7 @@ export class DirectShareManager extends TypedEventEmitter<DirectShareEvent, Hand
     private readonly pendingUpdates = new Set<string>();
     private updateTimer: ReturnType<typeof setTimeout> | undefined;
     private calm = false;
+    private readonly offerAge = new OfferAge();
     private restored: Promise<void> = Promise.resolve();
     /** The share messages of the downloads in {@link WAITING_DOWNLOADS_KEY}. */
     private readonly waiting = new Set<string>();
@@ -659,7 +659,9 @@ export class DirectShareManager extends TypedEventEmitter<DirectShareEvent, Hand
             return;
         }
         const reply = { share: signal.share, room: signal.room, session: signal.session };
-        if (Date.now() - signal.ts > STALE_OFFER_MS) {
+        // Whoever sent an offer that waited here while this device was offline has given up on it; they try again once
+        // they hear this device is online.
+        if (this.offerAge.isStale(`${from.userId}|${from.deviceId}`, signal.ts, Date.now())) {
             await this.signaling?.send(from, { ...reply, kind: "online" });
             return;
         }

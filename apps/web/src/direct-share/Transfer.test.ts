@@ -333,6 +333,69 @@ describe("direct transfers", { timeout: 30_000 }, () => {
         await vi.waitFor(() => expect(task.status.state).toBe("complete"), { timeout: 10_000 });
     });
 
+    it("asks again straight away when an answer comes after it stopped waiting for it", async () => {
+        const network = new Network();
+        const caio = network.add("@caio:hs");
+        const ana = network.add("@ana:hs");
+        const info = await shareFrom(caio, "map.zip", randomBytes(300_000));
+        network.offline.add("@caio:hs");
+
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        const task = download(ana, info, "@caio:hs");
+        task.start();
+        await vi.advanceTimersByTimeAsync(16_000);
+        expect(task.status.state).toBe("waiting");
+
+        network.offline.delete("@caio:hs");
+        await task.onSignal(caio.self, {
+            v: 1,
+            share: info.id,
+            room: "!room",
+            session: "old",
+            kind: "answer",
+            sdp: "late",
+            ts: Date.now(),
+        });
+        vi.useRealTimers();
+        // Well before the 15 seconds until it would have tried again by itself.
+        await vi.waitFor(() => expect(task.status.state).toBe("complete"), { timeout: 5_000 });
+    });
+
+    it("asks again at once, but only once, when its offer looks too old to the device that has the files", async () => {
+        const network = new Network();
+        const caio = network.add("@caio:hs");
+        const ana = network.add("@ana:hs");
+        const info = await shareFrom(caio, "map.zip", randomBytes(300_000));
+        const { receive } = caio;
+        let offers = 0;
+        let tooOld = 1;
+        // Like a device whose clock is ahead: it says it is online instead of answering.
+        caio.receive = async (from, signal) => {
+            offers++;
+            if (offers > tooOld) return receive.call(caio, from, signal);
+            await caio.context.sendSignal(from, {
+                share: signal.share,
+                room: signal.room,
+                session: signal.session,
+                kind: "online",
+            });
+        };
+        const task = download(ana, info, "@caio:hs");
+        task.start();
+        await vi.waitFor(() => expect(task.status.state).toBe("complete"), { timeout: 5_000 });
+        expect(offers).toBe(2);
+
+        // One that never gets past that is not asked over and over.
+        offers = 0;
+        tooOld = Infinity;
+        ana.tasks.clear();
+        const again = download(ana, info, "@caio:hs");
+        again.start();
+        await new Promise((resolve) => setTimeout(resolve, 2_500));
+        expect(offers).toBe(2);
+        again.dispose();
+    });
+
     it("says when the two computers cannot reach each other", async () => {
         const network = new Network();
         const caio = network.add("@caio:hs");
