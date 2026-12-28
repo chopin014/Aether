@@ -332,6 +332,11 @@
                 "other": "%(count)s links"
             },
             "remove": "Remove URL preview"
+        },
+        "link_previews": {
+            "label": "Link previews",
+            "loading": "Making the preview…",
+            "remove": "Send without the preview"
         }
     },
     "desktop": {
@@ -2520,6 +2525,25 @@
             "seek": "Seek",
             "unmute": "Unmute",
             "volume": "Volume"
+        },
+        "link_preview": {
+            "always": "Always",
+            "always_here": "Always show previews in this conversation?",
+            "fewer": "Show fewer",
+            "loading": "Loading the preview…",
+            "more": {
+                "one": "%(count)s more link",
+                "other": "%(count)s more links"
+            },
+            "none_sent": "Sent without a preview",
+            "not_now": "Not now",
+            "play": "Play %(title)s",
+            "show": "Show",
+            "stop": "Stop loading the preview",
+            "unavailable": "No preview for this site",
+            "watch_added": "Added to the call",
+            "watch_failed": "Could not be added",
+            "watch_together": "Watch together"
         }
     },
     "user_menu": {

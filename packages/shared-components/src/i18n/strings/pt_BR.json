@@ -397,6 +397,25 @@
             "send_again": "Reenviar",
             "sending": "Enviando…",
             "sending_progress": "Enviando · %(done)s de %(total)s"
+        },
+        "link_preview": {
+            "always": "Sempre",
+            "always_here": "Mostrar sempre nesta conversa?",
+            "fewer": "Mostrar menos",
+            "loading": "Carregando a prévia…",
+            "more": {
+                "one": "Mais %(count)s link",
+                "other": "Mais %(count)s links"
+            },
+            "none_sent": "Veio sem prévia",
+            "not_now": "Agora não",
+            "play": "Reproduzir %(title)s",
+            "show": "Mostrar",
+            "stop": "Parar de carregar a prévia",
+            "unavailable": "Este site não tem prévia",
+            "watch_added": "Adicionado à chamada",
+            "watch_failed": "Não deu para adicionar",
+            "watch_together": "Assistir juntos"
         }
     },
     "presence_controls": {
@@ -1715,6 +1734,11 @@
             },
             "remove": "Remover %(name)s",
             "view": "Ver %(name)s"
+        },
+        "link_previews": {
+            "label": "Prévias dos links",
+            "loading": "Montando a prévia…",
+            "remove": "Enviar sem a prévia"
         }
     },
     "devtools": {
