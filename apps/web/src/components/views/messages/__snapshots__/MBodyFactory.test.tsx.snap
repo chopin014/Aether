@@ -155,6 +155,7 @@ exports[`MBodyFactory > renderMBody shows the file card for m.file in File 1`] =
         >
           <span
             class="_name"
+            dir="auto"
             title="test-file.txt"
           >
             <span
@@ -287,6 +288,7 @@ exports[`MBodyFactory > renderMBody shows the file card for m.file in Room 1`] =
         >
           <span
             class="_name"
+            dir="auto"
             title="test-file.txt"
           >
             <span

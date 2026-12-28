@@ -14,8 +14,8 @@ export function FileName({ name, className }: { name: string; className?: string
     const extension = fileExtension(name);
     const tail = extension ? Math.min(extension.length + 4, Math.floor(characters.length / 2)) : 0;
     return (
-        <span className={classNames(styles.name, className)} title={name}>
-            {/* Read out, and found by a search, as one name. */}
+        <span className={classNames(styles.name, className)} title={name} dir="auto">
+            {/* What the direction goes by, so the parts keep their order; also read out, and found by a search, as one name. */}
             <span className={styles.wholeName}>{name}</span>
             <span className={styles.nameStart} data-text={characters.slice(0, characters.length - tail).join("")} />
             {tail > 0 && (

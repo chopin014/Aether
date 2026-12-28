@@ -14,6 +14,23 @@ describe("FileCard", () => {
         expect(screen.getByTitle(name).lastElementChild).toHaveAttribute("data-text", "v12.docx");
     });
 
+    it.each([
+        ["report.pdf", "ltr"],
+        ["דוח שנתי.pdf", "rtl"],
+    ])("keeps the parts of %s in order whichever way the app reads", (name, direction) => {
+        for (const dir of ["ltr", "rtl"]) {
+            const { unmount } = render(
+                <div dir={dir}>
+                    <FileCard name={name} status="1 KB" />
+                </div>,
+            );
+            const [, start, end] = [...screen.getByTitle(name).children].map((part) => part.getBoundingClientRect());
+            if (direction === "ltr") expect(start.right).toBeLessThanOrEqual(end.left + 1);
+            else expect(end.right).toBeLessThanOrEqual(start.left + 1);
+            unmount();
+        }
+    });
+
     it("does not split a character in two", () => {
         render(<FileCard name="🪐🌌🪐.zip" status="1 KB" />);
         const [, start, end] = screen.getByTitle("🪐🌌🪐.zip").children;

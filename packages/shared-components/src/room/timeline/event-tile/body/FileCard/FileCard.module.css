@@ -40,7 +40,10 @@
 .name {
     position: relative;
     display: flex;
+    /* As wide as the name, so that one written the other way around still starts where the card does. */
+    width: fit-content;
     min-width: 0;
+    max-width: 100%;
     font: var(--cpd-font-body-md-medium);
     white-space: pre;
 }
