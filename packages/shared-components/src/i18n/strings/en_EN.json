@@ -496,7 +496,6 @@
             "leave_call": "Disconnect",
             "let_others_play": "Let others play",
             "let_others_play_description": "People can ask to use their controller, keyboard or mouse on your computer. You approve each one.",
-            "live_badge": "LIVE",
             "lobby_empty": "No one else is in this voice channel yet.",
             "lobby_in_voice_many": {
                 "one": "%(first)s, %(second)s and %(count)s other are in voice",
@@ -543,6 +542,7 @@
             "sharing_computer": "Sharing computer",
             "sharing_screen": "Sharing screen",
             "show_members": "Show Members",
+            "show_your_stream": "Show your stream",
             "start_stream_btn": "Go Live",
             "stop_sharing": "Stop Streaming",
             "stream_of_user": "%(name)s's Stream",
@@ -558,6 +558,7 @@
             "unmute_stream_audio": "Unmute %(name)s's stream audio",
             "video_only_capture": "This desktop capture shares video only.",
             "waiting_for_media": "Connecting media...",
+            "watch_stream": "Watch %(name)s's stream",
             "your_stream_suffix": "%(name)s (Your Stream)",
             "your_stream_watching": "You are sharing your screen"
         },
@@ -888,6 +889,7 @@
             "recording": "Press a key · Esc to cancel",
             "title": "Keybinds"
         },
+        "live_badge": "LIVE",
         "message_display": {
             "compact": "Compact",
             "compact_description": "Time, name and message share one line, so more of the conversation fits.",
@@ -1786,6 +1788,7 @@
             "connecting": "Connecting…",
             "connection_bad": "Very poor connection",
             "connection_details": "Connection",
+            "connection_live": "%(status)s %(location)s, sharing your screen",
             "connection_metrics_hint": "Ping measures the round trip to the call server, not the full voice delay.",
             "connection_poor": "Poor connection",
             "connection_waiting": "Waiting for connection statistics…",
@@ -1812,6 +1815,7 @@
             "output_options": "Output options",
             "output_volume": "Output volume",
             "participant_deafened": "%(name)s (deafened)",
+            "participant_live": "%(label)s, sharing their screen",
             "participant_muted": "%(name)s (muted)",
             "participant_muted_and_deafened": "%(name)s (muted and deafened)",
             "participant_server_deafened": "%(name)s (deafened by a moderator)",
