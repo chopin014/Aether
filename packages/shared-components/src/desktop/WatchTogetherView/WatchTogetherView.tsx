@@ -84,6 +84,17 @@ export interface WatchTogetherViewSnapshot {
     readonly draft: string;
     readonly adding: boolean;
     readonly addError?: string;
+    /** A playlist is being listed and checked; it can be cancelled. */
+    readonly addingPlaylist?: boolean;
+    /** What adding is doing or did, such as "Checking videos…" or "Added 37 videos"; shown when there is no error. */
+    readonly addStatus?: string;
+    /** The link in the field is a YouTube playlist. */
+    readonly draftPlaylist?: {
+        /** The link opens a video inside the playlist, so the person can pick that video alone. */
+        readonly fromVideo: boolean;
+        /** Adding takes the whole playlist, from that video on; otherwise just the video. */
+        readonly whole: boolean;
+    };
     /** Why this device cannot play the current item. */
     readonly playerError?: string;
     /** For a website: where this person's embedded browser is, compared with the page shared with the call. */
@@ -105,8 +116,15 @@ export interface WatchTogetherViewActions {
     setDraft(text: string): void;
     /** Plays the link in the field now, or adds it to the end of the queue. */
     submitDraft(mode: "play" | "queue"): Promise<void>;
-    /** Takes a pasted link: true when it was playable and was played or queued. */
-    addLink(text: string): boolean;
+    /** Stops adding a playlist that is still being listed or checked. */
+    cancelAdd(): void;
+    /** For a video inside a playlist: whether adding it takes the playlist from that video on, or just the video. */
+    setWholePlaylist(whole: boolean): void;
+    /**
+     * Takes a pasted link: "added" when it was played or queued, "review" when it was put in the panel's field for
+     * the person to confirm, as a whole playlist is, and false when it is not a link the player takes.
+     */
+    addLink(text: string): "added" | "review" | false;
     togglePlaying(): void;
     seek(seconds: number): void;
     setRate(rate: number): void;
@@ -635,6 +653,8 @@ export function WatchTogetherPanel({ vm }: { vm: WatchTogetherViewModel }): JSX.
     const snapshot = useViewModel(vm);
     const inputRef = useRef<HTMLInputElement>(null);
     useEffect(() => inputRef.current?.focus(), []);
+    // Closing the panel hides a playlist's progress, so the playlist is not added out of sight.
+    useEffect(() => () => vm.cancelAdd(), [vm]);
 
     return (
         <div className={styles.panel} data-testid="watch-together-panel">
@@ -668,7 +688,11 @@ export function WatchTogetherPanel({ vm }: { vm: WatchTogetherViewModel }): JSX.
                         aria-describedby="watch-together-link-hint"
                         onChange={(e) => vm.setDraft(e.currentTarget.value)}
                     />
-                    {snapshot.active ? (
+                    {snapshot.addingPlaylist ? (
+                        <button type="button" className={styles.secondaryButton} onClick={() => vm.cancelAdd()}>
+                            {_t("action|cancel")}
+                        </button>
+                    ) : snapshot.active ? (
                         <>
                             <button
                                 type="submit"
@@ -696,16 +720,47 @@ export function WatchTogetherPanel({ vm }: { vm: WatchTogetherViewModel }): JSX.
                         </button>
                     )}
                 </div>
+                {snapshot.draftPlaylist?.fromVideo && (
+                    <div
+                        className={styles.playlistChoice}
+                        role="radiogroup"
+                        aria-label={_t("desktop|watch_together|playlist_choice")}
+                    >
+                        <label className={styles.playlistOption}>
+                            <input
+                                type="radio"
+                                name="watch-together-playlist"
+                                checked={!snapshot.draftPlaylist.whole}
+                                disabled={snapshot.adding}
+                                onChange={() => vm.setWholePlaylist(false)}
+                            />
+                            {_t("desktop|watch_together|playlist_just_video")}
+                        </label>
+                        <label className={styles.playlistOption}>
+                            <input
+                                type="radio"
+                                name="watch-together-playlist"
+                                checked={snapshot.draftPlaylist.whole}
+                                disabled={snapshot.adding}
+                                onChange={() => vm.setWholePlaylist(true)}
+                            />
+                            {_t("desktop|watch_together|playlist_from_video")}
+                        </label>
+                    </div>
+                )}
                 <Text
                     id="watch-together-link-hint"
                     size="xs"
                     className={snapshot.addError ? styles.error : styles.hint}
-                    role={snapshot.addError ? "alert" : undefined}
+                    role={snapshot.addError ? "alert" : snapshot.addStatus ? "status" : undefined}
                 >
                     {snapshot.addError ??
-                        (snapshot.canOpenSites
-                            ? _t("desktop|watch_together|link_hint_sites")
-                            : _t("desktop|watch_together|link_hint"))}
+                        snapshot.addStatus ??
+                        (snapshot.draftPlaylist?.whole
+                            ? _t("desktop|watch_together|playlist_hint")
+                            : snapshot.canOpenSites
+                              ? _t("desktop|watch_together|link_hint_sites")
+                              : _t("desktop|watch_together|link_hint"))}
                 </Text>
             </form>
 

@@ -21,6 +21,7 @@ import type {
 } from "shared-types";
 import type ContentMessages from "../ContentMessages";
 import { type IMatrixClientPeg } from "../MatrixClientPeg";
+import { type SlidingSyncManager } from "../SlidingSyncManager";
 import type ToastStore from "../stores/ToastStore";
 import { type DeviceListener } from "../device-listener";
 import { type PlatformPeg } from "../PlatformPeg";
@@ -71,6 +72,7 @@ type ElectronChannel =
     | "userAccessToken"
     | "homeserverUrl"
     | "serverSupportedVersions"
+    | "mediaSession"
     | "showToast";
 
 declare global {
@@ -89,6 +91,7 @@ declare global {
         mxLoginWithAccessToken: (hsUrl: string, accessToken: string) => Promise<void>;
         mxDispatcher: MatrixDispatcher;
         mxMatrixClientPeg: IMatrixClientPeg;
+        mxSlidingSyncManager: SlidingSyncManager;
         mxReactSdkConfig: DeepReadonly<IConfigOptions>;
 
         // https://docs.microsoft.com/en-us/previous-versions/hh772328(v=vs.85)
@@ -155,6 +158,8 @@ declare global {
         // Settings
         setSettingValue(settingName: string, value: any): Promise<void>;
         getSettingValue(settingName: string): Promise<any>;
+        /** Tells the desktop host the app drew its first screen, so it can show its window. */
+        appContentShown?: () => void;
         // X.509 hardware key IPC
         x509?: X509Api;
         // Homeserver requests without a CORS preflight before each one

@@ -6,13 +6,14 @@ SPDX-License-Identifier: AGPL-3.0-only OR GPL-3.0-only OR LicenseRef-Element-Com
 Please see LICENSE files in the repository root for full details.
 */
 
-import { type Room, type RoomMember } from "matrix-js-sdk/src/matrix";
+import { EventType, type Room, type RoomMember, RoomState } from "matrix-js-sdk/src/matrix";
 import { KnownMembership } from "matrix-js-sdk/src/types";
 import { logger } from "matrix-js-sdk/src/logger";
 
 import SettingsStore from "../settings/SettingsStore";
 import { type SDKContextClass } from "../contexts/SDKContextClass";
 import SdkConfig from "../SdkConfig";
+import { isRoomEncrypted } from "../hooks/useIsEncrypted";
 
 // Regex applied to filter our punctuation in member names before applying sort, to fuzzy it a little
 // matches all ASCII punctuation: !"#$%&'()*+,-./:;<=>?@[\]^_`{|}~
@@ -52,6 +53,44 @@ export class MemberListStore {
         }
         const members = await this.loadMembers(roomId, isCurrent);
         if (isCurrent?.() === false) return { joined: [], invited: [] };
+        return this.arrangeMembers(members, searchQuery);
+    }
+
+    /**
+     * The member list as far as this device knows it, without asking the server. An encrypted room's members are asked
+     * for again in every session, and until the answer comes, this is what the list looked like last time.
+     * @param roomId The room to list the members of
+     * @returns Sorted members, or undefined if this device does not have the whole list.
+     */
+    public async loadKnownMemberList(roomId: string): Promise<Record<"joined" | "invited", RoomMember[]> | undefined> {
+        const room = this.stores.client?.getRoom(roomId);
+        if (!room) return undefined;
+        let members = this.loadMembersInRoom(room);
+        const count = (membership: string): number => members.filter((m) => m.membership === membership).length;
+        if (
+            count(KnownMembership.Join) < room.getJoinedMemberCount() ||
+            count(KnownMembership.Invite) < room.getInvitedMemberCount()
+        ) {
+            const saved = await this.stores.client?.store.getOutOfBandMembers(roomId);
+            if (!saved) return undefined;
+            // The saved ones may be out of date, so they stay out of the room itself, which also decides who new
+            // messages are encrypted for.
+            const state = new RoomState(roomId);
+            state.setStateEvents([
+                ...[EventType.RoomCreate, EventType.RoomPowerLevels].flatMap((type) => {
+                    return room.currentState.getStateEvents(type, "") ?? [];
+                }),
+                ...saved.map(this.stores.client!.getEventMapper()),
+                ...room.currentState.getStateEvents(EventType.RoomMember),
+            ]);
+            members = state.getMembers();
+            members.forEach((member) => (member.user = this.stores.client!.getUser(member.userId) ?? undefined));
+        }
+        return this.arrangeMembers(members);
+    }
+
+    /** Filter and sort members for display. */
+    private arrangeMembers(members: RoomMember[], searchQuery?: string): Record<"joined" | "invited", RoomMember[]> {
         const language = SettingsStore.getValue("language");
         this.collator = new Intl.Collator(language, { sensitivity: "base", ignorePunctuation: false });
         // Filter then sort as it's more efficient than sorting tons of members we will just filter out later.
@@ -153,7 +192,10 @@ export class MemberListStore {
     private async isLazyLoadingEnabled(roomId: string): Promise<boolean> {
         if (this.stores.slidingSyncManager.isActiveFor(this.stores.client)) {
             // only unencrypted rooms use lazy loading
-            return !(await this.stores.client?.getCrypto()?.isEncryptionEnabledInRoom(roomId));
+            const room = this.stores.client?.getRoom(roomId);
+            const crypto = this.stores.client?.getCrypto();
+            if (!crypto) return true;
+            return !(room ? await isRoomEncrypted(room, crypto) : await crypto.isEncryptionEnabledInRoom(roomId));
         }
         return this.stores.client!.hasLazyLoadMembersEnabled();
     }

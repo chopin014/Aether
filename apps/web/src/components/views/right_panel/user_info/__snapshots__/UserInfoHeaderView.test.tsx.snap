@@ -53,7 +53,7 @@ exports[`<UserInfoHeaderView /> > renders custom user identifiers in the header 
         >
           customUserIdentifier
           <button
-            aria-labelledby="react-use-id-1"
+            aria-label="Copy"
             class="_icon-button mx_CopyableText_copyButton"
             data-kind="primary"
             role="button"

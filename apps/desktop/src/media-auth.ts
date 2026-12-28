@@ -45,7 +45,33 @@ function createRendererQuestion<T>(
     };
 }
 
+/** The authenticated address of a legacy media URL. */
+function authenticatedMediaUrl(url: URL): string {
+    return url.href.replace(/\/media\/v3\/(.*)\//, "/client/v1/media/$1/");
+}
+
+/** What media requests need from the page while someone is signed in to a homeserver with authenticated media. */
+interface MediaSession {
+    homeserverUrl: string;
+    accessToken: string;
+}
+
+function readMediaSession(told: unknown): MediaSession | undefined {
+    const { homeserverUrl, accessToken } = (told ?? {}) as Partial<Record<keyof MediaSession, unknown>>;
+    if (typeof homeserverUrl !== "string" || typeof accessToken !== "string" || !accessToken) return undefined;
+    return { homeserverUrl, accessToken };
+}
+
 export function setupMediaAuth(window: BrowserWindow): void {
+    // The page tells its session when it starts, each time its token changes, and when it ends. While it is known no
+    // question is asked, since the page can take long to answer while it draws. As for answers, only the main window
+    // decides where the access token is sent.
+    let mediaSession: MediaSession | undefined;
+    ipcMain.on("mediaSession", (event: IpcMainEvent, told: unknown) => {
+        if (window.isDestroyed() || event.sender !== window.webContents) return;
+        mediaSession = readMediaSession(told);
+    });
+
     // Check for feature support from the server.
     const getSupportedVersions = createRendererQuestion<string[]>(
         window,
@@ -79,13 +105,14 @@ export function setupMediaAuth(window: BrowserWindow): void {
                 return callback({}); // not a URL we care about
             }
 
+            if (mediaSession) return callback({ redirectURL: authenticatedMediaUrl(url) });
+
             const supportedVersions = await getSupportedVersions();
             // We have to check that the access token is truthy otherwise we'd be intercepting pre-login media request too,
             // e.g. those required for SSO button icons.
             const accessToken = await getAccessToken();
             if (supportedVersions.includes("v1.11") && accessToken) {
-                url.href = url.href.replace(/\/media\/v3\/(.*)\//, "/client/v1/media/$1/");
-                return callback({ redirectURL: url.toString() });
+                return callback({ redirectURL: authenticatedMediaUrl(url) });
             } else {
                 return callback({}); // no support == no modification
             }
@@ -110,7 +137,8 @@ export function setupMediaAuth(window: BrowserWindow): void {
             // We don't combine this check with the one above on purpose.
             // We're fetching the homeserver url through IPC and should do so
             // as sparingly as possible.
-            const homeserver = await getHomeserverUrl();
+            const current = mediaSession;
+            const homeserver = current?.homeserverUrl ?? (await getHomeserverUrl());
             const isRequestToHomeServer = homeserver && url.origin === new URL(homeserver).origin;
             if (!isRequestToHomeServer) {
                 return callback({}); // invoke unmodified
@@ -118,7 +146,7 @@ export function setupMediaAuth(window: BrowserWindow): void {
 
             // Only add authorization header to authenticated media URLs. This emulates the service worker
             // behaviour in element-web.
-            const accessToken = await getAccessToken();
+            const accessToken = current?.accessToken ?? (await getAccessToken());
             // `accessToken` can be falsy, but if we're trying to download media without authentication
             // then we should expect failure anyway.
             const headers = { ...req.requestHeaders, Authorization: `Bearer ${accessToken}` };

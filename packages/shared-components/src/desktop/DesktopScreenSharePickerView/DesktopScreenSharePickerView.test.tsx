@@ -36,21 +36,22 @@ function model(overrides: Partial<DesktopScreenSharePickerViewSnapshot> = {}) {
 }
 
 describe("DesktopScreenSharePickerView", () => {
-    it("offers an audio opt-in on supported desktops", () => {
-        const vm = model({ step: "quality", canShareSystemAudio: true });
+    it("offers the share's sound on supported desktops, next to the sources", () => {
+        const vm = model({ canShareSystemAudio: true });
         render(<DesktopScreenSharePickerView vm={vm} />);
-        const checkbox = screen.getByRole("checkbox", { name: "Share System Audio" });
+        const checkbox = screen.getByRole("checkbox", { name: "Share sound" });
         expect(checkbox).not.toBeChecked();
         fireEvent.click(checkbox);
         expect(vm.setQuality).toHaveBeenCalledWith({ includeSystemAudio: true });
         expect(screen.queryByText("Screen audio is unavailable for this capture method.")).not.toBeInTheDocument();
     });
 
-    it("routes source selection and prevents progressing without a selected source", () => {
+    it("routes source selection and prevents sharing without a selected source", () => {
         const vm = model();
         render(<DesktopScreenSharePickerView vm={vm} />);
         expect(screen.getByRole("tab", { name: "Application window" })).toHaveAttribute("aria-selected", "true");
-        expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+        expect(screen.getByRole("button", { name: "Share" })).toBeDisabled();
+        expect(screen.getByRole("button", { name: "Stream quality: 540p · 12 FPS" })).toBeDisabled();
         expect(screen.queryByRole("img", { hidden: true })).not.toBeInTheDocument();
         fireEvent.click(screen.getByRole("button", { name: "Editor" }));
         expect(vm.selectSource).toHaveBeenCalledWith("window:1:0");
@@ -108,14 +109,21 @@ describe("DesktopScreenSharePickerView", () => {
         expect(vm.confirm).not.toHaveBeenCalled();
     });
 
-    it("supports keyboard source tabs and advances only after a source is selected", () => {
+    it("shares a chosen source in one step, with its quality one step aside", () => {
         const source = { id: "window:1:0", name: "Editor", thumbnailURL: "" };
         const vm = model({ selectedSource: source });
         render(<DesktopScreenSharePickerView vm={vm} />);
-        const next = screen.getByRole("button", { name: "Next" });
-        expect(next).toBeEnabled();
-        fireEvent.click(next);
+        const quality = screen.getByRole("button", { name: "Stream quality: 540p · 12 FPS" });
+        expect(quality).toBeEnabled();
+        fireEvent.click(quality);
         expect(vm.next).toHaveBeenCalledOnce();
+        fireEvent.click(screen.getByRole("button", { name: "Share" }));
+        expect(vm.confirm).toHaveBeenCalledOnce();
+    });
+
+    it("supports keyboard source tabs", () => {
+        const vm = model();
+        render(<DesktopScreenSharePickerView vm={vm} />);
         screen.getByRole("tab", { name: "Application window" }).focus();
         fireEvent.keyDown(screen.getByRole("tablist"), { key: "ArrowRight" });
         expect(screen.getByRole("tab", { name: "Entire screen" })).toHaveFocus();

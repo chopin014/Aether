@@ -19,6 +19,7 @@ import { KnownMembership } from "matrix-js-sdk/src/types";
 import { logger } from "matrix-js-sdk/src/logger";
 
 import MatrixClientContext from "../../contexts/MatrixClientContext";
+import { MemberListStore } from "../../stores/MemberListStore";
 import { SDKContext } from "../../contexts/SDKContext";
 import defaultDispatcher from "../../dispatcher/dispatcher";
 import SpaceStore from "../../stores/spaces/SpaceStore";
@@ -266,6 +267,23 @@ describe("useDesktopMemberListViewModel", () => {
         ]);
     });
 
+    it("should not work out the Space again for channels arriving", async () => {
+        const { result, client, room, isRoomInSpace } = setup(true);
+        await waitFor(() => expect(result.current.vm.isLoading).toBe(false));
+        // Read as last worked out: the store tells once the Space's rooms change.
+        for (const call of isRoomInSpace.mock.calls) expect(call[3]).toBe(true);
+        isRoomInSpace.mockClear();
+        act(() => {
+            client.emit(
+                RoomStateEvent.Events,
+                new MatrixEvent({ type: EventType.SpaceParent, room_id: "!other:example.org" }),
+                room.currentState,
+                null,
+            );
+        });
+        expect(isRoomInSpace).not.toHaveBeenCalled();
+    });
+
     it("should use room roles for channels outside the selected Space", async () => {
         const { result, client, spaceStore, space, isRoomInSpace } = setup(true);
         await waitFor(() => expect(result.current.vm.isLoading).toBe(false));
@@ -335,6 +353,29 @@ describe("useDesktopMemberListViewModel", () => {
         await waitFor(() => expect(memberRows(result.current.items).map((row) => row.name)).toEqual(["Bob"]));
         await act(async () => pending.resolve(await original("!channel:example.org", "Ada")));
         expect(memberRows(result.current.items).map((row) => row.name)).toEqual(["Bob"]);
+    });
+
+    it("should show the known members while the list loads, and then the loaded ones", async () => {
+        const pending = Promise.withResolvers<{ joined: RoomMember[]; invited: RoomMember[] }>();
+        const load = vi.spyOn(MemberListStore.prototype, "loadMemberList").mockReturnValue(pending.promise);
+        const { result, ada, bob, cy } = setup();
+        await waitFor(() => expect(result.current.vm.isLoading).toBe(false));
+        expect(result.current.vm.memberCount).toBe(3);
+
+        await act(async () => pending.resolve({ joined: [ada, bob], invited: [] }));
+        await waitFor(() => expect(result.current.vm.memberCount).toBe(2));
+        expect(memberRows(result.current.items).map((row) => row.name)).not.toContain(cy.name);
+        load.mockRestore();
+    });
+
+    it("should not replace the loaded list with the known one when that comes later", async () => {
+        const pending = Promise.withResolvers<{ joined: RoomMember[]; invited: RoomMember[] }>();
+        const known = vi.spyOn(MemberListStore.prototype, "loadKnownMemberList").mockReturnValue(pending.promise);
+        const { result, ada } = setup();
+        await waitFor(() => expect(result.current.vm.memberCount).toBe(3));
+        await act(async () => pending.resolve({ joined: [ada], invited: [] }));
+        expect(result.current.vm.memberCount).toBe(3);
+        known.mockRestore();
     });
 
     it("should leave non-desktop rows untouched and avoid loading Space members", async () => {

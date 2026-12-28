@@ -10,7 +10,7 @@ exports[`WidgetPipView > detects back click action 1`] = `
       class="WidgetPipView-module_header"
     >
       <button
-        aria-labelledby="react-use-id-1"
+        aria-label="Back"
         class="_icon-button_1215g_8"
         data-kind="secondary"
         data-testid="base-card-back-button"
@@ -66,7 +66,7 @@ exports[`WidgetPipView > detects double click triggers back 1`] = `
       class="WidgetPipView-module_header"
     >
       <button
-        aria-labelledby="react-use-id-1"
+        aria-label="Back"
         class="_icon-button_1215g_8"
         data-kind="secondary"
         data-testid="base-card-back-button"
@@ -122,7 +122,7 @@ exports[`WidgetPipView > detects on mouse down for drag 1`] = `
       class="WidgetPipView-module_header"
     >
       <button
-        aria-labelledby="react-use-id-1"
+        aria-label="Back"
         class="_icon-button_1215g_8"
         data-kind="secondary"
         data-testid="base-card-back-button"
@@ -178,7 +178,7 @@ exports[`WidgetPipView > renders 1`] = `
       class="WidgetPipView-module_header"
     >
       <button
-        aria-labelledby="react-use-id-1"
+        aria-label="Back"
         class="_icon-button_1215g_8"
         data-kind="secondary"
         data-testid="base-card-back-button"

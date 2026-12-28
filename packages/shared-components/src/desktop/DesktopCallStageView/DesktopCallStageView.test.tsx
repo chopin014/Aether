@@ -1,6 +1,7 @@
 import React from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@test-utils";
+import userEvent from "@testing-library/user-event";
 
 import type { RemotePlayViewActions, RemotePlayViewSnapshot } from "../RemotePlayView";
 import type { SoundboardViewSnapshot } from "../SoundboardView";
@@ -32,9 +33,7 @@ class TestCallStageViewModel
     public toggleLocalVideo = vi.fn();
     public toggleScreenShare = vi.fn();
     public startScreenShareWithQuality = vi.fn();
-    public shareComputer = vi.fn();
-    public stopSharingComputer = vi.fn();
-    public shareScreenOnly = vi.fn();
+    public setLetOthersPlay = vi.fn();
     public updateScreenShareQuality = vi.fn();
     public dismissScreenShareError = vi.fn();
     public selectAudioInput = vi.fn();
@@ -238,7 +237,6 @@ function makeRemotePlay(overrides: Partial<RemotePlayViewSnapshot> = {}) {
         toggleStatsOverlay: vi.fn(),
         setStreamSettings: vi.fn(),
         attachPicture: vi.fn(),
-        showShares: vi.fn(() => () => {}),
         watchStageWindow: vi.fn(() => () => {}),
         cancelRequest: vi.fn(),
         leaveGame: vi.fn(),
@@ -272,40 +270,40 @@ describe("DesktopCallStageView", () => {
             codecs: ["H264"],
         } as const;
 
-        it("offers to share the computer next to sharing the screen", () => {
-            const vm = new TestCallStageViewModel({ remotePlay: makeRemotePlay(), shareComputer: "off" });
+        it("has one share button, whose options say whether others can play", () => {
+            const vm = new TestCallStageViewModel({ remotePlay: makeRemotePlay(), letOthersPlay: true });
             render(<DesktopCallStageView vm={vm} />);
-            const share = screen.getByRole("button", { name: "Share Your Screen" });
-            const computer = screen.getByRole("button", { name: "Share computer" });
-            // Right after the screen share's own controls, so the two read as a pair.
-            expect(share.parentElement?.nextElementSibling).toBe(computer.parentElement);
-            expect(computer).toHaveAttribute(
-                "title",
-                "Share computer: Let people in this call play and use your computer with you",
+            expect(screen.queryByRole("button", { name: /computer/i })).not.toBeInTheDocument();
+            fireEvent.click(screen.getByRole("button", { name: "Share Your Screen" }));
+            expect(vm.toggleScreenShare).toHaveBeenCalledOnce();
+
+            fireEvent.click(screen.getByRole("button", { name: "Share options" }));
+            const options = screen.getByRole("dialog", { name: "Share options" });
+            const letOthersPlay = within(options).getByRole("switch", { name: /Let others play/ });
+            expect(letOthersPlay).toBeChecked();
+            expect(letOthersPlay).toHaveAccessibleDescription(
+                "People can ask to use their controller, keyboard or mouse on your computer. You approve each one.",
             );
-            expect(computer).toHaveAttribute("aria-pressed", "false");
-            fireEvent.click(computer);
-            expect(vm.shareComputer).toHaveBeenCalledOnce();
+            fireEvent.click(letOthersPlay);
+            expect(vm.setLetOthersPlay).toHaveBeenCalledWith(false);
         });
 
-        it("shows sharing the screen only as its own mode, which can become sharing the computer", () => {
+        it("shows a share that nobody plays as sharing the screen", () => {
             const vm = new TestCallStageViewModel({
                 remotePlay: makeRemotePlay(),
                 shareComputer: "off",
+                letOthersPlay: false,
                 sharingScreen: true,
             });
             render(<DesktopCallStageView vm={vm} />);
             const share = screen.getByRole("button", { name: "Stop Streaming" });
             expect(share).toHaveAttribute("aria-pressed", "true");
             expect(share).toHaveTextContent("Sharing screen");
-            const computer = screen.getByRole("button", { name: "Share computer" });
-            expect(computer).toHaveAttribute("aria-pressed", "false");
-            expect(computer).not.toHaveTextContent("Sharing computer");
-            fireEvent.click(computer);
-            expect(vm.shareComputer).toHaveBeenCalledOnce();
+            fireEvent.click(share);
+            expect(vm.toggleScreenShare).toHaveBeenCalledOnce();
         });
 
-        it("shows sharing the computer as the one mode on, which can go back to sharing the screen only", () => {
+        it("shows a share others can play as sharing the computer", () => {
             const remotePlay = makeRemotePlay({ shareComputer: "on", host: hostOn });
             const own = makeScreenShare({ id: "share-own", userId: "@me:example.org", local: true });
             const vm = new TestCallStageViewModel({
@@ -313,67 +311,182 @@ describe("DesktopCallStageView", () => {
                 sharingScreen: true,
                 remotePlay,
                 shareComputer: "on",
+                letOthersPlay: true,
             });
             render(<DesktopCallStageView vm={vm} />);
             expect(screen.getByText("Your computer")).toBeInTheDocument();
-            const computer = screen.getByRole("button", { name: "Stop sharing computer" });
-            expect(computer).toHaveAttribute("aria-pressed", "true");
-            expect(computer).toHaveTextContent("Sharing computer");
-            const share = screen.getByRole("button", { name: "Share screen only" });
-            expect(share).toHaveAttribute("aria-pressed", "false");
-            expect(share).not.toHaveTextContent("Sharing screen");
+            const share = screen.getByRole("button", { name: "Stop Streaming" });
+            expect(share).toHaveTextContent("Sharing computer");
             fireEvent.click(share);
-            expect(vm.shareScreenOnly).toHaveBeenCalledOnce();
-            expect(vm.toggleScreenShare).not.toHaveBeenCalled();
-            fireEvent.click(computer);
-            expect(vm.stopSharingComputer).toHaveBeenCalledOnce();
+            expect(vm.toggleScreenShare).toHaveBeenCalledOnce();
         });
 
-        it("shows a computer share that is starting as on", () => {
-            const vm = new TestCallStageViewModel({ remotePlay: makeRemotePlay(), shareComputer: "starting" });
+        it("shows a share that is getting ready for players as busy", () => {
+            const vm = new TestCallStageViewModel({
+                remotePlay: makeRemotePlay(),
+                shareComputer: "starting",
+                sharingScreen: true,
+            });
             render(<DesktopCallStageView vm={vm} />);
-            const computer = screen.getByRole("button", { name: "Stop sharing computer" });
-            expect(computer).toHaveAttribute("aria-busy", "true");
+            expect(screen.getByRole("button", { name: "Stop Streaming" })).toHaveAttribute("aria-busy", "true");
+        });
+
+        it("gives a game being played the whole window, fullscreen or not, without the call around it", async () => {
+            const bob = makeScreenShare({ id: "share-bob", sharerIdentity: "@bob:example.org:BOB" });
+            const spotlightOn = (guests: RemotePlayViewSnapshot["guests"]): TestCallStageViewModel =>
+                new TestCallStageViewModel({
+                    screenShares: [bob],
+                    remotePlay: makeRemotePlay({ guests }),
+                    isFullscreen: true,
+                    spotlightTileId: "share-bob",
+                    layoutMode: "spotlight",
+                });
+            const playing = {
+                "@bob:example.org:BOB": {
+                    kind: "playing",
+                    hostName: "Bob",
+                    seat: 2,
+                    status: "applying",
+                    roundTripMs: 20,
+                    controllerConnected: true,
+                    stalled: false,
+                    reconnecting: false,
+                    control: false,
+                    captured: false,
+                    direct: null,
+                },
+            } as const;
+            const vm = spotlightOn(playing);
+            const { unmount } = render(<DesktopCallStageView vm={vm} />);
+            const stage = screen.getByTestId("aether-call-stage");
+            expect(stage).toHaveAttribute("data-immersive");
+            expect(screen.queryByRole("button", { name: "Disconnect" })).not.toBeInTheDocument();
+            expect(screen.getByText("LIVE")).not.toBeVisible();
+            // A click on the game is for the game, not for leaving the spotlight.
+            expect(screen.queryByRole("button", { name: "Screen share from Bob" })).not.toBeInTheDocument();
+            // Windowed, it is still the game alone, with its menu.
+            expect(stage.matches(":popover-open")).toBe(false);
+            act(() => vm.updateSnapshot({ isFullscreen: false }));
+            expect(stage).toHaveAttribute("data-immersive");
+            // Above the app around the call, not only in the call's place.
+            expect(stage.matches(":popover-open")).toBe(true);
+            await userEvent.click(screen.getByRole("button", { name: "Game controls" }));
+            // Asking for the call brings it back around the game.
+            await userEvent.click(screen.getByRole("button", { name: "Show the call" }));
+            expect(stage).not.toHaveAttribute("data-immersive");
+            expect(stage.matches(":popover-open")).toBe(false);
+            expect(screen.getByRole("button", { name: "Disconnect" })).toBeVisible();
+            await userEvent.click(screen.getByRole("button", { name: "Back to the game" }));
+            expect(stage).toHaveAttribute("data-immersive");
+            expect(vm.toggleFullscreen).toHaveBeenCalledWith(stage);
+            unmount();
+
+            // Only watching: the call's controls stay at hand.
+            render(<DesktopCallStageView vm={spotlightOn({})} />);
+            expect(screen.getByTestId("aether-call-stage")).not.toHaveAttribute("data-immersive");
+        });
+
+        describe("with a game in the window", () => {
+            afterEach(() => {
+                // The browser's own functions, which some of these tests stand in for.
+                vi.restoreAllMocks();
+            });
+
+            const playing = (): TestCallStageViewModel =>
+                new TestCallStageViewModel({
+                    screenShares: [makeScreenShare({ id: "share-bob", sharerIdentity: "@bob:example.org:BOB" })],
+                    remotePlay: makeRemotePlay({
+                        guests: {
+                            "@bob:example.org:BOB": {
+                                kind: "playing",
+                                hostName: "Bob",
+                                seat: 2,
+                                status: "applying",
+                                roundTripMs: 20,
+                                controllerConnected: true,
+                                stalled: false,
+                                reconnecting: false,
+                                control: false,
+                                captured: false,
+                                direct: null,
+                            },
+                        },
+                    }),
+                    isFullscreen: false,
+                    spotlightTileId: "share-bob",
+                    layoutMode: "spotlight",
+                });
+
+            it("leaves the top layer before going fullscreen, which the browser would refuse", async () => {
+                const vm = playing();
+                let refuse!: () => void;
+                const openAtRequest: boolean[] = [];
+                vm.toggleFullscreen = vi.fn((element: HTMLElement) => {
+                    openAtRequest.push(element.matches(":popover-open"));
+                    return new Promise<void>((resolve) => (refuse = resolve));
+                });
+                render(<DesktopCallStageView vm={vm} />);
+                const stage = screen.getByTestId("aether-call-stage");
+                expect(stage.matches(":popover-open")).toBe(true);
+                await userEvent.click(screen.getByRole("button", { name: "Game controls" }));
+                await userEvent.click(screen.getByRole("switch", { name: /Fullscreen/ }));
+                expect(openAtRequest).toEqual([false]);
+                // Still out of it while the browser starts fullscreen.
+                expect(stage.matches(":popover-open")).toBe(false);
+                // Refused after all: the game fills the window again.
+                await act(async () => refuse());
+                expect(stage.matches(":popover-open")).toBe(true);
+            });
+
+            it("leaves the fullscreen that joining a game started once the game is over", async () => {
+                const vm = playing();
+                const [identity, state] = Object.entries(vm.getSnapshot().remotePlay!.getSnapshot().guests)[0];
+                const matches = HTMLElement.prototype.matches;
+                vi.spyOn(HTMLElement.prototype, "matches").mockImplementation(function (this: HTMLElement, selector) {
+                    if (selector === ":fullscreen") return vm.getSnapshot().isFullscreen;
+                    return matches.call(this, selector);
+                });
+                vm.toggleFullscreen = vi.fn(() => vm.updateSnapshot({ isFullscreen: !vm.getSnapshot().isFullscreen }));
+                render(<DesktopCallStageView vm={vm} />);
+                await userEvent.click(screen.getByRole("button", { name: "Game controls" }));
+                await userEvent.click(screen.getByRole("button", { name: "Show the call" }));
+                await userEvent.click(screen.getByRole("button", { name: "Back to the game" }));
+                expect(vm.getSnapshot().isFullscreen).toBe(true);
+                // The sharer stops: nothing the guest pressed.
+                act(() => vm.updateSnapshot({ remotePlay: makeRemotePlay({ guests: {} }) }));
+                expect(vm.getSnapshot().isFullscreen).toBe(false);
+
+                // Fullscreen the person chose before the game stays theirs.
+                act(() => vm.updateSnapshot({ isFullscreen: true }));
+                act(() => vm.updateSnapshot({ remotePlay: makeRemotePlay({ guests: { [identity]: state } }) }));
+                act(() => vm.updateSnapshot({ remotePlay: makeRemotePlay({ guests: {} }) }));
+                expect(vm.getSnapshot().isFullscreen).toBe(true);
+            });
+
+            it("keeps the call when the stage is fullscreen before the snapshot says so", () => {
+                const matches = HTMLElement.prototype.matches;
+                vi.spyOn(HTMLElement.prototype, "matches").mockImplementation(function (this: HTMLElement, selector) {
+                    return selector === ":fullscreen" || matches.call(this, selector);
+                });
+                // As the browser does for an element that is already fullscreen.
+                vi.spyOn(HTMLElement.prototype, "showPopover").mockImplementation(() => {
+                    throw new DOMException("This element is already in fullscreen mode", "InvalidStateError");
+                });
+                render(<DesktopCallStageView vm={playing()} />);
+                expect(screen.getByTestId("aether-call-stage")).toHaveAttribute("data-immersive");
+            });
         });
 
         it("is not offered where this device cannot share its computer", () => {
-            const vm = new TestCallStageViewModel({ remotePlay: makeRemotePlay(), shareComputer: "unavailable" });
+            const vm = new TestCallStageViewModel({
+                remotePlay: makeRemotePlay(),
+                shareComputer: "unavailable",
+                activeMenu: "screenshare",
+            });
             render(<DesktopCallStageView vm={vm} />);
-            expect(screen.queryByTestId("call-control-share-computer")).not.toBeInTheDocument();
+            expect(screen.getByRole("switch", { name: /Share sound/ })).toBeInTheDocument();
+            expect(screen.queryByRole("switch", { name: /Let others play/ })).not.toBeInTheDocument();
         });
-    });
-
-    it("tells remote play which games the stage shows, and that none are once it goes", () => {
-        const remotePlay = makeRemotePlay();
-        const hidden: string[][] = [];
-        vi.mocked(remotePlay.showShares).mockImplementation((shares) => () => hidden.push([...shares]));
-        const bob = makeScreenShare({ id: "share-bob", sharerIdentity: "@bob:example.org:BOB" });
-        const carol = makeScreenShare({ id: "share-carol", userId: "@carol:example.org", displayName: "Carol" });
-        const own = makeScreenShare({ id: "share-own", userId: "@me:example.org", local: true });
-        const vm = new TestCallStageViewModel({ screenShares: [bob, carol, own], remotePlay });
-        const { unmount } = render(<DesktopCallStageView vm={vm} />);
-        // In the grid every remote share shows its overlay, named by its sharer's media identity where known.
-        expect(remotePlay.showShares).toHaveBeenLastCalledWith(["@bob:example.org:BOB", "@carol:example.org"]);
-        // With someone else in the spotlight, the shares are only previews.
-        act(() =>
-            vm.updateSnapshot({
-                participants: [makeParticipant()],
-                spotlightTileId: "user-1",
-                layoutMode: "spotlight",
-            }),
-        );
-        expect(hidden).toEqual([["@bob:example.org:BOB", "@carol:example.org"]]);
-        expect(remotePlay.showShares).toHaveBeenCalledTimes(1);
-        act(() => vm.updateSnapshot({ spotlightTileId: "share-carol" }));
-        expect(remotePlay.showShares).toHaveBeenLastCalledWith(["@carol:example.org"]);
-        // An error card takes the stage's place: no game is shown.
-        act(() => vm.updateSnapshot({ fatalError: { code: "lost", title: "", message: "Lost", canReconnect: true } }));
-        expect(hidden.at(-1)).toEqual(["@carol:example.org"]);
-        expect(remotePlay.showShares).toHaveBeenCalledTimes(2);
-        act(() => vm.updateSnapshot({ fatalError: null }));
-        unmount();
-        expect(hidden.at(-1)).toEqual(["@carol:example.org"]);
-        expect(hidden).toHaveLength(3);
     });
 
     it("keeps audio in the main window and opens usable menus in the floating stage", async () => {
@@ -706,9 +819,10 @@ describe("DesktopCallStageView", () => {
     it("disables system audio for the current Electron video-only capture", () => {
         const vm = new TestCallStageViewModel({ activeMenu: "screenshare", canShareSystemAudio: false });
         render(<DesktopCallStageView vm={vm} />);
-        expect(screen.getByRole("checkbox")).toBeDisabled();
-        expect(screen.getByRole("checkbox")).not.toBeChecked();
-        expect(screen.getByText("This desktop capture shares video only.")).toBeVisible();
+        const sound = screen.getByRole("switch", { name: /Share sound/ });
+        expect(sound).toBeDisabled();
+        expect(sound).not.toBeChecked();
+        expect(sound).toHaveAccessibleDescription("This desktop capture shares video only.");
     });
 
     it("shows ended and permission-denied states with working recovery actions", () => {
@@ -747,6 +861,12 @@ describe("DesktopCallStageView", () => {
             screenSharePolicyLimits: { maxResolutionHeight: 540, maxFrameRate: 12, maxBitrate: 750_000 },
         });
         render(<DesktopCallStageView vm={vm} />);
+        // Quality is folded away under a summary of what is chosen.
+        const quality = screen.getByRole("button", { name: /Stream Quality/ });
+        expect(quality.textContent).toContain("540p · 12 FPS · 750 kbps");
+        expect(screen.queryByRole("button", { name: "540p" })).not.toBeInTheDocument();
+        fireEvent.click(quality);
+        expect(quality).toHaveAttribute("aria-expanded", "true");
         for (const name of ["540p", "12 FPS", "750 kbps"]) {
             expect(screen.getByRole("button", { name })).toBeEnabled();
             expect(screen.getByRole("button", { name })).toHaveAttribute("aria-pressed", "true");
@@ -836,10 +956,14 @@ describe("DesktopCallStageView", () => {
     it("applies quality choices and starts or stops sharing through the same menu", () => {
         const vm = new TestCallStageViewModel({ activeMenu: "screenshare" });
         render(<DesktopCallStageView vm={vm} />);
+        // Sound is on unless the person turns it off.
+        const sound = screen.getByRole("switch", { name: /Share sound/ });
+        expect(sound).toBeChecked();
+        fireEvent.click(screen.getByRole("button", { name: /Stream Quality/ }));
         fireEvent.click(screen.getByRole("button", { name: "720p" }));
         fireEvent.click(screen.getByRole("button", { name: "15 FPS" }));
         fireEvent.click(screen.getByRole("button", { name: "1.5 Mbps" }));
-        fireEvent.click(screen.getByRole("checkbox"));
+        fireEvent.click(sound);
         expect(vm.updateScreenShareQuality.mock.calls).toEqual([
             [{ resolutionHeight: 720 }],
             [{ frameRate: 15 }],
@@ -852,7 +976,9 @@ describe("DesktopCallStageView", () => {
         );
         expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
         act(() => vm.updateSnapshot({ activeMenu: "screenshare", sharingScreen: true }));
-        fireEvent.click(screen.getByTestId("screenshare-menu-action-btn"));
+        const stop = screen.getByTestId("screenshare-menu-action-btn");
+        expect(stop).toHaveTextContent("Stop Streaming");
+        fireEvent.click(stop);
         expect(vm.toggleScreenShare).toHaveBeenCalledOnce();
     });
 
@@ -1139,7 +1265,15 @@ describe("Watch together", () => {
             {
                 setDraft: vi.fn(),
                 submitDraft: vi.fn(),
-                addLink: vi.fn((text: string) => text.startsWith("https://youtu.be/")),
+                setWholePlaylist: vi.fn(),
+                cancelAdd: vi.fn(),
+                addLink: vi.fn((text: string) =>
+                    text.startsWith("https://youtu.be/")
+                        ? ("added" as const)
+                        : text.includes("/playlist?")
+                          ? ("review" as const)
+                          : false,
+                ),
                 togglePlaying: vi.fn(),
                 seek: vi.fn(),
                 setRate: vi.fn(),
@@ -1236,5 +1370,16 @@ describe("Watch together", () => {
         stage.appendChild(input);
         paste(input, "https://youtu.be/aqz-KE-bpKQ");
         expect(watchTogether.addLink).toHaveBeenCalledTimes(2);
+    });
+
+    it("opens the panel to confirm a pasted playlist", () => {
+        const watchTogether = makeWatchTogether({ active: false });
+        const vm = new TestCallStageViewModel({ watchTogether });
+        render(<DesktopCallStageView vm={vm} />);
+        const stage = screen.getByTestId("aether-call-stage");
+        expect(paste(stage, "https://youtu.be/aqz-KE-bpKQ").defaultPrevented).toBe(true);
+        expect(vm.setActiveMenu).not.toHaveBeenCalled();
+        expect(paste(stage, "https://www.youtube.com/playlist?list=PL123").defaultPrevented).toBe(true);
+        expect(vm.setActiveMenu).toHaveBeenCalledWith("watch_together");
     });
 });

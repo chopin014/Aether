@@ -183,7 +183,7 @@ test.describe("Event List Summary", () => {
                 }),
             ).toBeVisible();
 
-            await expect(page.locator('div[aria-label="3 members"]')).toBeVisible();
+            await expect(page.locator(".mx_RoomHeader_members")).toHaveText("3");
 
             await replaceBotIds(page, bot, bot2);
             await expect(page.locator(".mx_RoomView_timeline")).toMatchScreenshot(
@@ -253,7 +253,7 @@ test.describe("Event List Summary", () => {
                 }),
             ).toBeVisible();
 
-            await expect(page.locator('div[aria-label="3 members"]')).toBeVisible();
+            await expect(page.locator(".mx_RoomHeader_members")).toHaveText("3");
 
             await replaceBotIds(page, bot, bot2);
             await expect(page.locator(".mx_RoomView_timeline")).toMatchScreenshot(

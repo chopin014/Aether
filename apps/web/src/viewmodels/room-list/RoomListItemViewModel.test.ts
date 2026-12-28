@@ -40,6 +40,7 @@ import { CallStore, CallStoreEvent } from "../../stores/CallStore";
 import { CallEvent, ConnectionState, ElementCall, NO_SCREEN_SHARE, type Call } from "../../models/Call";
 import { emptyCallConnectionStats } from "../../models/CallConnectionStats";
 import { RoomListItemViewModel } from "./RoomListItemViewModel";
+import { SlidingSyncManager } from "../../SlidingSyncManager";
 import * as RoomNotifs from "../../RoomNotifs";
 import { RoomNotifState as ElementRoomNotifState } from "../../RoomNotifs";
 import { PROPERTY_UPDATED } from "../../stores/local-echo/GenericEchoChamber";
@@ -568,6 +569,85 @@ describe("RoomListItemViewModel", () => {
         expect(viewModel.getSnapshot().callParticipants?.[0]).toMatchObject({ isScreenSharing: true });
     });
 
+    it("marks who is in a voice channel as unconfirmed until the server sends the room", () => {
+        const getValue = vi.mocked(SettingsStore.getValue).getMockImplementation()!;
+        vi.mocked(SettingsStore.getValue).mockImplementation((setting, ...args) =>
+            setting === "feature_desktop_shell" ? true : getValue(setting, ...args),
+        );
+        vi.spyOn(room, "isCallRoom").mockReturnValue(true);
+        const alice = new RoomMember(room.roomId, "@alice:server");
+        alice.name = "Alice";
+        const call = Object.assign(new EventEmitter(), {
+            participants: new Map([[alice, new Set(["ALICE"])]]),
+            participantsKnown: true,
+            callType: CallType.Voice,
+            speakingUserIds: new Set<string>(),
+            soundboardUserIds: new Set<string>(),
+            voiceStates: new Map<string, VoiceState>(),
+        });
+        vi.mocked(CallStore.instance.getCall).mockReturnValue(call as unknown as Call);
+        const slidingSync = SlidingSyncManager.instance;
+        vi.spyOn(slidingSync, "isActiveFor").mockReturnValue(true);
+        const hasLiveData = vi.spyOn(slidingSync, "hasLiveData").mockReturnValue(false);
+        let arrived: (() => void) | undefined;
+        vi.spyOn(slidingSync, "onArrivalChange").mockImplementation((listener) => {
+            arrived = listener;
+            return () => true;
+        });
+
+        // Restored from what an earlier session saved: Alice is shown as the last one known.
+        viewModel = new RoomListItemViewModel({ room, client: matrixClient, isServerChannel: true });
+        expect(viewModel.getSnapshot()).toMatchObject({
+            callPresencePending: true,
+            callParticipants: [expect.objectContaining({ name: "Alice" })],
+        });
+
+        hasLiveData.mockReturnValue(true);
+        arrived!();
+        expect(viewModel.getSnapshot().callPresencePending).toBe(false);
+
+        // A replaced connection has sent nothing yet.
+        hasLiveData.mockReturnValue(false);
+        arrived!();
+        expect(viewModel.getSnapshot().callPresencePending).toBe(true);
+    });
+
+    it("marks a voice channel's people as unconfirmed while its call is still finding out who is in it", () => {
+        const getValue = vi.mocked(SettingsStore.getValue).getMockImplementation()!;
+        vi.mocked(SettingsStore.getValue).mockImplementation((setting, ...args) =>
+            setting === "feature_desktop_shell" ? true : getValue(setting, ...args),
+        );
+        vi.spyOn(room, "isCallRoom").mockReturnValue(true);
+        const alice = new RoomMember(room.roomId, "@alice:server");
+        const bob = new RoomMember(room.roomId, "@bob:server");
+        const call = Object.assign(new EventEmitter(), {
+            participants: new Map([[alice, new Set(["ALICE"])]]),
+            participantsKnown: false,
+            callType: CallType.Voice,
+            speakingUserIds: new Set<string>(),
+            soundboardUserIds: new Set<string>(),
+            voiceStates: new Map<string, VoiceState>(),
+        });
+        vi.mocked(CallStore.instance.getCall).mockReturnValue(call as unknown as Call);
+        viewModel = new RoomListItemViewModel({ room, client: matrixClient, isServerChannel: true });
+        expect(viewModel.getSnapshot().callPresencePending).toBe(true);
+
+        // Bob's membership arrived: he is listed as the call stops loading.
+        call.participants = new Map([
+            [alice, new Set(["ALICE"])],
+            [bob, new Set(["BOB"])],
+        ]);
+        call.participantsKnown = true;
+        call.emit(CallEvent.ParticipantsKnown, true);
+        expect(viewModel.getSnapshot()).toMatchObject({
+            callPresencePending: false,
+            callParticipants: [
+                expect.objectContaining({ userId: alice.userId }),
+                expect.objectContaining({ userId: bob.userId }),
+            ],
+        });
+    });
+
     it("marks participants a moderator muted or deafened in the server, and follows changes", () => {
         const getValue = vi.mocked(SettingsStore.getValue).getMockImplementation()!;
         vi.mocked(SettingsStore.getValue).mockImplementation((setting, ...args) =>
@@ -651,6 +731,7 @@ describe("RoomListItemViewModel", () => {
         // A call as the store sees it, with Element Call's own state getters and nothing behind them.
         const call = Object.defineProperties(Object.create(ElementCall.prototype), {
             participants: { value: new Map(), writable: true },
+            participantsKnown: { value: true },
             callType: { value: CallType.Voice },
             speakingUserIds: { value: new Set<string>() },
             soundboardUserIds: { value: new Set<string>() },
@@ -875,6 +956,31 @@ describe("RoomListItemViewModel", () => {
             viewModel = new RoomListItemViewModel({ room, client: matrixClient, isServerChannel: true });
             expect(viewModel.getSnapshot().channelKind).toBe(kind);
         });
+
+        it.each([
+            [false, true, true, true, true],
+            [true, true, true, true, false],
+            [false, false, true, true, false],
+            // A call room outside a server's channel list, or without the desktop shell, still waits for the click.
+            [true, true, false, true, false],
+            [true, true, true, false, false],
+        ] as const)(
+            "opens on press only for rooms that are not calls, while the setting is on " +
+                "(call: %s, setting: %s, server channel: %s, desktop shell: %s)",
+            (isCall, setting, isServerChannel, desktopShell, opensOnPress) => {
+                const getValue = vi.mocked(SettingsStore.getValue).getMockImplementation()!;
+                vi.mocked(SettingsStore.getValue).mockImplementation((name, ...args) =>
+                    name === "feature_desktop_shell"
+                        ? desktopShell
+                        : name === "feature_open_on_press"
+                          ? setting
+                          : getValue(name, ...args),
+                );
+                vi.spyOn(room, "isCallRoom").mockReturnValue(isCall);
+                viewModel = new RoomListItemViewModel({ room, client: matrixClient, isServerChannel });
+                expect(viewModel.getSnapshot().opensOnPress).toBe(opensOnPress);
+            },
+        );
 
         it.each([
             [true, 1],

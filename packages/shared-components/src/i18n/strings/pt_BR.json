@@ -1249,6 +1249,7 @@
             "participants": "Pessoas em %(roomName)s",
             "ping_history": "Ping recente",
             "ping_value": "%(value)s ms",
+            "presence_pending": "Verificando quem está aqui",
             "reconnecting": "Reconectando…",
             "server_deafened": "Áudio desativado por um moderador",
             "server_muted": "Silenciado por um moderador",

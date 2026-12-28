@@ -12,7 +12,7 @@ exports[`<Users /> > should render a single device - signed by owner 1`] = `
         >
           User ID: @alice:example.com
           <button
-            aria-labelledby="react-use-id-1"
+            aria-label="Copy"
             class="_icon-button mx_CopyableText_copyButton"
             data-kind="primary"
             role="button"
@@ -47,7 +47,7 @@ exports[`<Users /> > should render a single device - signed by owner 1`] = `
         >
           Device ID: SIGNED
           <button
-            aria-labelledby="react-use-id-2"
+            aria-label="Copy"
             class="_icon-button mx_CopyableText_copyButton"
             data-kind="primary"
             role="button"
@@ -114,7 +114,7 @@ exports[`<Users /> > should render a single device - signed by owner 1`] = `
             >
               ed25519: an_ed25519_public_key
               <button
-                aria-labelledby="react-use-id-3"
+                aria-label="Copy"
                 class="_icon-button mx_CopyableText_copyButton"
                 data-kind="primary"
                 role="button"
@@ -149,7 +149,7 @@ exports[`<Users /> > should render a single device - signed by owner 1`] = `
             >
               curve25519: a_curve25519_public_key
               <button
-                aria-labelledby="react-use-id-4"
+                aria-label="Copy"
                 class="_icon-button mx_CopyableText_copyButton"
                 data-kind="primary"
                 role="button"
@@ -207,7 +207,7 @@ exports[`<Users /> > should render a single device - unsigned 1`] = `
         >
           User ID: @alice:example.com
           <button
-            aria-labelledby="react-use-id-1"
+            aria-label="Copy"
             class="_icon-button mx_CopyableText_copyButton"
             data-kind="primary"
             role="button"
@@ -242,7 +242,7 @@ exports[`<Users /> > should render a single device - unsigned 1`] = `
         >
           Device ID: UNSIGNED
           <button
-            aria-labelledby="react-use-id-2"
+            aria-label="Copy"
             class="_icon-button mx_CopyableText_copyButton"
             data-kind="primary"
             role="button"
@@ -309,7 +309,7 @@ exports[`<Users /> > should render a single device - unsigned 1`] = `
             >
               ed25519: an_ed25519_public_key
               <button
-                aria-labelledby="react-use-id-3"
+                aria-label="Copy"
                 class="_icon-button mx_CopyableText_copyButton"
                 data-kind="primary"
                 role="button"
@@ -344,7 +344,7 @@ exports[`<Users /> > should render a single device - unsigned 1`] = `
             >
               curve25519: a_curve25519_public_key
               <button
-                aria-labelledby="react-use-id-4"
+                aria-label="Copy"
                 class="_icon-button mx_CopyableText_copyButton"
                 data-kind="primary"
                 role="button"
@@ -402,7 +402,7 @@ exports[`<Users /> > should render a single device - verified by cross-signing 1
         >
           User ID: @alice:example.com
           <button
-            aria-labelledby="react-use-id-1"
+            aria-label="Copy"
             class="_icon-button mx_CopyableText_copyButton"
             data-kind="primary"
             role="button"
@@ -437,7 +437,7 @@ exports[`<Users /> > should render a single device - verified by cross-signing 1
         >
           Device ID: VERIFIED
           <button
-            aria-labelledby="react-use-id-2"
+            aria-label="Copy"
             class="_icon-button mx_CopyableText_copyButton"
             data-kind="primary"
             role="button"
@@ -506,7 +506,7 @@ exports[`<Users /> > should render a single device - verified by cross-signing 1
             >
               ed25519: an_ed25519_public_key
               <button
-                aria-labelledby="react-use-id-3"
+                aria-label="Copy"
                 class="_icon-button mx_CopyableText_copyButton"
                 data-kind="primary"
                 role="button"
@@ -541,7 +541,7 @@ exports[`<Users /> > should render a single device - verified by cross-signing 1
             >
               curve25519: a_curve25519_public_key
               <button
-                aria-labelledby="react-use-id-4"
+                aria-label="Copy"
                 class="_icon-button mx_CopyableText_copyButton"
                 data-kind="primary"
                 role="button"
@@ -599,7 +599,7 @@ exports[`<Users /> > should render a single user 1`] = `
         >
           User ID: @alice:example.com
           <button
-            aria-labelledby="react-use-id-1"
+            aria-label="Copy"
             class="_icon-button mx_CopyableText_copyButton"
             data-kind="primary"
             role="button"

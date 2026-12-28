@@ -5,7 +5,6 @@ exports[`PlayPauseButton > renders the button in default state 1`] = `
   <button
     aria-disabled="false"
     aria-label="Play"
-    aria-labelledby="react-use-id-1"
     class="_icon-button_1215g_8 PlayPauseButton-module_button"
     data-kind="primary"
     role="button"
@@ -37,7 +36,6 @@ exports[`PlayPauseButton > renders the button in disabled state 1`] = `
   <button
     aria-disabled="true"
     aria-label="Play"
-    aria-labelledby="react-use-id-1"
     class="_icon-button_1215g_8 PlayPauseButton-module_button"
     data-kind="primary"
     role="button"
@@ -69,7 +67,6 @@ exports[`PlayPauseButton > renders the button in playing state 1`] = `
   <button
     aria-disabled="false"
     aria-label="Pause"
-    aria-labelledby="react-use-id-1"
     class="_icon-button_1215g_8 PlayPauseButton-module_button"
     data-kind="primary"
     role="button"

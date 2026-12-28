@@ -962,6 +962,10 @@ describe("ImageBodyViewModel", () => {
         const imageRefWithRect = {
             current: {
                 getBoundingClientRect: () => clientRect,
+                complete: true,
+                naturalWidth: 800,
+                naturalHeight: 600,
+                src: "https://server/thumb.png",
             },
         } as RefObject<HTMLImageElement>;
         const vm = createVm({
@@ -990,6 +994,7 @@ describe("ImageBodyViewModel", () => {
                     positionX: 10,
                     positionY: 20,
                 },
+                preview: { src: "https://server/thumb.png", width: 800, height: 600 },
             }),
             "mx_Dialog_lightbox",
             undefined,

@@ -24,6 +24,11 @@ export interface DirectShareSignal {
     kind: "offer" | "answer" | "decline" | "online";
     sdp?: string;
     reason?: "stopped" | "busy" | "changed";
+    /**
+     * On an offer sent because the last one was answered with "online": the session of that last one. It proves this
+     * one is fresh, whatever the two clocks say.
+     */
+    replaces?: string;
     /** When it was sent, by the sender's clock. */
     ts: number;
 }
@@ -47,6 +52,7 @@ function isSignal(content: unknown): content is DirectShareSignal {
             signal.kind === "answer" ||
             signal.kind === "decline" ||
             signal.kind === "online") &&
+        (signal.replaces === undefined || typeof signal.replaces === "string") &&
         (signal.sdp === undefined || (typeof signal.sdp === "string" && signal.sdp.length < 64 * 1024))
     );
 }
