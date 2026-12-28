@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
 
-import { decodeText, filePeekKind, FilePeekSource, MAX_PEEK_LINES, parseTable } from "./filePeek";
+import { decodeText, filePeekKind, FilePeekSource, MAX_PEEK_LINES, MAX_PEEK_SIZE, parseTable } from "./filePeek";
 
 const bytes = (...values: number[]): ArrayBuffer => new Uint8Array(values).buffer;
 
@@ -74,6 +74,15 @@ describe("FilePeekSource", () => {
         expect(new FilePeekSource("text", "a.txt", "\n").isEmpty).toBe(true);
         expect(new FilePeekSource("text", "a.txt", "um").hasMore).toBe(false);
         expect(new FilePeekSource("text", "a.txt", "palavra ".repeat(60)).hasMore).toBe(true);
+    });
+
+    it("is quick about a file of nothing but line breaks", () => {
+        const start = performance.now();
+        const peek = new FilePeekSource("text", "a.txt", `${"\n".repeat(MAX_PEEK_SIZE - 1)}x`);
+        expect(peek.count).toBe(MAX_PEEK_SIZE);
+        // It took almost three seconds with a pattern that ends at the end of the text.
+        expect(performance.now() - start).toBeLessThan(500);
+        expect(new FilePeekSource("text", "a.txt", "\n\n\n").isEmpty).toBe(true);
     });
 
     it("stops at a number of lines in a long file", async () => {

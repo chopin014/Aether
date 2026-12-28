@@ -182,8 +182,11 @@ export class FilePeekSource {
             return;
         }
         // The line break at the end of the last line does not start another one.
-        const body = text.replace(/\r\n?/g, "\n").replace(/\n+$/, "");
-        this.lines = body ? body.split("\n") : [];
+        const body = text.replace(/\r\n?/g, "\n");
+        // Not with a pattern: one that ends at the end of the text takes seconds on a file of nothing but line breaks.
+        let end = body.length;
+        while (body[end - 1] === "\n") end--;
+        this.lines = end ? body.slice(0, end).split("\n") : [];
     }
 
     /** How many lines of text, or rows below the names of the columns, it has. */
