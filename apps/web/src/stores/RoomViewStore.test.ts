@@ -821,6 +821,27 @@ describe("RoomViewStore", function () {
             expect(roomViewStore.getRoomId()).toBe(roomId);
         });
 
+        it("opens the room of the call the user is in within the dispatch", async () => {
+            const { oldCall } = prepareSwitch();
+            await roomViewStore.viewRoom({
+                action: Action.ViewRoom,
+                room_id: roomId,
+                view_call: false,
+                metricsTrigger: undefined,
+            });
+            expect(roomViewStore.getRoomId()).toBe(roomId);
+
+            // The room view takes its room from the store as it mounts, which may be right after the dispatch.
+            dis.dispatch<ViewRoomPayload>(
+                { action: Action.ViewRoom, room_id: roomId2, view_call: true, metricsTrigger: undefined },
+                true,
+            );
+            expect(roomViewStore.getRoomId()).toBe(roomId2);
+            expect(roomViewStore.isViewingCall()).toBe(true);
+            expect(oldCall.presented).toBe(true);
+            expect(oldCall.disconnect).not.toHaveBeenCalled();
+        });
+
         it("switches without asking when the user answers a ring", async () => {
             const { oldCall, newCall } = prepareSwitch();
             await roomViewStore.viewRoom({
