@@ -28,10 +28,7 @@ function rows(events: MatrixEvent[], continuation = true): TimelineItem[] {
 
 const none = (): boolean => false;
 
-function placesOf(
-    items: TimelineItem[],
-    hasFooter: (event: MatrixEvent) => boolean = none,
-): Array<string | undefined> {
+function placesOf(items: TimelineItem[], hasFooter: (event: MatrixEvent) => boolean = none): Array<string | undefined> {
     const runs = fileRunsOf(items, hasFooter);
     return items.map((item) => (item.kind === "event" ? runs.get(item.event as MatrixEvent)?.place : undefined));
 }
