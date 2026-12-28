@@ -153,6 +153,9 @@ export function UserMenuView({ vm, className, presentation = "rail", voiceActivi
     } = useViewModel(vm);
     const { translate: _t } = useI18n();
     const isDock = presentation === "dock";
+    // The rail hangs the status emoji below the avatar. The dock row has no height for that, and the taller wrapper
+    // stretched the round voice ring into an oval, so there the status is written under the name instead.
+    const railStatus = isDock ? undefined : userStatus;
     const trigger = (
         <button
             className={classNames(styles.triggerButton, { [styles.dockTrigger]: isDock })}
@@ -167,11 +170,11 @@ export function UserMenuView({ vm, className, presentation = "rail", voiceActivi
                     // The dock's identity is a little larger than the rail's avatar.
                     size={isDock ? "38px" : "36px"}
                     src={avatarUrl}
-                    className={userStatus ? styles.avatarWithStatus : undefined}
+                    className={railStatus ? styles.avatarWithStatus : undefined}
                 />
-                {userStatus && (
+                {railStatus && (
                     <Text as="div" className={styles.iconStatusEmoji}>
-                        {userStatus.emoji}
+                        {railStatus.emoji}
                     </Text>
                 )}
                 {isDock && presence && <PresenceSummaryView vm={presence} compact />}
@@ -181,11 +184,17 @@ export function UserMenuView({ vm, className, presentation = "rail", voiceActivi
                     <Text as="span" size="sm" weight="semibold" className={styles.dockName}>
                         {displayName}
                     </Text>
-                    {presence ? (
+                    {userStatus || presence ? (
                         <span className={styles.secondaryLine}>
-                            <span className={styles.dockStatus}>
-                                <PresenceSummaryView vm={presence} />
-                            </span>
+                            {userStatus ? (
+                                <Text as="span" size="xs" className={styles.dockStatus}>
+                                    {userStatus.emoji} {userStatus.text}
+                                </Text>
+                            ) : (
+                                <span className={styles.dockStatus}>
+                                    {presence && <PresenceSummaryView vm={presence} />}
+                                </span>
+                            )}
                             <Text as="span" size="xs" className={styles.dockMatrixId}>
                                 {userId}
                             </Text>
