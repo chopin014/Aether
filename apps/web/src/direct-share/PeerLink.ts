@@ -1,4 +1,5 @@
 import { decodeFrame, encodeFrame, FRAME_HEADER, type Frame, MAX_FRAME_DATA } from "./wire";
+import { clearSteadyTimer, setSteadyTimeout, type SteadyTimer } from "../utils/steadyTimers";
 
 /** How long ICE candidates are gathered before an offer or answer is sent with what was found. */
 const GATHER_TIMEOUT_MS = 2_500;
@@ -31,8 +32,8 @@ export interface PeerLinkHandlers {
 export class PeerLink {
     private readonly pc: RTCPeerConnection;
     private readonly channel: RTCDataChannel;
-    private connectTimer: ReturnType<typeof setTimeout> | undefined;
-    private graceTimer: ReturnType<typeof setTimeout> | undefined;
+    private connectTimer: SteadyTimer | undefined;
+    private graceTimer: SteadyTimer | undefined;
     private opened = false;
     private closedWith: PeerLinkCloseReason | undefined;
     private drainWaiters: Array<() => void> = [];
@@ -46,7 +47,7 @@ export class PeerLink {
         this.channel.bufferedAmountLowThreshold = 256 * 1024;
         this.channel.onopen = (): void => {
             this.opened = true;
-            clearTimeout(this.connectTimer);
+            clearSteadyTimer(this.connectTimer);
             this.handlers.onOpen?.();
         };
         this.channel.onclose = (): void => this.close(this.opened ? "lost" : "unreachable");
@@ -63,13 +64,13 @@ export class PeerLink {
                     break;
                 case "disconnected":
                     // Often comes back by itself; give it a moment before giving up on it.
-                    clearTimeout(this.graceTimer);
-                    this.graceTimer = setTimeout(() => {
+                    clearSteadyTimer(this.graceTimer);
+                    this.graceTimer = setSteadyTimeout(() => {
                         if (this.pc.connectionState !== "connected") this.close("lost");
                     }, RECONNECT_GRACE_MS);
                     break;
                 case "connected":
-                    clearTimeout(this.graceTimer);
+                    clearSteadyTimer(this.graceTimer);
                     break;
             }
         };
@@ -85,10 +86,10 @@ export class PeerLink {
     private gathered(): Promise<void> {
         if (this.pc.iceGatheringState === "complete") return Promise.resolve();
         return new Promise((resolve) => {
-            const timer = setTimeout(done, GATHER_TIMEOUT_MS);
+            const timer = setSteadyTimeout(done, GATHER_TIMEOUT_MS);
             const pc = this.pc;
             function done(): void {
-                clearTimeout(timer);
+                clearSteadyTimer(timer);
                 pc.removeEventListener("icegatheringstatechange", check);
                 resolve();
             }
@@ -100,8 +101,8 @@ export class PeerLink {
     }
 
     private startConnectTimer(): void {
-        clearTimeout(this.connectTimer);
-        this.connectTimer = setTimeout(() => {
+        clearSteadyTimer(this.connectTimer);
+        this.connectTimer = setSteadyTimeout(() => {
             if (!this.opened) this.close("unreachable");
         }, CONNECT_TIMEOUT_MS);
     }
@@ -135,7 +136,6 @@ export class PeerLink {
         return this.closedWith !== undefined;
     }
 
-    /** Bytes queued to send. */
     /**
      * The most piece data one frame may carry: as much as the other side accepts in one message, up to 256 KiB, as
      * bigger messages move noticeably faster.
@@ -146,6 +146,7 @@ export class PeerLink {
         return Math.max(size - FRAME_HEADER, MAX_FRAME_DATA);
     }
 
+    /** Bytes queued to send. */
     public get bufferedAmount(): number {
         return this.channel.readyState === "open" ? this.channel.bufferedAmount : 0;
     }
@@ -197,8 +198,8 @@ export class PeerLink {
     public close(reason: PeerLinkCloseReason = "closed"): void {
         if (this.closedWith !== undefined) return;
         this.closedWith = reason;
-        clearTimeout(this.connectTimer);
-        clearTimeout(this.graceTimer);
+        clearSteadyTimer(this.connectTimer);
+        clearSteadyTimer(this.graceTimer);
         this.wakeDrainWaiters();
         this.channel.onclose = null;
         this.channel.onmessage = null;

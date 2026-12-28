@@ -197,6 +197,11 @@ export class RoomListItemViewModel
         // Moderators mute people in the server's state, not the channel's.
         if (initialItem.channelKind === "voice") {
             this.disposables.track(onServerVoiceMutesChanged(props.client, this.onVoiceActivityChanged));
+            // Who is in the channel is confirmed once the server sends the room, and again after a new connection.
+            const stopWatchingArrivals = SlidingSyncManager.instance.onArrivalChange(this.onCallPresenceMaybeConfirmed);
+            this.disposables.track(() => {
+                stopWatchingArrivals();
+            });
         }
 
         // Rebuild the available sections when their order changes or when one is created/renamed/removed
@@ -275,6 +280,13 @@ export class RoomListItemViewModel
         this.updateItem();
     };
 
+    private readonly onCallPresenceMaybeConfirmed = (): void => {
+        if (this.snapshot.current.channelKind !== "voice") return;
+        const pending = RoomListItemViewModel.callPresencePending(this.props.room, this.props.client, this.currentCall);
+        // Confirmed people replace the last ones known: read them afresh, with the flag.
+        if (pending !== this.snapshot.current.callPresencePending) this.updateItem();
+    };
+
     private onCallParticipantsChanged = (): void => {
         if (this.snapshot.current.channelKind === "voice") {
             this.updateItem();
@@ -318,9 +330,9 @@ export class RoomListItemViewModel
     }
 
     /**
-     * Whether a call participant is talking, muted or deafened, and whether this user muted them for themselves.
-     * While we are in the call it says so itself; from outside it, mute and deafen come from what the participant's
-     * devices have published to the room.
+     * Whether a call participant is talking, muted, deafened or sharing their screen, and whether this user muted them
+     * for themselves. While we are in the call it says so itself; from outside it, mute, deafen and screen sharing
+     * come from what the participant's devices have published to the room.
      */
     private static voiceActivityOf(
         client: MatrixClient,
@@ -336,10 +348,17 @@ export class RoomListItemViewModel
         isLocallyMuted: boolean;
         isServerMuted: boolean;
         isServerDeafened: boolean;
+        isScreenSharing: boolean;
     } {
-        const voiceState = call?.connected
-            ? call.voiceStates.get(userId)
-            : getPublishedVoiceState(room, userId, deviceIds);
+        const published = call?.connected
+            ? undefined
+            : getPublishedVoiceState(room, userId, deviceIds, (deviceId) => call?.deviceJoinedAt(userId, deviceId));
+        const voiceState = call?.connected ? call.voiceStates.get(userId) : published;
+        // In the call, the user's own share from another device is one of the call's remote shares.
+        const isScreenSharing = call?.connected
+            ? (userId === client.getUserId() && call.screenShare.sharing) ||
+              call.screenShare.remoteSharerIds.includes(userId)
+            : (published?.screensharing ?? false);
         const serverMute = getServerVoiceMute(client, room.roomId, userId);
         return {
             isServerMuted: serverMute.muted,
@@ -349,6 +368,7 @@ export class RoomListItemViewModel
             isMuted: voiceState?.muted ?? false,
             isDeafened: voiceState?.deafened ?? false,
             isLocallyMuted: VoiceUserPreferences.instance.get(userId).muted,
+            isScreenSharing,
         };
     }
 
@@ -368,6 +388,12 @@ export class RoomListItemViewModel
                 this.callDisposables.trackListener(call, CallEvent.SpeakingUsers, this.onVoiceActivityChanged);
                 this.callDisposables.trackListener(call, CallEvent.SoundboardUsers, this.onVoiceActivityChanged);
                 this.callDisposables.trackListener(call, CallEvent.VoiceStates, this.onVoiceActivityChanged);
+                this.callDisposables.trackListener(call, CallEvent.ScreenShare, this.onVoiceActivityChanged);
+                this.callDisposables.trackListener(
+                    call,
+                    CallEvent.ParticipantsKnown,
+                    this.onCallPresenceMaybeConfirmed,
+                );
                 // The user is listed while joining, dimmed until their media connects.
                 this.callDisposables.trackListener(call, CallEvent.JoinRequested, this.onOwnCallPresenceChanged);
                 this.callDisposables.trackListener(call, CallEvent.ConnectionState, this.onOwnCallPresenceChanged);
@@ -617,6 +643,17 @@ export class RoomListItemViewModel
             .sort((a, b) => a.name.localeCompare(b.name) || a.userId.localeCompare(b.userId));
     }
 
+    /**
+     * Whether who is in a voice channel's call is not confirmed yet: the server has not sent the room on this
+     * connection, so what is shown was saved by an earlier session, or the call is still working out or fetching
+     * who is in it.
+     */
+    private static callPresencePending(room: Room, client: MatrixClient, call: Call | null): boolean {
+        if (call?.participantsKnown === false) return true;
+        const slidingSync = SlidingSyncManager.instance;
+        return slidingSync.isActiveFor(client) && !slidingSync.hasLiveData(room.roomId);
+    }
+
     private static generateItemSync(
         room: Room,
         client: MatrixClient,
@@ -747,12 +784,18 @@ export class RoomListItemViewModel
             isLowPriority,
             isDm,
             channelKind,
+            // A voice channel or other call room may be joined by opening it, so it waits for the click: pressing it to
+            // drag it elsewhere must not join its call. Decided by the room's type, however its row is drawn.
+            opensOnPress:
+                !room.isCallRoom() && !room.isElementVideoRoom() && SettingsStore.getValue("feature_open_on_press"),
             memberCount,
             channelIconUrl,
             canEditChannel,
             isPrivateChannel,
             mentionCount,
             callParticipants,
+            callPresencePending:
+                channelKind === "voice" ? RoomListItemViewModel.callPresencePending(room, client, call) : undefined,
             canMoveCallParticipants,
             callStartedAt: callParticipants?.length
                 ? getCallSessionStart(room, client.matrixRTC.getRoomSession(room).memberships)

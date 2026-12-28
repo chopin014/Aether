@@ -1,37 +1,15 @@
 import { type MatrixClient, type Room } from "matrix-js-sdk/src/matrix";
 import { type DesktopCallStageCallee } from "@element-hq/web-shared-components";
 
-import { isCurrentVoiceState, VOICE_STATE_EVENT_TYPE, voiceStateKey } from "./publishedVoiceState";
+import { getPublishedVoiceState } from "./publishedVoiceState";
 import { type Call, ElementCall } from "../../models/Call";
 import { CallStore } from "../../stores/CallStore";
 import { mediaFromMxc } from "../../customisations/Media";
 import { getInitialLetter } from "../../Avatar";
 
-/**
- * Whether one of someone's devices in a room's call says it shares its screen, in the `screensharing` field of its
- * published voice state. Only devices that publish the field count; a device that does not is not live.
- *
- * A device's state counts only when its owner sent it, during the device's current membership: one sent before is
- * from an earlier visit, perhaps one that crashed while sharing.
- *
- * @param room - The room the call is in.
- * @param userId - Whose devices to read.
- * @param deviceIds - The devices they have in the call.
- * @param deviceJoinedAt - When each device's current membership began, as a server timestamp, if known.
- */
-export function isPublishedLive(
-    room: Room,
-    userId: string,
-    deviceIds: Iterable<string>,
-    deviceJoinedAt: (deviceId: string) => number | undefined = () => undefined,
-): boolean {
-    for (const deviceId of deviceIds) {
-        const event = room.currentState.getStateEvents(VOICE_STATE_EVENT_TYPE, voiceStateKey(userId, deviceId));
-        if (!event || !isCurrentVoiceState(event, userId, deviceJoinedAt(deviceId))) continue;
-        if (event.getContent().screensharing === true) return true;
-    }
-    return false;
-}
+/** Whether any of these devices published that it shares its screen; one that does not publish it is not live. */
+export const isPublishedLive = (...args: Parameters<typeof getPublishedVoiceState>): boolean =>
+    !!getPublishedVoiceState(...args)?.screensharing;
 
 /**
  * Whether one of someone's devices in a room's call says it shares its screen: from the call while there is one,

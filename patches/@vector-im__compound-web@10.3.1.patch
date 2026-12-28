@@ -1,13 +1,159 @@
 diff --git a/dist/components/Tooltip/Tooltip.cjs b/dist/components/Tooltip/Tooltip.cjs
-index a282d34afb4172398f9433cb257bfb0748b52c44..fd54fa8e46549f816fdb7875cd9091127ba025f8 100644
+index a282d34afb4172398f9433cb257bfb0748b52c44..7e1f5ad7989191338d27f73b3ba00de558329eae 100644
 --- a/dist/components/Tooltip/Tooltip.cjs
 +++ b/dist/components/Tooltip/Tooltip.cjs
-@@ -64,13 +64,14 @@ function TooltipContent({ children }) {
+@@ -11,27 +11,125 @@ let _floating_ui_react = require("@floating-ui/react");
+ //#region src/components/Tooltip/Tooltip.tsx
+ var hasLabel = (props) => "label" in props && !!props.label;
+ /**
++* Aether: what a tooltip nobody has hovered, focused or touched listens for on its trigger. Most tooltips never get
++* further than this, so the hooks, listeners and hidden element of a full one are only set up once one of these comes.
++*/
++var STARTING_EVENTS = [
++	"pointerenter",
++	"pointerleave",
++	"focusin",
++	"touchstart"
++];
++/**
+ * A tooltip component
+ */
+ function Tooltip({ children, isTriggerInteractive = true, nonInteractiveTriggerTabIndex = 0, ...props }) {
+-	const context = require_useTooltip.useTooltip({
++	const [started, setStarted] = (0, react.useState)(false);
++	// A tooltip shown from the start needs the full one at once, as does a caption, whose element describes the trigger.
++	const needed = started || !!props.open || !!props.caption;
++	if (needed && !started) setStarted(true);
++	const [referenceProps, setReferenceProps] = (0, react.useState)(void 0);
++	const triggerRef = (0, react.useRef)(null);
++	const startRef = (0, react.useRef)(void 0);
++	// Tells a started tooltip which element it belongs to.
++	const setReferenceRef = (0, react.useRef)(void 0);
++	const onStart = (0, react.useCallback)((event) => {
++		if (event.type === "pointerleave") {
++			if (startRef.current?.type === "pointerenter") startRef.current = void 0;
++			return;
++		}
++		// A pen hovers like a mouse: some Linux machines report their mouse as one.
++		if (event.type === "pointerenter" && event.pointerType === "touch") return;
++		startRef.current = {
++			type: event.type,
++			target: event.target,
++			relatedTarget: event.relatedTarget
++		};
++		setStarted(true);
++	}, []);
++	// The ref of a trigger that is a class component is not an element, and such a trigger has no tooltip to start.
++	const setTrigger = (0, react.useCallback)((node) => {
++		for (const type of STARTING_EVENTS) triggerRef.current?.removeEventListener?.(type, onStart);
++		triggerRef.current = node;
++		for (const type of STARTING_EVENTS) node?.addEventListener?.(type, onStart, { passive: true });
++		setReferenceRef.current?.(node);
++	}, [onStart]);
++	const ref = (0, _floating_ui_react.useMergeRefs)([setTrigger, children?.ref]);
++	const label = hasLabel(props) ? props.label : void 0;
++	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [(0, react.useMemo)(() => {
++		if (!(0, react.isValidElement)(children)) throw new Error("Tooltip anchor must be a single valid React element");
++		// The label names the trigger itself, so no hidden element is needed for it.
++		const naming = label === void 0 ? {} : { "aria-label": label };
++		if (isTriggerInteractive) {
++			const childProps = typeof children.props === "object" ? children.props : {};
++			const own = {
++				...childProps,
++				// A name the trigger refers to itself comes first, as one it describes itself with does.
++				...childProps["aria-labelledby"] ? {} : naming,
++				ref
++			};
++			return (0, react.cloneElement)(children, referenceProps ? referenceProps(own) : own);
++		}
++		const { "aria-describedby": descriptionId, ...spanProps } = referenceProps?.({
++			ref,
++			tabIndex: nonInteractiveTriggerTabIndex
++		}) ?? { ref };
++		return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
++			tabIndex: nonInteractiveTriggerTabIndex,
++			...spanProps,
++			children: (0, react.cloneElement)(children, {
++				...naming,
++				"aria-labelledby": void 0,
++				"aria-describedby": descriptionId
++			})
++		});
++	}, [
++		children,
++		ref,
++		label,
++		referenceProps,
++		isTriggerInteractive,
++		nonInteractiveTriggerTabIndex
++	]), needed ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(StartedTooltip, {
++		...props,
+ 		isTriggerInteractive,
+-		...props
++		triggerRef,
++		startRef,
++		setReferenceRef,
++		setReferenceProps
++	}) : null] });
++}
++/**
++* The full tooltip of a trigger, which its {@link Tooltip} renders. It hands the props the trigger needs back up, so that
++* starting it never replaces the trigger's element.
++*/
++var StartedTooltip = (0, react.memo)(function StartedTooltip({ triggerRef, startRef, setReferenceRef, setReferenceProps, ...props }) {
++	const context = require_useTooltip.useTooltip({
++		...props,
++		startRef
+ 	});
+-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(require_TooltipContext.TooltipContext.Provider, {
++	const { setReference } = context.refs;
++	(0, react.useLayoutEffect)(() => {
++		setReferenceRef.current = setReference;
++		setReference(triggerRef.current);
++	}, [
++		setReference,
++		setReferenceRef,
++		triggerRef
++	]);
++	(0, react.useLayoutEffect)(() => {
++		setReferenceProps(() => context.getReferenceProps);
++	}, [context.getReferenceProps, setReferenceProps]);
++	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_TooltipContext.TooltipContext.Provider, {
+ 		value: context,
+-		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(TooltipAnchor, {
+-			isTriggerInteractive,
+-			nonInteractiveTriggerTabIndex,
+-			children
+-		}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(TooltipContent, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
++		children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(TooltipContent, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+ 			id: context.labelId,
+ 			className: (0, classnames.default)({ [require_Tooltip_module.default.clamp]: !!context.maxLines }),
+ 			style: context.maxLines ? { "--cpd-tooltip-max-lines": context.maxLines } : void 0,
+ 			children: hasLabel(props) ? props.label : props.description
+-		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Caption, {})] })]
++		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Caption, {})] })
+ 	});
+-}
++});
+ function Caption() {
+ 	const { caption, captionId } = require_TooltipContext.useTooltipContext();
+ 	if (!caption) return null;
+@@ -53,7 +151,8 @@ function Caption() {
+ */
+ function TooltipContent({ children }) {
+ 	const { context: floatingContext, open, arrowRef, purpose, maxWidth, ...rest } = require_TooltipContext.useTooltipContext();
+-	if (!open && purpose !== "label") return null;
++	// Aether: a closed one is only needed to describe the trigger with its caption.
++	if (!open && !(purpose === "label" && rest.captionId)) return null;
+ 	const escaped = floatingContext.middlewareData?.hide?.escaped ?? false;
+ 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_floating_ui_react.FloatingPortal, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+ 		ref: rest.refs.setFloating,
+@@ -64,53 +163,16 @@ function TooltipContent({ children }) {
  		...rest.tooltipProps,
  		...rest.getFloatingProps(),
  		className: (0, classnames.default)(require_Tooltip_module.default.tooltip, { [require_Tooltip_module.default.invisible]: purpose === "label" && !open || escaped }),
 -		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_floating_ui_react.FloatingArrow, {
-+		// Aether: a closed label tooltip stays mounted, and an arrow reads computed styles as it mounts.
++		// Aether: a closed tooltip with a caption stays mounted, and an arrow reads computed styles as it mounts.
 +		children: [open ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_floating_ui_react.FloatingArrow, {
  			ref: arrowRef,
  			context: floatingContext,
@@ -18,17 +164,211 @@ index a282d34afb4172398f9433cb257bfb0748b52c44..fd54fa8e46549f816fdb7875cd909112
 +		}) : null, children]
  	}) });
  }
- /**
+-/**
+-* The anchor of the tooltip
+-* @param children
+-*/
+-var TooltipAnchor = ({ children, isTriggerInteractive, nonInteractiveTriggerTabIndex }) => {
+-	const context = require_TooltipContext.useTooltipContext();
+-	const childrenRef = children?.ref;
+-	const ref = (0, _floating_ui_react.useMergeRefs)([context.refs.setReference, childrenRef]);
+-	const element = (0, react.useMemo)(() => {
+-		if (!(0, react.isValidElement)(children)) return;
+-		if (isTriggerInteractive) {
+-			const props = context.getReferenceProps({
+-				...typeof children.props === "object" ? children.props : {},
+-				ref
+-			});
+-			return (0, react.cloneElement)(children, props);
+-		} else {
+-			const { "aria-labelledby": labelId, "aria-describedby": descriptionId, ...spanProps } = context.getReferenceProps({
+-				ref,
+-				tabIndex: nonInteractiveTriggerTabIndex
+-			});
+-			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+-				tabIndex: nonInteractiveTriggerTabIndex,
+-				...spanProps,
+-				children: (0, react.cloneElement)(children, {
+-					"aria-labelledby": labelId,
+-					"aria-describedby": descriptionId
+-				})
+-			});
+-		}
+-	}, [
+-		context,
+-		ref,
+-		children
+-	]);
+-	if (!element) throw new Error("Tooltip anchor must be a single valid React element");
+-	return element;
+-};
+ //#endregion
+ exports.Tooltip = Tooltip;
+ 
 diff --git a/dist/components/Tooltip/Tooltip.js b/dist/components/Tooltip/Tooltip.js
-index fcbf7f4c98383e319f32c8d5e3c91c540bd9e63e..e0febf44c19b350f69a03eb0d679861a370f1905 100644
+index fcbf7f4c98383e319f32c8d5e3c91c540bd9e63e..7bbf4d8616357c354563e4648f60238c786eab17 100644
 --- a/dist/components/Tooltip/Tooltip.js
 +++ b/dist/components/Tooltip/Tooltip.js
-@@ -61,13 +61,14 @@ function TooltipContent({ children }) {
+@@ -2,33 +2,131 @@ import { useTooltip } from "./useTooltip.js";
+ import { TooltipContext, useTooltipContext } from "./TooltipContext.js";
+ import Tooltip_module_default from "./Tooltip.module.js";
+ import classNames from "classnames";
+-import { cloneElement, isValidElement, useMemo } from "react";
+-import { jsx, jsxs } from "react/jsx-runtime";
++import { cloneElement, isValidElement, memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
++import { Fragment, jsx, jsxs } from "react/jsx-runtime";
+ import { FloatingArrow, FloatingPortal, useMergeRefs } from "@floating-ui/react";
+ //#region src/components/Tooltip/Tooltip.tsx
+ var hasLabel = (props) => "label" in props && !!props.label;
+ /**
++* Aether: what a tooltip nobody has hovered, focused or touched listens for on its trigger. Most tooltips never get
++* further than this, so the hooks, listeners and hidden element of a full one are only set up once one of these comes.
++*/
++var STARTING_EVENTS = [
++	"pointerenter",
++	"pointerleave",
++	"focusin",
++	"touchstart"
++];
++/**
+ * A tooltip component
+ */
+ function Tooltip({ children, isTriggerInteractive = true, nonInteractiveTriggerTabIndex = 0, ...props }) {
+-	const context = useTooltip({
++	const [started, setStarted] = useState(false);
++	// A tooltip shown from the start needs the full one at once, as does a caption, whose element describes the trigger.
++	const needed = started || !!props.open || !!props.caption;
++	if (needed && !started) setStarted(true);
++	const [referenceProps, setReferenceProps] = useState(void 0);
++	const triggerRef = useRef(null);
++	const startRef = useRef(void 0);
++	// Tells a started tooltip which element it belongs to.
++	const setReferenceRef = useRef(void 0);
++	const onStart = useCallback((event) => {
++		if (event.type === "pointerleave") {
++			if (startRef.current?.type === "pointerenter") startRef.current = void 0;
++			return;
++		}
++		// A pen hovers like a mouse: some Linux machines report their mouse as one.
++		if (event.type === "pointerenter" && event.pointerType === "touch") return;
++		startRef.current = {
++			type: event.type,
++			target: event.target,
++			relatedTarget: event.relatedTarget
++		};
++		setStarted(true);
++	}, []);
++	// The ref of a trigger that is a class component is not an element, and such a trigger has no tooltip to start.
++	const setTrigger = useCallback((node) => {
++		for (const type of STARTING_EVENTS) triggerRef.current?.removeEventListener?.(type, onStart);
++		triggerRef.current = node;
++		for (const type of STARTING_EVENTS) node?.addEventListener?.(type, onStart, { passive: true });
++		setReferenceRef.current?.(node);
++	}, [onStart]);
++	const ref = useMergeRefs([setTrigger, children?.ref]);
++	const label = hasLabel(props) ? props.label : void 0;
++	return /* @__PURE__ */ jsxs(Fragment, { children: [useMemo(() => {
++		if (!isValidElement(children)) throw new Error("Tooltip anchor must be a single valid React element");
++		// The label names the trigger itself, so no hidden element is needed for it.
++		const naming = label === void 0 ? {} : { "aria-label": label };
++		if (isTriggerInteractive) {
++			const childProps = typeof children.props === "object" ? children.props : {};
++			const own = {
++				...childProps,
++				// A name the trigger refers to itself comes first, as one it describes itself with does.
++				...childProps["aria-labelledby"] ? {} : naming,
++				ref
++			};
++			return cloneElement(children, referenceProps ? referenceProps(own) : own);
++		}
++		const { "aria-describedby": descriptionId, ...spanProps } = referenceProps?.({
++			ref,
++			tabIndex: nonInteractiveTriggerTabIndex
++		}) ?? { ref };
++		return /* @__PURE__ */ jsx("span", {
++			tabIndex: nonInteractiveTriggerTabIndex,
++			...spanProps,
++			children: cloneElement(children, {
++				...naming,
++				"aria-labelledby": void 0,
++				"aria-describedby": descriptionId
++			})
++		});
++	}, [
++		children,
++		ref,
++		label,
++		referenceProps,
++		isTriggerInteractive,
++		nonInteractiveTriggerTabIndex
++	]), needed ? /* @__PURE__ */ jsx(StartedTooltip, {
++		...props,
+ 		isTriggerInteractive,
+-		...props
++		triggerRef,
++		startRef,
++		setReferenceRef,
++		setReferenceProps
++	}) : null] });
++}
++/**
++* The full tooltip of a trigger, which its {@link Tooltip} renders. It hands the props the trigger needs back up, so that
++* starting it never replaces the trigger's element.
++*/
++var StartedTooltip = memo(function StartedTooltip({ triggerRef, startRef, setReferenceRef, setReferenceProps, ...props }) {
++	const context = useTooltip({
++		...props,
++		startRef
+ 	});
+-	return /* @__PURE__ */ jsxs(TooltipContext.Provider, {
++	const { setReference } = context.refs;
++	useLayoutEffect(() => {
++		setReferenceRef.current = setReference;
++		setReference(triggerRef.current);
++	}, [
++		setReference,
++		setReferenceRef,
++		triggerRef
++	]);
++	useLayoutEffect(() => {
++		setReferenceProps(() => context.getReferenceProps);
++	}, [context.getReferenceProps, setReferenceProps]);
++	return /* @__PURE__ */ jsx(TooltipContext.Provider, {
+ 		value: context,
+-		children: [/* @__PURE__ */ jsx(TooltipAnchor, {
+-			isTriggerInteractive,
+-			nonInteractiveTriggerTabIndex,
+-			children
+-		}), /* @__PURE__ */ jsxs(TooltipContent, { children: [/* @__PURE__ */ jsx("span", {
++		children: /* @__PURE__ */ jsxs(TooltipContent, { children: [/* @__PURE__ */ jsx("span", {
+ 			id: context.labelId,
+ 			className: classNames({ [Tooltip_module_default.clamp]: !!context.maxLines }),
+ 			style: context.maxLines ? { "--cpd-tooltip-max-lines": context.maxLines } : void 0,
+ 			children: hasLabel(props) ? props.label : props.description
+-		}), /* @__PURE__ */ jsx(Caption, {})] })]
++		}), /* @__PURE__ */ jsx(Caption, {})] })
+ 	});
+-}
++});
+ function Caption() {
+ 	const { caption, captionId } = useTooltipContext();
+ 	if (!caption) return null;
+@@ -50,7 +148,8 @@ function Caption() {
+ */
+ function TooltipContent({ children }) {
+ 	const { context: floatingContext, open, arrowRef, purpose, maxWidth, ...rest } = useTooltipContext();
+-	if (!open && purpose !== "label") return null;
++	// Aether: a closed one is only needed to describe the trigger with its caption.
++	if (!open && !(purpose === "label" && rest.captionId)) return null;
+ 	const escaped = floatingContext.middlewareData?.hide?.escaped ?? false;
+ 	return /* @__PURE__ */ jsx(FloatingPortal, { children: /* @__PURE__ */ jsxs("div", {
+ 		ref: rest.refs.setFloating,
+@@ -61,53 +160,16 @@ function TooltipContent({ children }) {
  		...rest.tooltipProps,
  		...rest.getFloatingProps(),
  		className: classNames(Tooltip_module_default.tooltip, { [Tooltip_module_default.invisible]: purpose === "label" && !open || escaped }),
 -		children: [/* @__PURE__ */ jsx(FloatingArrow, {
-+		// Aether: a closed label tooltip stays mounted, and an arrow reads computed styles as it mounts.
++		// Aether: a closed tooltip with a caption stays mounted, and an arrow reads computed styles as it mounts.
 +		children: [open ? /* @__PURE__ */ jsx(FloatingArrow, {
  			ref: arrowRef,
  			context: floatingContext,
@@ -39,16 +379,65 @@ index fcbf7f4c98383e319f32c8d5e3c91c540bd9e63e..e0febf44c19b350f69a03eb0d679861a
 +		}) : null, children]
  	}) });
  }
- /**
+-/**
+-* The anchor of the tooltip
+-* @param children
+-*/
+-var TooltipAnchor = ({ children, isTriggerInteractive, nonInteractiveTriggerTabIndex }) => {
+-	const context = useTooltipContext();
+-	const childrenRef = children?.ref;
+-	const ref = useMergeRefs([context.refs.setReference, childrenRef]);
+-	const element = useMemo(() => {
+-		if (!isValidElement(children)) return;
+-		if (isTriggerInteractive) {
+-			const props = context.getReferenceProps({
+-				...typeof children.props === "object" ? children.props : {},
+-				ref
+-			});
+-			return cloneElement(children, props);
+-		} else {
+-			const { "aria-labelledby": labelId, "aria-describedby": descriptionId, ...spanProps } = context.getReferenceProps({
+-				ref,
+-				tabIndex: nonInteractiveTriggerTabIndex
+-			});
+-			return /* @__PURE__ */ jsx("span", {
+-				tabIndex: nonInteractiveTriggerTabIndex,
+-				...spanProps,
+-				children: cloneElement(children, {
+-					"aria-labelledby": labelId,
+-					"aria-describedby": descriptionId
+-				})
+-			});
+-		}
+-	}, [
+-		context,
+-		ref,
+-		children
+-	]);
+-	if (!element) throw new Error("Tooltip anchor must be a single valid React element");
+-	return element;
+-};
+ //#endregion
+ export { Tooltip };
+ 
 diff --git a/dist/components/Tooltip/useTooltip.cjs b/dist/components/Tooltip/useTooltip.cjs
-index 34d7cec33dc4014e4d5213ef116a6faae9fb2587..c98a9f63486ddef8485f059044a20ba1cacd2e60 100644
+index 34d7cec33dc4014e4d5213ef116a6faae9fb2587..54d7dcf169f07f4b7e789c0f2460994672567981 100644
 --- a/dist/components/Tooltip/useTooltip.cjs
 +++ b/dist/components/Tooltip/useTooltip.cjs
+@@ -2,7 +2,7 @@ const require_TooltipProvider = require("./TooltipProvider.cjs");
+ let react = require("react");
+ let _floating_ui_react = require("@floating-ui/react");
+ //#region src/components/Tooltip/useTooltip.ts
+-function useTooltip({ open: controlledOpen, disabled = false, onOpenChange, placement = "bottom", isTriggerInteractive, caption, "aria-atomic": ariaAtomic, "aria-live": ariaLive, boundary, maxWidth = "580px", maxLines = 2, ...props }) {
++function useTooltip({ open: controlledOpen, disabled = false, onOpenChange, placement = "bottom", isTriggerInteractive, caption, "aria-atomic": ariaAtomic, "aria-live": ariaLive, boundary, maxWidth = "580px", maxLines = 2, startRef, ...props }) {
+ 	const labelId = (0, react.useId)();
+ 	const captionId = (0, react.useId)();
+ 	const arrowRef = (0, react.useRef)(null);
 @@ -12,11 +12,33 @@ function useTooltip({ open: controlledOpen, disabled = false, onOpenChange, plac
  		onOpenChange?.(open, event, reason);
  		if (controlledOpen === void 0) setUncontrolledOpen(open);
  	};
-+	// Aether: closed tooltips stay mounted (a label tooltip names its trigger), so position tracking only runs
++	// Aether: a tooltip stays mounted once it has been used, or has a caption, so position tracking only runs
 +	// while one is open. Tracking every closed tooltip made each render, room switch and scroll slower.
 +	const openRef = react.useRef(open);
 +	openRef.current = open;
@@ -79,22 +468,71 @@ index 34d7cec33dc4014e4d5213ef116a6faae9fb2587..c98a9f63486ddef8485f059044a20ba1
  		middleware: [
  			(0, _floating_ui_react.offset)(6),
  			(0, _floating_ui_react.flip)({
+@@ -72,21 +94,37 @@ function useTooltip({ open: controlledOpen, disabled = false, onOpenChange, plac
+ 		enabled: purpose === "description",
+ 		role: "tooltip"
+ 	});
+-	const label = (0, react.useMemo)(() => purpose === "label" ? { reference: {
+-		"aria-labelledby": labelId,
+-		"aria-describedby": caption ? captionId : void 0
+-	} } : {}, [
++	const described = (0, react.useMemo)(() => purpose === "label" ? { reference: { "aria-describedby": caption ? captionId : void 0 } } : {}, [
+ 		purpose,
+-		labelId,
+-		captionId
++		captionId,
++		!!caption
+ 	]);
++	// Aether: the hover, focus or touch that started this tooltip came before its hooks were listening, so they are told
++	// of it once the trigger is known. A pointer that has left meanwhile clears it.
++	const trigger = data.elements.domReference;
++	(0, react.useEffect)(() => {
++		const start = trigger && startRef?.current;
++		if (!start) return;
++		startRef.current = void 0;
++		if (start.type === "pointerenter") trigger.dispatchEvent(new MouseEvent("mouseenter"));
++		else if (start.type === "touchstart") {
++			hover.reference?.onPointerDown({ pointerType: "touch" });
++			press.reference.onTouchStart();
++		} else if (trigger.contains(trigger.ownerDocument.activeElement)) focus.reference?.onFocus({
++			nativeEvent: {
++				type: "focus",
++				target: start.target
++			},
++			relatedTarget: start.relatedTarget
++		});
++	}, [trigger]);
+ 	const interactions = (0, _floating_ui_react.useInteractions)([
+ 		hover,
+ 		focus,
+ 		press,
+ 		dismiss,
+ 		role,
+-		label
++		described
+ 	]);
+ 	return (0, react.useMemo)(() => ({
+ 		labelId,
 diff --git a/dist/components/Tooltip/useTooltip.js b/dist/components/Tooltip/useTooltip.js
-index 24e0703515f15f0c209823248388ddc8e966e0f1..6c3cd0f1965361e715ed721349fe964167d6bbf8 100644
+index 24e0703515f15f0c209823248388ddc8e966e0f1..aaf70a7405515db670f4bf4286980519d0fd16bc 100644
 --- a/dist/components/Tooltip/useTooltip.js
 +++ b/dist/components/Tooltip/useTooltip.js
-@@ -1,5 +1,5 @@
+@@ -1,8 +1,8 @@
  import { hoverDelay } from "./TooltipProvider.js";
 -import { useEffect, useId, useMemo, useRef, useState } from "react";
 +import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
  import { arrow, autoUpdate, flip, hide, offset, shift, useDelayGroup, useDismiss, useFloating, useFocus, useHover, useInteractions, useRole } from "@floating-ui/react";
  //#region src/components/Tooltip/useTooltip.ts
- function useTooltip({ open: controlledOpen, disabled = false, onOpenChange, placement = "bottom", isTriggerInteractive, caption, "aria-atomic": ariaAtomic, "aria-live": ariaLive, boundary, maxWidth = "580px", maxLines = 2, ...props }) {
+-function useTooltip({ open: controlledOpen, disabled = false, onOpenChange, placement = "bottom", isTriggerInteractive, caption, "aria-atomic": ariaAtomic, "aria-live": ariaLive, boundary, maxWidth = "580px", maxLines = 2, ...props }) {
++function useTooltip({ open: controlledOpen, disabled = false, onOpenChange, placement = "bottom", isTriggerInteractive, caption, "aria-atomic": ariaAtomic, "aria-live": ariaLive, boundary, maxWidth = "580px", maxLines = 2, startRef, ...props }) {
+ 	const labelId = useId();
+ 	const captionId = useId();
+ 	const arrowRef = useRef(null);
 @@ -12,11 +12,33 @@ function useTooltip({ open: controlledOpen, disabled = false, onOpenChange, plac
  		onOpenChange?.(open, event, reason);
  		if (controlledOpen === void 0) setUncontrolledOpen(open);
  	};
-+	// Aether: closed tooltips stay mounted (a label tooltip names its trigger), so position tracking only runs
++	// Aether: a tooltip stays mounted once it has been used, or has a caption, so position tracking only runs
 +	// while one is open. Tracking every closed tooltip made each render, room switch and scroll slower.
 +	const openRef = useRef(open);
 +	openRef.current = open;
@@ -125,3 +563,48 @@ index 24e0703515f15f0c209823248388ddc8e966e0f1..6c3cd0f1965361e715ed721349fe9641
  		middleware: [
  			offset(6),
  			flip({
+@@ -72,21 +94,37 @@ function useTooltip({ open: controlledOpen, disabled = false, onOpenChange, plac
+ 		enabled: purpose === "description",
+ 		role: "tooltip"
+ 	});
+-	const label = useMemo(() => purpose === "label" ? { reference: {
+-		"aria-labelledby": labelId,
+-		"aria-describedby": caption ? captionId : void 0
+-	} } : {}, [
++	const described = useMemo(() => purpose === "label" ? { reference: { "aria-describedby": caption ? captionId : void 0 } } : {}, [
+ 		purpose,
+-		labelId,
+-		captionId
++		captionId,
++		!!caption
+ 	]);
++	// Aether: the hover, focus or touch that started this tooltip came before its hooks were listening, so they are told
++	// of it once the trigger is known. A pointer that has left meanwhile clears it.
++	const trigger = data.elements.domReference;
++	useEffect(() => {
++		const start = trigger && startRef?.current;
++		if (!start) return;
++		startRef.current = void 0;
++		if (start.type === "pointerenter") trigger.dispatchEvent(new MouseEvent("mouseenter"));
++		else if (start.type === "touchstart") {
++			hover.reference?.onPointerDown({ pointerType: "touch" });
++			press.reference.onTouchStart();
++		} else if (trigger.contains(trigger.ownerDocument.activeElement)) focus.reference?.onFocus({
++			nativeEvent: {
++				type: "focus",
++				target: start.target
++			},
++			relatedTarget: start.relatedTarget
++		});
++	}, [trigger]);
+ 	const interactions = useInteractions([
+ 		hover,
+ 		focus,
+ 		press,
+ 		dismiss,
+ 		role,
+-		label
++		described
+ 	]);
+ 	return useMemo(() => ({
+ 		labelId,

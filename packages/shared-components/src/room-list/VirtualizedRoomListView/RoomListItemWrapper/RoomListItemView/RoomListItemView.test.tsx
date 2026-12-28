@@ -13,6 +13,8 @@ import { describe, it, expect, vi } from "vitest";
 
 import * as stories from "./RoomListItemView.stories";
 import { MockViewModel } from "../../../../core/viewmodel";
+import { registerTranslations, setLocale } from "../../../../core/i18n/i18n";
+import pt from "../../../../i18n/strings/pt_BR.json";
 import type { VoiceUserMenuViewSnapshot } from "../../../../desktop/VoiceUserMenuView";
 
 const {
@@ -36,6 +38,7 @@ const {
     DesktopVoiceParticipantsSilent,
     DesktopVoiceParticipantsMultipleSpeaking,
     DesktopVoiceParticipantsMutedAndDeafened,
+    DesktopVoiceParticipantScreenSharing,
     DesktopPrivateChannel,
     DesktopPrivateVoiceChannel,
     DesktopMutedChannel,
@@ -262,10 +265,7 @@ describe("<RoomListItemView />", () => {
         const { container } = render(<DesktopSelectedChannel />);
         const invite = container.querySelector<HTMLButtonElement>('[aria-label="Invite people to boas-vindas"]')!;
         // Compound names an icon button by its tooltip, so the tooltip carries the channel's name too.
-        const labelledBy = invite.getAttribute("aria-labelledby");
-        if (labelledBy) {
-            expect(document.getElementById(labelledBy)?.textContent).toBe("Invite people to boas-vindas");
-        }
+        expect(invite).not.toHaveAttribute("aria-labelledby");
         invite.focus();
         await user.keyboard("{Enter}");
         expect(onInvite).toHaveBeenCalled();
@@ -356,6 +356,19 @@ describe("<RoomListItemView />", () => {
         expect(!!participant.queryByTestId("participant-deafened")).toBe(isDeafened);
     });
 
+    it("marks people sharing their screen as LIVE, and says so in their name", () => {
+        render(<DesktopVoiceParticipantScreenSharing />);
+        const alice = within(screen.getByRole("button", { name: "Alice (speaking), sharing their screen" }));
+        const bob = within(screen.getByRole("button", { name: "Bob (muted), sharing their screen" }));
+        const charlie = within(screen.getByRole("button", { name: "Charlie" }));
+        expect(alice.getByTestId("participant-live")).toHaveTextContent("LIVE");
+        // The badge is folded into the name rather than read out twice.
+        expect(alice.getByTestId("participant-live")).toHaveAttribute("aria-hidden", "true");
+        expect(bob.getByTestId("participant-live")).toBeVisible();
+        expect(bob.getByTestId("participant-muted")).toBeVisible();
+        expect(charlie.queryByTestId("participant-live")).toBeNull();
+    });
+
     it.each([
         { isServerMuted: true, isServerDeafened: false, label: "Alice (muted by a moderator)" },
         { isServerMuted: true, isServerDeafened: true, label: "Alice (deafened by a moderator)" },
@@ -383,6 +396,44 @@ describe("<RoomListItemView />", () => {
         expect(!!participant.queryByTestId("participant-deafened")).toBe(!isServerDeafened);
         // Red, unlike the person's own grey icons.
         expect(participant.getByTestId("participant-server-muted").getAttribute("class")).toMatch(/byModerator/);
+    });
+
+    it("marks a voice channel whose people are not confirmed yet, and stops once they are", () => {
+        const participants = [{ userId: "@alice:example.org", name: "Alice", isMuted: true }];
+        const { rerender } = render(
+            <Default channelKind="voice" callParticipants={participants} callPresencePending={true} />,
+        );
+        const row = screen.getByRole("option");
+        expect(row).toHaveAttribute("data-presence-pending", "true");
+        expect(row).toHaveAccessibleDescription("Checking who is here");
+        const group = screen.getByRole("group", { name: /People in/ });
+        expect(group).toHaveAttribute("aria-busy", "true");
+        expect(group.className).toMatch(/participantsPending/);
+        expect(screen.getByTestId("channel-kind-voice").parentElement?.className).toMatch(/presencePending/);
+        // The last people known stay listed, with their icons, while they are checked.
+        expect(screen.getByRole("button", { name: "Alice (muted)" })).toBeVisible();
+
+        rerender(<Default channelKind="voice" callParticipants={participants} callPresencePending={false} />);
+        expect(screen.getByRole("option")).not.toHaveAttribute("data-presence-pending");
+        expect(screen.getByRole("option")).not.toHaveAttribute("aria-description");
+        expect(screen.getByRole("group", { name: /People in/ })).not.toHaveAttribute("aria-busy");
+        expect(screen.getByTestId("channel-kind-voice").parentElement?.className).not.toMatch(/presencePending/);
+    });
+
+    it("says in Brazilian Portuguese that a voice channel's people are being checked", () => {
+        registerTranslations("pt-BR", pt);
+        setLocale("pt-BR");
+        try {
+            render(<Default channelKind="voice" callParticipants={[]} callPresencePending={true} />);
+            expect(screen.getByRole("option")).toHaveAccessibleDescription("Verificando quem está aqui");
+        } finally {
+            setLocale("en");
+        }
+    });
+
+    it("says both that a voice channel is private and that its people are being checked", () => {
+        render(<DesktopPrivateVoiceChannel callPresencePending={true} />);
+        expect(screen.getByRole("option")).toHaveAccessibleDescription(/private channel.*checking who is here/i);
     });
 
     it("marks the user as still connecting, and nobody else", () => {
@@ -500,6 +551,96 @@ describe("<RoomListItemView />", () => {
 
         await user.click(screen.getByRole("option"));
         expect(Default.args.onOpenRoom).toHaveBeenCalled();
+    });
+
+    describe("opening on press", () => {
+        it("opens once, as the primary mouse button goes down", async () => {
+            const onOpenRoom = vi.fn();
+            const user = userEvent.setup();
+            render(<Default opensOnPress={true} onOpenRoom={onOpenRoom} />);
+            const row = screen.getByRole("option");
+
+            await user.pointer({ keys: "[MouseLeft>]", target: row });
+            expect(onOpenRoom).toHaveBeenCalledTimes(1);
+            // The click that ends the same press does not open it again.
+            await user.pointer({ keys: "[/MouseLeft]", target: row });
+            expect(onOpenRoom).toHaveBeenCalledTimes(1);
+        });
+
+        it("waits for the click when opening on press is off", async () => {
+            const onOpenRoom = vi.fn();
+            const user = userEvent.setup();
+            render(<Default opensOnPress={false} onOpenRoom={onOpenRoom} />);
+            const row = screen.getByRole("option");
+
+            await user.pointer({ keys: "[MouseLeft>]", target: row });
+            expect(onOpenRoom).not.toHaveBeenCalled();
+            await user.pointer({ keys: "[/MouseLeft]", target: row });
+            expect(onOpenRoom).toHaveBeenCalledTimes(1);
+        });
+
+        it("leaves touch to the click", async () => {
+            const onOpenRoom = vi.fn();
+            const user = userEvent.setup();
+            render(<Default opensOnPress={true} onOpenRoom={onOpenRoom} />);
+            const row = screen.getByRole("option");
+
+            await user.pointer({ keys: "[TouchA>]", target: row });
+            expect(onOpenRoom).not.toHaveBeenCalled();
+            await user.pointer({ keys: "[/TouchA]", target: row });
+            expect(onOpenRoom).toHaveBeenCalledTimes(1);
+        });
+
+        it("does not open on the right button", async () => {
+            const onOpenRoom = vi.fn();
+            const user = userEvent.setup();
+            render(<Default opensOnPress={true} onOpenRoom={onOpenRoom} />);
+
+            await user.pointer({ keys: "[MouseRight>]", target: screen.getByRole("option") });
+            expect(onOpenRoom).not.toHaveBeenCalled();
+        });
+
+        it("leaves a modified click to the click", async () => {
+            const onOpenRoom = vi.fn();
+            const user = userEvent.setup();
+            render(<Default opensOnPress={true} onOpenRoom={onOpenRoom} />);
+            const row = screen.getByRole("option");
+
+            await user.keyboard("{Control>}");
+            await user.pointer({ keys: "[MouseLeft>]", target: row });
+            expect(onOpenRoom).not.toHaveBeenCalled();
+            await user.pointer({ keys: "[/MouseLeft]", target: row });
+            await user.keyboard("{/Control}");
+            expect(onOpenRoom).toHaveBeenCalledTimes(1);
+        });
+
+        it("still opens from the keyboard after a press that was dragged off the row", async () => {
+            const onOpenRoom = vi.fn();
+            const user = userEvent.setup();
+            render(<Default opensOnPress={true} onOpenRoom={onOpenRoom} />);
+            const row = screen.getByRole("option");
+
+            // The press opens the room; released elsewhere, it leaves no click behind.
+            await user.pointer({ keys: "[MouseLeft>]", target: row });
+            await user.pointer({ keys: "[/MouseLeft]", target: document.body });
+            expect(onOpenRoom).toHaveBeenCalledTimes(1);
+
+            row.focus();
+            await user.keyboard("{Enter}");
+            expect(onOpenRoom).toHaveBeenCalledTimes(2);
+        });
+
+        it("leaves folders to the click", async () => {
+            const onOpenRoom = vi.fn();
+            const user = userEvent.setup();
+            render(<DesktopServerFolder opensOnPress={true} onOpenRoom={onOpenRoom} />);
+            const row = screen.getByRole("option", { name: "Advocacy" });
+
+            await user.pointer({ keys: "[MouseLeft>]", target: row });
+            expect(onOpenRoom).not.toHaveBeenCalled();
+            await user.pointer({ keys: "[/MouseLeft]", target: row });
+            expect(onOpenRoom).toHaveBeenCalledTimes(1);
+        });
     });
 
     it("tells the view model when someone points at or focuses the room", async () => {

@@ -1,0 +1,26 @@
+/* A pill rather than a tag, so it reads as a status beside a name and not as part of it. */
+.liveBadge {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    padding: 0 var(--cpd-space-1-5x);
+    border-radius: var(--cpd-space-4x);
+    background: var(--cpd-color-bg-critical-primary);
+    color: var(--cpd-color-text-on-solid-primary);
+    font: var(--cpd-font-body-xs-semibold);
+    line-height: var(--cpd-space-4x);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    user-select: none;
+}
+
+.liveBadge[data-size="medium"] {
+    padding: var(--cpd-space-0-5x) var(--cpd-space-2x);
+}
+
+@media (forced-colors: active) {
+    .liveBadge {
+        border: var(--cpd-border-width-1) solid CanvasText;
+    }
+}

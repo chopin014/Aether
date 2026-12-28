@@ -10,6 +10,7 @@ import { type DirectShareApi, type DirectShareBundle } from "shared-types";
 import { DirectShareEvent, DirectShareManager } from "./DirectShareManager";
 import { DIRECT_SHARE_HAVE_EVENT_TYPE, DIRECT_SHARE_SIGNAL_TYPE, parseDirectShare } from "./content";
 import { pieceCount, pieceSizeFor } from "./manifest";
+import { type Transfer } from "./Transfer";
 
 const calls = vi.hoisted(() => ({ active: false, emitter: undefined as EventEmitter | undefined }));
 vi.mock("../stores/CallStore", async () => {
@@ -49,6 +50,7 @@ function makeApi(): DirectShareApi & Record<string, ReturnType<typeof vi.fn>> {
         showInFolder: vi.fn(),
         open: vi.fn(),
         freeSpace: vi.fn(),
+        keepAwake: vi.fn(async () => {}),
     } as unknown as DirectShareApi & Record<string, ReturnType<typeof vi.fn>>;
 }
 
@@ -292,7 +294,7 @@ describe("DirectShareManager", () => {
     });
 
     describe("connection requests", () => {
-        function offer(from: string, ts: number, encrypted = true): void {
+        function offer(from: string, ts: number, encrypted = true, session = "session", replaces?: string): void {
             const message = {
                 type: DIRECT_SHARE_SIGNAL_TYPE,
                 sender: from,
@@ -300,10 +302,11 @@ describe("DirectShareManager", () => {
                     v: 1,
                     share: sharedInfo().id,
                     room: ROOM,
-                    session: "session",
+                    session,
                     kind: "offer",
                     sdp: "v=0",
                     ts,
+                    replaces,
                 },
             };
             client.emit(ClientEvent.ReceivedToDeviceMessage, {
@@ -323,6 +326,24 @@ describe("DirectShareManager", () => {
             expect(content).toEqual(expect.objectContaining({ kind: "online", session: "session" }));
         });
 
+        it("answers someone whose clock is off, instead of always taking their request for an old one", async () => {
+            await share();
+            const task = (manager as unknown as { tasks: Map<string, Transfer> }).tasks.values().next().value!;
+            const acceptOffer = vi.spyOn(task, "acceptOffer").mockResolvedValue(true);
+
+            offer(BOB, Date.now() - 60_000);
+            await vi.waitFor(() => expect(client.encryptAndSendToDevice).toHaveBeenCalledTimes(1));
+            expect(acceptOffer).not.toHaveBeenCalled();
+            // Others that waited here too, or claim to replace one never seen, are still old.
+            offer(BOB, Date.now() - 60_000, true, "other");
+            offer(BOB, Date.now() - 60_000, true, "made up", "never sent");
+            await vi.waitFor(() => expect(client.encryptAndSendToDevice).toHaveBeenCalledTimes(3));
+            expect(acceptOffer).not.toHaveBeenCalled();
+            // Their next request looks just as old, but answers this device's.
+            offer(BOB, Date.now() - 60_000, true, "again", "session");
+            await vi.waitFor(() => expect(acceptOffer).toHaveBeenCalledTimes(1));
+        });
+
         it("ignores requests from people outside the room, and ones not encrypted by their sender", async () => {
             await share();
             offer("@stranger:example.org", Date.now() - 60_000);
@@ -331,6 +352,32 @@ describe("DirectShareManager", () => {
 
             expect(client.encryptAndSendToDevice).not.toHaveBeenCalled();
         });
+    });
+
+    it("keeps the computer awake while files are moving, and not otherwise", async () => {
+        await share();
+        const task = (manager as unknown as { tasks: Map<string, Transfer> }).tasks.values().next().value!;
+        const update = (): void =>
+            (manager as unknown as { queueUpdate: (id: string) => void }).queueUpdate(task.shareId);
+        update();
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect(api.keepAwake).not.toHaveBeenCalled();
+
+        vi.spyOn(task, "status", "get").mockReturnValue({ state: "sharing", peers: 1, rate: 1000 });
+        update();
+        await vi.waitFor(() => expect(api.keepAwake).toHaveBeenCalledTimes(1));
+        update();
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect(api.keepAwake).toHaveBeenCalledTimes(1);
+
+        // Nothing about the transfer changes, yet it goes on.
+        vi.useFakeTimers();
+        manager.stop();
+        manager.start(client);
+        (manager as unknown as { tasks: Map<string, Transfer> }).tasks.set(task.shareId, task);
+        await vi.advanceTimersByTimeAsync(61_000);
+        expect(api.keepAwake).toHaveBeenCalledTimes(4);
+        vi.useRealTimers();
     });
 
     it("tells the call toast about files shared in a call this device is in", async () => {

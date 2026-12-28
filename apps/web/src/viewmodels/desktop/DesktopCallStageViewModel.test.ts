@@ -31,6 +31,7 @@ import { VoiceUserMenuViewModel } from "./VoiceUserMenuViewModel";
 import { getServerVoiceMute, onServerVoiceMutesChanged } from "../../utils/call/serverVoiceMute";
 import { StreamWatching, streamKey } from "../../utils/call/StreamWatching";
 import { EngineSound } from "../../utils/call/stream-sound-mocks";
+import { VOICE_STATE_EVENT_TYPE } from "../../utils/call/publishedVoiceState";
 
 vi.mock("../../utils/call/serverVoiceMute", async (importOriginal) => ({
     ...(await importOriginal<typeof import("../../utils/call/serverVoiceMute")>()),
@@ -81,20 +82,25 @@ vi.mock("./WatchTogetherViewModel", () => ({
     WatchTogetherViewModel: { acquire: vi.fn(() => ({ vm: watchTogether.vm, release: vi.fn() })) },
 }));
 const remotePlay = vi.hoisted(() => {
-    let snapshot: { host: { kind: string } | null; requests: never[]; guests: object; shareComputer: string } = {
+    let snapshot: {
+        host: { kind: string } | null;
+        requests: never[];
+        guests: object;
+        shareComputer: string;
+        letOthersPlay?: boolean;
+    } = {
         host: null,
         requests: [],
         guests: {},
         shareComputer: "off",
+        letOthersPlay: true,
     };
     const listeners = new Set<() => void>();
-    const stopWaiting = vi.fn();
     return {
         vm: {
             getSnapshot: () => snapshot,
             setShareSound: vi.fn(),
-            stopWaiting,
-            hostWhenShared: vi.fn((): (() => void) => stopWaiting),
+            setLetOthersPlay: vi.fn(),
             stopHosting: vi.fn(),
             subscribe: (listener: () => void) => {
                 listeners.add(listener);
@@ -107,6 +113,10 @@ const remotePlay = vi.hoisted(() => {
         },
         setShareComputer(shareComputer: string): void {
             snapshot = { ...snapshot, shareComputer };
+            listeners.forEach((listener) => listener());
+        },
+        setLetOthersPlay(letOthersPlay: boolean): void {
+            snapshot = { ...snapshot, letOthersPlay };
             listeners.forEach((listener) => listener());
         },
     };
@@ -295,120 +305,22 @@ describe("DesktopCallStageViewModel", () => {
     });
 
     describe("sharing the computer", () => {
-        beforeEach(() => {
-            vi.mocked(remotePlay.vm.hostWhenShared).mockClear();
-            vi.mocked(remotePlay.vm.stopWaiting).mockClear();
-            vi.mocked(remotePlay.vm.stopHosting).mockClear();
-        });
-
-        it("starts a screen share with the computer's sound and lets others join in once it is on", async () => {
-            vi.useFakeTimers();
-            try {
-                const bridge = createBridge({
-                    screenShareQuality: {
-                        resolutionHeight: 1080,
-                        frameRate: 30,
-                        maxBitrate: null,
-                        includeSystemAudio: false,
-                    },
-                });
-                vi.mocked(bridge.actions.startScreenShare).mockResolvedValue(undefined);
-                const vm = new DesktopCallStageViewModel({ client: mockClient, call: mockCall, bridge });
-                vm.shareComputer();
-                expect(remotePlay.vm.hostWhenShared).toHaveBeenCalledOnce();
-                expect(bridge.actions.startScreenShare).toHaveBeenCalledExactlyOnceWith(
-                    expect.objectContaining({ includeSystemAudio: true }),
-                );
-                await vi.advanceTimersByTimeAsync(4_000);
-                expect(remotePlay.vm.stopWaiting).not.toHaveBeenCalled();
-                // A share that never shows as on does not turn a later one into a shared computer.
-                await vi.advanceTimersByTimeAsync(2_000);
-                expect(remotePlay.vm.stopWaiting).toHaveBeenCalledOnce();
-                vm.dispose();
-            } finally {
-                vi.useRealTimers();
-            }
-        });
-
-        it("keeps the computer's sound through later quality changes, such as the frame rate for players", async () => {
-            const bridge = createBridge({
-                screenShareQuality: {
-                    resolutionHeight: 1080,
-                    frameRate: 30,
-                    maxBitrate: null,
-                    includeSystemAudio: false,
-                },
-            });
-            vi.mocked(bridge.actions.startScreenShare).mockResolvedValue(undefined);
-            vi.mocked(bridge.actions.updateScreenShareQuality).mockImplementation(async (quality) => quality as never);
-            const vm = new DesktopCallStageViewModel({ client: mockClient, call: mockCall, bridge });
-            vm.shareComputer();
-            await vm.updateScreenShareQuality({ frameRate: 60 });
-            expect(bridge.actions.updateScreenShareQuality).toHaveBeenLastCalledWith(
-                expect.objectContaining({ frameRate: 60, includeSystemAudio: true }),
-            );
-            // The share menu shows the sound as on, as it is.
-            expect(vm.getSnapshot().screenShareQuality.includeSystemAudio).toBe(true);
-            vm.dispose();
-        });
-
-        it("turns the sound on for a screen share that is already on without it", async () => {
-            const bridge = createBridge({
-                sharingScreen: true,
-                screenShareQuality: {
-                    resolutionHeight: 1080,
-                    frameRate: 30,
-                    maxBitrate: null,
-                    includeSystemAudio: false,
-                },
-            });
-            vi.mocked(bridge.actions.updateScreenShareQuality).mockImplementation(async (quality) => quality as never);
-            const vm = new DesktopCallStageViewModel({ client: mockClient, call: mockCall, bridge });
-            vm.shareComputer();
-            await vm.updateScreenShareQuality({});
-            expect(bridge.actions.updateScreenShareQuality).toHaveBeenCalledWith(
-                expect.objectContaining({ includeSystemAudio: true }),
-            );
-            vm.dispose();
-        });
-
-        it("stops waiting when the screen share is cancelled, without an error", async () => {
-            const bridge = createBridge({});
-            const cancelled = Object.assign(new Error("cancelled"), { name: "ScreenShareCancelledError" });
-            vi.mocked(bridge.actions.startScreenShare).mockRejectedValue(cancelled);
-            const vm = new DesktopCallStageViewModel({ client: mockClient, call: mockCall, bridge });
-            vm.shareComputer();
-            await Promise.resolve();
-            await Promise.resolve();
-            expect(remotePlay.vm.stopWaiting).toHaveBeenCalledOnce();
-            expect(vm.getSnapshot().deviceError).toBeNull();
-            vm.dispose();
-        });
-
-        it("lets others join in on a screen share that is already on", () => {
+        it("passes the choice to let others play on to remote play", () => {
             const bridge = createBridge({ sharingScreen: true });
             const vm = new DesktopCallStageViewModel({ client: mockClient, call: mockCall, bridge });
-            vm.shareComputer();
-            expect(remotePlay.vm.hostWhenShared).toHaveBeenCalledOnce();
-            expect(bridge.actions.startScreenShare).not.toHaveBeenCalled();
-            vm.dispose();
-        });
-
-        it("goes back to sharing the screen only, keeping the screen share", () => {
-            const bridge = createBridge({ sharingScreen: true });
-            const vm = new DesktopCallStageViewModel({ client: mockClient, call: mockCall, bridge });
-            vm.shareScreenOnly();
-            expect(remotePlay.vm.stopHosting).toHaveBeenCalledOnce();
+            vm.setLetOthersPlay(false);
+            expect(remotePlay.vm.setLetOthersPlay).toHaveBeenCalledWith(false);
+            // The share itself goes on.
             expect(bridge.actions.stopScreenShare).not.toHaveBeenCalled();
             vm.dispose();
         });
 
-        it("stops sharing the computer, screen share and all", () => {
-            const bridge = createBridge({ sharingScreen: true });
-            const vm = new DesktopCallStageViewModel({ client: mockClient, call: mockCall, bridge });
-            vm.stopSharingComputer();
-            expect(remotePlay.vm.stopHosting).toHaveBeenCalledOnce();
-            expect(bridge.actions.stopScreenShare).toHaveBeenCalledOnce();
+        it("tells the share options whether shares let others play", () => {
+            const vm = new DesktopCallStageViewModel({ client: mockClient, call: mockCall, bridge: createBridge({}) });
+            expect(vm.getSnapshot().letOthersPlay).toBe(true);
+            remotePlay.setLetOthersPlay(false);
+            expect(vm.getSnapshot().letOthersPlay).toBe(false);
+            remotePlay.setLetOthersPlay(true);
             vm.dispose();
         });
 
@@ -926,6 +838,42 @@ describe("DesktopCallStageViewModel", () => {
             vm.dispose();
         });
 
+        it("shows the people already in the call muted or deafened as they published, while joining", () => {
+            const published: Record<string, { muted: boolean; deafened: boolean }> = {
+                "_@bob:example.org_BOB": { muted: true, deafened: true },
+                "_@cat:example.org_CAT": { muted: true, deafened: false },
+            };
+            const room = {
+                isElementVideoRoom: () => false,
+                isCallRoom: () => true,
+                getMember: () => me,
+                currentState: {
+                    getStateEvents: (type: string, stateKey: string) => {
+                        const content = type === VOICE_STATE_EVENT_TYPE ? published[stateKey] : undefined;
+                        return content && { getSender: () => stateKey.slice(1, -4), getContent: () => content };
+                    },
+                },
+            };
+            const call = asked(true);
+            const participants = call.participants as Map<unknown, Set<string>>;
+            const person = (userId: string, name: string): unknown => ({ userId, name, getMxcAvatarUrl: () => null });
+            participants.set(person("@bob:example.org", "Bob"), new Set(["BOB"]));
+            participants.set(person("@cat:example.org", "Cat"), new Set(["CAT"]));
+            participants.set(person("@dan:example.org", "Dan"), new Set(["DAN"]));
+            const vm = new DesktopCallStageViewModel({
+                client: clientFor(room),
+                call,
+                bridge: createBridge({ phase: "joining" }),
+            });
+            const tile = (userId: string) =>
+                vm.getSnapshot().participants.find((participant) => participant.userId === userId);
+            expect(tile("@bob:example.org")).toMatchObject({ audioEnabled: false, deafened: true });
+            expect(tile("@cat:example.org")).toMatchObject({ audioEnabled: false, deafened: false });
+            // Nothing published yet: shown as they would be by default.
+            expect(tile("@dan:example.org")).toMatchObject({ audioEnabled: true, deafened: false });
+            vm.dispose();
+        });
+
         it("keeps the lobby for someone who has not asked to join", () => {
             const room = { isElementVideoRoom: () => false, isCallRoom: () => true, getMember: () => me };
             const vm = new DesktopCallStageViewModel({
@@ -1256,6 +1204,112 @@ describe("DesktopCallStageViewModel", () => {
         expect(mockCall.listenerCount(CallEvent.SoundboardUsers)).toBe(listeners - 1);
     });
 
+    it("links each sharer's tile to their screen, and unlinks it when the share stops", () => {
+        // The engine gives each device its own tile, and names a device's share after its tile.
+        const person = (userId: string, deviceId: string, local: boolean): AetherParticipantMediaItem => ({
+            id: `${userId}:${deviceId}:0`,
+            userId,
+            displayName: userId,
+            local,
+            speaking: false,
+            audioEnabled: true,
+            videoEnabled: false,
+            deafened: false,
+            mirror: false,
+            waitingForMedia: false,
+            unencryptedWarning: false,
+            encryptionStatus: "okay",
+            handRaisedAt: null,
+            reactionEmoji: null,
+            video: null,
+            microphoneVolume: local ? null : createVolumeController(1, false),
+        });
+        const screen = (of: AetherParticipantMediaItem): AetherScreenShareMediaItem => ({
+            id: `${of.id}:screen-share`,
+            userId: of.userId,
+            displayName: of.userId,
+            local: of.local,
+            videoEnabled: true,
+            audioEnabled: false,
+            unencryptedWarning: false,
+            encryptionStatus: "okay",
+            video: null,
+            streamAudioVolume: null,
+        });
+        const me = person("@me:example.org", "DESK", true);
+        const myPhone = person("@me:example.org", "PHONE", false);
+        const bob = person("@bob:example.org", "LAPTOP", false);
+        const vm = new DesktopCallStageViewModel({
+            client: mockClient,
+            call: mockCall,
+            bridge: createBridge({
+                participants: [me, myPhone, bob],
+                // Our own share from another device is that device's share, not this one's.
+                screenShares: [screen(bob), screen(myPhone)],
+            }),
+        });
+        const linked = (): Record<string, string | undefined> =>
+            Object.fromEntries(vm.getSnapshot().participants.map((p) => [p.id, p.screenShareTileId]));
+        expect(linked()).toEqual({ [me.id]: undefined, [myPhone.id]: screen(myPhone).id, [bob.id]: screen(bob).id });
+
+        vm.setBridge(createBridge({ participants: [me, myPhone, bob], screenShares: [screen(me)] }));
+        expect(linked()).toEqual({ [me.id]: screen(me).id, [myPhone.id]: undefined, [bob.id]: undefined });
+
+        vm.setBridge(createBridge({ participants: [me, myPhone, bob], screenShares: [] }));
+        expect(linked()).toEqual({ [me.id]: undefined, [myPhone.id]: undefined, [bob.id]: undefined });
+        vm.dispose();
+    });
+
+    it("links each of a person's devices to its own share", () => {
+        const device = (deviceId: string): AetherParticipantMediaItem => ({
+            id: `@alice:example.org:${deviceId}:0`,
+            userId: "@alice:example.org",
+            displayName: "Alice",
+            local: false,
+            speaking: false,
+            audioEnabled: true,
+            videoEnabled: false,
+            deafened: false,
+            mirror: false,
+            waitingForMedia: false,
+            unencryptedWarning: false,
+            encryptionStatus: "okay",
+            handRaisedAt: null,
+            reactionEmoji: null,
+            video: null,
+            microphoneVolume: createVolumeController(1, false),
+        });
+        const share = (of: AetherParticipantMediaItem): AetherScreenShareMediaItem => ({
+            id: `${of.id}:screen-share`,
+            userId: of.userId,
+            identity: of.id,
+            displayName: of.displayName,
+            local: false,
+            videoEnabled: true,
+            audioEnabled: false,
+            unencryptedWarning: false,
+            encryptionStatus: "okay",
+            video: null,
+            streamAudioVolume: null,
+        });
+        const laptop = device("LAPTOP");
+        const phone = device("PHONE");
+        const vm = new DesktopCallStageViewModel({
+            client: mockClient,
+            call: mockCall,
+            bridge: createBridge({ participants: [laptop, phone], screenShares: [share(phone)] }),
+        });
+        const linked = (): Record<string, string | undefined> =>
+            Object.fromEntries(vm.getSnapshot().participants.map((p) => [p.id, p.screenShareTileId]));
+        // Only the device that shares is LIVE.
+        expect(linked()).toEqual({ [laptop.id]: undefined, [phone.id]: share(phone).id });
+
+        // Sharing from both, each badge opens its own device's stream.
+        vm.setBridge(createBridge({ participants: [laptop, phone], screenShares: [share(laptop), share(phone)] }));
+        expect(linked()).toEqual({ [laptop.id]: share(laptop).id, [phone.id]: share(phone).id });
+        vm.dispose();
+    });
+
     it("controls remote screen share audio volume independently of participant microphone volume", () => {
         const micVol = createVolumeController(1, false);
         const streamVol = createVolumeController(1, false);
@@ -1319,6 +1373,34 @@ describe("DesktopCallStageViewModel", () => {
         expect(vm.getSnapshot().screenShares[0].streamAudioVolumePercent).toBe(200);
         expect(micVol.setVolume).not.toHaveBeenCalled();
 
+        vm.dispose();
+    });
+
+    it("offers a share's volume only once it carries sound, and keeps it if its sound pauses", () => {
+        const base: AetherScreenShareMediaItem = {
+            id: "s-bob",
+            userId: "@bob:example.org",
+            identity: "bob-media",
+            displayName: "Bob",
+            local: false,
+            videoEnabled: true,
+            audioEnabled: false,
+            unencryptedWarning: false,
+            encryptionStatus: "okay",
+            video: null,
+            streamAudioVolume: createVolumeController(1, false),
+        };
+        const vm = new DesktopCallStageViewModel({
+            client: mockClient,
+            call: mockCall,
+            bridge: createBridge({ screenShares: [base] }),
+        });
+        expect(vm.getSnapshot().screenShares[0].hasStreamAudioVolumeControl).toBe(false);
+        vm.setBridge(createBridge({ screenShares: [{ ...base, audioEnabled: true }] }));
+        expect(vm.getSnapshot().screenShares[0].hasStreamAudioVolumeControl).toBe(true);
+        // Its sound comes another way for a while, such as straight from a game's host.
+        vm.setBridge(createBridge({ screenShares: [{ ...base, audioEnabled: false }] }));
+        expect(vm.getSnapshot().screenShares[0].hasStreamAudioVolumeControl).toBe(true);
         vm.dispose();
     });
 
@@ -1654,14 +1736,14 @@ describe("DesktopCallStageViewModel", () => {
         expect(vm.getSnapshot().miniMode).toBe(true);
         const stage = document.createElement("div");
         stage.requestFullscreen = vi.fn().mockResolvedValue(undefined);
-        vm.toggleFullscreen(stage);
+        void vm.toggleFullscreen(stage);
         expect(stage.requestFullscreen).toHaveBeenCalledOnce();
         const exit = vi.fn().mockResolvedValue(undefined);
         Object.defineProperty(document, "exitFullscreen", { configurable: true, value: exit });
         Object.defineProperty(document, "fullscreenElement", { configurable: true, value: stage });
         document.dispatchEvent(new Event("fullscreenchange"));
         expect(vm.getSnapshot().isFullscreen).toBe(true);
-        vm.toggleFullscreen(stage);
+        void vm.toggleFullscreen(stage);
         expect(exit).toHaveBeenCalledOnce();
         vm.dispose();
         Object.defineProperty(document, "fullscreenElement", { configurable: true, value: null });

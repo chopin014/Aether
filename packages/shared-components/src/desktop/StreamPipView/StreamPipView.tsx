@@ -14,6 +14,7 @@ import { useViewModel, type ViewModel } from "../../core/viewmodel";
 import { useI18n } from "../../core/i18n/i18nContext";
 import { MAX_PLAYBACK_VOLUME_PERCENT } from "../playbackVolume";
 import { canPopOutVideo, popOutVideo } from "../DesktopCallStageView/popOutVideo";
+import { LiveBadge } from "../LiveBadge";
 import styles from "./StreamPipView.module.css";
 
 /** Attaches a stream's video track without owning or stopping it. */
@@ -181,7 +182,7 @@ export function StreamPipView({ vm }: StreamPipViewProps): JSX.Element {
                             {snapshot.channelName}
                         </Text>
                     </div>
-                    <span className={styles.live}>{_t("desktop|live_badge")}</span>
+                    <LiveBadge />
                 </div>
                 <button
                     type="button"

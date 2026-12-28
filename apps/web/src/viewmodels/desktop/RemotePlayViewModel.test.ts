@@ -17,6 +17,8 @@ import { sameDevice, type Device, type PadSink, type SeatInfo } from "../../acti
 import { RemotePlaySound } from "../../activities/remote-play/RemotePlaySound";
 import { NO_STATS } from "../../activities/remote-play/RemotePlayStreamStats";
 import type { Routes } from "../../activities/remote-play/RemotePlayTransport";
+import SettingsStore from "../../settings/SettingsStore";
+import { StreamWatching } from "../../utils/call/StreamWatching";
 
 const me = { userId: "@me:example.org", deviceId: "ME" };
 const alice = { userId: "@alice:example.org", deviceId: "ALICE" };
@@ -31,6 +33,9 @@ class FakeElementCall extends EventEmitter {
         remoteSharerIdentities: [] as string[],
     };
     public remotePlayTransport: FakeTransport | null = null;
+    public readonly streamWatching = new StreamWatching();
+    /** The people in the call, by member. */
+    public participants = new Map<string, Set<string>>([[me.userId, new Set([me.deviceId])]]);
     public readonly session: {
         memberships: { userId: string; deviceId: string }[];
         aetherSendSealed: () => Promise<[]>;
@@ -66,6 +71,14 @@ class FakeElementCall extends EventEmitter {
         this.sharingComputer = sharing;
     }
 
+    /** Sets how many people are in the call. */
+    public setPeople(count: number): void {
+        this.participants = new Map(
+            Array.from({ length: count }, (_, index) => [`@person${index}:example.org`, new Set(["DEVICE"])]),
+        );
+        this.emit(CallEvent.Participants, this.participants, new Map());
+    }
+
     public share(sharing: boolean): void {
         this.screenShare = { ...this.screenShare, sharing };
         this.emit(CallEvent.ScreenShare, this.screenShare);
@@ -75,6 +88,10 @@ class FakeElementCall extends EventEmitter {
 const queueToDevice = vi.fn(async () => {});
 
 let turnServers: { urls: string[]; username: string; credential: string }[] = [];
+/** How this device's own verification looks to the app: trusted by itself only, unless a test says otherwise. */
+const UNSIGNED_OWN_DEVICE = { signedByOwner: false, crossSigningVerified: false, localVerified: true };
+let ownDeviceStatus: { signedByOwner: boolean; crossSigningVerified: boolean; localVerified: boolean } | null =
+    UNSIGNED_OWN_DEVICE;
 let fallbackAllowed = false;
 
 function fakeClient(): MatrixClient {
@@ -84,13 +101,15 @@ function fakeClient(): MatrixClient {
             eventType: "m.room.encrypted",
             batch: devices.map((device) => ({ ...(device as object), payload })),
         }),
-        getDeviceVerificationStatus: async () => null,
+        getDeviceVerificationStatus: async (userId: string, deviceId: string) =>
+            userId === me.userId && deviceId === me.deviceId ? ownDeviceStatus : null,
     };
     return Object.assign(emitter, {
         getUserId: () => me.userId,
         getDeviceId: () => me.deviceId,
         getCrypto: () => crypto,
         getRoom: () => null,
+        getRooms: () => [],
         queueToDevice,
         getTurnServers: () => turnServers,
         isFallbackICEServerAllowed: () => fallbackAllowed,
@@ -127,6 +146,8 @@ describe("RemotePlayViewModel", () => {
     let release: () => void;
     let vm: RemotePlayViewModel;
     let gamepads: (FakeGamepad | null)[];
+    /** Whether the person chose to let others play in their shares; most tests start hosting themselves. */
+    let letOthersPlaySetting: boolean | null;
 
     function create(): void {
         const acquired = RemotePlayViewModel.acquire({
@@ -138,6 +159,18 @@ describe("RemotePlayViewModel", () => {
     }
 
     beforeEach(() => {
+        ownDeviceStatus = UNSIGNED_OWN_DEVICE;
+        letOthersPlaySetting = false;
+        const getValue = SettingsStore.getValue.bind(SettingsStore);
+        vi.spyOn(SettingsStore, "getValue").mockImplementation(((name: string, ...rest: unknown[]) =>
+            name === "desktopLetOthersPlay"
+                ? letOthersPlaySetting
+                : (getValue as (...args: unknown[]) => unknown)(name, ...rest)) as typeof SettingsStore.getValue);
+        const setValue = SettingsStore.setValue.bind(SettingsStore);
+        vi.spyOn(SettingsStore, "setValue").mockImplementation(async (name, roomId, level, value) => {
+            if (name !== "desktopLetOthersPlay") return setValue(name, roomId, level, value);
+            letOthersPlaySetting = value as boolean | null;
+        });
         network = new FakeCall();
         call = new FakeElementCall(network);
         call.remotePlayTransport = network.join(me).transport;
@@ -181,13 +214,14 @@ describe("RemotePlayViewModel", () => {
     });
 
     describe("sharing the computer", () => {
-        it("lets others ask to join in once the screen share started for it comes on", async () => {
+        it("lets others ask to join in as soon as a share starts, in a small call", async () => {
+            letOthersPlaySetting = null;
+            call.setPeople(3);
             create();
+            expect(vm.getSnapshot().letOthersPlay).toBe(true);
             expect(vm.getSnapshot().shareComputer).toBe("off");
-            vm.hostWhenShared();
-            expect(vm.getSnapshot().shareComputer).toBe("starting");
-            expect(vm.getSnapshot().host).toBeNull();
             call.share(true);
+            expect(vm.getSnapshot().shareComputer).toBe("starting");
             await settle();
             expect(vm.getSnapshot().host?.kind).toBe("on");
             expect(vm.getSnapshot().shareComputer).toBe("on");
@@ -198,23 +232,128 @@ describe("RemotePlayViewModel", () => {
             expect(call.sharingComputer).toBe(false);
         });
 
-        it("does not turn a later screen share into a shared computer once it stopped waiting", async () => {
+        it("leaves a share in a big call for watching until the person lets others play", async () => {
+            letOthersPlaySetting = null;
+            call.setPeople(9);
             create();
-            const stopWaiting = vm.hostWhenShared();
-            stopWaiting();
-            expect(vm.getSnapshot().shareComputer).toBe("off");
+            expect(vm.getSnapshot().letOthersPlay).toBe(false);
             call.share(true);
             await settle();
             expect(vm.getSnapshot().host).toEqual({ kind: "off", unavailable: null, starting: false, driver: null });
             expect(pads.status).not.toHaveBeenCalled();
-        });
 
-        it("shares at once when the screen is already shared", async () => {
-            create();
-            call.share(true);
-            vm.hostWhenShared();
+            vm.setLetOthersPlay(true);
             await settle();
             expect(vm.getSnapshot().shareComputer).toBe("on");
+            expect(vm.getSnapshot().letOthersPlay).toBe(true);
+            // Remembered for every share from now on.
+            expect(SettingsStore.setValue).toHaveBeenCalledWith("desktopLetOthersPlay", null, "device", true);
+        });
+
+        it("follows the size of the call until the person chooses", () => {
+            letOthersPlaySetting = null;
+            call.setPeople(9);
+            create();
+            expect(vm.getSnapshot().letOthersPlay).toBe(false);
+            call.setPeople(8);
+            expect(vm.getSnapshot().letOthersPlay).toBe(true);
+            letOthersPlaySetting = false;
+            call.setPeople(2);
+            expect(vm.getSnapshot().letOthersPlay).toBe(false);
+        });
+
+        it("only shows the screen when the person chose so, however small the call", async () => {
+            letOthersPlaySetting = false;
+            call.setPeople(2);
+            create();
+            expect(vm.getSnapshot().letOthersPlay).toBe(false);
+            call.share(true);
+            await settle();
+            expect(vm.getSnapshot().shareComputer).toBe("off");
+            expect(pads.status).not.toHaveBeenCalled();
+        });
+
+        it("stops letting others play at once when the person turns it off during a share", async () => {
+            letOthersPlaySetting = null;
+            create();
+            call.share(true);
+            await settle();
+            expect(vm.getSnapshot().shareComputer).toBe("on");
+            vm.setLetOthersPlay(false);
+            expect(vm.getSnapshot().shareComputer).toBe("off");
+            expect(vm.getSnapshot().letOthersPlay).toBe(false);
+            // The share goes on, for watching.
+            expect(vm.getSnapshot().host).toEqual({ kind: "off", unavailable: null, starting: false, driver: null });
+        });
+
+        it("does not let others play once turned off while it was starting, or before the share comes back", async () => {
+            letOthersPlaySetting = null;
+            create();
+            call.share(true);
+            expect(vm.getSnapshot().shareComputer).toBe("starting");
+            vm.setLetOthersPlay(false);
+            await settle();
+            expect(vm.getSnapshot().shareComputer).toBe("off");
+
+            // Off and on again while it starts: the last choice counts.
+            vm.setLetOthersPlay(true);
+            vm.setLetOthersPlay(false);
+            vm.setLetOthersPlay(true);
+            await settle();
+            expect(vm.getSnapshot().shareComputer).toBe("on");
+
+            // The share stops, and starts again at once after the person turned it off.
+            call.share(false);
+            vm.setLetOthersPlay(false);
+            call.share(true);
+            await settle();
+            expect(vm.getSnapshot().shareComputer).toBe("off");
+        });
+
+        it("changes nothing for a share already on when the call's views open", async () => {
+            letOthersPlaySetting = null;
+            call.share(true);
+            create();
+            await settle();
+            expect(vm.getSnapshot().shareComputer).toBe("off");
+        });
+
+        it("goes on letting others play when the share starts again at once, as turning its sound on does", async () => {
+            create();
+            call.share(true);
+            await vm.startHosting();
+            expect(vm.getSnapshot().shareComputer).toBe("on");
+            // The share stops and starts again with its sound.
+            call.share(false);
+            expect(vm.getSnapshot().host).toBeNull();
+            call.share(true);
+            await settle();
+            expect(vm.getSnapshot().shareComputer).toBe("on");
+        });
+
+        it("does not let others play in a share started long after, or after they were stopped", async () => {
+            vi.useFakeTimers({ toFake: ["Date"] });
+            try {
+                create();
+                call.share(true);
+                await vm.startHosting();
+                call.share(false);
+                vi.setSystemTime(Date.now() + 60_000);
+                call.share(true);
+                await settle();
+                expect(vm.getSnapshot().shareComputer).toBe("off");
+
+                await vm.startHosting();
+                expect(vm.getSnapshot().shareComputer).toBe("on");
+                // Stopped on purpose: a share right after only shows the screen.
+                vm.stopHosting();
+                call.share(false);
+                call.share(true);
+                await settle();
+                expect(vm.getSnapshot().shareComputer).toBe("off");
+            } finally {
+                vi.useRealTimers();
+            }
         });
 
         it("cannot be shared outside the desktop app", () => {
@@ -351,11 +490,10 @@ describe("RemotePlayViewModel", () => {
         expect(vm.getSnapshot().host).toMatchObject({ kind: "off" });
     });
 
-    it("shows a sharer's offer and asks them on a button press", async () => {
+    it("shows a sharer's offer and asks them only from its button", async () => {
         const host = network.join(alice);
         create();
         call.remoteShare(alice, true);
-        vm.showShares([aliceShare]);
         await host.transport.sendOffer(encodeOffer({ session: "aliceSession1", open: true, seats: 4, players: [] }));
         await settle();
         expect(vm.getSnapshot().guests).toEqual({
@@ -364,18 +502,24 @@ describe("RemotePlayViewModel", () => {
                 open: true,
                 full: false,
                 hasController: false,
-                pressToJoin: false,
                 busy: false,
                 control: false,
+                controlNeedsVerifiedDevice: false,
             },
         });
 
         const pad = new FakeGamepad();
         gamepads = [pad];
         window.dispatchEvent(new Event("gamepadconnected"));
-        // The only game on offer: a press on the new controller asks to join it.
-        expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ hasController: true, pressToJoin: true });
+        expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ hasController: true });
+        // A press on the controller is for whatever the person is doing: it never asks to join.
+        queueToDevice.mockClear();
         pad.press(0);
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        expect(queueToDevice).not.toHaveBeenCalled();
+        expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ kind: "offer" });
+
+        vm.requestToPlay(aliceShare);
         await vi.waitFor(() =>
             expect(vm.getSnapshot().guests[aliceShare]).toEqual({
                 kind: "requesting",
@@ -398,6 +542,38 @@ describe("RemotePlayViewModel", () => {
         expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ kind: "offer" });
     });
 
+    it("asks to play as the kind of controller in hand, unless the person chose one", async () => {
+        const host = network.join(alice);
+        create();
+        call.remoteShare(alice, true);
+        await host.transport.sendOffer(encodeOffer({ session: "aliceSession1", open: true, seats: 4, players: [] }));
+        await settle();
+        const pad = Object.assign(new FakeGamepad(), { id: "Sony DualSense Wireless Controller (Vendor: 054c)" });
+        gamepads = [pad];
+        window.dispatchEvent(new Event("gamepadconnected"));
+        expect(vm.getSnapshot().padType).toBe("dualshock4");
+        const requested = (): unknown =>
+            expect(queueToDevice).toHaveBeenLastCalledWith(
+                expect.objectContaining({
+                    batch: [
+                        expect.objectContaining({
+                            payload: expect.objectContaining({ op: "request", pad_type: "dualshock4" }),
+                        }),
+                    ],
+                }),
+            );
+        vm.requestToPlay(aliceShare);
+        await vi.waitFor(requested);
+        vm.cancelRequest();
+
+        // A choice the person made wins over what the controller looks like.
+        vm.setPadType("xbox360");
+        expect(vm.getSnapshot().padType).toBe("xbox360");
+        gamepads = [Object.assign(new FakeGamepad(), { id: "Wireless Controller (Vendor: 054c Product: 09cc)" })];
+        window.dispatchEvent(new Event("gamepadconnected"));
+        expect(vm.getSnapshot().padType).toBe("xbox360");
+    });
+
     it("tells the other side it is going before closing its messages", () => {
         create();
         const parts = vm as unknown as {
@@ -417,17 +593,6 @@ describe("RemotePlayViewModel", () => {
         await host.transport.sendOffer(encodeOffer({ session: "aliceSession1", open: true, seats: 4, players: [] }));
         await settle();
         expect(vm.getSnapshot().guests).toEqual({});
-        // Nor does a controller press ask to play a game nobody can see.
-        const pad = new FakeGamepad();
-        gamepads = [pad];
-        await new Promise((resolve) => setTimeout(resolve, 80));
-        pad.press(0);
-        await new Promise((resolve) => setTimeout(resolve, 120));
-        expect(queueToDevice).not.toHaveBeenCalledWith(
-            expect.objectContaining({
-                batch: [expect.objectContaining({ payload: expect.objectContaining({ op: "request" }) })],
-            }),
-        );
         call.remoteShare(alice, true);
         expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ kind: "offer" });
     });
@@ -439,23 +604,12 @@ describe("RemotePlayViewModel", () => {
         create();
         call.remoteShare(alice, true);
         call.remoteShare(alicePhone, true);
-        vm.showShares([aliceShare, FakeCall.identityOf(alicePhone)]);
         await host.transport.sendOffer(encodeOffer({ session: "aliceSession1", open: true, seats: 4, players: [] }));
         await phone.transport.sendOffer(encodeOffer({ session: "phoneSession1", open: true, seats: 4, players: [] }));
         await settle();
-        const pad = new FakeGamepad();
-        gamepads = [pad];
-        await new Promise((resolve) => setTimeout(resolve, 80));
-        pad.press(0);
-        await new Promise((resolve) => setTimeout(resolve, 120));
+        // Each share has its own state and button: asking on the phone's share asks the phone.
         expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ kind: "offer" });
-        // Each share has its own state and button: asking on the phone's share asks the phone. Neither promises
-        // that a button press joins.
-        expect(vm.getSnapshot().guests[FakeCall.identityOf(alicePhone)]).toMatchObject({
-            kind: "offer",
-            pressToJoin: false,
-        });
-        expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ pressToJoin: false });
+        expect(vm.getSnapshot().guests[FakeCall.identityOf(alicePhone)]).toMatchObject({ kind: "offer" });
         queueToDevice.mockClear();
         vm.requestToPlay(FakeCall.identityOf(alicePhone));
         await vi.waitFor(() =>
@@ -467,48 +621,6 @@ describe("RemotePlayViewModel", () => {
                 }),
             ),
         );
-    });
-
-    it("does not join a game on a button press while its share is not on the stage", async () => {
-        const host = network.join(alice);
-        create();
-        call.remoteShare(alice, true);
-        await host.transport.sendOffer(encodeOffer({ session: "aliceSession1", open: true, seats: 4, players: [] }));
-        await settle();
-        const pad = new FakeGamepad();
-        gamepads = [pad];
-        window.dispatchEvent(new Event("gamepadconnected"));
-        // Someone else is in the spotlight: the offer's tile is not shown, so a press asks nobody.
-        expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ kind: "offer", pressToJoin: false });
-        queueToDevice.mockClear();
-        await new Promise((resolve) => setTimeout(resolve, 80));
-        pad.press(0);
-        await new Promise((resolve) => setTimeout(resolve, 120));
-        expect(queueToDevice).not.toHaveBeenCalled();
-        pad.press(0, false);
-        await new Promise((resolve) => setTimeout(resolve, 80));
-        // Once it is shown, the press joins.
-        vm.showShares([aliceShare]);
-        expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ pressToJoin: true });
-        await new Promise((resolve) => setTimeout(resolve, 80));
-        pad.press(0);
-        await vi.waitFor(() => expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ kind: "requesting" }));
-    });
-
-    it("keeps a game joinable by button press while any stage still shows it", async () => {
-        const host = network.join(alice);
-        create();
-        call.remoteShare(alice, true);
-        await host.transport.sendOffer(encodeOffer({ session: "aliceSession1", open: true, seats: 4, players: [] }));
-        await settle();
-        gamepads = [new FakeGamepad()];
-        window.dispatchEvent(new Event("gamepadconnected"));
-        const hideInRoom = vm.showShares([aliceShare]);
-        const hideInPopout = vm.showShares([aliceShare]);
-        hideInRoom();
-        expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ pressToJoin: true });
-        hideInPopout();
-        expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ pressToJoin: false });
     });
 
     it("lets go of the controller at once when the call's only window loses focus", () => {
@@ -596,7 +708,6 @@ describe("RemotePlayViewModel", () => {
         create();
         call.remoteShare(alice, true);
         call.remoteShare(bobDevice, true);
-        vm.showShares([aliceShare, bobShare]);
         await host.transport.sendOffer(encodeOffer({ session: "aliceSession1", open: true, seats: 4, players: [] }));
         await bob.transport.sendOffer(encodeOffer({ session: "bobSession1", open: true, seats: 4, players: [] }));
         await settle();
@@ -822,11 +933,25 @@ describe("RemotePlayViewModel", () => {
             const host = network.join(alice);
             create();
             call.remoteShare(alice, true);
-            vm.showShares([aliceShare]);
             await host.transport.sendOffer(
                 encodeOffer({ session: "aliceSession1", open: true, seats: 4, players: [], control: true }),
             );
             await settle();
+        });
+
+        it("says control needs this device verified, until it is", async () => {
+            await vi.waitFor(() =>
+                expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({
+                    control: true,
+                    controlNeedsVerifiedDevice: true,
+                }),
+            );
+            // Verified elsewhere meanwhile: coming back to the app finds out.
+            ownDeviceStatus = { signedByOwner: true, crossSigningVerified: false, localVerified: true };
+            window.dispatchEvent(new Event("focus"));
+            await vi.waitFor(() =>
+                expect(vm.getSnapshot().guests[aliceShare]).toMatchObject({ controlNeedsVerifiedDevice: false }),
+            );
         });
 
         it("offers control and asks for it", async () => {
@@ -884,7 +1009,25 @@ describe("RemotePlayViewModel", () => {
             network.join(alice);
             create();
             call.remoteShare(alice, true);
-            vm.showShares([aliceShare]);
+        });
+
+        it("is left when the user stops watching its stream, and by nothing else", () => {
+            const guest = (vm as unknown as { guest: RemotePlayGuest }).guest;
+            vi.spyOn(guest, "phase", "get").mockReturnValue({
+                kind: "requesting",
+                host: alice,
+                requestId: "request",
+                control: false,
+            });
+            const leave = vi.spyOn(guest, "leave");
+            const cancel = vi.spyOn(guest, "cancel").mockImplementation(() => {});
+            call.streamWatching.watch(aliceShare);
+            call.streamWatching.watch("@carol:example.org:CAROL");
+            call.streamWatching.stopWatching("@carol:example.org:CAROL");
+            expect(cancel).not.toHaveBeenCalled();
+            call.streamWatching.stopWatching(aliceShare);
+            expect(cancel).toHaveBeenCalledOnce();
+            expect(leave).toHaveBeenCalledOnce();
         });
 
         it("shows its picture, and its figures, while it comes that way", () => {

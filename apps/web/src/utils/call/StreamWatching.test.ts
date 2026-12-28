@@ -205,6 +205,24 @@ describe("StreamWatching", () => {
         expect(watching.watchedStream).toBeNull();
     });
 
+    it("keeps watching a stream whose game is played, however long it is gone", () => {
+        const bob = share("@bob:server");
+        const stopped = vi.fn();
+        watching.on(StreamWatchingEvent.Stopped, stopped);
+        watching.setStreams(stage, [bob]);
+        watching.watch(streamKey(bob));
+        watching.setPlayed(streamKey(bob));
+        watching.setStreams(stage, []);
+        vi.advanceTimersByTime(STREAM_RETURN_GRACE_MS * 3);
+        expect(watching.isWatching(bob)).toBe(true);
+
+        // Once the game is over, the stream has its usual time to come back.
+        watching.setPlayed(null);
+        vi.advanceTimersByTime(STREAM_RETURN_GRACE_MS);
+        expect(watching.isWatching(bob)).toBe(false);
+        expect(stopped).toHaveBeenCalledExactlyOnceWith(streamKey(bob));
+    });
+
     describe("stream sound", () => {
         it("mutes a stream the user does not watch and gives the sound back when they watch it", () => {
             const engine = new EngineSound();

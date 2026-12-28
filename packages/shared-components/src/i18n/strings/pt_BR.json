@@ -905,7 +905,6 @@
             "key_rotation_paused": "Rotação de chaves pausada durante transmissão",
             "key_rotation_paused_tooltip": "A rotação de chaves de criptografia é pausada enquanto há compartilhamento de tela ativo",
             "leave_call": "Desconectar",
-            "live_badge": "AO VIVO",
             "lobby_empty": "Mais ninguém está no canal de voz no momento.",
             "lobby_participants": {
                 "one": "%(count)s participante na chamada.",
@@ -938,7 +937,6 @@
             "show_members": "Mostrar membros",
             "start_stream_btn": "Iniciar transmissão",
             "stop_sharing": "Parar compartilhamento",
-            "stop_stream_btn": "Encerrar transmissão",
             "stream_of_user": "Transmissão de %(name)s",
             "stream_quality_settings": "Qualidade da transmissão",
             "stream_tile_aria": "Transmissão de %(name)s",
@@ -1250,6 +1248,7 @@
             "participants": "Pessoas em %(roomName)s",
             "ping_history": "Ping recente",
             "ping_value": "%(value)s ms",
+            "presence_pending": "Verificando quem está aqui",
             "reconnecting": "Reconectando…",
             "server_deafened": "Áudio desativado por um moderador",
             "server_muted": "Silenciado por um moderador",

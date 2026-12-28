@@ -57,6 +57,7 @@ const CHANNELS = [
     "userAccessToken",
     "homeserverUrl",
     "serverSupportedVersions",
+    "mediaSession",
     "showToast",
 ];
 
@@ -100,6 +101,10 @@ contextBridge.exposeInMainWorld("electron", {
     },
     async getSettingValue(settingName: string): Promise<any> {
         return ipcRenderer.invoke("getSettingValue", settingName);
+    },
+    /** Tell the host the app drew its first screen, so it can show the window. */
+    appContentShown(): void {
+        ipcRenderer.send("app-content-shown");
     },
 
     desktopAudio:
@@ -221,6 +226,7 @@ contextBridge.exposeInMainWorld("electron", {
         showInFolder: (id: string) => ipcRenderer.invoke("aether:direct-share-show", id),
         open: (id: string) => ipcRenderer.invoke("aether:direct-share-open", id),
         freeSpace: () => ipcRenderer.invoke("aether:direct-share-free-space"),
+        keepAwake: () => ipcRenderer.invoke("aether:direct-share-keep-awake"),
     } satisfies DirectShareApi,
 
     // Homeserver requests without a CORS preflight before each one; see homeserver-fetch.ts.

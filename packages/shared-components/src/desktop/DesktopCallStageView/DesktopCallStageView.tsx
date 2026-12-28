@@ -7,6 +7,7 @@ import React, {
     useLayoutEffect,
     useRef,
     useState,
+    useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
 import { Text, useIdColorHash } from "@vector-im/compound-web";
@@ -48,11 +49,13 @@ import {
     RemotePlayRequests,
     RemotePlayTileName,
     RemotePlayTileOverlay,
+    remotePlaySessionShare,
     type RemotePlayShareComputerState,
     type RemotePlayStage,
     type RemotePlayViewModel,
 } from "../RemotePlayView";
 import { AnimatedDeviceIcon, HangUpIcon, ReactionIcon, ScreenShareIcon, ShareComputerIcon } from "../LiveIcons";
+import { LiveBadge } from "../LiveBadge";
 import { VoicePopover } from "../DesktopVoiceControlsView/VoicePopover";
 import {
     type DesktopProfileAppearance,
@@ -64,6 +67,7 @@ import { useDominantColour } from "../DesktopProfileIdentity/DesktopProfileIdent
 import { useCallStageWindow } from "./useCallStageWindow";
 import { useCallTileMotion } from "./useCallTileMotion";
 import { useCallGridLayout } from "./useCallGridLayout";
+import { ShareOptions } from "./ShareOptions";
 import { StreamPreview } from "./StreamPreview";
 import { canPopOutVideo, popOutVideo } from "./popOutVideo";
 import { VoiceUserMenuView, type VoiceUserMenuViewModel } from "../VoiceUserMenuView";
@@ -147,6 +151,8 @@ export interface DesktopCallStageParticipantTile {
     readonly video: DesktopCallStageVideoAttachment | null;
     /** Whether this user muted the person for themselves only. */
     readonly locallyMuted: boolean;
+    /** The tile of the screen the person is sharing, if they are: their tile is marked LIVE and opens it. */
+    readonly screenShareTileId?: string;
 }
 
 /** Someone in a conversation who is not in its call: being rung, or able to be rung again. */
@@ -200,6 +206,11 @@ export interface DesktopCallStageViewSnapshot {
      * absent where it cannot be.
      */
     readonly shareComputer?: RemotePlayShareComputerState;
+    /**
+     * Whether screen shares from this device let people in the call ask to play and use the computer; absent where the
+     * computer cannot be shared.
+     */
+    readonly letOthersPlay?: boolean;
     /** Conversation calls share the main column with the timeline; channels use the full stage. */
     readonly presentation: "conversation" | "channel";
     readonly phase: DesktopCallStagePhase;
@@ -266,16 +277,9 @@ export interface DesktopCallStageViewActions {
     toggleLocalVideo(): void;
     toggleScreenShare(): void;
     startScreenShareWithQuality(quality: Partial<DesktopCallStageQualityState>): void;
-    /**
-     * Shares this computer so people in the call can play and use it: starts a screen share with its sound, unless one
-     * is on, and lets them ask to join.
-     */
-    shareComputer?(): void;
-    /** Stops sharing this computer, screen share and all. */
-    stopSharingComputer?(): void;
-    /** Goes from sharing this computer to only showing its screen: people watch but no longer play or use it. */
-    shareScreenOnly?(): void;
     updateScreenShareQuality(quality: Partial<DesktopCallStageQualityState>): void;
+    /** Chooses whether screen shares let others play, from now on and for a share that is on. */
+    setLetOthersPlay?(on: boolean): void;
     dismissScreenShareError(): void;
     selectAudioInput(deviceId: string): void;
     selectAudioOutput(deviceId: string): void;
@@ -298,7 +302,8 @@ export interface DesktopCallStageViewActions {
     /** Rings the people of a conversation who are not in its call again. */
     ringAgain?(): void;
     showRoomChat(): void;
-    toggleFullscreen(stageElement?: HTMLElement | null): void;
+    /** Gives a promise that settles once the change happened or was refused, when the host can tell. */
+    toggleFullscreen(stageElement?: HTMLElement | null): void | Promise<void>;
     renderAudioElement(): ReactNode;
 }
 
@@ -437,7 +442,6 @@ function StagePopover({
     return portalRoot ? createPortal(content, portalRoot) : content;
 }
 
-const FPS_OPTIONS: readonly number[] = [15, 30, 60];
 /** How long the mouse rests in fullscreen before the controls fade. */
 const FULLSCREEN_IDLE_MS = 2500;
 
@@ -556,6 +560,9 @@ function lobbySummary(snapshot: DesktopCallStageViewSnapshot, _t: ReturnType<typ
         : _t("desktop|call_stage|lobby_empty");
 }
 
+/** A subscription that never fires, for a store that is not there. */
+const noSubscription = (): (() => void) => () => {};
+
 /** Aether call presentation. Media capture, publication and playback remain owned by the call engine. */
 export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Element {
     const { translate: _t } = useI18n();
@@ -573,17 +580,55 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
     const tileMenuTriggerRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
     const tileMenuAnchors = useRef<Map<string, RefObject<HTMLElement | null>>>(new Map());
     const [hoveredTileId, setHoveredTileId] = useState<string | null>(null);
+    /** Whether the person asked to see the call around the game they play, rather than the game alone. */
+    const [callShown, setCallShown] = useState(false);
+    const [enteringFullscreen, setEnteringFullscreen] = useState(false);
+    /** Whether joining a game is what made the call fullscreen. */
+    const sessionFullscreen = useRef(false);
+    /**
+     * Goes fullscreen, or leaves it. The browser refuses fullscreen to an element shown as a popover, also when it
+     * becomes one before fullscreen has started, so a windowed game leaves the top layer first and stays out of it
+     * until the browser has answered.
+     */
+    const toggleFullscreen = (): void => {
+        const stageElement = stageRef.current;
+        if (!snapshot.isFullscreen && stageElement?.matches(":popover-open")) stageElement.hidePopover();
+        const change = vm.toggleFullscreen(stageElement);
+        if (snapshot.isFullscreen || !change) return;
+        setEnteringFullscreen(true);
+        void change.finally(() => setEnteringFullscreen(false));
+    };
     const [participantMenuPoint, setParticipantMenuPoint] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
     /** Opens a person's menu at a point: the pointer for a right click, or below the tile's options button. */
     /** Double-clicking a tile shows it alone, fullscreen, as in a video player; doing it again goes back. */
     const focusFullscreen = (tileId: string): void => {
         if (!snapshot.isFullscreen) vm.setSpotlightTileId(tileId);
-        vm.toggleFullscreen(stageRef.current);
+        toggleFullscreen();
     };
     /** What a game played on a screen share tile can do with the stage around it. */
     const remotePlayStage = (tile: DesktopCallStageScreenShareTile): RemotePlayStage => ({
-        fullscreen: snapshot.isFullscreen && snapshot.spotlightTileId === tile.id,
-        toggleFullscreen: () => focusFullscreen(tile.id),
+        fullscreen: snapshot.isFullscreen,
+        toggleFullscreen: () => {
+            vm.setSpotlightTileId(tile.id);
+            toggleFullscreen();
+        },
+        session: immersive && snapshot.spotlightTileId === tile.id,
+        openSession: () => {
+            setCallShown(false);
+            // A game is played on a stream that shows, so joining one from its offer watches it too.
+            if (tile.watching === false) vm.watchStream?.(tile.id);
+            vm.setSpotlightTileId(tile.id);
+            if (snapshot.isFullscreen) return;
+            sessionFullscreen.current = true;
+            toggleFullscreen();
+        },
+        showCall: () => {
+            setCallShown(true);
+            if (snapshot.isFullscreen) toggleFullscreen();
+        },
+        closeSession: () => {
+            if (snapshot.isFullscreen) toggleFullscreen();
+        },
         volumePercent: tile.hasStreamAudioVolumeControl
             ? tile.streamAudioMuted
                 ? 0
@@ -609,44 +654,6 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
         setParticipantMenuPoint(point);
         vm.setOpenTileMenuId(tileId);
     };
-
-    const validValues = (values: readonly (number | null)[]): number[] =>
-        [
-            ...new Set(
-                values.filter(
-                    (value): value is number => typeof value === "number" && Number.isFinite(value) && value > 0,
-                ),
-            ),
-        ].sort((a, b) => a - b);
-    const resolutionOptions = [
-        ...validValues([
-            720,
-            1080,
-            1440,
-            snapshot.screenShareQuality.resolutionHeight,
-            snapshot.screenSharePolicyLimits.maxResolutionHeight,
-        ]).map((height) => ({ key: `${height}p`, label: `${height}p`, value: height as number | null })),
-        { key: "Source", label: _t("desktop|call_stage|resolution_source"), value: null },
-    ];
-    const frameRateOptions = validValues([
-        ...FPS_OPTIONS,
-        snapshot.screenShareQuality.frameRate,
-        snapshot.screenSharePolicyLimits.maxFrameRate,
-    ]);
-    const bitrateOptions = [
-        { key: "Auto", label: _t("desktop|call_stage|bitrate_auto"), value: null as number | null },
-        ...validValues([
-            1_500_000,
-            3_500_000,
-            6_000_000,
-            snapshot.screenShareQuality.maxBitrate,
-            snapshot.screenSharePolicyLimits.maxBitrate,
-        ]).map((bitrate) => ({
-            key: String(bitrate),
-            label: bitrate >= 1_000_000 ? `${bitrate / 1_000_000} Mbps` : `${bitrate / 1000} kbps`,
-            value: bitrate as number | null,
-        })),
-    ];
 
     const getTileTriggerRef = (tileId: string): RefObject<HTMLElement | null> => {
         let anchor = tileMenuAnchors.current.get(tileId);
@@ -708,9 +715,19 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
                     {_t("desktop|call_stage|start_watching")}
                 </button>
             </div>
+            {/* A shared computer can be joined without watching it first. */}
+            {!compact && snapshot.remotePlay && (
+                <RemotePlayTileOverlay
+                    vm={snapshot.remotePlay}
+                    share={tile.sharerIdentity ?? tile.userId}
+                    displayName={tile.displayName}
+                    local={false}
+                    stage={remotePlayStage(tile)}
+                />
+            )}
             <div className={styles.tileTopBar}>
                 <div className={styles.tileBadgeGroup}>
-                    <span className={styles.liveBadge}>{_t("desktop|live_badge")}</span>
+                    <LiveBadge size="medium" />
                 </div>
             </div>
         </div>
@@ -725,13 +742,11 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
         const isMenuOpen = snapshot.openTileMenuId === tile.id;
         /** Stopping comes first among a stream's actions: it is how the user gets back to the call. */
         const stopLabel = tile.local
-            ? _t("desktop|call_stage|stop_stream_btn")
+            ? _t("desktop|call_stage|stop_sharing")
             : _t("desktop|call_stage|stop_watching_user", { name: tile.displayName });
         const stop = (): void => {
-            if (!tile.local) vm.stopWatchingStream?.(tile.id);
-            else if (snapshot.shareComputer === "on" || snapshot.shareComputer === "starting")
-                vm.stopSharingComputer?.();
-            else vm.toggleScreenShare();
+            if (tile.local) vm.toggleScreenShare();
+            else vm.stopWatchingStream?.(tile.id);
         };
         const canStop = tile.local ? snapshot.sharingScreen : !!vm.stopWatchingStream;
         const streamVolumePercent = tile.streamAudioMuted ? 0 : tile.streamAudioVolumePercent;
@@ -794,7 +809,7 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
                 )}
                 <div className={styles.tileTopBar}>
                     <div className={styles.tileBadgeGroup}>
-                        <span className={styles.liveBadge}>{_t("desktop|call_stage|live_badge")}</span>
+                        <LiveBadge size="medium" />
                         {tile.local && <span className={styles.qualityBadge}>{qualityLabel}</span>}
                     </div>
                     {!preview && (
@@ -909,7 +924,9 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
                                 data-testid={`stream-fullscreen-${tile.userId}`}
                                 onClick={(e) => {
                                     e.stopPropagation();
-                                    focusFullscreen(tile.id);
+                                    // Already fullscreen on something else: this stream takes its place.
+                                    if (snapshot.isFullscreen && !isSpotlight) vm.setSpotlightTileId(tile.id);
+                                    else focusFullscreen(tile.id);
                                 }}
                             >
                                 <FullScreenIcon />
@@ -1044,7 +1061,7 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
                         >
                             {tile.local ? <StopIcon /> : <CloseIcon />}
                             {tile.local
-                                ? _t("desktop|call_stage|stop_stream_btn")
+                                ? _t("desktop|call_stage|stop_sharing")
                                 : _t("desktop|call_stage|stop_watching")}
                         </button>
                     )}
@@ -1099,6 +1116,10 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
 
     const renderParticipantTile = (tile: DesktopCallStageParticipantTile, isSpotlight: boolean): JSX.Element => {
         const isMenuOpen = snapshot.openTileMenuId === tile.id;
+        const streamTileId = tile.screenShareTileId;
+        const watchLabel = tile.local
+            ? _t("desktop|call_stage|show_your_stream")
+            : _t("desktop|call_stage|watch_stream", { name: tile.displayName });
         return (
             <ParticipantSurface
                 key={tile.id}
@@ -1161,7 +1182,26 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
                             </div>
                         )}
                         <div className={styles.tileTopBar}>
-                            <div />
+                            {streamTileId ? (
+                                // Marks the person as sharing, and takes the user to what they share.
+                                <button
+                                    type="button"
+                                    className={styles.liveButton}
+                                    aria-label={watchLabel}
+                                    title={watchLabel}
+                                    data-testid={`participant-live-${tile.userId}`}
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        // Someone else's stream only shows once it is watched.
+                                        if (tile.local || !vm.watchStream) vm.setSpotlightTileId(streamTileId);
+                                        else vm.watchStream(streamTileId);
+                                    }}
+                                >
+                                    <LiveBadge size="medium" aria-hidden="true" />
+                                </button>
+                            ) : (
+                                <div />
+                            )}
                             <div className={styles.tileActions}>
                                 <button
                                     type="button"
@@ -1312,18 +1352,46 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
     const remotePlayVm = snapshot.remotePlay;
     // Sharing the computer includes its screen share: only one of the two modes shows as on.
     const sharingComputer = snapshot.shareComputer === "on" || snapshot.shareComputer === "starting";
-    const sharingScreenOnly = snapshot.sharingScreen && !sharingComputer;
+    const sessionShare = useSyncExternalStore(remotePlayVm?.subscribe ?? noSubscription, () =>
+        remotePlayVm ? remotePlaySessionShare(remotePlayVm.getSnapshot()) : null,
+    );
+    // Each new game session starts as the game alone.
+    useEffect(() => setCallShown(false), [sessionShare]);
+    // A game being played is the whole window, fullscreen or not, as on the sharer's own screen: no call around it, and
+    // its own controls in the game's menu, until the person asks to see the call.
+    const immersive =
+        !callShown &&
+        !!spotlightShare &&
+        !spotlightShare.local &&
+        (spotlightShare.sharerIdentity ?? spotlightShare.userId) === sessionShare;
+    // Fullscreen that came with joining a game goes with it, also when the sharer ends it or its share stops.
+    useEffect(() => {
+        if (immersive || !sessionFullscreen.current) return;
+        sessionFullscreen.current = false;
+        if (stageRef.current?.matches(":fullscreen")) void vm.toggleFullscreen(stageRef.current);
+    }, [immersive, vm]);
+    // Windowed, the game fills the window from the top layer, above the app around the call, as fullscreen would.
+    const windowedSession = immersive && !snapshot.isFullscreen && !enteringFullscreen;
+    useEffect(() => {
+        const stageElement = stageRef.current;
+        if (!windowedSession || !stageElement || typeof stageElement.showPopover !== "function") return;
+        // The stage can be fullscreen already, before the snapshot says so. Opening it as a popover would throw then,
+        // which takes the whole call down.
+        if (stageElement.matches(":fullscreen")) return;
+        stageElement.popover = "manual";
+        stageElement.showPopover();
+        return () => {
+            if (stageElement.matches(":popover-open")) stageElement.hidePopover();
+            stageElement.removeAttribute("popover");
+        };
+    }, [windowedSession]);
     const tilesShown = !snapshot.fatalError && snapshot.phase !== "ended" && snapshot.phase !== "lobby";
+    // The remote shares whose tiles show their remote play overlay; a game on any other shows apart from its tile.
     const shownShares = tilesShown
         ? (hasSpotlight ? (spotlightShare ? [spotlightShare] : []) : allScreenShares)
-              .filter((tile) => !tile.local && tile.watching !== false)
+              .filter((tile) => !tile.local)
               .map((tile) => tile.sharerIdentity ?? tile.userId)
         : [];
-    const shownSharesKey = shownShares.join("\n");
-    useEffect(() => {
-        if (!remotePlayVm || !shownSharesKey) return;
-        return remotePlayVm.showShares(shownSharesKey.split("\n"));
-    }, [remotePlayVm, shownSharesKey]);
     useEffect(() => {
         if (!remotePlayVm || !popoutWindow) return;
         return remotePlayVm.watchStageWindow(popoutWindow);
@@ -1342,11 +1410,15 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
             const editable =
                 !!target && (target.isContentEditable || target.tagName === "INPUT" || target.tagName === "TEXTAREA");
             if (!inStage || editable) return;
-            if (watchTogetherVm.addLink(event.clipboardData?.getData("text/plain") ?? "")) event.preventDefault();
+            const taken = watchTogetherVm.addLink(event.clipboardData?.getData("text/plain") ?? "");
+            if (!taken) return;
+            event.preventDefault();
+            // A whole playlist waits in the panel for the person to confirm it.
+            if (taken === "review") vm.setActiveMenu("watch_together");
         };
         doc.addEventListener("paste", onPaste);
         return () => doc.removeEventListener("paste", onPaste);
-    }, [canPasteLinks, watchTogetherVm, popoutWindow]);
+    }, [canPasteLinks, watchTogetherVm, popoutWindow, vm]);
 
     const stage = (
         <div
@@ -1358,6 +1430,7 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
             }
             data-mini={snapshot.miniMode ? "true" : undefined}
             data-fullscreen={snapshot.isFullscreen || undefined}
+            data-immersive={immersive || undefined}
             data-idle={idle || undefined}
             data-phase={snapshot.phase}
             data-hovered-tile={hoveredTileId ?? undefined}
@@ -1515,7 +1588,7 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
                                         <Text size="sm" weight="semibold" className={styles.lobbyLiveName}>
                                             {person.displayName}
                                         </Text>
-                                        <span className={styles.liveBadge}>{_t("desktop|live_badge")}</span>
+                                        <LiveBadge size="medium" />
                                         <button
                                             type="button"
                                             className={styles.lobbySecondaryBtn}
@@ -1631,7 +1704,7 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
                     fullscreen={snapshot.isFullscreen}
                     onToggleFullscreen={() => {
                         if (!snapshot.isFullscreen) vm.setSpotlightTileId(WATCH_TOGETHER_TILE_ID);
-                        vm.toggleFullscreen(stageRef.current);
+                        toggleFullscreen();
                     }}
                     onFocus={() => vm.setSpotlightTileId(WATCH_TOGETHER_TILE_ID)}
                     onOpenQueue={() => vm.setActiveMenu("watch_together")}
@@ -1815,32 +1888,30 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
                             )}
                         </div>
 
-                        {/* Screen Share control + quality/audio settings */}
+                        {/* One share button: the screen, with whether it carries sound and whether others can play */}
                         {snapshot.canShareScreen && (
                             <div className={styles.controlPillGroup}>
                                 <button
                                     type="button"
                                     className={styles.controlButton}
                                     aria-label={
-                                        sharingComputer
-                                            ? _t("desktop|call_stage|share_screen_only")
-                                            : snapshot.sharingScreen
-                                              ? _t("desktop|call_stage|stop_sharing")
-                                              : _t("desktop|call_stage|share_your_screen")
+                                        snapshot.sharingScreen
+                                            ? _t("desktop|call_stage|stop_sharing")
+                                            : _t("desktop|call_stage|share_your_screen")
                                     }
-                                    title={
-                                        sharingComputer ? _t("desktop|call_stage|share_screen_only_hint") : undefined
-                                    }
-                                    aria-pressed={sharingScreenOnly}
-                                    data-active={sharingScreenOnly ? "true" : undefined}
-                                    data-labelled={sharingScreenOnly ? "true" : undefined}
+                                    aria-pressed={snapshot.sharingScreen}
+                                    aria-busy={snapshot.shareComputer === "starting" || undefined}
+                                    data-active={snapshot.sharingScreen ? "true" : undefined}
+                                    data-labelled={snapshot.sharingScreen ? "true" : undefined}
                                     data-testid="call-control-screenshare"
-                                    onClick={sharingComputer ? vm.shareScreenOnly : vm.toggleScreenShare}
+                                    onClick={vm.toggleScreenShare}
                                 >
-                                    <ScreenShareIcon />
-                                    {sharingScreenOnly && (
+                                    {sharingComputer ? <ShareComputerIcon /> : <ScreenShareIcon />}
+                                    {snapshot.sharingScreen && (
                                         <span className={styles.controlLabel} aria-hidden="true">
-                                            {_t("desktop|call_stage|sharing_screen")}
+                                            {sharingComputer
+                                                ? _t("desktop|call_stage|sharing_computer")
+                                                : _t("desktop|call_stage|sharing_screen")}
                                         </span>
                                     )}
                                 </button>
@@ -1848,7 +1919,7 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
                                     ref={screenShareMenuTriggerRef}
                                     type="button"
                                     className={styles.chevronButton}
-                                    aria-label={_t("desktop|call_stage|stream_quality_settings")}
+                                    aria-label={_t("desktop|call_stage|share_options")}
                                     aria-expanded={snapshot.activeMenu === "screenshare"}
                                     data-testid="call-control-screenshare-menu"
                                     onClick={() =>
@@ -1861,172 +1932,29 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
                                     <StagePopover
                                         anchor={screenShareMenuTriggerRef}
                                         placement="above"
-                                        ariaLabel={_t("desktop|call_stage|stream_quality_settings")}
+                                        ariaLabel={_t("desktop|call_stage|share_options")}
                                         testId="call-screenshare-quality-popover"
                                         className={styles.menuPopover}
                                         onClose={() => vm.setActiveMenu(null)}
                                     >
-                                        <p className={styles.menuSectionTitle}>
-                                            {_t("desktop|call_stage|resolution_label")}
-                                        </p>
-                                        <div className={styles.pillSelector}>
-                                            {resolutionOptions.map((opt) => {
-                                                const disabled =
-                                                    opt.value !== null &&
-                                                    snapshot.screenSharePolicyLimits.maxResolutionHeight !== null &&
-                                                    opt.value > snapshot.screenSharePolicyLimits.maxResolutionHeight;
-                                                return (
-                                                    <button
-                                                        key={opt.key}
-                                                        type="button"
-                                                        className={styles.pillOption}
-                                                        disabled={disabled}
-                                                        aria-pressed={
-                                                            snapshot.screenShareQuality.resolutionHeight === opt.value
-                                                        }
-                                                        data-testid={`screenshare-res-${opt.key}`}
-                                                        onClick={() =>
-                                                            vm.updateScreenShareQuality({ resolutionHeight: opt.value })
-                                                        }
-                                                    >
-                                                        {opt.label}
-                                                    </button>
-                                                );
-                                            })}
-                                        </div>
-
-                                        <p className={styles.menuSectionTitle}>
-                                            {_t("desktop|call_stage|frame_rate_label")}
-                                        </p>
-                                        <div className={styles.pillSelector}>
-                                            {frameRateOptions.map((fps) => {
-                                                const disabled =
-                                                    snapshot.screenSharePolicyLimits.maxFrameRate !== null &&
-                                                    fps > snapshot.screenSharePolicyLimits.maxFrameRate;
-                                                return (
-                                                    <button
-                                                        key={fps}
-                                                        type="button"
-                                                        className={styles.pillOption}
-                                                        disabled={disabled}
-                                                        aria-pressed={snapshot.screenShareQuality.frameRate === fps}
-                                                        data-testid={`screenshare-fps-${fps}`}
-                                                        onClick={() => vm.updateScreenShareQuality({ frameRate: fps })}
-                                                    >
-                                                        {fps} FPS
-                                                    </button>
-                                                );
-                                            })}
-                                        </div>
-
-                                        <p className={styles.menuSectionTitle}>
-                                            {_t("desktop|call_stage|max_bandwidth_label")}
-                                        </p>
-                                        <div className={styles.pillSelector}>
-                                            {bitrateOptions.map((opt) => {
-                                                const disabled =
-                                                    opt.value !== null &&
-                                                    snapshot.screenSharePolicyLimits.maxBitrate !== null &&
-                                                    opt.value > snapshot.screenSharePolicyLimits.maxBitrate;
-                                                return (
-                                                    <button
-                                                        key={opt.key}
-                                                        type="button"
-                                                        className={styles.pillOption}
-                                                        disabled={disabled}
-                                                        aria-pressed={
-                                                            snapshot.screenShareQuality.maxBitrate === opt.value
-                                                        }
-                                                        data-testid={`screenshare-bitrate-${opt.key}`}
-                                                        onClick={() =>
-                                                            vm.updateScreenShareQuality({ maxBitrate: opt.value })
-                                                        }
-                                                    >
-                                                        {opt.label}
-                                                    </button>
-                                                );
-                                            })}
-                                        </div>
-
-                                        <label className={styles.checkboxRow}>
-                                            <span>{_t("desktop|call_stage|share_system_audio")}</span>
-                                            <input
-                                                type="checkbox"
-                                                disabled={!snapshot.canShareSystemAudio}
-                                                checked={
-                                                    snapshot.canShareSystemAudio &&
-                                                    snapshot.screenShareQuality.includeSystemAudio
-                                                }
-                                                data-testid="screenshare-system-audio-toggle"
-                                                onChange={(e) =>
-                                                    vm.updateScreenShareQuality({
-                                                        includeSystemAudio: e.target.checked,
-                                                    })
-                                                }
-                                            />
-                                        </label>
-
-                                        {!snapshot.canShareSystemAudio && (
-                                            <Text size="xs">{_t("desktop|call_stage|video_only_capture")}</Text>
-                                        )}
-                                        <button
-                                            type="button"
-                                            className={styles.primaryActionBtn}
-                                            data-testid="screenshare-menu-action-btn"
-                                            onClick={() => {
+                                        <ShareOptions
+                                            sharing={snapshot.sharingScreen}
+                                            quality={snapshot.screenShareQuality}
+                                            limits={snapshot.screenSharePolicyLimits}
+                                            canShareSound={snapshot.canShareSystemAudio}
+                                            letOthersPlay={snapshot.letOthersPlay}
+                                            setQuality={(quality) => vm.updateScreenShareQuality(quality)}
+                                            setLetOthersPlay={vm.setLetOthersPlay}
+                                            toggleShare={() => {
                                                 vm.setActiveMenu(null);
-                                                if (snapshot.sharingScreen) {
-                                                    vm.toggleScreenShare();
-                                                } else {
-                                                    vm.startScreenShareWithQuality(snapshot.screenShareQuality);
-                                                }
+                                                if (snapshot.sharingScreen) vm.toggleScreenShare();
+                                                else vm.startScreenShareWithQuality(snapshot.screenShareQuality);
                                             }}
-                                        >
-                                            {snapshot.sharingScreen
-                                                ? _t("desktop|call_stage|stop_stream_btn")
-                                                : _t("desktop|call_stage|start_stream_btn")}
-                                        </button>
+                                        />
                                     </StagePopover>
                                 )}
                             </div>
                         )}
-
-                        {/* Sharing the computer: like sharing the screen, but people in the call can join in */}
-                        {snapshot.canShareScreen &&
-                            snapshot.shareComputer &&
-                            snapshot.shareComputer !== "unavailable" &&
-                            vm.shareComputer &&
-                            vm.stopSharingComputer && (
-                                <div className={styles.controlPillGroup}>
-                                    <button
-                                        type="button"
-                                        className={styles.controlButton}
-                                        aria-label={
-                                            sharingComputer
-                                                ? _t("desktop|remote_play|stop_sharing_computer")
-                                                : _t("desktop|remote_play|let_others_play")
-                                        }
-                                        title={
-                                            sharingComputer
-                                                ? undefined
-                                                : `${_t("desktop|remote_play|let_others_play")}: ${_t("desktop|remote_play|share_computer_hint")}`
-                                        }
-                                        aria-pressed={sharingComputer}
-                                        aria-busy={snapshot.shareComputer === "starting" || undefined}
-                                        data-active={sharingComputer ? "true" : undefined}
-                                        data-labelled={sharingComputer ? "true" : undefined}
-                                        data-testid="call-control-share-computer"
-                                        onClick={sharingComputer ? vm.stopSharingComputer : vm.shareComputer}
-                                    >
-                                        <ShareComputerIcon />
-                                        {sharingComputer && (
-                                            <span className={styles.controlLabel} aria-hidden="true">
-                                                {_t("desktop|call_stage|sharing_computer")}
-                                            </span>
-                                        )}
-                                    </button>
-                                </div>
-                            )}
 
                         {snapshot.phase === "in_call" && (
                             <div className={styles.controlPillGroup}>
@@ -2228,7 +2156,7 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
                                     ? _t("desktop|call_stage|exit_fullscreen")
                                     : _t("desktop|call_stage|fullscreen")
                             }
-                            onClick={() => vm.toggleFullscreen(stageRef.current)}
+                            onClick={() => toggleFullscreen()}
                         >
                             {snapshot.isFullscreen ? <CollapseIcon /> : <ExpandIcon />}
                         </button>

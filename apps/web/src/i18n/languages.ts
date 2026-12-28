@@ -7,6 +7,7 @@
 
 import { logger } from "matrix-js-sdk/src/logger";
 
+import { noteLanguageFile } from "../performance/StartupFiles";
 import { retry } from "../utils/promise";
 
 const i18nFolder = "i18n/";
@@ -42,6 +43,7 @@ async function getLanguage(langPath: string): Promise<ICounterpartTranslation> {
     if (!res.ok) {
         throw new Error(`Failed to load ${langPath}, got ${res.status}`);
     }
+    noteLanguageFile(langPath);
 
     return res.json();
 }

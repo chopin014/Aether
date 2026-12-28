@@ -27,6 +27,7 @@ import { type RoomNotifState } from "./RoomNotifs";
 import styles from "./RoomListItemView.module.css";
 import { type ChannelMenuViewModel } from "../../../../desktop/ChannelMenuView";
 import { VoiceUserMenuView, type VoiceUserMenuViewModel } from "../../../../desktop/VoiceUserMenuView";
+import { LiveBadge } from "../../../../desktop/LiveBadge";
 import { useViewModel, type ViewModel } from "../../../../core/viewmodel";
 import { type UserStatus } from "../../../../core/userStatus";
 import { _t } from "../../../../core/i18n/i18n";
@@ -107,6 +108,11 @@ export interface RoomListItemViewSnapshot {
     /** Desktop channel symbol; direct messages retain their profile avatars. */
     channelKind?: "text" | "voice";
     /**
+     * Whether the room opens as the primary mouse button goes down rather than on the click that follows, which saves
+     * the time the button is held. Touch, pens, the keyboard and folder rows still open on the click.
+     */
+    opensOnPress?: boolean;
+    /**
      * Present when the row is a server nested in the open one, drawn as a folder of its channels with its avatar on
      * the front. Opening the row shows or hides the channels beneath it.
      */
@@ -155,6 +161,8 @@ export interface RoomListItemViewSnapshot {
         isServerDeafened?: boolean;
         /** Whether this is the user, still connecting to the call: shown dimmed until their media is up. */
         isConnecting?: boolean;
+        /** Whether the participant is sharing their screen in the call, marked LIVE beside their name. */
+        isScreenSharing?: boolean;
     }[];
     /**
      * Whether the user may move the people in this voice channel's call to another voice channel, by dragging them
@@ -163,6 +171,11 @@ export interface RoomListItemViewSnapshot {
     canMoveCallParticipants?: boolean;
     /** When people started gathering in an occupied voice channel, in milliseconds since the epoch. */
     callStartedAt?: number;
+    /**
+     * Whether who is in a voice channel's call is not confirmed yet, such as while the app starts: the people shown
+     * are the last ones known, and a channel shown empty may turn out to have people in it.
+     */
+    callPresencePending?: boolean;
     /** Can invite other users in the room */
     canInvite: boolean;
     /** Can copy the room link */
@@ -287,7 +300,13 @@ type CallParticipant = NonNullable<RoomListItemViewSnapshot["callParticipants"]>
  * A participant's accessible name. Their state is folded into it rather than announced through a live
  * region, so screen readers only hear it when the participant is focused.
  */
-function participantLabel({
+function participantLabel(participant: CallParticipant): string {
+    const label = participantVoiceLabel(participant);
+    return participant.isScreenSharing ? _t("desktop|voice|participant_live", { label }) : label;
+}
+
+/** A participant's name with what they hear and say folded in. */
+function participantVoiceLabel({
     name,
     isSpeaking,
     isMuted,
@@ -446,6 +465,27 @@ export const RoomListItemView = memo(function RoomListItemView({
         }
     }, [isFocused]);
 
+    // Set when a press already opened the room, so the click that ends the same press does not open it again.
+    const openedOnPress = useRef(false);
+    const onItemPointerDown = (e: React.PointerEvent<HTMLButtonElement>): void => {
+        openedOnPress.current = false;
+        if (!item.opensOnPress || item.folder) return;
+        if (e.pointerType !== "mouse" || e.button !== 0) return;
+        // A modified click opens the room the usual way, or does something else entirely.
+        if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+        // Only a press on the row itself, not on one of its buttons such as the menus.
+        if ((e.target as Element).closest("button") !== e.currentTarget) return;
+        openedOnPress.current = true;
+        vm.onOpenRoom();
+    };
+    const onItemClick = (e: React.MouseEvent<HTMLButtonElement>): void => {
+        // A click from the keyboard (detail 0) always opens: a press dragged off the row leaves no click to clear the
+        // mark, and must not swallow the next Enter.
+        const pressed = openedOnPress.current && e.detail > 0;
+        openedOnPress.current = false;
+        if (!pressed) vm.onOpenRoom();
+    };
+
     const onItemFocus = (e: React.FocusEvent<HTMLButtonElement>): void => {
         onFocus(item.id, e);
         vm.onIntentToOpen?.();
@@ -499,12 +539,17 @@ export const RoomListItemView = memo(function RoomListItemView({
                 aria-description={
                     item.folder
                         ? _t("desktop|server_folder|description")
-                        : item.isPrivateChannel
-                          ? _t("desktop|channel_row|private")
-                          : undefined
+                        : [
+                              item.isPrivateChannel && _t("desktop|channel_row|private"),
+                              item.callPresencePending && _t("desktop|voice|presence_pending"),
+                          ]
+                              .filter(Boolean)
+                              .join(" ") || undefined
                 }
+                data-presence-pending={item.callPresencePending || undefined}
                 aria-expanded={item.folder?.canExpand ? item.folder.expanded : undefined}
-                onClick={vm.onOpenRoom}
+                onClick={onItemClick}
+                onPointerDown={onItemPointerDown}
                 onPointerEnter={vm.onIntentToOpen}
                 onFocus={onItemFocus}
                 onBlur={onItemBlur}
@@ -545,9 +590,12 @@ export const RoomListItemView = memo(function RoomListItemView({
         >
             {roomItem}
             <div
-                className={styles.callParticipants}
+                className={classNames(styles.callParticipants, {
+                    [styles.participantsPending]: item.callPresencePending,
+                })}
                 role="group"
                 aria-label={_t("desktop|voice|participants", { roomName: item.name })}
+                aria-busy={item.callPresencePending || undefined}
             >
                 {item.callParticipants.map((participant) => (
                     <CallParticipantButton
@@ -594,6 +642,7 @@ export const RoomListItemView = memo(function RoomListItemView({
                             />
                         </span>
                         <span className={styles.participantName}>{participant.name}</span>
+                        {participant.isScreenSharing && <LiveBadge aria-hidden="true" data-testid="participant-live" />}
                         <ParticipantVoiceStatus
                             muted={participant.isMuted}
                             deafened={participant.isDeafened}

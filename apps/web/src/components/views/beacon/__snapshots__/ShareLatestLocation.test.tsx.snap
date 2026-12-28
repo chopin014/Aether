@@ -3,7 +3,7 @@
 exports[`<ShareLatestLocation /> > renders share buttons when there is a location 1`] = `
 <DocumentFragment>
   <a
-    aria-labelledby="react-use-id-1"
+    aria-label="Open in OpenStreetMap"
     data-testid="open-location-in-osm"
     href="https://www.openstreetmap.org/?mlat=51&mlon=42#map=16/51/42"
     rel="noreferrer noopener"
@@ -29,7 +29,7 @@ exports[`<ShareLatestLocation /> > renders share buttons when there is a locatio
     class="mx_CopyableText mx_ShareLatestLocation_copy"
   >
     <button
-      aria-labelledby="react-use-id-2"
+      aria-label="Copy"
       class="_icon-button mx_CopyableText_copyButton"
       data-kind="primary"
       role="button"

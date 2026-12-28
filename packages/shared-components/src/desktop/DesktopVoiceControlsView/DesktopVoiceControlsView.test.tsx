@@ -169,6 +169,16 @@ describe("DesktopVoiceControlsView", () => {
         render(<DesktopVoiceConnectionView vm={makeVm({ roomName: "Lounge", screenShareAvailable: false })} />);
         expect(screen.queryByRole("button", { name: "Share your screen" })).not.toBeInTheDocument();
     });
+    it("tells the user they are live while they share their screen", () => {
+        const { unmount } = render(
+            <DesktopVoiceConnectionView vm={makeVm({ roomName: "Lounge", screenSharing: true })} />,
+        );
+        expect(screen.getByTestId("voice-live")).toHaveTextContent("LIVE");
+        expect(screen.getByRole("button", { name: "Voice Connected Lounge, sharing your screen" })).toBeVisible();
+        unmount();
+        render(<DesktopVoiceConnectionView vm={makeVm({ roomName: "Lounge" })} />);
+        expect(screen.queryByTestId("voice-live")).not.toBeInTheDocument();
+    });
     it("shows a shared computer as such rather than as a plain screen share", async () => {
         const vm = makeVm({ roomName: "Lounge", screenSharing: true, computerSharing: true });
         render(<DesktopVoiceConnectionView vm={vm} />);

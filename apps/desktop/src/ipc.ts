@@ -14,9 +14,16 @@ import { consumeDisplayMediaCallback, setSelectedDisplayMediaSource } from "./di
 import Store, { clearData } from "./store.js";
 import { getConfig } from "./config.js";
 import { setDesktopShellTitleBarColors } from "./desktop-shell-titlebar.js";
-import { desktopUpdater } from "./updater.js";
-import { systemDoNotDisturb } from "./system-do-not-disturb.js";
 import { fetchDiscordTemplate } from "./discord-template.js";
+import type { DesktopUpdater } from "./updater.js";
+
+/**
+ * The updater, loaded the first time it is needed: it takes a while to load, and the app's first screen does not
+ * wait for it.
+ */
+async function loadUpdater(): Promise<DesktopUpdater> {
+    return (await import("./updater.js")).desktopUpdater;
+}
 
 let capturerSources: Electron.DesktopCapturerSource[] = [];
 let focusHandlerAttached = false;
@@ -79,14 +86,14 @@ async function handleIpcCall(_ev: IpcMainEvent, payload: any): Promise<void> {
             break;
         case "getUpdateFeedUrl":
             if (_ev.sender === global.mainWindow.webContents && _ev.senderFrame === _ev.sender.mainFrame) {
-                ret = desktopUpdater.getFeedUrl();
+                ret = (await loadUpdater()).getFeedUrl();
             } else {
                 return;
             }
             break;
         case "getDesktopUpdateState":
             if (_ev.sender !== global.mainWindow.webContents || _ev.senderFrame !== _ev.sender.mainFrame) return;
-            ret = desktopUpdater.getState();
+            ret = (await loadUpdater()).getState();
             break;
         case "getSystemLanguages":
             ret = app.getPreferredSystemLanguages();
@@ -99,7 +106,7 @@ async function handleIpcCall(_ev: IpcMainEvent, payload: any): Promise<void> {
             break;
         case "getSystemDoNotDisturb":
             // null when the system's Do Not Disturb state cannot be read here.
-            ret = (await systemDoNotDisturb.isActive()) ?? null;
+            ret = (await (await import("./system-do-not-disturb.js")).systemDoNotDisturb.isActive()) ?? null;
             break;
         case "getSystemIdleTime":
             // Seconds since the last keyboard or mouse input anywhere on the computer, not only in this window.

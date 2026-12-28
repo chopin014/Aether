@@ -37,6 +37,8 @@ import type BasePlatform from "./BasePlatform.ts";
 import * as createMatrixClientModule from "./utils/createMatrixClient";
 import { RichProfileStore } from "./profile/RichProfileStore";
 import { AccessTokenRenewal, ownsStoredSession } from "./utils/tokens/AccessTokenRenewal";
+import { ResumeSession } from "./sliding-sync/ResumeSession";
+import { SlidingSyncManager } from "./SlidingSyncManager";
 
 const { logout, restoreSessionFromStorage, setLoggedIn } = Lifecycle;
 
@@ -781,6 +783,28 @@ describe("Lifecycle", () => {
                 expect(mockClient.getDeviceId).toHaveReturnedWith(deviceId);
                 expect(mockClient.clearStores).toHaveBeenCalledTimes(2);
             });
+
+            it("fences the old session's saved sliding sync position when another login replaces it", async () => {
+                const invalidate = vi.spyOn(ResumeSession.instance, "invalidate").mockResolvedValue(undefined);
+                await Lifecycle.hydrateSession({ ...credentials, userId: "@bob:domain" });
+                expect(invalidate).toHaveBeenCalledWith(userId, deviceId);
+            });
+
+            it("does not start the new login when the old one's saved position cannot be fenced", async () => {
+                const failure = new Error("blocked");
+                vi.spyOn(ResumeSession.instance, "invalidate").mockRejectedValue(failure);
+                vi.spyOn(SlidingSyncManager.instance, "shutdown").mockResolvedValue(undefined);
+                vi.spyOn(Modal, "createDialog").mockReturnValue(undefined as never);
+                vi.mocked(MatrixClientPeg.start).mockClear();
+                await expect(Lifecycle.hydrateSession({ ...credentials, userId: "@bob:domain" })).rejects.toBe(failure);
+                expect(MatrixClientPeg.start).not.toHaveBeenCalled();
+            });
+
+            it("keeps the saved position when the same login is restored", async () => {
+                const invalidate = vi.spyOn(ResumeSession.instance, "invalidate").mockResolvedValue(undefined);
+                await Lifecycle.hydrateSession(credentials);
+                expect(invalidate).not.toHaveBeenCalled();
+            });
         });
 
         describe("without a pickle key", () => {
@@ -969,6 +993,47 @@ describe("Lifecycle", () => {
 
             expect(mockClient.logout).toHaveBeenCalledWith(true);
         });
+
+        it("fences the saved sliding sync position before the server logs the device out", async () => {
+            const order: string[] = [];
+            vi.spyOn(MatrixClientPeg, "get").mockReturnValue(mockClient);
+            vi.spyOn(ResumeSession.instance, "invalidate").mockImplementation(async () => void order.push("fence"));
+            mockClient.logout.mockImplementation(async () => {
+                order.push("logout");
+                return {};
+            });
+            await logout();
+            expect(ResumeSession.instance.invalidate).toHaveBeenCalledWith(userId, deviceId, undefined);
+            expect(order).toEqual(["fence", "logout"]);
+        });
+        it("stops syncing and says so, rather than log out, when the saved position cannot be fenced", async () => {
+            vi.spyOn(MatrixClientPeg, "get").mockReturnValue(mockClient);
+            const failure = new Error("blocked");
+            vi.spyOn(ResumeSession.instance, "invalidate").mockRejectedValue(failure);
+            vi.spyOn(SlidingSyncManager.instance, "shutdown").mockResolvedValue(undefined);
+            const createDialog = vi.spyOn(Modal, "createDialog").mockReturnValue(undefined as never);
+            await expect(logout()).rejects.toBe(failure);
+            expect(mockClient.logout).not.toHaveBeenCalled();
+            expect(mockClient.stopClient).toHaveBeenCalled();
+            expect(createDialog).toHaveBeenCalledOnce();
+        });
+    });
+
+    describe("softLogout()", () => {
+        it("fences the saved sliding sync position", async () => {
+            vi.spyOn(MatrixClientPeg, "get").mockReturnValue(mockClient);
+            vi.spyOn(ResumeSession.instance, "invalidate").mockResolvedValue(undefined);
+            Lifecycle.softLogout();
+            expect(ResumeSession.instance.invalidate).toHaveBeenCalledWith(userId, deviceId, undefined);
+        });
+    });
+
+    describe("clearStorage()", () => {
+        it("retires the resume generation before anything is awaited", () => {
+            const before = ResumeSession.instance.generation;
+            void Lifecycle.clearStorage();
+            expect(ResumeSession.instance.isCurrent(before)).toBe(false);
+        });
     });
 
     describe("onSessionLockStolen()", () => {
@@ -985,6 +1050,117 @@ describe("Lifecycle", () => {
             settled.resolve(true);
             await stopping;
             expect(mockClient.stopClient).toHaveBeenCalled();
+        });
+
+        it("stops resumable sync at once, and releases ownership only after the last cache write", async () => {
+            vi.spyOn(MatrixClientPeg, "get").mockReturnValue(mockClient);
+            vi.spyOn(AccessTokenRenewal, "settle").mockResolvedValue(true);
+            // This window owns resume.
+            vi.stubGlobal("navigator", {
+                ...navigator,
+                locks: { request: (_name: string, _options: unknown, callback: () => Promise<void>) => callback() },
+            });
+            const resume = ResumeSession.resetForTests();
+            await resume.acquire(() => true);
+            const generation = resume.generation;
+            const written = Promise.withResolvers<void>();
+            const shutdown = vi.spyOn(SlidingSyncManager.instance, "shutdown").mockReturnValue(written.promise);
+            try {
+                const stopping = Lifecycle.onSessionLockStolen();
+                // In the calling task: nothing of this window's resumable sync goes on.
+                expect(shutdown).toHaveBeenCalled();
+                expect(resume.isCurrent(generation)).toBe(false);
+                expect(Lifecycle.isSessionLockStolen()).toBe(true);
+                await new Promise((resolve) => setTimeout(resolve, 20));
+                expect(mockClient.stopClient).toHaveBeenCalled();
+                // The cache is still writing: the window taking over must wait.
+                expect(resume.isOwner).toBe(true);
+                written.resolve();
+                await stopping;
+                expect(resume.isOwner).toBe(false);
+            } finally {
+                ResumeSession.resetForTests();
+                vi.unstubAllGlobals();
+            }
+        });
+
+        it("releases ownership only once the token refresh has settled and the stores are closed", async () => {
+            vi.spyOn(MatrixClientPeg, "get").mockReturnValue(mockClient);
+            const settled = Promise.withResolvers<boolean>();
+            vi.spyOn(AccessTokenRenewal, "settle").mockReturnValue(settled.promise);
+            const destroyed = Promise.withResolvers<void>();
+            vi.mocked(mockClient.store.destroy).mockReturnValue(destroyed.promise);
+            vi.spyOn(SlidingSyncManager.instance, "shutdown").mockResolvedValue(undefined);
+            vi.stubGlobal("navigator", {
+                ...navigator,
+                locks: { request: (_name: string, _options: unknown, callback: () => Promise<void>) => callback() },
+            });
+            const resume = ResumeSession.resetForTests();
+            await resume.acquire(() => true);
+            try {
+                const stopping = Lifecycle.onSessionLockStolen();
+                await new Promise((resolve) => setTimeout(resolve, 20));
+                // The refresh token may still change: the window taking over must not read it yet.
+                expect(resume.isOwner).toBe(true);
+                settled.resolve(true);
+                await vi.waitFor(() => expect(mockClient.store.destroy).toHaveBeenCalled());
+                await new Promise((resolve) => setTimeout(resolve, 20));
+                // The stores are still closing: the window taking over must not open them yet.
+                expect(resume.isOwner).toBe(true);
+                destroyed.resolve();
+                await stopping;
+                expect(resume.isOwner).toBe(false);
+            } finally {
+                ResumeSession.resetForTests();
+                vi.unstubAllGlobals();
+            }
+        });
+
+        it("closes crypto that a start under way opens after the takeover before the next window owns resume", async () => {
+            vi.spyOn(MatrixClientPeg, "get").mockReturnValue(mockClient);
+            vi.spyOn(AccessTokenRenewal, "settle").mockResolvedValue(true);
+            vi.spyOn(SlidingSyncManager.instance, "shutdown").mockResolvedValue(undefined);
+            // Web Locks granted one holder at a time, as the browser does.
+            let lockQueue = Promise.resolve();
+            vi.stubGlobal("navigator", {
+                ...navigator,
+                locks: {
+                    request: (_name: string, _options: unknown, callback: () => Promise<void>) => {
+                        const held = lockQueue.then(callback);
+                        lockQueue = held.catch(() => undefined);
+                        return held;
+                    },
+                },
+            });
+            // The crypto backend the start installs once its store has opened; stopping the client closes it.
+            const backend = { closed: false };
+            let installed: typeof backend | undefined;
+            mockClient.stopClient.mockImplementation(() => {
+                if (installed) installed.closed = true;
+            });
+            const resume = ResumeSession.resetForTests();
+            await resume.acquire(() => true);
+            const cryptoOpened = Promise.withResolvers<void>();
+            const starting = (async (): Promise<void> => {
+                await cryptoOpened.promise;
+                installed = backend;
+                // The start notices the takeover only once crypto is set up.
+                if (resume.isReleased) throw new Error("stopped while starting");
+            })();
+            resume.trackOwnedWork(starting);
+            try {
+                const stopping = Lifecycle.onSessionLockStolen();
+                const next = new ResumeSession();
+                const closedWhenNextOwns = next.acquire(() => true).then(() => backend.closed);
+                await new Promise((resolve) => setTimeout(resolve, 20));
+                cryptoOpened.resolve();
+                await stopping;
+                await expect(closedWhenNextOwns).resolves.toBe(true);
+                void next.release();
+            } finally {
+                ResumeSession.resetForTests();
+                vi.unstubAllGlobals();
+            }
         });
     });
 

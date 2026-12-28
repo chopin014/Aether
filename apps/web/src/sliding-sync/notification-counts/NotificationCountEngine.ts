@@ -185,6 +185,15 @@ export class NotificationCountEngine implements RoomHistoryObserver {
         }
     }
 
+    /** Publish local evidence in bounded turns after Applied, without waiting for keys or history. */
+    public async drainPending(): Promise<void> {
+        while (this.dirty.size > 0) {
+            if (!this.started || this.inResponse) throw new Error("Cannot drain an unfinished response");
+            this.finishPending(SLICE_MS);
+            if (this.dirty.size > 0) await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+    }
+
     /** Hear which rooms' counts were published, so their ledgers can be saved. */
     public setChangeListener(listener: ((roomId: string) => void) | undefined): void {
         this.changeListener = listener;

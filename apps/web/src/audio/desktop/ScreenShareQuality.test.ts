@@ -49,7 +49,12 @@ describe("screen-share quality policy", () => {
             resolutionHeight: 1080,
             frameRate: 30,
             maxBitrate: null,
-            includeSystemAudio: false,
+            includeSystemAudio: true,
         });
+    });
+
+    it("shares the sound unless the person turned it off", () => {
+        expect(resolveScreenShareQuality({}).includeSystemAudio).toBe(true);
+        expect(resolveScreenShareQuality({ includeSystemAudio: false }).includeSystemAudio).toBe(false);
     });
 });

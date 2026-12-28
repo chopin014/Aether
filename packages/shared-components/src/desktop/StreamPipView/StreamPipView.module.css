@@ -127,17 +127,6 @@
     color: color-mix(in srgb, white 72%, transparent);
 }
 
-.live {
-    flex: none;
-    padding: 1px var(--cpd-space-1-5x);
-    border-radius: var(--cpd-space-1x);
-    background: var(--cpd-color-bg-critical-primary);
-    color: white;
-    font: var(--cpd-font-body-xs-semibold);
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-}
-
 .button {
     flex: none;
     display: inline-flex;

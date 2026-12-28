@@ -11,11 +11,14 @@ export enum StreamWatchingEvent {
     Changed = "changed",
     /** A watched stream should be brought into view on the call stage, by its {@link streamKey}. */
     Focus = "focus",
+    /** The user stopped watching a stream, by its {@link streamKey}. */
+    Stopped = "stopped",
 }
 
 interface StreamWatchingEventHandlerMap {
     [StreamWatchingEvent.Changed]: () => void;
     [StreamWatchingEvent.Focus]: (key: string) => void;
+    [StreamWatchingEvent.Stopped]: (key: string) => void;
 }
 
 /**
@@ -51,6 +54,8 @@ export class StreamWatching extends TypedEventEmitter<StreamWatchingEvent, Strea
     private readonly requests = new Map<string, number>();
     /** Watched streams that went away, and the timers that stop watching them unless they come back. */
     private readonly gone = new Map<string, ReturnType<typeof setTimeout>>();
+    /** The stream whose game the user plays, if any. */
+    private played: string | null = null;
     /** Streams whose sound was muted here because the user does not watch them, by key. */
     private readonly silenced = new Set<string>();
     /**
@@ -135,7 +140,18 @@ export class StreamWatching extends TypedEventEmitter<StreamWatchingEvent, Strea
         this.watched = this.watched.filter((watched) => watched !== key);
         this.clearGone(key);
         this.applySound();
+        this.emit(StreamWatchingEvent.Stopped, key);
         this.emit(StreamWatchingEvent.Changed);
+    }
+
+    /**
+     * Says which stream's game the user plays, or none. The stream stays watched however long it is gone, such as
+     * while the sharer's connection drops, since the game may outlast that.
+     */
+    public setPlayed(key: string | null): void {
+        if (this.played === key) return;
+        this.played = key;
+        this.trackGone();
     }
 
     /**
@@ -162,6 +178,7 @@ export class StreamWatching extends TypedEventEmitter<StreamWatchingEvent, Strea
         this.gone.clear();
         this.requests.clear();
         this.watched = [];
+        this.played = null;
         this._streams = [];
         this.silenced.clear();
         this.reporter = null;
@@ -222,7 +239,7 @@ export class StreamWatching extends TypedEventEmitter<StreamWatchingEvent, Strea
     private trackGone(): void {
         const shown = new Set(this._streams.filter((s) => !s.local).map(streamKey));
         for (const key of this.watched) {
-            if (shown.has(key)) {
+            if (shown.has(key) || key === this.played) {
                 this.clearGone(key);
             } else if (!this.gone.has(key)) {
                 this.gone.set(

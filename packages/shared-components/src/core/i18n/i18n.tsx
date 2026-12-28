@@ -433,8 +433,10 @@ async function getLanguage(langPath: string): Promise<ICounterpartTranslation> {
 }
 
 export async function getLangsJson(): Promise<Languages> {
-    const cachebust = Date.now();
-    const url = `${i18nFolder}languages.json?${cachebust}`;
+    // On the web the list may come from an older build that is still in the browser's cache. In the desktop app it is a
+    // part of the app, and under one address it can be asked for ahead of time.
+    const cachebust = window.location.protocol === "vector:" ? "" : `?${Date.now()}`;
+    const url = `${i18nFolder}languages.json${cachebust}`;
 
     const res = await fetch(url, { method: "GET" });
 

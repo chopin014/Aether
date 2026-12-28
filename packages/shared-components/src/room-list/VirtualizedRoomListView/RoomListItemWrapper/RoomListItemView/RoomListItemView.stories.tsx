@@ -503,6 +503,19 @@ export const DesktopVoiceParticipantsMutedAndDeafened: Story = {
     },
 };
 
+/** Someone sharing their screen is marked LIVE beside their name, before any voice icons. */
+export const DesktopVoiceParticipantScreenSharing: Story = {
+    args: {
+        channelKind: "voice",
+        callParticipants: [
+            { userId: "@alice:example.org", name: "Alice", isSpeaking: true, isScreenSharing: true },
+            { userId: "@bob:example.org", name: "Bob", isMuted: true, isScreenSharing: true },
+            { userId: "@charlie:example.org", name: "Charlie" },
+        ],
+        onViewCallParticipant: fn(),
+    },
+};
+
 /** Several participants talking over each other each show their own ring. */
 export const DesktopVoiceParticipantsMultipleSpeaking: Story = {
     args: {

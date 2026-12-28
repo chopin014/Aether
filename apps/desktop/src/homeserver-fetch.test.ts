@@ -10,6 +10,7 @@ import {
     PREFLIGHT_POLICY_MS,
     setupHomeserverFetch,
 } from "./homeserver-fetch.js";
+import { forgetHomeserverOrigin, type HomeserverOriginStore } from "./homeserver-preconnect.js";
 
 vi.mock("electron", () => ({ ipcMain: { handle: vi.fn(), on: vi.fn() } }));
 
@@ -24,6 +25,8 @@ describe("homeserver fetch", () => {
     let sessionFetch: ReturnType<typeof vi.fn>;
     let handle: (event: unknown, request: HomeserverFetchRequest) => Promise<HomeserverFetchResponse>;
     let abort: (event: unknown, id: string) => void;
+    let saved: Map<string, string>;
+    let store: HomeserverOriginStore;
     let event: {
         sender: { id: number; mainFrame: object; session: { fetch: ReturnType<typeof vi.fn> } };
         senderFrame: object;
@@ -53,7 +56,14 @@ describe("homeserver fetch", () => {
         );
         const mainFrame = { origin: ORIGIN };
         event = { sender: { id: 1, mainFrame, session: { fetch: sessionFetch } }, senderFrame: mainFrame };
-        setupHomeserverFetch();
+        saved = new Map();
+        store = {
+            get: (key) => saved.get(key),
+            set: (key, value) => saved.set(key, value),
+            delete: (key) => saved.delete(key),
+        };
+        forgetHomeserverOrigin(store);
+        setupHomeserverFetch(store);
         handle = vi.mocked(ipcMain.handle).mock.calls.find(([channel]) => channel === HOMESERVER_FETCH)![1] as never;
         abort = vi.mocked(ipcMain.on).mock.calls.find(([channel]) => channel === HOMESERVER_FETCH_ABORT)![1] as never;
     });
@@ -74,6 +84,22 @@ describe("homeserver fetch", () => {
         expect(methods()).toEqual(["OPTIONS", "PUT", "PUT", "POST"]);
         expect(first.status).toBe(200);
         expect(new TextDecoder().decode(first.body!)).toBe('{"event_id":"$1"}');
+    });
+
+    it("saves the origin of the homeserver the app is signed in to", async () => {
+        await handle(
+            event,
+            request({
+                method: "GET",
+                headers: [],
+                body: undefined,
+                url: "https://matrix.example.org/_matrix/client/v3/login",
+            }),
+        );
+        expect(saved.get("homeserverOrigin")).toBeUndefined();
+
+        await handle(event, request());
+        expect(saved.get("homeserverOrigin")).toBe("https://matrix.example.org");
     });
 
     it("asks again once the permission has expired", async () => {

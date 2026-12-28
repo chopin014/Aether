@@ -5,7 +5,16 @@
  * Please see LICENSE files in the repository root for full details.
  */
 
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type JSX, type ReactNode } from "react";
+import React, {
+    useCallback,
+    useEffect,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+    type JSX,
+    type ReactNode,
+} from "react";
 import { type ScrollIntoViewLocation, type VirtuosoHandle } from "react-virtuoso";
 import { isEqual } from "lodash";
 import { DragDropProvider, DragOverlay, useDragOperation } from "@dnd-kit/react";
@@ -117,6 +126,21 @@ type Context = {
  * improve this case.
  */
 const EXTENDED_VIEWPORT_HEIGHT = 25 * ROOM_LIST_ITEM_HEIGHT;
+
+/** Share of the window's height the list is counted on to have, so an entry within it is in view without scrolling. */
+const FIRST_SCREENFUL_SHARE = 0.75;
+
+/**
+ * Work out the entry a new list starts at, or `undefined` to start at the top.
+ *
+ * A list that starts further down stays empty for several frames, until it has measured its rows and scrolled there.
+ * So it starts at the top whenever `activeEntryIndex` is in view from there.
+ */
+export function getInitialEntryIndex(activeEntryIndex: number | undefined, windowHeight: number): number | undefined {
+    if (activeEntryIndex === undefined) return undefined;
+    const bottom = (activeEntryIndex + 1) * ROOM_LIST_ITEM_HEIGHT;
+    return bottom <= windowHeight * FIRST_SCREENFUL_SHARE ? undefined : activeEntryIndex;
+}
 
 /**
  * Work out which entry to put at the top of a grouped list to show the room at `roomIndex`.
@@ -535,6 +559,9 @@ export function VirtualizedRoomListView({ vm, renderAvatar, onKeyDown }: Virtual
         return isFlatList ? activeRoomIndex : getScrollTargetEntryIndex(sections, activeRoomIndex);
     }, [activeRoomIndex, isFlatList, sections]);
 
+    // Only read by the list when it mounts, so it keeps the value of the first render.
+    const [initialEntryIndex] = useState(() => getInitialEntryIndex(activeEntryIndex, window.innerHeight));
+
     /**
      * Determine if we should scroll the active index into view
      * This happens when the space or filters change
@@ -608,7 +635,7 @@ export function VirtualizedRoomListView({ vm, renderAvatar, onKeyDown }: Virtual
         scrollIntoViewOnChange,
         // If fixedItemHeight is not set and initialTopMostItemIndex=undefined, virtuoso crashes
         // If we don't set it, it works
-        ...(activeEntryIndex !== undefined ? { initialTopMostItemIndex: activeEntryIndex } : {}),
+        ...(initialEntryIndex !== undefined ? { initialTopMostItemIndex: initialEntryIndex } : {}),
         ["data-testid"]: "room-list",
         ["aria-label"]: _t("room_list|list_title"),
         getItemKey,

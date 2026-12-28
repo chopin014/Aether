@@ -23,9 +23,7 @@ const actions: DesktopCallStageViewActions = {
     toggleLocalVideo: fn(),
     toggleScreenShare: fn(),
     startScreenShareWithQuality: fn(),
-    shareComputer: fn(),
-    stopSharingComputer: fn(),
-    shareScreenOnly: fn(),
+    setLetOthersPlay: fn(),
     updateScreenShareQuality: fn(),
     dismissScreenShareError: fn(),
     selectAudioInput: fn(),
@@ -82,7 +80,6 @@ const remotePlayActions: RemotePlayViewActions = {
     toggleStatsOverlay: fn(),
     setStreamSettings: fn(),
     attachPicture: fn(),
-    showShares: () => () => {},
     watchStageWindow: () => () => {},
     cancelRequest: fn(),
     leaveGame: fn(),
@@ -95,7 +92,14 @@ function ComputerStory({
     ...snapshot
 }: DesktopCallStageViewSnapshot & { remotePlayState: RemotePlayViewSnapshot }): JSX.Element {
     const remotePlayVm = useMockedViewModel(remotePlayState, remotePlayActions);
-    return <StageStory {...snapshot} remotePlay={remotePlayVm} shareComputer={remotePlayState.shareComputer} />;
+    return (
+        <StageStory
+            {...snapshot}
+            remotePlay={remotePlayVm}
+            shareComputer={remotePlayState.shareComputer}
+            letOthersPlay={remotePlayState.letOthersPlay}
+        />
+    );
 }
 
 const snapshot: DesktopCallStageViewSnapshot = {
@@ -312,10 +316,12 @@ export const Error: Story = {
         },
     },
 };
+/** Bob's screen in focus; his tile in the strip below is marked LIVE and brings his screen back into focus. */
 export const Sharing: Story = {
     args: {
         layoutMode: "spotlight",
         spotlightTileId: "share",
+        participants: [meta.args.participants[0], { ...meta.args.participants[1], screenShareTileId: "share" }],
         screenShares: [
             {
                 id: "share",
@@ -364,6 +370,7 @@ export const LobbyWithLiveStream: Story = {
 
 const remotePlayIdle: RemotePlayViewSnapshot = {
     shareComputer: "off",
+    letOthersPlay: true,
     host: null,
     requests: [],
     guests: {},
@@ -372,12 +379,12 @@ const remotePlayIdle: RemotePlayViewSnapshot = {
     padType: "xbox360",
 };
 
-/** The call controls offer to share the computer next to sharing the screen. */
-export const ShareComputerOffered: Story = {
-    render: (args) => <ComputerStory {...args} remotePlayState={remotePlayIdle} />,
+/** One share button: its options say whether the share carries sound and whether others can play. */
+export const ShareOptionsMenu: Story = {
+    render: (args) => <ComputerStory {...args} activeMenu="screenshare" remotePlayState={remotePlayIdle} />,
 };
 
-/** This device shares only its screen: that mode is the one on, and the computer can still be shared. */
+/** This device shares only its screen: nobody can join in. */
 export const SharingScreenOnly: Story = {
     render: (args) => (
         <ComputerStory
@@ -388,6 +395,7 @@ export const SharingScreenOnly: Story = {
             screenShares={[{ ...Sharing.args!.screenShares![0], id: "own", userId: "@me:example.org", local: true }]}
             remotePlayState={{
                 ...remotePlayIdle,
+                letOthersPlay: false,
                 host: { kind: "off", unavailable: null, starting: false, driver: null },
             }}
         />
@@ -435,7 +443,6 @@ export const JoinComputer: Story = {
                         open: true,
                         full: false,
                         hasController: false,
-                        pressToJoin: false,
                         busy: false,
                         control: true,
                     },

@@ -83,3 +83,66 @@ export function withoutProbes(tasks: readonly LongTask[], probes: readonly LongT
         })
         .filter((task) => task.duration > 50);
 }
+
+/** How a metric moved between two runs of the same build: its medians, 95th percentiles and their differences. */
+export interface MetricComparison {
+    metric: string;
+    n: [number, number];
+    p50: [number, number];
+    p95: [number, number];
+    /** The difference of the medians, as a fraction of their mean; 0 when both are 0. */
+    p50Change: number;
+    /** The difference of the 95th percentiles, as a fraction of their mean; 0 when both are 0. */
+    p95Change: number;
+    /** Whether the two runs agree closely enough for the metric to judge a change: see {@link compareRuns}. */
+    stable: boolean;
+}
+
+/** `b` against `a` as a fraction of their mean, so neither run counts as the reference. */
+function relativeChange(a: number, b: number): number {
+    const mean = (a + b) / 2;
+    return mean === 0 ? 0 : Math.abs(b - a) / mean;
+}
+
+/**
+ * Compare the samples of two runs of the same build, metric by metric, for the metrics both have. A metric is stable
+ * when its medians differ by at most `p50Limit` and its 95th percentiles by at most `p95Limit`, as fractions of their
+ * means: only such a metric can tell a change apart from noise.
+ */
+export function compareRuns(a: Samples, b: Samples, p50Limit = 0.05, p95Limit = 0.1): MetricComparison[] {
+    const first = summarise(a);
+    const second = summarise(b);
+    return Object.keys(first)
+        .filter((metric) => metric in second)
+        .map((metric) => {
+            const [x, y] = [first[metric], second[metric]];
+            const p50Change = relativeChange(x.p50, y.p50);
+            const p95Change = relativeChange(x.p95, y.p95);
+            return {
+                metric,
+                n: [x.n, y.n],
+                p50: [x.p50, y.p50],
+                p95: [x.p95, y.p95],
+                p50Change,
+                p95Change,
+                stable: p50Change <= p50Limit && p95Change <= p95Limit,
+            };
+        });
+}
+
+/**
+ * The samples of every result in `lines`, the lines a benchmark appends to `AETHER_BENCHMARK_OUT`, pooled by metric.
+ * Each metric is named after its benchmark and sync protocol, so that results of different benchmarks stay apart.
+ */
+export function pooledSamples(lines: readonly string[]): Samples {
+    const pooled: Samples = {};
+    for (const line of lines) {
+        if (!line.trim()) continue;
+        const result = JSON.parse(line) as { benchmark?: string; protocol?: string; samples: Samples };
+        const prefix = [result.benchmark ?? "navigation", result.protocol].filter(Boolean).join(" ");
+        for (const [metric, values] of Object.entries(result.samples)) {
+            (pooled[`${prefix}: ${metric}`] ??= []).push(...values);
+        }
+    }
+    return pooled;
+}
