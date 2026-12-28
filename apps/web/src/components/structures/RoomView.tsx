@@ -110,7 +110,7 @@ import { takeAliasSummary } from "../../performance/AliasRoomSummary";
 import { type IOpts } from "../../createRoom";
 import EditorStateTransfer from "../../utils/EditorStateTransfer";
 import ErrorDialog from "../views/dialogs/ErrorDialog";
-import UploadBar from "./UploadBar";
+import { UploadList } from "./UploadList";
 import MessageComposer from "../views/rooms/MessageComposer";
 import JumpToBottomButton from "../views/rooms/JumpToBottomButton";
 import EventTile from "../views/rooms/EventTile";
@@ -1430,9 +1430,6 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
                 break;
             }
             case "notifier_enabled":
-            case Action.UploadStarted:
-            case Action.UploadFinished:
-            case Action.UploadCanceled:
                 this.forceUpdate();
                 break;
             case "appsDrawer":
@@ -2736,9 +2733,7 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
         let statusBar: JSX.Element | undefined;
         let isStatusAreaExpanded = true;
 
-        if (ContentMessages.sharedInstance().getCurrentUploads().length > 0) {
-            statusBar = <UploadBar room={this.state.room} />;
-        } else if (!this.state.search) {
+        if (!this.state.search) {
             isStatusAreaExpanded = this.state.statusBarVisible;
             statusBar = (
                 <RoomStatusBarWrappedView
@@ -3071,6 +3066,7 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
                     {messagePanel}
                     {searchResultsPanel}
                 </main>
+                {!this.state.search && <UploadList room={this.state.room} />}
                 {statusBarArea}
                 {previewBar}
                 {messageComposer}

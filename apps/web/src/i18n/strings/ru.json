@@ -2107,13 +2107,6 @@
         "upgrade_warning_bar_admins": "Только администраторы комнат увидят это предупреждение",
         "upgrade_warning_bar_unstable": "Версия этой комнаты — <roomVersion />, этот домашний сервер считает её <i>нестабильной</i>.",
         "upgrade_warning_bar_upgraded": "Эта комната уже была обновлена.",
-        "upload": {
-            "uploading_multiple_file": {
-                "one": "Отправка %(filename)s и %(count)s другой",
-                "other": "Отправка %(filename)s и %(count)s других"
-            },
-            "uploading_single_file": "Отправка %(filename)s"
-        },
         "video_room": "Эта комната представляет собой видеозал",
         "waiting_for_join_subtitle": "Как только приглашенные пользователи присоединятся %(brand)s, вы сможете общаться в чате, а комната будет полностью зашифрована",
         "waiting_for_join_title": "Ожидание присоединения пользователей %(brand)s"

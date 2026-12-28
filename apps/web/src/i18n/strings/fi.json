@@ -1677,13 +1677,6 @@
         "upgrade_warning_bar_admins": "Vain huoneen ylläpitäjät näkevät tämän varoituksen",
         "upgrade_warning_bar_unstable": "Tämä huone pyörii versiolla <roomVersion />, jonka tämä kotipalvelin on merkannut <i>epävakaaksi</i>.",
         "upgrade_warning_bar_upgraded": "Tämä huone on jo päivitetty.",
-        "upload": {
-            "uploading_multiple_file": {
-                "one": "Lähetetään %(filename)s ja %(count)s muuta",
-                "other": "Lähetetään %(filename)s ja %(count)s muuta"
-            },
-            "uploading_single_file": "Lähetetään %(filename)s"
-        },
         "video_room": "Tämä huone on videohuone"
     },
     "room_list": {

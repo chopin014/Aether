@@ -1,0 +1,32 @@
+.mx_UploadList {
+    position: relative;
+    flex: none;
+    /* In line with the messages, where these files will be. */
+    padding-block: 2px var(--cpd-space-2x);
+    padding-inline: calc(var(--RoomView_MessageList-padding) + 64px) var(--cpd-space-4x);
+}
+
+/*
+ * The space below the last message of the room goes under these cards instead, so that a card is where its message will
+ * be, and nothing moves as one takes the place of the other.
+ */
+.mx_RoomView_timeline + .mx_UploadList {
+    margin-top: calc(-1 * var(--RoomView_MessageList-padding));
+    padding-bottom: calc(7px + var(--RoomView_MessageList-padding));
+    background: $background;
+}
+
+.mx_ThreadView,
+.mx_TimelineCard {
+    .mx_UploadList {
+        padding-inline: var(--BaseCard_EventTile-spacing-inline) var(--cpd-space-2x);
+    }
+}
+
+/* As above: in line with the messages here, and over the space below the last of them. */
+.mx_DesktopShell .mx_ThreadView .mx_UploadList {
+    margin-top: -14px;
+    padding-inline: 64px 20px;
+    padding-bottom: 21px;
+    background: $background;
+}

@@ -2032,12 +2032,6 @@
         "upgrade_warning_bar_admins": "Dim ond gweinyddwyr ystafell fydd yn gweld y rhybudd hwn",
         "upgrade_warning_bar_unstable": "Mae'r ystafell hon yn fersiwn ystafell redeg<roomVersion /> , y mae'r gweinydd cartref hwn wedi'i nodi'n <i>ansefydlog</i>.",
         "upgrade_warning_bar_upgraded": "Mae'r ystafell hon eisoes wedi'i huwchraddio.",
-        "upload": {
-            "uploading_multiple_file": {
-                "Wrthi'n llwytho i fyny %(filename)s a %(count)s arall": "other"
-            },
-            "uploading_single_file": "Wrthi'n llwytho %(filematere)s"
-        },
         "video_room": "Mae'r ystafell hon yn ystafell fideo",
         "waiting_for_join_subtitle": "Unwaith y bydd defnyddwyr sydd wedi'u gwahodd wedi ymuno â %(brand)s, byddwch yn gallu sgwrsio a bydd yr ystafell yn cael ei hamgryptio pen-i-ben",
         "waiting_for_join_title": "Yn aros i ddefnyddwyr ymuno â %(brand)s"

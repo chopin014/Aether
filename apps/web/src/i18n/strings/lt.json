@@ -1120,14 +1120,7 @@
         "upgrade_warning_bar": "Atnaujinimas išjungs dabartinę kambario instanciją ir sukurs atnaujintą kambarį tuo pačiu pavadinimu.",
         "upgrade_warning_bar_admins": "Šį įspėjimą matys tik kambario administratoriai",
         "upgrade_warning_bar_unstable": "Šiame kambaryje naudojama kambario versija <roomVersion />, kurią šis namų serveris pažymėjo kaip <i>nestabilią</i>.",
-        "upgrade_warning_bar_upgraded": "Šis kambarys jau yra atnaujintas.",
-        "upload": {
-            "uploading_multiple_file": {
-                "other": "Įkeliamas %(filename)s ir dar %(count)s failai",
-                "one": "Įkeliamas %(filename)s ir dar %(count)s failas"
-            },
-            "uploading_single_file": "Įkeliamas %(filename)s"
-        }
+        "upgrade_warning_bar_upgraded": "Šis kambarys jau yra atnaujintas."
     },
     "room_list": {
         "add_space_label": "Pridėti erdvę",

@@ -1,0 +1,32 @@
+.list {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    /* A few files, and part of the next to show that there are more. */
+    max-height: 264px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    list-style: none;
+}
+
+.list .card {
+    margin-bottom: 0;
+}
+
+/* Easy to override, as whoever shows the list lines it up with their messages. */
+:where(.list) {
+    margin: 0;
+    padding: 0;
+}
+
+/* Files sent together are one card. */
+.list > li:not(:first-child) > .card {
+    border-top: 0;
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+}
+
+.list > li:not(:last-child) > .card {
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+}

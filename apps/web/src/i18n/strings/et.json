@@ -2082,13 +2082,6 @@
         "upgrade_warning_bar_admins": "Vaid administraatorid näevad seda hoiatust",
         "upgrade_warning_bar_unstable": "Selle jututoa versioon on <roomVersion /> ning see koduserver on tema märkinud <i>ebastabiilseks</i>.",
         "upgrade_warning_bar_upgraded": "See jututuba on juba uuendatud.",
-        "upload": {
-            "uploading_multiple_file": {
-                "other": "Laadin üles %(filename)s ning %(count)s muud faili",
-                "one": "Laadin üles %(filename)s ning veel %(count)s faili"
-            },
-            "uploading_single_file": "Laadin üles %(filename)s"
-        },
         "video_room": "See jututuba on mõeldud videokohtumiste jaoks",
         "waiting_for_join_subtitle": "Kui kutse saanud kasutajad on liitunud %(brand)s'ga, siis saad sa nendega suhelda ja jututuba on läbivalt krüptitud",
         "waiting_for_join_title": "Kasutajate liitumise ootel %(brand)s'ga"

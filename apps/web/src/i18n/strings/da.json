@@ -1759,13 +1759,6 @@
         "upgrade_warning_bar_admins": "Kun rummets administratorer vil se denne advarsel.",
         "upgrade_warning_bar_unstable": "Dette rum kører version <roomVersion />, som denne hjemmeserver har markeret som <i>ustabil</i>.",
         "upgrade_warning_bar_upgraded": "Dette rum er allerede blevet opgraderet.",
-        "upload": {
-            "uploading_multiple_file": {
-                "one": "Uploader %(filename)s og %(count)s anden",
-                "other": "Uploader %(filename)s og %(count)s andre"
-            },
-            "uploading_single_file": "Uploading %(filename)s"
-        },
         "waiting_for_join_subtitle": "Når inviterede brugere har tilmeldt sig %(brand)s, kan I chatte, og rummet vil være krypteret fra ende til ende.",
         "waiting_for_join_title": "Venter på, at brugere deltager via %(brand)s"
     },

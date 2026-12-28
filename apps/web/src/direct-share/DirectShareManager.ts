@@ -1,6 +1,7 @@
 import {
     ClientEvent,
     decodeBase64,
+    EventStatus,
     type IContent,
     JoinRule,
     KnownMembership,
@@ -417,6 +418,16 @@ export class DirectShareManager extends TypedEventEmitter<DirectShareEvent, Hand
             this.tasks.delete(info.id);
             task.dispose();
             void this.api.remove(bundle.id).catch(() => {});
+            // Sending this message again would offer files that are no longer shared.
+            const unsent = client
+                .getRoom(roomId)
+                ?.getPendingEvents()
+                .find(
+                    (event) =>
+                        event.status === EventStatus.NOT_SENT &&
+                        event.getContent()[DIRECT_SHARE_CONTENT_KEY]?.id === info.id,
+                );
+            if (unsent) client.cancelPendingEvent(unsent);
             throw error;
         }
     }

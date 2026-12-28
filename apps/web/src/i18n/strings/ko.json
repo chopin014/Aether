@@ -2021,12 +2021,6 @@
         "upgrade_warning_bar_admins": "방 관리자만이 이 경고를 볼 수 있음",
         "upgrade_warning_bar_unstable": "이 방은 방 버전 <roomVersion />에서 실행 중이고, 이 홈서버가 <i>불안정</i>으로 표시됩니다.",
         "upgrade_warning_bar_upgraded": "이 방은 이미 업그레이드됬습니다.",
-        "upload": {
-            "uploading_multiple_file": {
-                "other": "%(filename)s 외 %(count)s개 업로드 중"
-            },
-            "uploading_single_file": "%(filename)s을(를) 올리는 중"
-        },
         "video_room": "이 채팅방은 영상채팅방입니다",
         "waiting_for_join_subtitle": "초대된 사용자가 %(brand)s에 참여하면 대화를 시작할 수 있으며, 이 채팅방은 종단간 암호화됩니다.",
         "waiting_for_join_title": "다른 사용자가 %(brand)s에 참여하기를 기다리는 중입니다."

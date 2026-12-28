@@ -2141,13 +2141,6 @@
         "upgrade_warning_bar_admins": "Лише адміністратори кімнати бачать це попередження",
         "upgrade_warning_bar_unstable": "Ця кімната має версію <roomVersion />, яку цей постачальник облікового запису позначив <i>нестабільною</i>.",
         "upgrade_warning_bar_upgraded": "Ця кімната вже поліпшена.",
-        "upload": {
-            "uploading_multiple_file": {
-                "one": "Вивантаження %(filename)s і ще %(count)s",
-                "other": "Вивантаження %(filename)s і ще %(count)s"
-            },
-            "uploading_single_file": "Вивантаження %(filename)s"
-        },
         "video_room": "Ця кімната є відеокімнатою",
         "waiting_for_join_subtitle": "Після того, як запрошені користувачі приєднаються до %(brand)s, ви зможете спілкуватися в бесіді, а кімната буде наскрізно зашифрована",
         "waiting_for_join_title": "Очікування приєднання користувача до %(brand)s"

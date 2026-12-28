@@ -26,6 +26,7 @@ export * from "./menus/UserMenu";
 export * from "./notifications/NotificationBadgeView";
 export * from "./room/timeline/ReadMarker";
 export * from "./room/timeline/EventPresentation";
+export * from "./room/timeline/UploadListView";
 export * from "./room/timeline/event-tile/body/DirectShareBodyView";
 export * from "./room/timeline/event-tile/body/EventContentBodyView";
 export * from "./room/timeline/event-tile/body/FileTileView";

@@ -2020,13 +2020,6 @@
         "upgrade_warning_bar_admins": "Bare romadministratorer vil se denne advarselen",
         "upgrade_warning_bar_unstable": "Dette rommet kjører romversjon<roomVersion /> , som denne hjemmetjeneren har merket som<i> ustabil</i> .",
         "upgrade_warning_bar_upgraded": "Dette rommet har allerede blitt oppgradert.",
-        "upload": {
-            "uploading_multiple_file": {
-                "one": "Laste opp %(filename)s og %(count)s annen",
-                "other": "Laste opp %(filename)s og %(count)s andre"
-            },
-            "uploading_single_file": "Laster opp %(filename)s"
-        },
         "video_room": "Dette rommet er et videorom",
         "waiting_for_join_subtitle": "Når inviterte brukere har blitt med i %(brand)s, vil du kunne chatte og rommet vil bli ende-til-ende-kryptert",
         "waiting_for_join_title": "Venter på at brukerne skal bli med %(brand)s"

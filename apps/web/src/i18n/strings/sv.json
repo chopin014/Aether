@@ -2136,13 +2136,6 @@
         "upgrade_warning_bar_admins": "Endast rumsadministratörer kommer att se denna varning",
         "upgrade_warning_bar_unstable": "Det här rummet kör rumsversion <roomVersion />, vilket den här hemservern har markerat som <i>instabil</i>.",
         "upgrade_warning_bar_upgraded": "Det här rummet har redan uppgraderats.",
-        "upload": {
-            "uploading_multiple_file": {
-                "other": "Laddar upp %(filename)s och %(count)s till",
-                "one": "Laddar upp %(filename)s och %(count)s till"
-            },
-            "uploading_single_file": "Laddar upp %(filename)s"
-        },
         "video_room": "Det här rummet är ett videorum",
         "waiting_for_join_subtitle": "När inbjudna användare har gått med i %(brand)s kommer du att kunna chatta och rummet kommer att vara totalsträckskrypterat",
         "waiting_for_join_title": "Väntar på att användare går med i %(brand)s"

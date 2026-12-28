@@ -2157,14 +2157,6 @@
         "upgrade_warning_bar_admins": "Samo će administratori sobe vidjeti ovo upozorenje",
         "upgrade_warning_bar_unstable": "Ova soba upotrebljava inačicu sobe <roomVersion />, koju je ovaj davatelj usluge računa označio kao <i>nestabilnu</i>.",
         "upgrade_warning_bar_upgraded": "Ova je soba već nadograđena.",
-        "upload": {
-            "uploading_multiple_file": {
-                "one": "Prenosi se %(filename)s i još %(count)s",
-                "few": "Prenosi se %(filename)s i još %(count)s druga",
-                "other": "Prenosi se %(filename)s i još %(count)s drugih"
-            },
-            "uploading_single_file": "Prenosi se %(filename)s"
-        },
         "video_room": "Ovo je videosoba.",
         "waiting_for_join_subtitle": "Nakon što se pozvani korisnici pridruže %(brand)s, moći ćete razgovarati, a soba će biti sveobuhvatno šifrirana",
         "waiting_for_join_title": "Čeka se da se korisnici pridruže %(brand)s"

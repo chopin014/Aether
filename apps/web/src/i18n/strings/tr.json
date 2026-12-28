@@ -1888,13 +1888,6 @@
         "upgrade_warning_bar_admins": "Bu uyarıyı sadece oda yöneticileri görür",
         "upgrade_warning_bar_unstable": "Bu oda, <roomVersion /> oda sürümünü kullanmaktadır ve ana sunucunuz tarafından <i>tutarsız</i> olarak işaretlenmiştir.",
         "upgrade_warning_bar_upgraded": "Bu oda daha önceden yükseltilmiş.",
-        "upload": {
-            "uploading_multiple_file": {
-                "one": "%(filename)s ve %(count)s kadarı yükleniyor",
-                "other": "%(filename)s ve %(count)s kadarları yükleniyor"
-            },
-            "uploading_single_file": "%(filename)s yükleniyor"
-        },
         "waiting_for_join_subtitle": "Davet edilen kullanıcılar %(brand)s'a katıldıktan sonra sohbet edebileceksiniz ve oda uçtan uca şifrelenecek",
         "waiting_for_join_title": "Kullanıcıların katılması bekleniyor %(brand)s"
     },

@@ -12,6 +12,7 @@ import {
     type IContent,
     type MatrixClient,
     MsgType,
+    ConnectionError,
     HTTPError,
     type IEventRelation,
     type ISendEventResponse,
@@ -39,6 +40,8 @@ import type { AttachmentCancel } from "@matrix-org/analytics-events/types/typesc
 import { type DirectShareBundle } from "shared-types";
 
 import dis from "./dispatcher/dispatcher";
+import { type ActionPayload } from "./dispatcher/payloads";
+import { MatrixClientPeg } from "./MatrixClientPeg";
 import { _t } from "./languageHandler";
 import Modal from "./Modal";
 import Spinner from "./components/views/elements/Spinner";
@@ -50,7 +53,7 @@ import {
     type UploadProgressPayload,
     type UploadStartedPayload,
 } from "./dispatcher/payloads/UploadPayload";
-import { RoomUpload } from "./models/RoomUpload";
+import { RoomUpload, type UploadFailure } from "./models/RoomUpload";
 import SettingsStore from "./settings/SettingsStore";
 import { decorateStartSendingTime, sendRoundTripMetric } from "./sendTimePerformanceMetrics";
 import { TimelineRenderingType } from "./contexts/RoomContext";
@@ -471,11 +474,43 @@ export interface SendContentListOptions {
     caption?: MediaCaption;
 }
 
+/** Whether two relations put a message in the same place: the same thread, or none. */
+function isSameRelation(a: IEventRelation | undefined, b: IEventRelation | undefined): boolean {
+    return a && b ? a.rel_type === b.rel_type && a.event_id === b.event_id : !a && !b;
+}
+
+function failureOf(error: unknown): UploadFailure {
+    if (error instanceof HTTPError && error.httpStatus === 413) return "too-big";
+    if (error instanceof Error && error.message.includes("direct-share:changed")) return "changed";
+    if (!navigator.onLine) return "offline";
+    // A request cut short by the network ends the same way as one that was stopped, and those do not come here.
+    const dropped = error instanceof ConnectionError || (error instanceof DOMException && error.name === "AbortError");
+    return dropped ? "connection" : "other";
+}
+
 export default class ContentMessages {
     private inprogress: RoomUpload[] = [];
+    /** Files that were not sent, until the person sends them again or gives up on them. */
+    private failed: Array<{ upload: RoomUpload; client: MatrixClient }> = [];
+    /** Where the uploads are on screen, one entry for each view of them. */
+    private readonly views = new Set<{ roomId: string; relation?: IEventRelation }>();
     private mediaConfig: IMediaConfig | null = null;
     /** The account and homeserver that {@link mediaConfig} was fetched for. */
     private mediaConfigOwner: string | null = null;
+
+    public constructor() {
+        dis.register((payload: ActionPayload) => {
+            if (payload.action === Action.OnLoggedOut) {
+                // Nothing of the account is left behind, nor fails later on.
+                this.failed = [];
+                for (const upload of this.inprogress) upload.abort();
+            } else if (payload.action === Action.ClientStarted) {
+                // Signing in again after the server ended the session makes a new client; the old one sends nothing.
+                const client = MatrixClientPeg.get();
+                this.failed = this.failed.filter((entry) => entry.client === client);
+            }
+        });
+    }
 
     public sendStickerContentToRoom(
         url: string,
@@ -682,16 +717,64 @@ export default class ContentMessages {
     }
 
     public getCurrentUploads(relation?: IEventRelation): RoomUpload[] {
-        return this.inprogress.filter((roomUpload) => {
-            const noRelation = !relation && !roomUpload.relation;
-            const matchingRelation =
-                relation &&
-                roomUpload.relation &&
-                relation.rel_type === roomUpload.relation.rel_type &&
-                relation.event_id === roomUpload.relation.event_id;
+        return this.inprogress.filter((upload) => isSameRelation(relation, upload.relation) && !upload.cancelled);
+    }
 
-            return (noRelation || matchingRelation) && !roomUpload.cancelled;
-        });
+    /**
+     * The files to show as being sent in a room or thread, in the order they were: those on their way whose message is
+     * not in the timeline yet, and those that were not sent.
+     */
+    public getShownUploads(matrixClient: MatrixClient, roomId: string, relation?: IEventRelation): RoomUpload[] {
+        const current = this.getCurrentUploads(relation).filter((upload) => !upload.handedOver);
+        const failed = this.failed
+            .filter(({ upload, client }) => client === matrixClient && isSameRelation(relation, upload.relation))
+            .map(({ upload }) => upload);
+        return [...failed, ...current].filter((upload) => upload.roomId === roomId).sort((a, b) => a.id - b.id);
+    }
+
+    /**
+     * Says that a room or thread's uploads are on screen, so a failure shows there and needs no dialog.
+     * @returns Says that they no longer are.
+     */
+    public watchUploads(roomId: string, relation?: IEventRelation): () => void {
+        const view = { roomId, relation };
+        this.views.add(view);
+        return () => void this.views.delete(view);
+    }
+
+    /** Sends a file again that was not sent. */
+    public retryUpload(upload: RoomUpload): void {
+        if (this.dismissUpload(upload)) upload.retry?.();
+    }
+
+    /** Gives up on a file that was not sent. */
+    public dismissUpload(upload: RoomUpload): boolean {
+        const removed = removeElement(this.failed, (entry) => entry.upload === upload);
+        if (removed) dis.dispatch<UploadCanceledPayload>({ action: Action.UploadCanceled, upload });
+        return removed;
+    }
+
+    /**
+     * Keeps a file that was not sent where it would have been, and says so in a dialog if that is not on screen.
+     * @param description - What went wrong, for the dialog.
+     */
+    private fail(upload: RoomUpload, client: MatrixClient, error: unknown, description: string): void {
+        // Unwrap UploadFailedError to get the underlying error
+        upload.failure = failureOf(error instanceof UploadFailedError && error.cause ? error.cause : error);
+        this.failed.push({ upload, client });
+        const visible = [...this.views].some(
+            ({ roomId, relation }) => roomId === upload.roomId && isSameRelation(relation, upload.relation),
+        );
+        if (!visible) Modal.createDialog(ErrorDialog, { title: _t("upload_failed_title"), description });
+        dis.dispatch<UploadErrorPayload>({ action: Action.UploadFailed, upload, error });
+    }
+
+    /** Leaves the rest to the message in the timeline, which goes out next. */
+    private handOver(upload: RoomUpload, client: MatrixClient): void {
+        // There is no such message for a room that was left and forgotten meanwhile, so a failure is still ours to tell.
+        if (!client.getRoom(upload.roomId)) return;
+        upload.handedOver = true;
+        dis.dispatch<UploadProgressPayload>({ action: Action.UploadProgress, upload });
     }
 
     public cancelUpload(upload: RoomUpload): void {
@@ -753,7 +836,7 @@ export default class ContentMessages {
             content.info.mimetype = file.type;
         }
 
-        const upload = new RoomUpload(roomId, fileName, relation, file.size);
+        const upload = new RoomUpload(roomId, fileName, relation, file.size, false, file.type || undefined);
         this.inprogress.push(upload);
         dis.dispatch<UploadStartedPayload>({ action: Action.UploadStarted, upload });
 
@@ -813,6 +896,7 @@ export default class ContentMessages {
             if (upload.cancelled) throw new UploadCanceledError();
             const threadId = relation?.rel_type === THREAD_RELATION_TYPE.name ? relation.event_id : null;
 
+            this.handOver(upload, matrixClient);
             const response = await matrixClient.sendMessage(roomId, threadId ?? null, content as MediaEventContent);
 
             if (SettingsStore.getValue("Performance.addSendMessageTimingMetadata")) {
@@ -831,18 +915,31 @@ export default class ContentMessages {
                 this.mediaConfig = null;
             }
 
-            if (!upload.cancelled) {
-                let desc = _t("upload_failed_generic", { fileName: upload.fileName });
-                if (unwrappedError instanceof HTTPError && unwrappedError.httpStatus === 413) {
-                    desc = _t("upload_failed_size", {
-                        fileName: upload.fileName,
-                    });
+            if (upload.handedOver) {
+                // The file is on the server. The message is in the timeline as not sent, and is sent again from there.
+                logger.warn("Could not send the message with a file", unwrappedError);
+                dis.dispatch<UploadFinishedPayload>({ action: Action.UploadFinished, upload });
+            } else if (!upload.cancelled) {
+                const tooBig = unwrappedError instanceof HTTPError && unwrappedError.httpStatus === 413;
+                if (!tooBig) {
+                    upload.retry = () =>
+                        void this.sendContentToRoom(
+                            file,
+                            roomId,
+                            relation,
+                            matrixClient,
+                            replyToEvent,
+                            undefined,
+                            caption,
+                        );
                 }
-                Modal.createDialog(ErrorDialog, {
-                    title: _t("upload_failed_title"),
-                    description: desc,
-                });
-                dis.dispatch<UploadErrorPayload>({ action: Action.UploadFailed, upload, error });
+                const { fileName } = upload;
+                this.fail(
+                    upload,
+                    matrixClient,
+                    unwrappedError,
+                    tooBig ? _t("upload_failed_size", { fileName }) : _t("upload_failed_generic", { fileName }),
+                );
             }
         } finally {
             removeElement(this.inprogress, (e) => e === upload);
@@ -986,7 +1083,7 @@ export default class ContentMessages {
     }
 
     /**
-     * Shares files straight from this computer, showing their check in the upload bar.
+     * Shares files straight from this computer, showing their check where the message will be.
      * @param file - The file as the page has it, if a single file was dropped or picked.
      */
     private async sendDirectShare(
@@ -998,7 +1095,16 @@ export default class ContentMessages {
         replyToEvent: MatrixEvent | undefined,
         promBefore: Promise<unknown>,
     ): Promise<void> {
-        const upload = new RoomUpload(roomId, bundle.name, relation, bundle.size, true);
+        const folder = bundle.kind === "folder";
+        const upload = new RoomUpload(
+            roomId,
+            bundle.name,
+            relation,
+            bundle.size,
+            true,
+            file?.type || undefined,
+            folder,
+        );
         this.inprogress.push(upload);
         dis.dispatch<UploadStartedPayload>({ action: Action.UploadStarted, upload });
         const threadId = relation?.rel_type === THREAD_RELATION_TYPE.name ? (relation.event_id ?? null) : null;
@@ -1011,6 +1117,7 @@ export default class ContentMessages {
                     attachMentions(matrixClient.getSafeUserId(), content, null, replyToEvent);
                     attachRelation(content, relation);
                     if (replyToEvent) addReplyToMessageContent(content, replyToEvent);
+                    this.handOver(upload, matrixClient);
                 },
                 (loaded, total) => {
                     upload.onProgress({ loaded, total });
@@ -1030,18 +1137,45 @@ export default class ContentMessages {
         } catch (error) {
             logger.warn("Could not share directly", error);
             if (!upload.cancelled) {
-                const changed = error instanceof Error && error.message.includes("direct-share:changed");
-                Modal.createDialog(ErrorDialog, {
-                    title: _t("upload_failed_title"),
-                    description: changed
-                        ? _t("room|upload|direct_share_changed", { fileName: bundle.name })
-                        : _t("room|upload|direct_share_failed", { fileName: bundle.name }),
-                });
-                dis.dispatch<UploadErrorPayload>({ action: Action.UploadFailed, upload, error });
+                if (file) {
+                    // The files were let go of, so they are picked up again from where they are.
+                    upload.retry = () =>
+                        void this.shareAgain(file, bundle, roomId, relation, matrixClient, replyToEvent);
+                }
+                const fileName = bundle.name;
+                this.fail(
+                    upload,
+                    matrixClient,
+                    error,
+                    failureOf(error) === "changed"
+                        ? _t("room|upload|direct_share_changed", { fileName })
+                        : _t("room|upload|direct_share_failed", { fileName }),
+                );
             }
         } finally {
             removeElement(this.inprogress, (e) => e === upload);
         }
+    }
+
+    /** Shares a file or folder again that could not be. */
+    private async shareAgain(
+        file: File,
+        { name }: DirectShareBundle,
+        roomId: string,
+        relation: IEventRelation | undefined,
+        matrixClient: MatrixClient,
+        replyToEvent: MatrixEvent | undefined,
+    ): Promise<void> {
+        const [bundle] = await DirectShareManager.instance.addFiles([file]).catch(() => [null]);
+        if (!bundle) {
+            // It was moved or deleted since.
+            Modal.createDialog(ErrorDialog, {
+                title: _t("upload_failed_title"),
+                description: _t("room|upload|direct_share_unreadable", { fileName: name }),
+            });
+            return;
+        }
+        await this.sendDirectShare(bundle, file, roomId, relation, matrixClient, replyToEvent, Promise.resolve());
     }
 
     /** The media config fetched for this account and homeserver, if there is one. */

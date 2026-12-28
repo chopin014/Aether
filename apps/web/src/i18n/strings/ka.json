@@ -1261,13 +1261,6 @@
         "upgrade_warning_bar_admins": "მხოლოდ ოთახის ადმინისტრატორები დაინახავენ ამ გაფრთხილებას",
         "upgrade_warning_bar_unstable": "ეს ოთახი არის გაშვებული ოთახის ვერსია<roomVersion /> , რომელიც ამ სახლის სერვერმა მოინიშნა, როგორც<i> არასტაბილური</i> .",
         "upgrade_warning_bar_upgraded": "ეს ოთახი უკვე განახლებულია.",
-        "upload": {
-            "uploading_multiple_file": {
-                "one": "ატვირთვა%(filename)s და%(count)s სხვა",
-                "other": "ატვირთვა%(filename)s და%(count)s სხვები"
-            },
-            "uploading_single_file": "ატვირთვა%(filename)s"
-        },
         "waiting_for_join_subtitle": "მას შემდეგ, რაც მოწვეული მომხმარებლები შეუერთდებიან%(brand)s , თქვენ შეძლებთ ჩეთს და ოთახი იქნება ბოლომდე დაშიფრული",
         "waiting_for_join_title": "ელოდება მომხმარებლების შეერთებას%(brand)s"
     },

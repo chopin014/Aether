@@ -12,6 +12,7 @@ Please see LICENSE files in the repository root for full details.
 import { vi, describe, it, expect, beforeEach, afterEach } from "vitest";
 import "vitest-canvas-mock";
 import {
+    ConnectionError,
     type ISendEventResponse,
     type MatrixClient,
     MatrixError,
@@ -30,6 +31,9 @@ import Modal from "./Modal";
 import ErrorDialog from "./components/views/dialogs/ErrorDialog";
 import UploadConfirmDialog from "./components/views/dialogs/UploadConfirmDialog";
 import UploadFailureDialog from "./components/views/dialogs/UploadFailureDialog";
+import dis from "./dispatcher/dispatcher";
+import { Action } from "./dispatcher/actions";
+import { MatrixClientPeg } from "./MatrixClientPeg";
 import { _t } from "./languageHandler";
 import { PosthogAnalytics } from "./PosthogAnalytics";
 import { askDirectShareConsent, confirmDirectShareSend } from "./components/views/direct-share/DirectShareDialog";
@@ -349,7 +353,118 @@ describe("ContentMessages", () => {
                     description: _t("upload_failed_size", { fileName: "fileName" }),
                 }),
             );
+            const [upload] = contentMessages.getShownUploads(client, roomId);
+            expect(upload.failure).toBe("too-big");
+            // It would only be refused again.
+            expect(upload.retry).toBeUndefined();
             dialogSpy.mockRestore();
+        });
+
+        describe("when a file is not sent", () => {
+            const file = new File(["a"], "notes.txt", { type: "text/plain" });
+            const thread = { rel_type: "m.thread", event_id: "$root" };
+            let dialogs: ReturnType<typeof vi.spyOn>;
+
+            beforeEach(() => {
+                dialogs = vi.spyOn(Modal, "createDialog").mockReturnValue({} as never);
+                vi.mocked(client.uploadContent).mockRejectedValue(new ConnectionError("reset"));
+            });
+
+            afterEach(() => {
+                dialogs.mockRestore();
+            });
+
+            it("keeps it where it would be, and sends it again", async () => {
+                const stop = contentMessages.watchUploads(roomId);
+                await contentMessages.sendContentToRoom(file, roomId, undefined, client, undefined);
+
+                // It shows in the room, so nothing covers it.
+                expect(dialogs).not.toHaveBeenCalled();
+                const [upload] = contentMessages.getShownUploads(client, roomId);
+                expect(upload).toMatchObject({ failure: "connection", fileName: "notes.txt", mimetype: "text/plain" });
+                expect(contentMessages.getCurrentUploads()).toHaveLength(0);
+                expect(contentMessages.getShownUploads(client, "!other:server")).toHaveLength(0);
+                expect(contentMessages.getShownUploads(client, roomId, thread)).toHaveLength(0);
+                // Someone else who signed in since has nothing to do with it.
+                expect(contentMessages.getShownUploads({} as MatrixClient, roomId)).toHaveLength(0);
+
+                vi.mocked(client.uploadContent).mockResolvedValue({ content_uri: "mxc://server/file" });
+                contentMessages.retryUpload(upload);
+                await vi.waitFor(() => expect(client.sendMessage).toHaveBeenCalledTimes(1));
+                await vi.waitFor(() => expect(contentMessages.getShownUploads(client, roomId)).toHaveLength(0));
+                stop();
+            });
+
+            it.each([
+                ["there is no internet", new Error("no"), false, "offline"],
+                ["the connection drops halfway", new DOMException("", "AbortError"), true, "connection"],
+                ["the server has a problem", new MatrixError({ errcode: "M_UNKNOWN" }, 500), true, "other"],
+            ])("knows when %s", async (_, error, online, failure) => {
+                vi.mocked(client.uploadContent).mockRejectedValue(error);
+                const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(online);
+                await contentMessages.sendContentToRoom(file, roomId, undefined, client, undefined);
+                onLine.mockRestore();
+                expect(contentMessages.getShownUploads(client, roomId)[0].failure).toBe(failure);
+            });
+
+            it("says so in a dialog when its room is not on screen, and can be given up on", async () => {
+                const stop = contentMessages.watchUploads(roomId);
+                await contentMessages.sendContentToRoom(file, roomId, thread, client, undefined);
+                stop();
+                expect(dialogs).toHaveBeenCalledTimes(1);
+
+                contentMessages.dismissUpload(contentMessages.getShownUploads(client, roomId, thread)[0]);
+                expect(contentMessages.getShownUploads(client, roomId, thread)).toHaveLength(0);
+            });
+
+            it("leaves it to the timeline once the message is there", async () => {
+                vi.mocked(client.uploadContent).mockResolvedValue({ content_uri: "mxc://server/file" });
+                vi.mocked(client.sendMessage).mockImplementation(async () => {
+                    expect(contentMessages.getShownUploads(client, roomId)).toHaveLength(0);
+                    // Leaving now would still lose it.
+                    expect(contentMessages.getCurrentUploads()).toHaveLength(1);
+                    throw new ConnectionError("reset");
+                });
+                await contentMessages.sendContentToRoom(file, roomId, undefined, client, undefined);
+                expect(contentMessages.getShownUploads(client, roomId)).toHaveLength(0);
+                expect(dialogs).not.toHaveBeenCalled();
+            });
+
+            it("says so when the room was forgotten meanwhile, where there is no message to leave it to", async () => {
+                vi.mocked(client.uploadContent).mockResolvedValue({ content_uri: "mxc://server/file" });
+                vi.mocked(client.getRoom).mockReturnValue(null);
+                vi.mocked(client.sendMessage).mockRejectedValue(new MatrixError({ errcode: "M_FORBIDDEN" }, 403));
+                await contentMessages.sendContentToRoom(file, roomId, undefined, client, undefined);
+                expect(dialogs).toHaveBeenCalledTimes(1);
+                expect(contentMessages.getShownUploads(client, roomId)).toHaveLength(1);
+            });
+
+            it("lets go of everything on signing out, also of what fails after that", async () => {
+                await contentMessages.sendContentToRoom(file, roomId, undefined, client, undefined);
+                const upload = Promise.withResolvers<UploadResponse>();
+                vi.mocked(client.uploadContent).mockReturnValue(upload.promise);
+                const sending = contentMessages.sendContentToRoom(file, roomId, undefined, client, undefined);
+                await flushPromises();
+                expect(contentMessages.getShownUploads(client, roomId)).toHaveLength(2);
+                dialogs.mockClear();
+
+                dis.dispatch({ action: Action.OnLoggedOut }, true);
+                upload.reject(new DOMException("", "AbortError"));
+                await sending;
+                expect(contentMessages.getShownUploads(client, roomId)).toHaveLength(0);
+                expect(dialogs).not.toHaveBeenCalled();
+            });
+
+            it("lets go of what only the client of an ended session could send", async () => {
+                await contentMessages.sendContentToRoom(file, roomId, undefined, client, undefined);
+                const peg = vi.spyOn(MatrixClientPeg, "get").mockReturnValue(client);
+                dis.dispatch({ action: Action.ClientStarted }, true);
+                expect(contentMessages.getShownUploads(client, roomId)).toHaveLength(1);
+                peg.mockReturnValue(createTestClient());
+                dis.dispatch({ action: Action.ClientStarted }, true);
+                expect(contentMessages.getShownUploads(client, roomId)).toHaveLength(0);
+                peg.mockRestore();
+            });
         });
     });
 
@@ -895,6 +1010,17 @@ describe("sending files directly", () => {
             }),
         );
         expect(contentMessages.getCurrentUploads()).toHaveLength(0);
+
+        // Sending it again picks the file up anew, as it is now.
+        const [upload] = contentMessages.getShownUploads(client, roomId);
+        expect(upload.failure).toBe("changed");
+        directShare.addFiles.mockResolvedValue([bundle("world.zip", "file", 3 * GB)]);
+        directShare.share.mockResolvedValue("$share");
+        contentMessages.retryUpload(upload);
+        await flushPromises();
+        expect(directShare.share).toHaveBeenCalledTimes(2);
+        expect(directShare.share.mock.calls[1][0].size).toBe(3 * GB);
+        expect(contentMessages.getShownUploads(client, roomId)).toHaveLength(0);
     });
 
     it("says which dropped files could not be read", async () => {

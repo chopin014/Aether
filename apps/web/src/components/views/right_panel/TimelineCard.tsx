@@ -30,8 +30,7 @@ import dis from "../../../dispatcher/dispatcher";
 import { _t } from "../../../languageHandler";
 import { type ActionPayload } from "../../../dispatcher/payloads";
 import { Action } from "../../../dispatcher/actions";
-import ContentMessages from "../../../ContentMessages";
-import UploadBar from "../../structures/UploadBar";
+import { UploadList } from "../../structures/UploadList";
 import FileDropTarget from "../../structures/FileDropTarget";
 import SettingsStore from "../../../settings/SettingsStore";
 import JumpToBottomButton from "../rooms/JumpToBottomButton";
@@ -196,8 +195,6 @@ export default class TimelineCard extends React.Component<IProps, IState> {
             );
         }
 
-        const isUploading = ContentMessages.sharedInstance().getCurrentUploads(this.props.composerRelation).length > 0;
-
         const myMembership = this.props.room.getMyMembership();
         const showComposer = myMembership === KnownMembership.Join;
         const layout = this.state.layout === Layout.Bubble ? Layout.Bubble : Layout.Group;
@@ -247,7 +244,7 @@ export default class TimelineCard extends React.Component<IProps, IState> {
                             </EventPresentationContextProvider>
                         </div>
 
-                        {isUploading && <UploadBar room={this.props.room} relation={this.props.composerRelation} />}
+                        <UploadList room={this.props.room} relation={this.props.composerRelation} />
 
                         {showComposer && (
                             <MessageComposer

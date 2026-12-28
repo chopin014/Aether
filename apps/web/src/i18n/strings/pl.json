@@ -2166,14 +2166,6 @@
         "upgrade_warning_bar_admins": "Tylko administratorzy pokojów widzą to ostrzeżenie",
         "upgrade_warning_bar_unstable": "Ten pokój działa na wersji <roomVersion />, którą dostawca konta oznaczył jako <i>niestabilną</i>.",
         "upgrade_warning_bar_upgraded": "Ten pokój został już ulepszony.",
-        "upload": {
-            "uploading_multiple_file": {
-                "one": "Przesyłanie %(filename)s oraz %(count)s inne",
-                "few": "Przesyłanie %(filename)s oraz %(count)s inne",
-                "many": "Przesyłanie %(filename)s oraz %(count)s innych"
-            },
-            "uploading_single_file": "Przesyłanie %(filename)s"
-        },
         "video_room": "Ten pokój jest pokojem wideo",
         "waiting_for_join_subtitle": "Jak tylko zaproszeni użytkownicy dołączą do %(brand)s, będziesz mógł czatować w pokoju szyfrowanym end-to-end",
         "waiting_for_join_title": "Czekanie na użytkowników %(brand)s"

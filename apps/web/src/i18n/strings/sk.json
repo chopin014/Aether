@@ -2054,14 +2054,6 @@
         "upgrade_warning_bar_admins": "Toto upozornenie sa zobrazuje len správcom miestnosti",
         "upgrade_warning_bar_unstable": "Táto miestnosť používa verziu miestnosti <roomVersion />, ktorú tento domovský server označil ako <i>nestabilnú</i>.",
         "upgrade_warning_bar_upgraded": "Táto miestnosť už bola aktualizovaná.",
-        "upload": {
-            "uploading_multiple_file": {
-                "one": "Nahrávanie %(filename)s a %(count)s ďalší súbor",
-                "few": "Nahrávanie %(filename)s a %(count)s ďalšie súbory",
-                "other": "Nahrávanie %(filename)s a %(count)s ďalších súborov"
-            },
-            "uploading_single_file": "Nahrávanie %(filename)s"
-        },
         "video_room": "Táto miestnosť je video miestnosť",
         "waiting_for_join_subtitle": "Keď sa pozvaní používatelia pripoja k aplikácii %(brand)s, budete môcť konverzovať a miestnosť bude end-to-end šifrovaná",
         "waiting_for_join_title": "Čaká sa na používateľov, kým sa pripoja k aplikácii %(brand)s"
