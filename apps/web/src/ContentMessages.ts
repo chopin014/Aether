@@ -40,6 +40,8 @@ import type { AttachmentCancel } from "@matrix-org/analytics-events/types/typesc
 import { type DirectShareBundle } from "shared-types";
 
 import dis from "./dispatcher/dispatcher";
+import { type ActionPayload } from "./dispatcher/payloads";
+import { MatrixClientPeg } from "./MatrixClientPeg";
 import { _t } from "./languageHandler";
 import Modal from "./Modal";
 import Spinner from "./components/views/elements/Spinner";
@@ -496,6 +498,20 @@ export default class ContentMessages {
     /** The account and homeserver that {@link mediaConfig} was fetched for. */
     private mediaConfigOwner: string | null = null;
 
+    public constructor() {
+        dis.register((payload: ActionPayload) => {
+            if (payload.action === Action.OnLoggedOut) {
+                // Nothing of the account is left behind, nor fails later on.
+                this.failed = [];
+                for (const upload of this.inprogress) upload.abort();
+            } else if (payload.action === Action.ClientStarted) {
+                // Signing in again after the server ended the session makes a new client; the old one sends nothing.
+                const client = MatrixClientPeg.get();
+                this.failed = this.failed.filter((entry) => entry.client === client);
+            }
+        });
+    }
+
     public sendStickerContentToRoom(
         url: string,
         roomId: string,
@@ -754,7 +770,9 @@ export default class ContentMessages {
     }
 
     /** Leaves the rest to the message in the timeline, which goes out next. */
-    private handOver(upload: RoomUpload): void {
+    private handOver(upload: RoomUpload, client: MatrixClient): void {
+        // There is no such message for a room that was left and forgotten meanwhile, so a failure is still ours to tell.
+        if (!client.getRoom(upload.roomId)) return;
         upload.handedOver = true;
         dis.dispatch<UploadProgressPayload>({ action: Action.UploadProgress, upload });
     }
@@ -878,7 +896,7 @@ export default class ContentMessages {
             if (upload.cancelled) throw new UploadCanceledError();
             const threadId = relation?.rel_type === THREAD_RELATION_TYPE.name ? relation.event_id : null;
 
-            this.handOver(upload);
+            this.handOver(upload, matrixClient);
             const response = await matrixClient.sendMessage(roomId, threadId ?? null, content as MediaEventContent);
 
             if (SettingsStore.getValue("Performance.addSendMessageTimingMetadata")) {
@@ -1099,7 +1117,7 @@ export default class ContentMessages {
                     attachMentions(matrixClient.getSafeUserId(), content, null, replyToEvent);
                     attachRelation(content, relation);
                     if (replyToEvent) addReplyToMessageContent(content, replyToEvent);
-                    this.handOver(upload);
+                    this.handOver(upload, matrixClient);
                 },
                 (loaded, total) => {
                     upload.onProgress({ loaded, total });

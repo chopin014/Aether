@@ -31,6 +31,9 @@ import Modal from "./Modal";
 import ErrorDialog from "./components/views/dialogs/ErrorDialog";
 import UploadConfirmDialog from "./components/views/dialogs/UploadConfirmDialog";
 import UploadFailureDialog from "./components/views/dialogs/UploadFailureDialog";
+import dis from "./dispatcher/dispatcher";
+import { Action } from "./dispatcher/actions";
+import { MatrixClientPeg } from "./MatrixClientPeg";
 import { _t } from "./languageHandler";
 import { PosthogAnalytics } from "./PosthogAnalytics";
 import { askDirectShareConsent, confirmDirectShareSend } from "./components/views/direct-share/DirectShareDialog";
@@ -425,6 +428,42 @@ describe("ContentMessages", () => {
                 await contentMessages.sendContentToRoom(file, roomId, undefined, client, undefined);
                 expect(contentMessages.getShownUploads(client, roomId)).toHaveLength(0);
                 expect(dialogs).not.toHaveBeenCalled();
+            });
+
+            it("says so when the room was forgotten meanwhile, where there is no message to leave it to", async () => {
+                vi.mocked(client.uploadContent).mockResolvedValue({ content_uri: "mxc://server/file" });
+                vi.mocked(client.getRoom).mockReturnValue(null);
+                vi.mocked(client.sendMessage).mockRejectedValue(new MatrixError({ errcode: "M_FORBIDDEN" }, 403));
+                await contentMessages.sendContentToRoom(file, roomId, undefined, client, undefined);
+                expect(dialogs).toHaveBeenCalledTimes(1);
+                expect(contentMessages.getShownUploads(client, roomId)).toHaveLength(1);
+            });
+
+            it("lets go of everything on signing out, also of what fails after that", async () => {
+                await contentMessages.sendContentToRoom(file, roomId, undefined, client, undefined);
+                const upload = Promise.withResolvers<UploadResponse>();
+                vi.mocked(client.uploadContent).mockReturnValue(upload.promise);
+                const sending = contentMessages.sendContentToRoom(file, roomId, undefined, client, undefined);
+                await flushPromises();
+                expect(contentMessages.getShownUploads(client, roomId)).toHaveLength(2);
+                dialogs.mockClear();
+
+                dis.dispatch({ action: Action.OnLoggedOut }, true);
+                upload.reject(new DOMException("", "AbortError"));
+                await sending;
+                expect(contentMessages.getShownUploads(client, roomId)).toHaveLength(0);
+                expect(dialogs).not.toHaveBeenCalled();
+            });
+
+            it("lets go of what only the client of an ended session could send", async () => {
+                await contentMessages.sendContentToRoom(file, roomId, undefined, client, undefined);
+                const peg = vi.spyOn(MatrixClientPeg, "get").mockReturnValue(client);
+                dis.dispatch({ action: Action.ClientStarted }, true);
+                expect(contentMessages.getShownUploads(client, roomId)).toHaveLength(1);
+                peg.mockReturnValue(createTestClient());
+                dis.dispatch({ action: Action.ClientStarted }, true);
+                expect(contentMessages.getShownUploads(client, roomId)).toHaveLength(0);
+                peg.mockRestore();
             });
         });
     });
