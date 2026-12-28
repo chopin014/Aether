@@ -15,6 +15,7 @@ import { SDKContextClass } from "../../contexts/SDKContextClass";
 import { type ServerChannel } from "../../utils/servers/serverChannels";
 import { waitForRoom } from "../../utils/room/waitForRoom";
 import { PreviewRoomAvatarData } from "./PreviewRoomAvatarData";
+import { SlidingSyncManager } from "../../SlidingSyncManager";
 
 export interface UnjoinedChannelItemProps {
     client: MatrixClient;
@@ -42,7 +43,26 @@ export class UnjoinedChannelItemViewModel
 
     public constructor(props: UnjoinedChannelItemProps) {
         super(props, UnjoinedChannelItemViewModel.generateSnapshot(props.channel));
+        if (props.channel.kind === "voice") {
+            this.disposables.track(SlidingSyncManager.instance.onArrivalChange(this.updatePresencePending));
+            this.updatePresencePending();
+        }
     }
+
+    /**
+     * A voice channel listed only from its server may be one the user is in whose room sync has not brought yet, as
+     * while the app starts. Until sync says, who is in its call is not known, rather than nobody. Once the room has
+     * come and the user is in it, this row is about to give way to the channel's own, which shows its call.
+     */
+    private readonly updatePresencePending = (): void => {
+        const { client, channel } = this.props;
+        const room = client.getRoom(channel.roomId);
+        this.snapshot.merge({
+            callPresencePending: room
+                ? room.getMyMembership() === KnownMembership.Join
+                : SlidingSyncManager.instance.mayStillArrive(channel.roomId),
+        });
+    };
 
     /** The id of the channel's room. */
     public get roomId(): string {

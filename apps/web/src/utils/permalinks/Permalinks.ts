@@ -27,7 +27,7 @@ import MatrixSchemePermalinkConstructor from "./MatrixSchemePermalinkConstructor
 // to add to permalinks. The servers are appended as ?via=example.org
 const MAX_SERVER_CANDIDATES = 3;
 
-const ANY_REGEX = /.*/;
+const ANY_HOST = new utils.GlobMatcher("*");
 
 // Permalinks can have servers appended to them so that the user
 // receiving them can have a fighting chance at joining the room.
@@ -76,8 +76,8 @@ export class RoomPermalinkCreator {
     private roomId: string;
     private highestPlUserId: string | null = null;
     private populationMap: { [serverName: string]: number } = {};
-    private bannedHostsRegexps: RegExp[] = [];
-    private allowedHostsRegexps: RegExp[] = [];
+    private bannedHosts: utils.GlobMatcher[] = [];
+    private allowedHosts: utils.GlobMatcher[] = [];
     private _serverCandidates?: string[];
     private started = false;
 
@@ -180,8 +180,8 @@ export class RoomPermalinkCreator {
                         const domain = getHostnameFromMatrixServerName(serverName) ?? serverName;
                         return (
                             !isHostnameIpAddress(domain) &&
-                            !isHostInRegex(domain, this.bannedHostsRegexps) &&
-                            isHostInRegex(domain, this.allowedHostsRegexps)
+                            !isHostMatched(domain, this.bannedHosts) &&
+                            isHostMatched(domain, this.allowedHosts)
                         );
                     });
                     const maxEntry = allowedEntries.reduce<[string | null, number]>(
@@ -203,27 +203,26 @@ export class RoomPermalinkCreator {
     }
 
     private updateAllowedServers(): void {
-        const bannedHostsRegexps: RegExp[] = [];
-        let allowedHostsRegexps = [ANY_REGEX]; // default allow everyone
+        const bannedHosts: utils.GlobMatcher[] = [];
+        let allowedHosts = [ANY_HOST]; // default allow everyone
         if (this.room?.currentState) {
             const aclEvent = this.room?.currentState.getStateEvents(EventType.RoomServerAcl, "");
             if (aclEvent && aclEvent.getContent()) {
-                const getRegex = (hostname: string): RegExp => new RegExp("^" + utils.globToRegexp(hostname) + "$");
-
+                // A room admin chooses these globs, so they must not be able to hold up everyone in the room.
                 const denied = aclEvent.getContent<{ deny: string[] }>().deny;
                 if (Array.isArray(denied)) {
-                    denied.forEach((h) => bannedHostsRegexps.push(getRegex(h)));
+                    denied.forEach((h) => bannedHosts.push(new utils.GlobMatcher(h)));
                 }
 
                 const allowed = aclEvent.getContent<{ allow: string[] }>().allow;
-                allowedHostsRegexps = []; // we don't want to use the default rule here
+                allowedHosts = []; // we don't want to use the default rule here
                 if (Array.isArray(allowed)) {
-                    allowed.forEach((h) => allowedHostsRegexps.push(getRegex(h)));
+                    allowed.forEach((h) => allowedHosts.push(new utils.GlobMatcher(h)));
                 }
             }
         }
-        this.bannedHostsRegexps = bannedHostsRegexps;
-        this.allowedHostsRegexps = allowedHostsRegexps;
+        this.bannedHosts = bannedHosts;
+        this.allowedHosts = allowedHosts;
     }
 
     private updatePopulationMap(): void {
@@ -256,8 +255,8 @@ export class RoomPermalinkCreator {
             if (
                 !candidates.has(serverName) &&
                 !isHostnameIpAddress(domain) &&
-                !isHostInRegex(domain, this.bannedHostsRegexps) &&
-                isHostInRegex(domain, this.allowedHostsRegexps)
+                !isHostMatched(domain, this.bannedHosts) &&
+                isHostMatched(domain, this.allowedHosts)
             ) {
                 candidates.add(serverName);
             }
@@ -476,11 +475,10 @@ export function getHostnameFromMatrixServerName(serverName: string): string | nu
     }
 }
 
-function isHostInRegex(hostname: string, regexps: RegExp[]): boolean {
+function isHostMatched(hostname: string, matchers: utils.GlobMatcher[]): boolean {
     if (!hostname) return true; // assumed
-    if (regexps.length > 0 && !regexps[0].test) throw new Error(regexps[0].toString());
 
-    return regexps.some((h) => h.test(hostname));
+    return matchers.some((h) => h.test(hostname));
 }
 
 function isHostnameIpAddress(hostname: string): boolean {

@@ -12,6 +12,7 @@ import { logger } from "matrix-js-sdk/src/logger";
 
 import { useMatrixClientContext } from "../../../contexts/MatrixClientContext.tsx";
 import { useTypedEventEmitter } from "../../../hooks/useEventEmitter.ts";
+import { isRoomEncrypted } from "../../../hooks/useIsEncrypted.ts";
 
 export type ViolationType = "PinViolation" | "VerificationViolation";
 
@@ -74,7 +75,7 @@ async function findViolationToPrompt(
     cryptoApi: CryptoApi | undefined,
     room: Room,
 ): Promise<ViolationPrompt | undefined> {
-    if (!cryptoApi || !(await cryptoApi.isEncryptionEnabledInRoom(room.roomId))) return undefined;
+    if (!cryptoApi || !(await isRoomEncrypted(room, cryptoApi))) return undefined;
 
     const violations = await mapToViolations(cryptoApi, await room.getEncryptionTargetMembers());
     violations.sort((a, b) => a.member.userId.localeCompare(b.member.userId));

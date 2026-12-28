@@ -32,6 +32,7 @@ import { CreateServerDialog } from "../dialogs/CreateServerDialog";
 import { RoomNotificationStateStore } from "../../../stores/notifications/RoomNotificationStateStore";
 import { type RoomNotificationState } from "../../../stores/notifications/RoomNotificationState";
 import * as RoomNotifs from "../../../RoomNotifs";
+import { PendingServersStore } from "../../../stores/spaces/PendingServersStore";
 
 // DND test utilities based on
 // https://github.com/colinrobertbrooks/react-beautiful-dnd-test-utils/issues/18#issuecomment-1373388693
@@ -447,6 +448,64 @@ describe("<SpacePanel />", () => {
             vi.mocked(sdkContext.spaceStore.getKnownParents).mockReturnValue(new Set());
             settings.mockRestore();
         }
+    });
+
+    describe("servers being joined", () => {
+        let settings: ReturnType<typeof vi.spyOn>;
+        const spies: { mockRestore(): void }[] = [];
+
+        beforeEach(() => {
+            const getValue = SettingsStore.getValue.bind(SettingsStore);
+            settings = vi
+                .spyOn(SettingsStore, "getValue")
+                .mockImplementation((name, ...args) =>
+                    name === "feature_desktop_shell" ? true : getValue(name, ...args),
+                );
+            DMRoomMap.makeShared(mockClient);
+        });
+
+        afterEach(() => {
+            settings.mockRestore();
+            for (const spy of spies.splice(0)) spy.mockRestore();
+            for (const { roomId } of PendingServersStore.instance.servers) PendingServersStore.instance.remove(roomId);
+            (sdkContext.spaceStore as any).spacePanelSpaces = [];
+        });
+
+        it("shows a server in the rail while it is joined, and goes back to the join when pressed", async () => {
+            spies.push(vi.spyOn(sdkContext.roomViewStore, "getRoomId").mockReturnValue("!garden:server"));
+            // The join started from Home, which stays the active space until the server arrives.
+            const store = sdkContext.spaceStore as any;
+            const activeSpace = store.activeSpace;
+            store.activeSpace = MetaSpace.Home;
+            spies.push({ mockRestore: () => (store.activeSpace = activeSpace) });
+            const dispatch = vi.spyOn(defaultDispatcher, "dispatch").mockImplementation(() => {});
+            spies.push(dispatch);
+            render(<SpacePanel />);
+            act(() => PendingServersStore.instance.add({ roomId: "!garden:server", name: "Garden" }));
+
+            const button = screen.getByRole("button", { name: "Garden" });
+            const item = button.closest('[role="treeitem"]');
+            expect(item).toHaveAttribute("aria-busy", "true");
+            expect(item).toHaveAttribute("aria-selected", "true");
+            // The server being joined is the only selected item.
+            expect(document.querySelectorAll('[aria-selected="true"]')).toHaveLength(1);
+
+            await userEvent.click(button);
+            expect(dispatch).toHaveBeenCalledWith(
+                expect.objectContaining({ action: Action.ViewRoom, room_id: "!garden:server", joining: true }),
+            );
+
+            act(() => PendingServersStore.instance.remove("!garden:server"));
+            expect(screen.queryByRole("button", { name: "Garden" })).toBeNull();
+        });
+
+        it("lists a server that has arrived only once, before the join flow lets go of it", () => {
+            (sdkContext.spaceStore as any).spacePanelSpaces = [mkStubRoom("!garden:server", "Garden", mockClient)];
+            PendingServersStore.instance.add({ roomId: "!garden:server", name: "Garden" });
+            render(<SpacePanel />);
+            expect(screen.getAllByRole("button", { name: "Garden" })).toHaveLength(1);
+            expect(document.querySelector('[aria-busy="true"]')).toBeNull();
+        });
     });
 
     it("should allow rearranging via drag and drop", async () => {

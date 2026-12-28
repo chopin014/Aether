@@ -17,9 +17,17 @@ export class BlurhashEncoder {
         return BlurhashEncoder.internalInstance;
     }
 
-    private readonly worker = new WorkerManager<Request, Response>(blurhashWorkerFactory());
+    private worker: WorkerManager<Request, Response> | undefined;
+
+    private getWorker(): WorkerManager<Request, Response> {
+        // Lazily spawn the worker so importing this module during app boot does not start an idle Web Worker.
+        this.worker ??= new WorkerManager<Request, Response>(blurhashWorkerFactory());
+        return this.worker;
+    }
 
     public getBlurhash(imageData: ImageData): Promise<string> {
-        return this.worker.call({ imageData }).then((resp) => resp.blurhash);
+        return this.getWorker()
+            .call({ imageData })
+            .then((resp) => resp.blurhash);
     }
 }

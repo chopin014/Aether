@@ -50,7 +50,7 @@ import { type ComposerInsertPayload } from "../../../dispatcher/payloads/Compose
 import { Action } from "../../../dispatcher/actions";
 import type EditorModel from "../../../editor/model";
 import UIStore, { UI_EVENTS } from "../../../stores/UIStore";
-import RoomContext from "../../../contexts/RoomContext";
+import RoomContext, { TimelineRenderingType } from "../../../contexts/RoomContext";
 import { type SettingUpdatedPayload } from "../../../dispatcher/payloads/SettingUpdatedPayload";
 import MessageComposerButtons from "./MessageComposerButtons";
 import { DesktopComposerMenu } from "./DesktopComposerMenu";
@@ -77,6 +77,7 @@ import PlatformPeg from "../../../PlatformPeg";
 import { ModuleApi } from "../../../modules/Api";
 import { SDKContext } from "../../../contexts/SDKContext";
 import { type MemberListStore } from "../../../stores/MemberListStore";
+import { noteComposerHeight } from "../../structures/DeferredComposer";
 
 /** The files waiting to go with the next message, kept by the same room upload model. */
 function DesktopAttachmentTray(): JSX.Element {
@@ -285,6 +286,11 @@ export class MessageComposer extends React.Component<IProps, IState> {
     }
 
     private onResize = (type: UI_EVENTS, entry: ResizeObserverEntry): void => {
+        // Remembered for the placeholder that holds the room composer's place while its next one is drawn. Not a thread's.
+        const box = entry.borderBoxSize?.[0];
+        if (box && this.context.timelineRenderingType === TimelineRenderingType.Room) {
+            noteComposerHeight(this.props.room.roomId, box.blockSize);
+        }
         if (type === UI_EVENTS.Resize) {
             const { narrow } = this.context;
             this.setState({

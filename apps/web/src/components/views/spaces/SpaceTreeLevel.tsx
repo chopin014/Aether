@@ -15,7 +15,10 @@ import React, {
     type InputHTMLAttributes,
     type LegacyRef,
     type RefObject,
+    type PointerEvent,
+    type PointerEventHandler,
     useContext,
+    useRef,
 } from "react";
 import classNames from "classnames";
 import { type Room, RoomEvent } from "matrix-js-sdk/src/matrix";
@@ -67,6 +70,8 @@ type ButtonProps<T extends keyof HTMLElementTagNameMap> = Omit<
     selected?: boolean;
     label: string;
     icon?: JSX.Element;
+    /** Shown in place of the space's avatar for a server not joined yet, which has no room to draw it from. */
+    placeholderAvatar?: JSX.Element;
     contextMenuTooltip?: string;
     notificationState?: NotificationState;
     isNarrow?: boolean;
@@ -81,6 +86,7 @@ export const SpaceButton = <T extends keyof HTMLElementTagNameMap>({
     spaceKey: _spaceKey,
     className,
     icon,
+    placeholderAvatar,
     selected,
     label,
     contextMenuTooltip,
@@ -110,6 +116,8 @@ export const SpaceButton = <T extends keyof HTMLElementTagNameMap>({
     );
     if (space) {
         avatar = <RoomAvatar size={size} room={space} type="square" />;
+    } else if (placeholderAvatar) {
+        avatar = placeholderAvatar;
     }
 
     let notifBadge;
@@ -161,6 +169,33 @@ export const SpaceButton = <T extends keyof HTMLElementTagNameMap>({
     };
     const onClick = props.onClick ?? (selected && space ? viewSpaceHome : activateSpace);
 
+    // A server or the Home button opens as the primary mouse button goes down, as channels do, saving the time the
+    // button is held. Buttons with an action of their own (such as creating a server, which opens a dialog under the
+    // pointer) still wait for the click.
+    const opensOnPress = useSettingValue("feature_open_on_press") && !props.onClick;
+    // Set when a press already opened it, so the click that ends the same press does not open it again.
+    const openedOnPress = useRef(false);
+    const onPointerDown = (ev: PointerEvent<HTMLElement>): void => {
+        // A wrapping menu, such as the desktop server menu, passes its own handler for its touch long-press. The
+        // generic element type makes the prop a union of handlers, which no single event fits until narrowed here.
+        const wrapperPointerDown: PointerEventHandler<HTMLElement> | undefined = props.onPointerDown;
+        wrapperPointerDown?.(ev);
+        openedOnPress.current = false;
+        if (ev.defaultPrevented || !opensOnPress || ev.pointerType !== "mouse" || ev.button !== 0) return;
+        if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
+        // Not a press on one of its own buttons, such as the badge, the menu or the collapse toggle.
+        if ((ev.target as Element).closest('[role="button"], button') !== ev.currentTarget) return;
+        openedOnPress.current = true;
+        onClick();
+    };
+    const onButtonClick = (ev: ButtonEvent): void => {
+        // A click from the keyboard (detail 0) always opens: a press dragged off the button leaves no click to clear
+        // the mark, and must not swallow the next Enter.
+        const pressed = openedOnPress.current && "detail" in ev && ev.detail > 0;
+        openedOnPress.current = false;
+        if (!pressed) void onClick(ev);
+    };
+
     return (
         <AccessibleButton
             {...props}
@@ -184,7 +219,13 @@ export const SpaceButton = <T extends keyof HTMLElementTagNameMap>({
                     />
                 ) : undefined
             }
-            onClick={onClick}
+            onClick={onButtonClick}
+            onPointerDown={onPointerDown}
+            onPointerEnter={(ev: PointerEvent<HTMLElement>) => {
+                const wrapperPointerEnter: PointerEventHandler<HTMLElement> | undefined = props.onPointerEnter;
+                wrapperPointerEnter?.(ev);
+                if (spaceKey && !props.onClick) sdkContext.spaceStore.noteIntentToSwitch(spaceKey);
+            }}
             // Without a menu of its own, a wrapping menu such as the desktop server menu handles right-clicks.
             onContextMenu={ContextMenuComponent ? openMenu : props.onContextMenu}
             ref={ref}

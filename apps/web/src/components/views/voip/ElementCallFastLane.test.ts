@@ -45,14 +45,27 @@ interface Carrier {
     send(userId: string, deviceId: string, message: object): void;
 }
 
+/** What the fast lane hands on about the people in the media room (see ElementCallRemoteMicrophone.test.ts). */
+const remoteMicrophones = {
+    arrivedAt: new WeakMap<object, number>(),
+    takeMuteAnnouncement: vi.fn<(identity: string, payload: Uint8Array) => void>(),
+};
+const voiceStateTopic = "io.aether.voice";
+
 function loadCarrier(): {
     aetherSealedTopic: string;
     aetherAttachCarrier: (room: unknown, client: unknown, session: unknown, log: unknown) => () => void;
+    aetherReleaseRoom: (room: object) => Promise<void>;
+    aetherCarrierHoldMaxMs: number;
 } {
     return new Function(
         "q",
-        `${slice("const aetherSealedTopic", "// Aether: sound triggers travel with the call")}; return { aetherSealedTopic, aetherAttachCarrier };`,
-    )(RoomEvent);
+        "aetherParticipantArrivedAt",
+        "aetherTakeMuteAnnouncement",
+        "aetherVoiceStateTopic",
+        `${slice("const aetherSealedTopic", "// Aether: sound triggers travel with the call")};
+        return { aetherSealedTopic, aetherAttachCarrier, aetherReleaseRoom, aetherCarrierHoldMaxMs };`,
+    )(RoomEvent, remoteMicrophones.arrivedAt, remoteMicrophones.takeMuteAnnouncement, voiceStateTopic);
 }
 
 describe("Element Call's fast lane", () => {
@@ -133,10 +146,31 @@ describe("Element Call's fast lane", () => {
         expect(session.aetherOnReachable).toHaveBeenCalledWith("@carol:x", "CAROL");
     });
 
+    it("notes when each participant arrived in the media room", () => {
+        const { room } = setup();
+        const carol = { identity: "@carol:x:CAROL" };
+        room.emit(RoomEvent.ParticipantConnected, carol);
+        expect(remoteMicrophones.arrivedAt.get(carol)).toBeCloseTo(Date.now(), -2);
+    });
+
+    it("passes mute announcements on, also from a sender the media room does not know yet", () => {
+        const { room, topic } = setup();
+        remoteMicrophones.takeMuteAnnouncement.mockClear();
+        const payload = new TextEncoder().encode(JSON.stringify({ type: "io.aether.voice_state", muted: true }));
+        room.emit(RoomEvent.DataReceived, payload, { identity: "@bob:x:BOB" }, 0, voiceStateTopic);
+        room.emit(RoomEvent.DataReceived, payload, undefined, 0, voiceStateTopic, 0, "@carol:x:CAROL");
+        room.emit(RoomEvent.DataReceived, payload, { identity: "@bob:x:BOB" }, 0, topic);
+        expect(remoteMicrophones.takeMuteAnnouncement.mock.calls).toEqual([
+            ["@bob:x:BOB", payload],
+            ["@carol:x:CAROL", payload],
+        ]);
+    });
+
     it("closes the fast lane when detached", () => {
         const { room, session, client, topic, detach } = setup();
         detach();
         expect(session.aetherSetCarrier).toHaveBeenLastCalledWith(undefined);
+        expect(room.listenerCount(RoomEvent.DataReceived)).toBe(0);
         room.emit(RoomEvent.DataReceived, new Uint8Array(), { identity: "@bob:x:BOB" }, 0, topic);
         room.emit(RoomEvent.ParticipantConnected, { identity: "@carol:x:CAROL" });
         expect(client.aetherReceiveCarriedToDevice).not.toHaveBeenCalled();
@@ -157,6 +191,101 @@ describe("Element Call's fast lane", () => {
             '!(e.value?.case === "user" && (e.value.value?.topic === aetherSealedTopic || ' +
                 "e.value.value?.topic === aetherRemotePlayInputTopic))",
         );
+    });
+});
+
+describe("Element Call's media room as we leave", () => {
+    it("waits for what the fast lane holds it open for before it disconnects, for a moment at most", async () => {
+        vi.useFakeTimers();
+        try {
+            const { aetherAttachCarrier, aetherReleaseRoom, aetherCarrierHoldMaxMs } = loadCarrier();
+            const room = Object.assign(new EventEmitter(), {
+                remoteParticipants: new Map([["@bob:x:BOB", {}]]),
+                localParticipant: { publishData: vi.fn(() => new Promise(() => {})) },
+            });
+            let carrier: Carrier & { hold(until: Promise<unknown>): void };
+            const session = { aetherSetCarrier: (c: typeof carrier) => (carrier = c), aetherOnReachable: vi.fn() };
+            aetherAttachCarrier(room, { aetherReceiveCarriedToDevice: vi.fn() }, session, { info: vi.fn() });
+            // Nothing held: no wait at all.
+            let released = false;
+            void aetherReleaseRoom(room).then(() => (released = true));
+            await vi.advanceTimersByTimeAsync(0);
+            expect(released).toBe(true);
+
+            // A farewell still being encrypted, then sent: the room waits for both.
+            let encrypted!: () => void;
+            carrier!.hold(new Promise<void>((resolve) => (encrypted = resolve)));
+            released = false;
+            void aetherReleaseRoom(room).then(() => (released = true));
+            await vi.advanceTimersByTimeAsync(100);
+            expect(released).toBe(false);
+            encrypted();
+            await vi.advanceTimersByTimeAsync(0);
+            expect(released).toBe(true);
+
+            // A send that never completes holds it up only so long.
+            carrier!.send("@bob:x", "BOB", { type: "m.room.encrypted", content: {} });
+            released = false;
+            void aetherReleaseRoom(room).then(() => (released = true));
+            await vi.advanceTimersByTimeAsync(aetherCarrierHoldMaxMs - 1);
+            expect(released).toBe(false);
+            await vi.advanceTimersByTimeAsync(1);
+            expect(released).toBe(true);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("waits for a farewell whose encryption ends after the room began to close, within the same moment", async () => {
+        vi.useFakeTimers();
+        try {
+            const { aetherAttachCarrier, aetherReleaseRoom, aetherCarrierHoldMaxMs } = loadCarrier();
+            let published!: () => void;
+            const room = Object.assign(new EventEmitter(), {
+                remoteParticipants: new Map([["@bob:x:BOB", {}]]),
+                localParticipant: { publishData: vi.fn(() => new Promise<void>((resolve) => (published = resolve))) },
+            });
+            let carrier: Carrier & { hold(until: Promise<unknown>): void };
+            const session = { aetherSetCarrier: (c: typeof carrier) => (carrier = c), aetherOnReachable: vi.fn() };
+            aetherAttachCarrier(room, { aetherReceiveCarriedToDevice: vi.fn() }, session, { info: vi.fn() });
+            // As the session says farewell: its hold covers the encryption, and the send starts once that ends.
+            let encrypted!: () => void;
+            carrier!.hold(
+                new Promise<void>((resolve) => (encrypted = resolve)).then(() =>
+                    carrier.send("@bob:x", "BOB", { type: "m.room.encrypted", content: {} }),
+                ),
+            );
+            let released = false;
+            void aetherReleaseRoom(room).then(() => (released = true));
+            await vi.advanceTimersByTimeAsync(100);
+            encrypted();
+            await vi.advanceTimersByTimeAsync(0);
+            expect(room.localParticipant.publishData).toHaveBeenCalledOnce();
+            // The send started after the room began to close: it is still waited for.
+            expect(released).toBe(false);
+            await vi.advanceTimersByTimeAsync(100);
+            expect(released).toBe(false);
+            published();
+            await vi.advanceTimersByTimeAsync(0);
+            expect(released).toBe(true);
+
+            // Sends that keep coming hold the room up no longer than the one moment from when it began to close.
+            released = false;
+            carrier!.hold(Promise.resolve().then(() => carrier.send("@bob:x", "BOB", { type: "x", content: {} })));
+            void aetherReleaseRoom(room).then(() => (released = true));
+            await vi.advanceTimersByTimeAsync(aetherCarrierHoldMaxMs - 1);
+            carrier!.hold(new Promise(() => {}));
+            expect(released).toBe(false);
+            await vi.advanceTimersByTimeAsync(1);
+            expect(released).toBe(true);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("is what LiveKit's room waits for as the connection stops", () => {
+        const stop = slice("\tasync stop() {\n\t\t// Aether: a farewell", "\n\t}\n}, C4 =");
+        expect(stop).toContain("await aetherReleaseRoom(this.livekitRoom), await this.livekitRoom.disconnect()");
     });
 });
 

@@ -37,7 +37,15 @@ describe("useSpaceVoiceActivity", () => {
     const sdkContext = { client, spaceStore } as unknown as SDKContextClass;
     let calls: Map<string, EventEmitter & { participants: Map<RoomMember, unknown> }>;
 
+    /** Make changes, and let the refresh they ask for run. */
+    const change = (changes: () => void): void =>
+        act(() => {
+            changes();
+            vi.advanceTimersByTime(100);
+        });
+
     beforeEach(() => {
+        vi.useFakeTimers();
         roomIds = rooms.map((candidate) => candidate.roomId);
         calls = new Map([
             ["!lounge:example.org", Object.assign(new EventEmitter(), { participants: new Map() })],
@@ -58,6 +66,7 @@ describe("useSpaceVoiceActivity", () => {
 
     afterEach(() => {
         vi.restoreAllMocks();
+        vi.useRealTimers();
     });
 
     it("lists only the voice channels with people in them, by name", () => {
@@ -75,13 +84,13 @@ describe("useSpaceVoiceActivity", () => {
     it("follows people joining and leaving, and calls starting", () => {
         const { result, unmount } = renderHook(() => useSpaceVoiceActivity(sdkContext, space));
         const quiet = calls.get("!quiet:example.org")!;
-        act(() => {
+        change(() => {
             quiet.participants.set(member("@dave:example.org", "Dave"), {});
             quiet.emit(CallEvent.Participants);
         });
         expect(result.current.map((channel) => channel.name)).toEqual(["Arena", "Lounge", "Quiet"]);
 
-        act(() => {
+        change(() => {
             calls.delete("!arena:example.org");
             CallStore.instance.emit(CallStoreEvent.Call, null, "!arena:example.org");
         });
@@ -95,7 +104,7 @@ describe("useSpaceVoiceActivity", () => {
         roomIds = [];
         const { result, unmount } = renderHook(() => useSpaceVoiceActivity(sdkContext, space));
         expect(result.current).toEqual([]);
-        act(() => {
+        change(() => {
             roomIds = rooms.map((candidate) => candidate.roomId);
             spaceStore.emit(space.roomId);
         });
@@ -107,7 +116,7 @@ describe("useSpaceVoiceActivity", () => {
     it("keeps the same list while the activity stays the same", () => {
         const { result } = renderHook(() => useSpaceVoiceActivity(sdkContext, space));
         const first = result.current;
-        act(() => {
+        change(() => {
             // Other rooms arriving or changing are told of as well.
             CallStore.instance.emit(CallStoreEvent.Call, calls.get("!quiet:example.org"), "!quiet:example.org");
             spaceStore.emit(space.roomId);
@@ -115,7 +124,7 @@ describe("useSpaceVoiceActivity", () => {
         expect(result.current).toBe(first);
 
         // Someone changing their name is a change all the same.
-        act(() => {
+        change(() => {
             calls.get("!arena:example.org")!.participants.clear();
             calls.get("!arena:example.org")!.participants.set(member("@bob:example.org", "Robert"), {});
             CallStore.instance.emit(CallStoreEvent.Call, calls.get("!arena:example.org"), "!arena:example.org");
@@ -130,18 +139,45 @@ describe("useSpaceVoiceActivity", () => {
         getRooms.mockClear();
 
         // Rooms arriving, such as while sync applies the whole account, mostly have no call.
-        act(() => {
+        change(() => {
             CallStore.instance.emit(CallStoreEvent.Call, null, "!geral:example.org");
             CallStore.instance.emit(CallStoreEvent.Call, null, "!quiet:example.org");
         });
         expect(getRooms).not.toHaveBeenCalled();
 
         // A listed channel's call ending takes it off the list.
-        act(() => {
+        change(() => {
             calls.delete("!lounge:example.org");
             CallStore.instance.emit(CallStoreEvent.Call, null, "!lounge:example.org");
         });
         expect(result.current.map((channel) => channel.name)).toEqual(["Arena"]);
+    });
+
+    it("reads the Space's rooms once for many changes together", () => {
+        const { result } = renderHook(() => useSpaceVoiceActivity(sdkContext, space));
+        change(() => {});
+        const getRooms = vi.spyOn(spaceStore, "getSpaceFilteredRoomIds");
+
+        change(() => {
+            for (const [roomId, call] of calls) {
+                call.participants.set(member("@dave:example.org", "Dave"), {});
+                call.emit(CallEvent.Participants);
+                CallStore.instance.emit(CallStoreEvent.Call, call as unknown as Call, roomId);
+            }
+            spaceStore.emit(space.roomId);
+        });
+        expect(result.current.map((channel) => channel.people.length)).toEqual([2, 3, 1]);
+        // One refresh reads them twice: for the people, and for the calls to follow.
+        expect(getRooms).toHaveBeenCalledTimes(2);
+    });
+
+    it("does not refresh once it is gone", () => {
+        const { unmount } = renderHook(() => useSpaceVoiceActivity(sdkContext, space));
+        act(() => spaceStore.emit(space.roomId) as unknown as void);
+        const getRooms = vi.spyOn(spaceStore, "getSpaceFilteredRoomIds");
+        unmount();
+        vi.advanceTimersByTime(1000);
+        expect(getRooms).not.toHaveBeenCalled();
     });
 
     it("does nothing without a Space", () => {

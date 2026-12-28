@@ -183,7 +183,8 @@ describe("AppTile", () => {
         await expect(renderResult.findByText("Example 1")).resolves.toBeInTheDocument();
         expect(ActiveWidgetStore.instance.isLive("1", "r1")).toBe(true);
 
-        const { asFragment } = renderResult;
+        const { asFragment, container } = renderResult;
+        await waitFor(() => expect(container.querySelector(".mx_AppTile_persistedWrapper")).toBeInTheDocument());
         expect(asFragment()).toMatchSnapshot();
         // We want to verify that as we change to room 2, we should close the
         // right panel and destroy the widget.

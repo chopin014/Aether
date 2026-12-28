@@ -9,6 +9,7 @@ import * as os from "node:os";
 import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
 import path from "node:path";
+import { getRawHeader } from "@electron/asar";
 import {
     type Configuration as BaseConfiguration,
     type AfterPackContext,
@@ -83,6 +84,21 @@ export function gameIndexResources(projectDir = "."): { from: string; to: string
         ? [{ from: "game-index", to: "game-index", filter: ["detect-index.json.gz"] }]
         : [];
 }
+
+/**
+ * The files of this folder that go into the app's own archive; the production dependencies are added to them. Every
+ * platform has to list them: electron-builder reads a platform's list on its own, and takes one that only leaves files
+ * out to mean everything else in this folder, such as the native build folder and the sources.
+ */
+const APP_FILES = ["package.json", "lib/**"];
+
+/** Fails the build when the app's archive holds anything else than {@link APP_FILES} and the dependencies. */
+function checkAppArchive(archive: string): void {
+    const expected = new Set(["package.json", "lib", "node_modules"]);
+    const unexpected = Object.keys(getRawHeader(archive).header.files).filter((name) => !expected.has(name));
+    if (unexpected.length > 0) throw new Error(`Unexpected files in ${archive}: ${unexpected.join(", ")}`);
+}
+
 let variant: Variant = JSON.parse(fs.readFileSync(DEFAULT_VARIANT, "utf8"));
 
 /**
@@ -137,7 +153,6 @@ const config: Omit<Writable<Configuration>, "electronFuses"> & {
         loadBrowserProcessSpecificV8Snapshot: false,
         enableEmbeddedAsarIntegrityValidation: true,
     },
-    files: ["package.json", "lib/**"],
     extraResources: ["build/icon.*", "webapp.asar", ...gameIndexResources()],
     extraMetadata: {
         name: variant.name,
@@ -156,7 +171,7 @@ const config: Omit<Writable<Configuration>, "electronFuses"> & {
         icon: "icon.png",
         executableName: variant.name, // element-desktop or element-desktop-nightly
         // koffi only binds Win32 for game detection; Linux reads /proc.
-        files: ["!**/node_modules/koffi/**"],
+        files: [...APP_FILES, "!**/node_modules/koffi/**"],
         // Name the desktop file after desktopName and set its StartupWMClass to match
         syncDesktopName: true,
     },
@@ -182,7 +197,7 @@ const config: Omit<Writable<Configuration>, "electronFuses"> & {
         target: ["dmg", "zip"],
         category: "public.app-category.social-networking",
         // koffi only binds Win32 for game detection; macOS uses ps.
-        files: ["!**/node_modules/koffi/**"],
+        files: [...APP_FILES, "!**/node_modules/koffi/**"],
         darkModeSupport: true,
         hardenedRuntime: true,
         gatekeeperAssess: true,
@@ -200,7 +215,11 @@ const config: Omit<Writable<Configuration>, "electronFuses"> & {
     win: {
         target: ["squirrel", "msi"],
         // koffi ships binaries for every platform; keep the Windows ones (about 1.6 MB each instead of 26 MB).
-        files: ["!**/node_modules/koffi/build/koffi/!(win32_*)/**", "!**/node_modules/koffi/{src,vendor,doc}/**"],
+        files: [
+            ...APP_FILES,
+            "!**/node_modules/koffi/build/koffi/!(win32_*)/**",
+            "!**/node_modules/koffi/{src,vendor,doc}/**",
+        ],
         signtoolOptions: {
             signingHashAlgorithms: ["sha256"],
         },
@@ -233,6 +252,8 @@ const config: Omit<Writable<Configuration>, "electronFuses"> & {
         return true; // Continue build
     },
     afterPack: async (context: AfterPackContext) => {
+        checkAppArchive(path.join(context.packager.getResourcesDir(context.appOutDir), "app.asar"));
+
         // @matrix-org/seshat pulls in a prebuilt binary package per platform+arch as optional dependencies.
         // CI installs more than one of them so that cross-arch builds work, so prune the ones we don't need
         // from the packaged app. We always keep both darwin architectures as electron-builder packs each half

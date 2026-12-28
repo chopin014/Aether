@@ -69,6 +69,23 @@ describe("UnjoinedChannelsStore", () => {
         vi.useRealTimers();
     });
 
+    it("keeps channels looked up elsewhere and answers from them without a lookup of its own", async () => {
+        room(SPACE, KnownMembership.Join);
+        store.remember(client, SPACE, { channels: [channel("!early:example.org")], subservers: [] });
+        expect(changed).toEqual([SPACE]);
+        expect(store.hasLookedUp(SPACE)).toBe(true);
+        expect(store.getChannels(SPACE).map((c) => c.roomId)).toEqual(["!early:example.org"]);
+        await vi.runAllTimersAsync();
+        expect(listServerChildren).not.toHaveBeenCalled();
+    });
+
+    it("ignores channels looked up with another client", () => {
+        const other = new TypedEventEmitter() as unknown as MatrixClient;
+        store.remember(other, SPACE, { channels: [channel("!early:example.org")], subservers: [] });
+        expect(changed).toEqual([]);
+        expect(store.hasLookedUp(SPACE)).toBe(false);
+    });
+
     it("looks a server's channels up when first asked, then answers from what it found", async () => {
         expect(store.getChannels(SPACE)).toEqual([]);
         await vi.runAllTimersAsync();

@@ -54,6 +54,18 @@ test.describe("readable timeline check", () => {
         expect(await readable(page, { ...TARGET, eventId: "$other" })).toBe(true);
     });
 
+    test("takes any row of the room's main timeline when the event's id is not known", async ({ page }) => {
+        const anyRow = { ...TARGET, eventId: null };
+        await show(
+            page,
+            timeline(row("~local-echo", "the wanted message"), "!other:example.org") +
+                timeline(row("$before", "an earlier message")),
+        );
+        expect(await readable(page, anyRow)).toBe(false);
+        await show(page, timeline(row("$before", "an earlier message") + row("~local-echo", "the wanted message")));
+        expect(await readable(page, anyRow)).toBe(true);
+    });
+
     for (const [name, wrap] of [
         ["hidden", (rows: string) => `<div hidden>${rows}</div>`],
         ["inert", (rows: string) => `<div inert>${rows}</div>`],

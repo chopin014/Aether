@@ -8,7 +8,18 @@ Please see LICENSE files in the repository root for full details.
 
 // @vitest-environment happy-dom
 
-import { vi, describe, it, expect, beforeAll, beforeEach, afterEach, type Mock, type MockInstance } from "vitest";
+import {
+    vi,
+    describe,
+    it,
+    expect,
+    beforeAll,
+    beforeEach,
+    afterEach,
+    onTestFinished,
+    type Mock,
+    type MockInstance,
+} from "vitest";
 import { type EventEmitter } from "node:events";
 import { createElement } from "react";
 import { fireEvent, render, screen } from "test-utils-rtl";
@@ -1243,6 +1254,44 @@ describe("SpaceStore", () => {
             expect(getCurrentRoom()).toBe(room2);
         });
 
+        it("opens the room at once, after telling the space list, unless something asked for earlier waits", () => {
+            store.setActiveSpace(space1);
+            viewRoom(room1);
+            store.setActiveSpace(space2);
+
+            const order: string[] = [];
+            const selected = (): void => void order.push("selected");
+            store.on(UPDATE_SELECTED_SPACE, selected);
+            const ref = defaultDispatcher.register((payload) => {
+                if (payload.action === Action.ViewRoom) order.push("view");
+            });
+            onTestFinished(() => {
+                store.off(UPDATE_SELECTED_SPACE, selected);
+                defaultDispatcher.unregister(ref);
+            });
+            vi.runOnlyPendingTimers();
+            store.setActiveSpace(space1);
+            expect(order).toEqual(["selected", "view"]);
+            expect(currentRoom).toBe(room1);
+
+            // Asked for before the switch, so it must still come first.
+            defaultDispatcher.dispatch({ action: Action.ViewRoom, room_id: orphan1, context_switch: true });
+            store.setActiveSpace(space2);
+            expect(currentRoom).toBe(room1);
+            expect(getCurrentRoom()).toBe(space2);
+        });
+
+        it("fetches the room a space opens once someone is likely to switch to it", () => {
+            const prefetch = vi.spyOn(sdkContext.slidingSyncManager, "prefetchRoom");
+            store.setActiveSpace(space1);
+            viewRoom(room1);
+            store.noteIntentToSwitch(space1);
+            expect(prefetch).not.toHaveBeenCalled();
+            store.setActiveSpace(space2);
+            store.noteIntentToSwitch(space1);
+            expect(prefetch).toHaveBeenCalledExactlyOnceWith(room1);
+        });
+
         it("last viewed room in target space is in the current space", async () => {
             store.setActiveSpace(space1);
             viewRoom(room2);
@@ -1997,6 +2046,31 @@ describe("SpaceStore", () => {
         /** Each time the store works out the rooms of every Space. */
         const computes = (): MockInstance =>
             vi.spyOn(store as unknown as { computeRooms: () => Set<string> }, "computeRooms");
+
+        it("runs what looks at every room at once, or once after the last hold ends however often it was asked", async () => {
+            await run();
+            const look = vi.fn();
+            store.whenRoomsApplied(look);
+            expect(look).toHaveBeenCalledTimes(1);
+
+            const first = store.holdRoomUpdates();
+            const second = store.holdRoomUpdates();
+            const broken = vi.fn(() => {
+                throw new Error("cannot look");
+            });
+            store.whenRoomsApplied(broken);
+            store.whenRoomsApplied(look);
+            store.whenRoomsApplied(look);
+            first();
+            expect(look).toHaveBeenCalledTimes(1);
+            second();
+            // One failing does not keep the others from running.
+            expect(broken).toHaveBeenCalledTimes(1);
+            expect(look).toHaveBeenCalledTimes(2);
+
+            store.holdRoomUpdates()();
+            expect(look).toHaveBeenCalledTimes(2);
+        });
 
         describe("with a Space waiting for its channels", () => {
             let onSpace: Mock<() => void>;

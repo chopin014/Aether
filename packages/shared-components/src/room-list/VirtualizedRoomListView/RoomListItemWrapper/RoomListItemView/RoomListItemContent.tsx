@@ -83,7 +83,10 @@ export const RoomListItemContent = memo(function RoomListItemContent({
                 // either kind and would not say whether clicking joins a call.
                 <span className={styles.channelSymbols}>
                     <span
-                        className={classNames(styles.channelSymbol, { [styles.privateChannel]: item.isPrivateChannel })}
+                        className={classNames(styles.channelSymbol, {
+                            [styles.privateChannel]: item.isPrivateChannel,
+                            [styles.presencePending]: item.channelKind === "voice" && item.callPresencePending,
+                        })}
                     >
                         {occupied ? (
                             <VolumeOnSolidIcon

@@ -17,9 +17,17 @@ export class PlaybackEncoder {
         return PlaybackEncoder.internalInstance;
     }
 
-    private readonly worker = new WorkerManager<Request, Response>(playbackWorkerFactory());
+    private worker: WorkerManager<Request, Response> | undefined;
+
+    private getWorker(): WorkerManager<Request, Response> {
+        // Lazily spawn the worker so importing this module during app boot does not start an idle Web Worker.
+        this.worker ??= new WorkerManager<Request, Response>(playbackWorkerFactory());
+        return this.worker;
+    }
 
     public getPlaybackWaveform(input: Float32Array): Promise<number[]> {
-        return this.worker.call({ data: Array.from(input) }).then((resp) => resp.waveform);
+        return this.getWorker()
+            .call({ data: Array.from(input) })
+            .then((resp) => resp.waveform);
     }
 }
