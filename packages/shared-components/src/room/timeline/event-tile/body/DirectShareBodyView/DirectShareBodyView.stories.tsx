@@ -23,6 +23,7 @@ const WrapperImpl = ({
     showInFolder,
     stopSharing,
     explain,
+    videoFailed,
     ...snapshot
 }: Props): ReactNode => {
     const vm = useMockedViewModel(snapshot, {
@@ -35,6 +36,7 @@ const WrapperImpl = ({
         showInFolder,
         stopSharing,
         explain,
+        videoFailed,
     });
     return <DirectShareBodyView vm={vm} />;
 };
@@ -53,6 +55,15 @@ const person = (name: string, hash: number, presence: DirectSharePerson["presenc
 const CAIO = person("Caio", 4);
 const ANA = person("Ana", 5);
 const BIA = person("Bia", 2);
+
+/** A frame of a video as it comes in a message, 40 pixels wide. */
+const POSTER = `data:image/webp;base64,${[
+    "UklGRsoAAABXRUJQVlA4IL4AAABwBQCdASooABcAPrVKnkqnJCKhqrgN+OAWiWgAqSPoeqgQUr9sFE+fDK5Q50hzfoz+E5tAAP71",
+    "iStr+4FPGNfs9M6nT/E9PFuxAucYvSzngSK88RUXPP7B6PCp3CIds3fpZtyL9r9StHQ/leOP3QmmwV29shEYGd9ezjlR1lw8Zq3N",
+    "vZA8JrJZExyorB1FQvFFX9AH9WeORy0iKjEuDOx5VopPnCrCPqD47qhxGVtFWUTUUHIjK7qDWLXAZPwA",
+].join("")}`;
+const VIDEO = { width: 1280, height: 720, duration: 72, poster: POSTER };
+const VIDEO_ARGS = { name: "Volta_de_segunda_720p.mp4", mimetype: "video/mp4", size: 80.8 * MB, video: VIDEO };
 
 const meta = {
     title: "Timeline/Timeline Body/DirectShareBodyView",
@@ -76,6 +87,7 @@ const meta = {
         showInFolder: fn(),
         stopSharing: fn(),
         explain: fn(),
+        videoFailed: fn(),
     },
 } satisfies Meta<Props>;
 
@@ -196,3 +208,48 @@ export const Narrow: Story = {
         ),
     ],
 };
+
+export const VideoReady: Story = { args: VIDEO_ARGS };
+
+export const VideoPortrait: Story = {
+    args: {
+        ...VIDEO_ARGS,
+        name: "Volta_de_segunda_B_1080x1920_60fps.mp4",
+        video: { ...VIDEO, width: 1080, height: 1920, duration: 24 },
+    },
+};
+
+export const VideoDownloading: Story = {
+    args: {
+        ...VIDEO_ARGS,
+        people: [CAIO, ANA],
+        state: {
+            kind: "downloading",
+            done: 52 * MB,
+            rate: 12.4 * MB,
+            eta: 3,
+            from: [
+                { id: CAIO.id, bytes: 33 * MB },
+                { id: ANA.id, bytes: 19 * MB },
+            ],
+        },
+    },
+};
+
+export const VideoConnecting: Story = { args: { ...VIDEO_ARGS, state: { kind: "connecting" } } };
+
+export const VideoPaused: Story = { args: { ...VIDEO_ARGS, state: { kind: "paused", done: 40 * MB } } };
+
+export const VideoWaiting: Story = {
+    args: { ...VIDEO_ARGS, people: [{ ...CAIO, presence: "offline" }], state: { kind: "waiting" } },
+};
+
+export const VideoUnreachable: Story = { args: { ...VIDEO_ARGS, state: { kind: "unreachable" } } };
+
+export const VideoNoSpace: Story = {
+    args: { ...VIDEO_ARGS, state: { kind: "no_space", needed: 80.8 * MB, free: 20 * MB } },
+};
+
+export const VideoStopped: Story = { args: { ...VIDEO_ARGS, state: { kind: "stopped" } } };
+
+export const VideoWebApp: Story = { args: { ...VIDEO_ARGS, state: { kind: "unsupported" } } };

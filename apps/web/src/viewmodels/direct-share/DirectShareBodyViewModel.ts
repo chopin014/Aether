@@ -4,6 +4,7 @@ import {
     type DirectShareBodyViewModel as DirectShareBodyViewModelInterface,
     type DirectShareBodyViewSnapshot,
     type DirectSharePerson,
+    type DirectShareVideoInfo,
 } from "@element-hq/web-shared-components";
 import { type MatrixClient, type MatrixEvent, type User, UserEvent } from "matrix-js-sdk/src/matrix";
 import { logger as rootLogger } from "matrix-js-sdk/src/logger";
@@ -68,6 +69,20 @@ export function cardState(status: TransferStatus, person: (userId: string) => Di
     }
 }
 
+/**
+ * The video a share is shown as: a hint of it while its file is elsewhere, and the video itself once it is here.
+ * @returns The video, or undefined for anything that is shown as a card.
+ */
+function videoOf(info: DirectShareInfo, view?: DirectShareView): DirectShareVideoInfo | undefined {
+    const { preview } = info;
+    if (!preview) return undefined;
+    const here = view?.status.state === "complete" || view?.status.state === "sharing";
+    // An app that cannot play it at least opens it from its card.
+    if (here && !view.mediaUrl) return undefined;
+    const { image, width, height, duration } = preview;
+    return { width, height, duration, poster: `data:image/webp;base64,${image}`, src: view?.mediaUrl };
+}
+
 /** The card of a message that shares files directly: see {@link DirectShareManager}. */
 export class DirectShareBodyViewModel
     extends BaseViewModel<DirectShareBodyViewSnapshot, DirectShareBodyViewModelProps>
@@ -77,6 +92,8 @@ export class DirectShareBodyViewModel
     private readonly manager: DirectShareManager;
     private readonly supported: boolean;
     private fading: ReturnType<typeof setTimeout> | undefined;
+    /** Whether the video turned out not to play here, which the card then no longer tries. */
+    private unplayable = false;
 
     public constructor(props: DirectShareBodyViewModelProps) {
         const info = parseDirectShare(props.mxEvent.getContent());
@@ -156,13 +173,14 @@ export class DirectShareBodyViewModel
             sharerName,
         };
         if (!supported) {
-            return { ...base, mine: false, people: [sharer], state: { kind: "unsupported" } };
+            return { ...base, mine: false, people: [sharer], video: videoOf(info), state: { kind: "unsupported" } };
         }
         const view: DirectShareView = manager.viewOf(info, props.mxEvent.getId(), sender);
         return {
             ...base,
             mine: view.mine,
             people: view.people.map((userId) => (userId === sender ? sharer : person(userId))),
+            video: videoOf(info, view),
             state: cardState(view.status, person),
         };
     }
@@ -173,7 +191,8 @@ export class DirectShareBodyViewModel
 
     private refresh(): void {
         if (this.isDisposed) return;
-        this.snapshot.set(DirectShareBodyViewModel.snapshotOf(this.props, this.info, this.manager, this.supported));
+        const snapshot = DirectShareBodyViewModel.snapshotOf(this.props, this.info, this.manager, this.supported);
+        this.snapshot.set(this.unplayable ? { ...snapshot, video: undefined } : snapshot);
         if (this.supported) this.refreshOnFade();
     }
 
@@ -218,5 +237,10 @@ export class DirectShareBodyViewModel
 
     public explain = (): void => {
         explainDirectShare();
+    };
+
+    public videoFailed = (): void => {
+        this.unplayable = true;
+        this.snapshot.merge({ video: undefined });
     };
 }

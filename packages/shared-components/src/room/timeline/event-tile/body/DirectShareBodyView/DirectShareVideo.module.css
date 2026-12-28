@@ -1,0 +1,104 @@
+.share {
+    max-width: 100%;
+    margin-bottom: var(--cpd-space-1x);
+    color: var(--cpd-color-text-primary);
+}
+
+.frame {
+    /* Over a picture everything is light on dark, whatever the theme; the orbit and the buttons take these. */
+    --cpd-color-text-primary: #f4f4f7;
+    --cpd-color-text-secondary: #fff;
+    --cpd-color-icon-warning-primary: #ffb74a;
+    --file-card-background: #17181d;
+    --file-card-control: rgb(20 21 26 / 62%);
+    --file-card-control-hovered: rgb(20 21 26 / 82%);
+
+    position: relative;
+    max-width: 100%;
+    overflow: hidden;
+    border-radius: 12px;
+    background: #17181d;
+    color: var(--cpd-color-text-primary);
+}
+
+.share[data-quiet] .frame {
+    opacity: 0.62;
+}
+
+.poster {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    /* A blur fades at its edges, so the picture reaches past the frame. */
+    transform: scale(1.12);
+    filter: blur(14px);
+}
+
+/* Keeps the ring and the button apart from any picture. */
+.veil {
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(circle at 50% 50%, rgb(0 0 0 / 50%), rgb(0 0 0 / 20%) 65%, rgb(0 0 0 / 14%));
+}
+
+.middle {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+}
+
+.video {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+
+.duration {
+    position: absolute;
+    bottom: 8px;
+    left: 8px;
+    padding: 1px 7px;
+    border-radius: 6px;
+    background: rgb(0 0 0 / 62%);
+    font: var(--cpd-font-body-xs-medium);
+    font-variant-numeric: tabular-nums;
+}
+
+.corner {
+    position: absolute;
+    top: 8px;
+    inset-inline-end: 8px;
+    opacity: 0;
+    transition: opacity 120ms ease-out;
+}
+
+.frame:hover .corner,
+.corner:focus-within {
+    opacity: 1;
+}
+
+.caption {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: var(--cpd-space-2x);
+    min-width: 0;
+    margin-top: 4px;
+}
+
+.caption .name {
+    /* Leaves room for the line, which goes below it when there is still not enough. */
+    max-width: min(260px, 100%);
+    font: var(--cpd-font-body-sm-medium);
+}
+
+@media (hover: none) {
+    .corner {
+        opacity: 1;
+    }
+}

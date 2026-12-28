@@ -7,3 +7,4 @@ export {
     type DirectShareBodyViewModel,
     type DirectShareBodyViewSnapshot,
 } from "./DirectShareBodyView";
+export { type DirectShareVideoInfo } from "./DirectShareVideo";

@@ -3,8 +3,10 @@ export {
     FileCardButton,
     FileCardDone,
     FileCardIconButton,
+    FileCardLine,
+    type FileCardLineProps,
     FileCardLink,
     FileCardPresence,
-    type FileCardTone,
 } from "./FileCard";
 export { FileCardProgress } from "./FileCardProgress";
+export { FileName } from "./FileName";

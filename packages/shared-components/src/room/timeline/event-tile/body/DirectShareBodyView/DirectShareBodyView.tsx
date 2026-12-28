@@ -18,8 +18,9 @@ import {
     FileCardIconButton,
     FileCardLink,
     FileCardPresence,
-    type FileCardTone,
+    type FileCardLineProps,
 } from "../FileCard";
+import { DirectShareVideo, type DirectShareVideoInfo } from "./DirectShareVideo";
 import { Orbit, type OrbitPart, type OrbitPerson, type OrbitProps } from "../Orbit";
 
 /** Someone who has the files of a direct share. */
@@ -93,6 +94,8 @@ export interface DirectShareBodyViewSnapshot {
     sharerName: string;
     /** Everyone else who has it: the sharer first, then the people who downloaded it and help share it. */
     people: DirectSharePerson[];
+    /** For a video that comes with a hint of what it shows; it is then shown as a video rather than as a card. */
+    video?: DirectShareVideoInfo;
     state: DirectShareBodyState;
 }
 
@@ -108,6 +111,8 @@ export interface DirectShareBodyViewActions {
     stopSharing: () => void;
     /** Explains how direct sharing works and what it means for privacy. */
     explain: () => void;
+    /** Called when the video turns out not to play in this app, to show it as a card instead. */
+    videoFailed: () => void;
 }
 
 export type DirectShareBodyViewModel = ViewModel<DirectShareBodyViewSnapshot, DirectShareBodyViewActions>;
@@ -150,11 +155,7 @@ function partsFrom(
 }
 
 /** What a card says and offers in its current state. */
-interface Presentation {
-    status: ReactNode;
-    links?: ReactNode;
-    tone?: FileCardTone;
-    ticking?: boolean;
+interface Presentation extends FileCardLineProps {
     quiet?: boolean;
     /** The orbit at its end, while the files are on their way between people. */
     orbit?: Omit<OrbitProps, "people"> & { people?: OrbitPerson[] };
@@ -420,19 +421,38 @@ export function DirectShareBodyView({
 }): JSX.Element {
     const s = useViewModel(vm);
     const { translate: _t } = useI18n();
-    const { orbit, actions, ...line } = usePresentation(vm, s);
+    const { orbit, actions, quiet, ...line } = usePresentation(vm, s);
     const names = (orbit?.people ?? s.people).map((person) => person.name).join(", ");
     const peopleLabel =
         orbit?.people && s.state.kind === "sharing"
             ? _t("timeline|direct_share|getting_it", { names })
             : _t("timeline|direct_share|who_has_it", { names });
+    const ring = orbit && (
+        <Orbit people={s.people} peopleLabel={names && peopleLabel} size={s.video ? "large" : "small"} {...orbit} />
+    );
+    if (s.video) {
+        return (
+            <DirectShareVideo
+                name={s.name}
+                video={s.video}
+                line={line}
+                quiet={quiet}
+                onShowInFolder={s.state.kind === "complete" ? vm.showInFolder : undefined}
+                onError={vm.videoFailed}
+                className={className}
+            >
+                {ring ?? actions}
+            </DirectShareVideo>
+        );
+    }
     return (
         <FileCard
             name={s.name}
             mimetype={s.mimetype}
             folder={s.kind === "folder"}
             className={className}
-            actions={orbit ? <Orbit people={s.people} peopleLabel={names && peopleLabel} {...orbit} /> : actions}
+            quiet={quiet}
+            actions={ring ?? actions}
             {...line}
         />
     );
