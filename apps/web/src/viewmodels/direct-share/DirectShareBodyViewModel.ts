@@ -10,7 +10,7 @@ import { logger as rootLogger } from "matrix-js-sdk/src/logger";
 
 import { type DirectShareInfo, parseDirectShare } from "../../direct-share/content";
 import { type DirectShareView, DirectShareEvent, DirectShareManager } from "../../direct-share/DirectShareManager";
-import { directSharePerson } from "../../direct-share/people";
+import { directSharePerson, msUntilPresenceFades } from "../../direct-share/people";
 import { type TransferStatus } from "../../direct-share/Transfer";
 import { ActivityTrackerEvent } from "../../presence/ActivityTracker";
 import { AetherPresenceService } from "../../presence/AetherPresenceService";
@@ -76,6 +76,7 @@ export class DirectShareBodyViewModel
     private readonly info: DirectShareInfo | null;
     private readonly manager: DirectShareManager;
     private readonly supported: boolean;
+    private fading: ReturnType<typeof setTimeout> | undefined;
 
     public constructor(props: DirectShareBodyViewModelProps) {
         const info = parseDirectShare(props.mxEvent.getContent());
@@ -107,8 +108,20 @@ export class DirectShareBodyViewModel
         const { client } = this.props;
         if (store) this.disposables.trackListener(store, AetherPresenceStoreEvent.Update, onPerson as never);
         if (activity) this.disposables.trackListener(activity, ActivityTrackerEvent.Update, onPerson as never);
-        this.disposables.trackListener(client, UserEvent.Presence, onPresence as never);
+        // Sent with every status that comes in, also the first one of someone who is offline, unlike UserEvent.Presence.
+        this.disposables.trackListener(client, UserEvent.LastPresenceTs, onPresence as never);
         this.disposables.trackListener(RoleStore.instance, RoleStoreEvent.Changed, () => this.refresh());
+        this.disposables.track(() => clearTimeout(this.fading));
+        this.refreshOnFade();
+    }
+
+    /** Comes back when what was seen of the people says less about whether they are around. */
+    private refreshOnFade(): void {
+        clearTimeout(this.fading);
+        const waits = this.snapshot.current.people.flatMap(
+            ({ id }) => msUntilPresenceFades(this.props.client, id) ?? [],
+        );
+        if (waits.length > 0) this.fading = setTimeout(() => this.refresh(), Math.min(...waits) + 50);
     }
 
     private static snapshotOf(
@@ -161,6 +174,7 @@ export class DirectShareBodyViewModel
     private refresh(): void {
         if (this.isDisposed) return;
         this.snapshot.set(DirectShareBodyViewModel.snapshotOf(this.props, this.info, this.manager, this.supported));
+        if (this.supported) this.refreshOnFade();
     }
 
     public download = (): void => {

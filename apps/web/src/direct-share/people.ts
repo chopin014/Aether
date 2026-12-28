@@ -4,6 +4,8 @@ import { useIdColorHash } from "@vector-im/compound-web";
 import { type DirectSharePerson } from "@element-hq/web-shared-components";
 
 import { mediaFromMxc } from "../customisations/Media";
+import { AetherPresenceService } from "../presence/AetherPresenceService";
+import { msUntilLevelChange } from "../presence/activityHint";
 import { getMergedPresence } from "../presence/useMergedPresence";
 import { roleAppearance } from "../roles/useRoleAppearance";
 
@@ -19,6 +21,16 @@ function presenceOf(client: MatrixClient, userId: string): DirectSharePerson["pr
     if (merged.state !== "offline") return "online";
     // Not having been seen doing anything says little: reading and sharing files leave no trace.
     return merged.source === "activity" ? "unknown" : "offline";
+}
+
+/**
+ * How long what is known of someone may hold, in milliseconds: having seen them do something says less as time goes
+ * by, with no event to tell of it. Undefined when only an event can change it.
+ */
+export function msUntilPresenceFades(client: MatrixClient, userId: string): number | undefined {
+    const lastActive = AetherPresenceService.instance.activity?.getLastActive(userId);
+    if (lastActive === undefined || getMergedPresence(client, userId)?.source !== "activity") return undefined;
+    return msUntilLevelChange(Date.now() - lastActive);
 }
 
 /** The colour of someone's name in a room: their role's, or the one their ID gives. */

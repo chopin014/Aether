@@ -4,16 +4,20 @@
 // oxlint-disable-next-line no-restricted-imports
 import { EventEmitter } from "events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type MatrixClient, MatrixEvent, type User, UserEvent } from "matrix-js-sdk/src/matrix";
+import { type MatrixClient, MatrixEvent, User, UserEvent } from "matrix-js-sdk/src/matrix";
 import { type DirectSharePerson } from "@element-hq/web-shared-components";
 
 import { cardState, DirectShareBodyViewModel } from "./DirectShareBodyViewModel";
 import { DirectShareEvent, type DirectShareManager, type DirectShareView } from "../../direct-share/DirectShareManager";
+import { AetherPresenceService } from "../../presence/AetherPresenceService";
 import { askDirectShareConsent, explainDirectShare } from "../../components/views/direct-share/DirectShareDialog";
 
-const presence = vi.hoisted(() => ({ current: "online" }));
+const presence = vi.hoisted(() => ({ current: "online", source: "server" }));
 vi.mock("../../presence/useMergedPresence", () => ({
-    getMergedPresence: () => ({ state: presence.current, source: "server" }),
+    getMergedPresence: () => ({ state: presence.current, source: presence.source }),
+}));
+vi.mock("../../presence/AetherPresenceService", () => ({
+    AetherPresenceService: { instance: { activity: undefined, store: undefined } },
 }));
 
 vi.mock("../../components/views/direct-share/DirectShareDialog", () => ({
@@ -172,10 +176,42 @@ describe("DirectShareBodyViewModel", () => {
     it("follows whether the people who have it are around", () => {
         create();
         presence.current = "offline";
-        client.emit(UserEvent.Presence, undefined, { userId: "@carol:x" } as User);
+        /** Someone's first status, offline, which the SDK does not count as a change. */
+        const receiveFrom = (userId: string): void => {
+            const user = new User(userId);
+            for (const event of [UserEvent.Presence, UserEvent.LastPresenceTs]) {
+                user.on(event, (...args: unknown[]) => void client.emit(event, ...args));
+            }
+            user.setPresenceEvent(
+                new MatrixEvent({ type: "m.presence", sender: userId, content: { presence: "offline" } }),
+            );
+        };
+        receiveFrom("@carol:x");
         expect(vm!.getSnapshot().people[0].presence).toBe("online");
-        client.emit(UserEvent.Presence, undefined, { userId: "@alice:x" } as User);
+        receiveFrom("@alice:x");
         expect(vm!.getSnapshot().people[0].presence).toBe("offline");
+    });
+
+    it("stops calling someone online for something they did long ago", () => {
+        vi.useFakeTimers();
+        const seenAt = Date.now() - 29 * 60_000;
+        const activity = Object.assign(new EventEmitter(), { getLastActive: () => seenAt });
+        Object.assign(AetherPresenceService.instance, { activity });
+        presence.source = "activity";
+        try {
+            create();
+            expect(vm!.getSnapshot().people[0].presence).toBe("online");
+            presence.current = "offline";
+            vi.advanceTimersByTime(59_000);
+            expect(vm!.getSnapshot().people[0].presence).toBe("online");
+            vi.advanceTimersByTime(2_000);
+            expect(vm!.getSnapshot().people[0].presence).toBe("unknown");
+            expect(vi.getTimerCount()).toBe(0);
+        } finally {
+            presence.source = "server";
+            Object.assign(AetherPresenceService.instance, { activity: undefined });
+            vi.useRealTimers();
+        }
     });
 
     it("shows an error for a share message it cannot read", () => {
@@ -226,7 +262,7 @@ describe("DirectShareBodyViewModel", () => {
         create();
         vm!.dispose();
         expect(manager.listenerCount(DirectShareEvent.Update)).toBe(0);
-        expect(client.listenerCount(UserEvent.Presence)).toBe(0);
+        expect(client.listenerCount(UserEvent.LastPresenceTs)).toBe(0);
         vm = undefined;
     });
 });
