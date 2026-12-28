@@ -139,3 +139,12 @@ export const PlayingSoundboard: Story = {
         },
     },
 };
+
+/** A custom status takes the presence label's place, and the avatar with its voice ring stays round. */
+export const WithStatus: Story = {
+    args: {
+        presence: presenceVm,
+        userStatus: { emoji: "📞", text: "On a call" },
+        voice: Speaking.args!.voice,
+    },
+};
