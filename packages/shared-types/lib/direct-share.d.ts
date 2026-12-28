@@ -76,4 +76,9 @@ export interface DirectShareApi {
     open: (id: string) => Promise<void>;
     /** Bytes free where downloads go, or null if unknown. */
     freeSpace: () => Promise<number | null>;
+    /**
+     * Keeps the computer from falling asleep for the next minute or so, while files are moving; the screen may still
+     * turn off. Call it again while they still are. Missing in older versions of the desktop app.
+     */
+    keepAwake?: () => Promise<void>;
 }

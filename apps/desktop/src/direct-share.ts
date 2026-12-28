@@ -1,5 +1,5 @@
 import path from "node:path";
-import { app, type BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent, shell } from "electron";
+import { app, type BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent, powerSaveBlocker, shell } from "electron";
 
 import type { DirectShareFile } from "shared-types";
 
@@ -7,6 +7,25 @@ import { DirectShareStore } from "./direct-share-store.js";
 
 /** How often hashing progress is sent to the page. */
 const PROGRESS_INTERVAL_MS = 100;
+/**
+ * How long one request keeps the computer awake. The page asks again while files are moving, so a page that reloads
+ * or crashes in the middle does not keep it awake for good.
+ */
+const KEEP_AWAKE_MS = 60_000;
+
+/** Keeps the computer from sleeping, though not its screen, until {@link KEEP_AWAKE_MS} after the last call. */
+export function makeKeepAwake(): () => void {
+    let blocker: number | undefined;
+    let timer: NodeJS.Timeout | undefined;
+    return () => {
+        blocker ??= powerSaveBlocker.start("prevent-app-suspension");
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+            if (blocker !== undefined) powerSaveBlocker.stop(blocker);
+            blocker = undefined;
+        }, KEEP_AWAKE_MS);
+    };
+}
 
 /**
  * Gives the app window access to the files people share directly with each other (see {@link DirectShareStore}).
@@ -93,6 +112,7 @@ export function setupDirectShare(getWindow: () => BrowserWindow | null): DirectS
         if (error) throw new Error(`direct-share:io ${error}`);
     });
     handle("aether:direct-share-free-space", () => store.freeSpace());
+    handle("aether:direct-share-keep-awake", makeKeepAwake());
 
     return store;
 }
