@@ -34,6 +34,7 @@ import { AetherPresenceStoreEvent } from "../../presence/AetherPresenceStore";
 import { showServerNicknameDialog } from "../../components/views/desktop/DesktopServerNicknameDialog";
 import { mayChangeNickname, serverOfRoom } from "../../utils/serverNickname";
 import { RoleStore } from "../../roles/RoleStore";
+import { SpaceSettingsTab } from "../../components/views/dialogs/SpaceSettingsDialog";
 
 vi.mock("../../components/views/desktop/DesktopServerNicknameDialog", () => ({ showServerNicknameDialog: vi.fn() }));
 vi.mock("../../utils/serverNickname", async (importOriginal) => ({
@@ -280,6 +281,38 @@ describe("DesktopProfileViewModel", () => {
         await vi.waitFor(() =>
             expect(sent).toHaveBeenCalledWith(space.roomId, "io.aether.role.member", {}, `mod:${member.userId}`),
         );
+    });
+
+    it("offers role management to whoever may give roles, even with none left to give or none created yet", () => {
+        RoleStore.instance.stop();
+        const owner = client.getSafeUserId();
+        const space = new Room("!space:example.org", client, owner);
+        const state = (type: string, key: string, content: object, sender = owner): MatrixEvent =>
+            new MatrixEvent({ type, state_key: key, room_id: space.roomId, sender, content });
+        space.currentState.setStateEvents([state(EventType.RoomPowerLevels, "", { users: { [owner]: 100 } })]);
+        // A server without roles yet: its owner may still go and create some.
+        expect(create({ roleSpace: space }).getSnapshot()).toMatchObject({ canManageRoles: true, assignableRoles: [] });
+
+        space.currentState.setStateEvents([
+            state("io.aether.role", "mod", { v: 1, name: "Mod", position: 1, permissions: [] }),
+            state("io.aether.role.member", `mod:${member.userId}`, { v: 1 }),
+        ]);
+        RoleStore.instance.stop();
+        expect(create({ roleSpace: space }).getSnapshot()).toMatchObject({ canManageRoles: true, assignableRoles: [] });
+
+        const onClose = vi.fn();
+        create({ roleSpace: space, onClose }).manageRoles();
+        expect(onClose).toHaveBeenCalled();
+        expect(defaultDispatcher.dispatch).toHaveBeenCalledWith({
+            action: Action.OpenSpaceSettings,
+            space,
+            initialTabId: SpaceSettingsTab.ServerRoles,
+        });
+
+        // Someone else, whose roles don't grant Manage Roles, isn't offered it.
+        vi.spyOn(client, "getSafeUserId").mockReturnValue("@someone:example.org");
+        RoleStore.instance.stop();
+        expect(create({ roleSpace: space }).getSnapshot().canManageRoles).toBe(false);
     });
 
     it("lets an owner time a member out and lift it, and shows until when", async () => {

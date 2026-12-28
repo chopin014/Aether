@@ -70,14 +70,18 @@ export class Routes {
         return { userId: matches[0].userId, deviceId: matches[0].deviceId };
     }
 
+    /** Every media identity a device in the call can have, whichever it uses now. None if it is not in the call. */
+    public allIdentitiesOf(device: Device): readonly string[] {
+        const membership = this.memberships().find((m) => m.userId === device.userId && m.deviceId === device.deviceId);
+        return membership ? Routes.identitiesOf(membership) : [];
+    }
+
     /**
      * The media identity of a device in the call: the one connected to this media room if any, otherwise its first.
      * Undefined if the device is not in the call.
      */
     public identityOf(device: Device): string | undefined {
-        const membership = this.memberships().find((m) => m.userId === device.userId && m.deviceId === device.deviceId);
-        if (!membership) return undefined;
-        const identities = Routes.identitiesOf(membership);
+        const identities = this.allIdentitiesOf(device);
         const present = this.present();
         return identities.find((identity) => present.includes(identity)) ?? identities[0];
     }

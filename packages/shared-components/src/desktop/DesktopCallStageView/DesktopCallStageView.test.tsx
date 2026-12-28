@@ -315,7 +315,8 @@ describe("DesktopCallStageView", () => {
             });
             render(<DesktopCallStageView vm={vm} />);
             expect(screen.getByText("Your computer")).toBeInTheDocument();
-            const share = screen.getByRole("button", { name: "Stop Streaming" });
+            const share = screen.getByTestId("call-control-screenshare");
+            expect(share).toHaveAccessibleName("Stop Streaming");
             expect(share).toHaveTextContent("Sharing computer");
             fireEvent.click(share);
             expect(vm.toggleScreenShare).toHaveBeenCalledOnce();
@@ -1197,6 +1198,34 @@ describe("Focused view", () => {
         expect(screen.getByTestId("videoTile")).toBeInTheDocument();
     });
 
+    it("marks a sharer's tile LIVE and brings their screen into focus from it", () => {
+        const vm = new TestCallStageViewModel({
+            screenShares: [share()],
+            participants: [
+                makeParticipant({ screenShareTileId: share().id }),
+                makeParticipant({ id: "user-2", userId: "@bob:example.org", displayName: "Bob" }),
+            ],
+            layoutMode: "spotlight",
+            spotlightTileId: "user-2",
+        });
+        render(<DesktopCallStageView vm={vm} />);
+        const live = screen.getByRole("button", { name: "Watch Alice's stream" });
+        expect(live).toHaveTextContent("LIVE");
+        expect(screen.queryByTestId("participant-live-@bob:example.org")).toBeNull();
+        fireEvent.click(live);
+        expect(vm.setSpotlightTileId).toHaveBeenLastCalledWith(share().id);
+    });
+
+    it("offers the user their own stream from their tile", () => {
+        const vm = new TestCallStageViewModel({
+            screenShares: [makeScreenShare({ id: "own", local: true })],
+            participants: [makeParticipant({ local: true, screenShareTileId: "own" })],
+        });
+        render(<DesktopCallStageView vm={vm} />);
+        fireEvent.click(screen.getByRole("button", { name: "Show your stream" }));
+        expect(vm.setSpotlightTileId).toHaveBeenLastCalledWith("own");
+    });
+
     it("goes fullscreen on the tile that is double-clicked", () => {
         const vm = new TestCallStageViewModel({ screenShares: [share()], participants: [makeParticipant()] });
         vm.toggleFullscreen = vi.fn();
@@ -1353,5 +1382,278 @@ describe("Watch together", () => {
         expect(vm.setActiveMenu).not.toHaveBeenCalled();
         expect(paste(stage, "https://www.youtube.com/playlist?list=PL123").defaultPrevented).toBe(true);
         expect(vm.setActiveMenu).toHaveBeenCalledWith("watch_together");
+    });
+});
+
+describe("Watching streams", () => {
+    class WatchingViewModel extends TestCallStageViewModel {
+        public watchStream = vi.fn();
+        public stopWatchingStream = vi.fn();
+        public watchStreamOf = vi.fn();
+    }
+
+    it("offers someone's stream with a button to watch it instead of showing it", () => {
+        const video = { attach: vi.fn(), detach: vi.fn() };
+        const vm = new WatchingViewModel({ screenShares: [makeScreenShare({ video, watching: false })] });
+        render(<DesktopCallStageView vm={vm} />);
+
+        const offer = screen.getByTestId("call-tile-stream-offer-@bob:example.org");
+        expect(offer).toHaveAttribute("data-watching", "false");
+        expect(within(offer).getByText("Bob is live")).toBeInTheDocument();
+        expect(within(offer).getByText("LIVE")).toBeInTheDocument();
+        // The stream is not played on the stage; only its preview is taken.
+        expect(screen.queryByTestId("screenshare-video-@bob:example.org")).toBeNull();
+        expect(screen.getByTestId("stream-preview-@bob:example.org")).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Mute Bob's stream audio" })).toBeNull();
+
+        fireEvent.click(screen.getByRole("button", { name: "Watch Bob's stream" }));
+        expect(vm.watchStream).toHaveBeenCalledWith("share-1");
+    });
+
+    /** Bob's invitation to join in on his computer. */
+    const openOffer = {
+        kind: "offer",
+        open: true,
+        full: false,
+        busy: false,
+        hasController: true,
+        control: false,
+        controlNeedsVerifiedDevice: false,
+    } as const;
+
+    it("lets people join a shared computer they do not watch yet, which watches it", () => {
+        const requestToPlay = vi.fn();
+        const vm = new WatchingViewModel({
+            screenShares: [makeScreenShare({ sharerIdentity: "@bob:example.org:BOB", watching: false })],
+            remotePlay: Object.assign(
+                makeRemotePlay({
+                    guests: {
+                        "@bob:example.org:BOB": openOffer,
+                    },
+                }),
+                { requestToPlay },
+            ),
+        });
+        render(<DesktopCallStageView vm={vm} />);
+        const offer = screen.getByTestId("call-tile-stream-offer-@bob:example.org");
+        fireEvent.click(within(offer).getByTestId("remote-play-join"));
+        expect(vm.watchStream).toHaveBeenCalledWith("share-1");
+        expect(vm.setSpotlightTileId).toHaveBeenCalledWith("share-1");
+        expect(requestToPlay).toHaveBeenCalledWith("@bob:example.org:BOB");
+    });
+
+    it.each([640, 340, 240])("keeps watching and joining apart on an offered stream %d pixels wide", (width) => {
+        const vm = new WatchingViewModel({
+            layoutMode: "grid",
+            screenShares: [makeScreenShare({ sharerIdentity: "@bob:example.org:BOB", watching: false })],
+            remotePlay: makeRemotePlay({ guests: { "@bob:example.org:BOB": openOffer } }),
+        });
+        render(
+            <div style={{ width, height: width }}>
+                <DesktopCallStageView vm={vm} />
+            </div>,
+        );
+        const tile = screen.getByTestId("call-tile-stream-offer-@bob:example.org");
+        // The size under test, whatever the grid would give it.
+        tile.style.cssText = `position: fixed; inset: 0 auto auto 0; z-index: 99; width: ${width}px; height: ${(width * 9) / 16}px`;
+        const watch = screen.getByTestId("stream-watch-@bob:example.org").getBoundingClientRect();
+        const invitation = screen.getByTestId("remote-play-offer").getBoundingClientRect();
+        const box = tile.getBoundingClientRect();
+        expect(invitation.top).toBeGreaterThanOrEqual(watch.bottom);
+        expect(watch.top).toBeGreaterThanOrEqual(box.top);
+        expect(invitation.bottom).toBeLessThanOrEqual(box.bottom);
+    });
+
+    it("watches someone's stream from the LIVE button on their tile", () => {
+        const vm = new WatchingViewModel({
+            participants: [makeParticipant({ screenShareTileId: "share-1" })],
+            screenShares: [makeScreenShare({ watching: false })],
+        });
+        render(<DesktopCallStageView vm={vm} />);
+        fireEvent.click(screen.getByTestId("participant-live-@alice:example.org"));
+        expect(vm.watchStream).toHaveBeenCalledWith("share-1");
+    });
+
+    it("never focuses a stream that is only offered", () => {
+        const vm = new WatchingViewModel({
+            layoutMode: "spotlight",
+            spotlightTileId: "share-1",
+            participants: [makeParticipant()],
+            screenShares: [makeScreenShare({ watching: false })],
+        });
+        render(<DesktopCallStageView vm={vm} />);
+        expect(screen.queryByRole("button", { name: "Stop watching Bob's stream" })).toBeNull();
+        expect(screen.getByTestId("call-tile-stream-offer-@bob:example.org")).toBeInTheDocument();
+    });
+
+    it("stops watching a stream from its tile and from the focused stream", () => {
+        const vm = new WatchingViewModel({ screenShares: [makeScreenShare({ watching: true })] });
+        render(<DesktopCallStageView vm={vm} />);
+
+        fireEvent.click(screen.getByTestId("stream-stop-@bob:example.org"));
+        expect(vm.stopWatchingStream).toHaveBeenCalledWith("share-1");
+        expect(vm.setSpotlightTileId).not.toHaveBeenCalled();
+
+        act(() => vm.updateSnapshot({ layoutMode: "spotlight", spotlightTileId: "share-1" }));
+        const stop = screen.getByRole("button", { name: "Stop watching Bob's stream" });
+        expect(stop).toHaveTextContent("Stop Watching");
+        fireEvent.click(stop);
+        expect(vm.stopWatchingStream).toHaveBeenCalledTimes(2);
+    });
+
+    it("stops the user's own stream from the same controls", () => {
+        const vm = new WatchingViewModel({
+            sharingScreen: true,
+            layoutMode: "spotlight",
+            spotlightTileId: "share-1",
+            screenShares: [makeScreenShare({ local: true, userId: "@me:example.org", displayName: "Me" })],
+        });
+        render(<DesktopCallStageView vm={vm} />);
+        const stop = screen.getByTestId("stream-stop-@me:example.org");
+        expect(stop).toHaveTextContent("Stop Streaming");
+        fireEvent.click(stop);
+        expect(vm.toggleScreenShare).toHaveBeenCalledOnce();
+        expect(vm.stopWatchingStream).not.toHaveBeenCalled();
+    });
+
+    it("stops sharing the computer when that is what the user's stream is", () => {
+        const vm = new WatchingViewModel({
+            sharingScreen: true,
+            shareComputer: "on",
+            screenShares: [makeScreenShare({ local: true, userId: "@me:example.org", displayName: "Me" })],
+        });
+        render(<DesktopCallStageView vm={vm} />);
+        fireEvent.click(screen.getByTestId("stream-stop-@me:example.org"));
+        expect(vm.toggleScreenShare).toHaveBeenCalledOnce();
+    });
+
+    it("shows a watched stream fullscreen from its tile", () => {
+        const vm = new WatchingViewModel({ screenShares: [makeScreenShare({ watching: true })] });
+        render(<DesktopCallStageView vm={vm} />);
+        fireEvent.click(screen.getByTestId("stream-fullscreen-@bob:example.org"));
+        expect(vm.setSpotlightTileId).toHaveBeenCalledWith("share-1");
+        expect(vm.toggleFullscreen).toHaveBeenCalledOnce();
+    });
+
+    it("puts another stream in the place of the fullscreen one, staying fullscreen", () => {
+        const vm = new WatchingViewModel({
+            isFullscreen: true,
+            layoutMode: "grid",
+            screenShares: [makeScreenShare({ watching: true })],
+        });
+        render(<DesktopCallStageView vm={vm} />);
+        fireEvent.click(screen.getByTestId("stream-fullscreen-@bob:example.org"));
+        expect(vm.setSpotlightTileId).toHaveBeenCalledWith("share-1");
+        expect(vm.toggleFullscreen).not.toHaveBeenCalled();
+    });
+
+    it("pops a watched stream out into a window of its own where the app can", async () => {
+        const enabled = vi.spyOn(document, "pictureInPictureEnabled", "get").mockReturnValue(true);
+        const request = vi
+            .spyOn(HTMLVideoElement.prototype, "requestPictureInPicture")
+            .mockResolvedValue({} as PictureInPictureWindow);
+        try {
+            const vm = new WatchingViewModel({
+                screenShares: [makeScreenShare({ watching: true, video: { attach: vi.fn(), detach: vi.fn() } })],
+            });
+            render(<DesktopCallStageView vm={vm} />);
+            fireEvent.click(screen.getByRole("button", { name: "Pop Out Stream" }));
+            await waitFor(() => expect(request).toHaveBeenCalledOnce());
+        } finally {
+            enabled.mockRestore();
+            request.mockRestore();
+        }
+    });
+
+    it("pops out the game's picture straight from its host while the user plays on the stream", async () => {
+        const enabled = vi.spyOn(document, "pictureInPictureEnabled", "get").mockReturnValue(true);
+        const popped: HTMLVideoElement[] = [];
+        const request = vi.spyOn(HTMLVideoElement.prototype, "requestPictureInPicture").mockImplementation(function (
+            this: HTMLVideoElement,
+        ) {
+            if (this.disablePictureInPicture) return Promise.reject(new DOMException("", "InvalidStateError"));
+            popped.push(this);
+            return Promise.resolve({} as PictureInPictureWindow);
+        });
+        try {
+            const remotePlay = makeRemotePlay({
+                guests: {
+                    "@bob:example.org": {
+                        kind: "playing",
+                        hostName: "Bob",
+                        seat: 2,
+                        status: "applying",
+                        roundTripMs: 20,
+                        controllerConnected: true,
+                        stalled: false,
+                        reconnecting: false,
+                        control: false,
+                        captured: false,
+                        direct: {
+                            fps: 60,
+                            rttMs: 4,
+                            kbps: 18_000,
+                            codec: "H264",
+                            width: 1920,
+                            height: 1080,
+                            decodeMs: 1,
+                            encodeMs: null,
+                            lossPercent: null,
+                            bufferMs: null,
+                            relayed: null,
+                            limitedBy: null,
+                        },
+                    },
+                },
+            });
+            const vm = new WatchingViewModel({
+                screenShares: [makeScreenShare({ watching: true, video: { attach: vi.fn(), detach: vi.fn() } })],
+                remotePlay,
+                layoutMode: "spotlight",
+                spotlightTileId: "share-1",
+            });
+            render(<DesktopCallStageView vm={vm} />);
+            // The game fills the window alone; the stream's own buttons are there once the call shows around it.
+            expect(screen.queryByRole("button", { name: "Pop Out Stream" })).toBeNull();
+            await userEvent.click(screen.getByRole("button", { name: "Game controls" }));
+            await userEvent.click(screen.getByRole("button", { name: "Show the call" }));
+            fireEvent.click(screen.getByRole("button", { name: "Pop Out Stream" }));
+            await waitFor(() => expect(request).toHaveBeenCalledOnce());
+            // The call's own picture is paused meanwhile; the one that moves goes.
+            expect(popped).toEqual([screen.getByTestId("remote-play-picture")]);
+        } finally {
+            enabled.mockRestore();
+            request.mockRestore();
+        }
+    });
+
+    it("offers no pop out where the app cannot show one", () => {
+        const enabled = vi.spyOn(document, "pictureInPictureEnabled", "get").mockReturnValue(false);
+        try {
+            const vm = new WatchingViewModel({ screenShares: [makeScreenShare({ watching: true })] });
+            render(<DesktopCallStageView vm={vm} />);
+            expect(screen.queryByRole("button", { name: "Pop Out Stream" })).toBeNull();
+        } finally {
+            enabled.mockRestore();
+        }
+    });
+
+    it("lists who is live in the lobby, to join and watch them", () => {
+        const vm = new WatchingViewModel({
+            phase: "lobby",
+            connected: false,
+            liveStreamers: [{ userId: "@bob:example.org", displayName: "Bob", initialLetter: "B" }],
+        });
+        render(<DesktopCallStageView vm={vm} />);
+        const live = screen.getByTestId("call-lobby-live");
+        expect(within(live).getByText("Bob")).toBeInTheDocument();
+        fireEvent.click(within(live).getByRole("button", { name: "Watch Bob's stream" }));
+        expect(vm.watchStreamOf).toHaveBeenCalledWith("@bob:example.org");
+    });
+
+    it("lists nobody in the lobby when no one is live", () => {
+        const vm = new WatchingViewModel({ phase: "lobby", connected: false, liveStreamers: [] });
+        render(<DesktopCallStageView vm={vm} />);
+        expect(screen.queryByTestId("call-lobby-live")).toBeNull();
     });
 });

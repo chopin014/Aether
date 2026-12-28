@@ -37,7 +37,9 @@ import {
 
 import { MatrixClientPeg } from "../../MatrixClientPeg";
 import { CallStore } from "../../stores/CallStore";
-import { CallEvent, NO_SCREEN_SHARE } from "../../models/Call";
+import { CallEvent, ElementCall, NO_SCREEN_SHARE } from "../../models/Call";
+import { StreamWatching } from "../../utils/call/StreamWatching";
+import type { AetherScreenShareMediaItem } from "../views/voip/AetherCallPresentationTypes";
 import { WidgetMessagingStore } from "../../stores/widgets/WidgetMessagingStore";
 import { PipContainer as UnwrappedPipContainer } from "./PipContainer";
 import ActiveWidgetStore from "../../stores/ActiveWidgetStore";
@@ -234,6 +236,101 @@ describe("PipContainer", () => {
                 call.emit(CallEvent.ScreenShare, NO_SCREEN_SHARE);
             });
             screen.getByRole("complementary");
+        });
+    });
+
+    describe("a stream the user watches in an Element Call off screen", () => {
+        const bobShare: AetherScreenShareMediaItem = {
+            id: "s-bob",
+            userId: "@bob:example.org",
+            identity: "@bob:example.org:BOB",
+            displayName: "Bob",
+            local: false,
+            videoEnabled: false,
+            audioEnabled: true,
+            unencryptedWarning: false,
+            encryptionStatus: "okay",
+            video: null,
+            streamAudioVolume: null,
+        };
+
+        /** Runs a test with mocked calls standing in for Element Calls, whose stage shows their streams. */
+        const withElementCall = async (fn: (call: MockedCall, watching: StreamWatching) => Promise<void>) => {
+            const watchings = new WeakMap<object, StreamWatching>();
+            Object.defineProperty(MockedCall.prototype, "streamWatching", {
+                configurable: true,
+                get(this: object) {
+                    if (!watchings.has(this)) watchings.set(this, new StreamWatching());
+                    return watchings.get(this);
+                },
+            });
+            Object.defineProperty(ElementCall, Symbol.hasInstance, {
+                configurable: true,
+                value: (value: unknown) => value instanceof MockedCall,
+            });
+            try {
+                await withCall(async (call) => {
+                    const watching = (call as unknown as ElementCall).streamWatching;
+                    vi.spyOn(call, "floatsOffScreen", "get").mockReturnValue(false);
+                    act(() => watching.setStreams({}, [bobShare]));
+                    try {
+                        await fn(call, watching);
+                    } finally {
+                        watching.reset();
+                    }
+                });
+            } finally {
+                delete (ElementCall as unknown as Record<symbol, unknown>)[Symbol.hasInstance];
+                delete (MockedCall.prototype as unknown as Record<string, unknown>).streamWatching;
+            }
+        };
+
+        it("floats only the stream, not the call, while the user watches it", async () => {
+            renderPip();
+
+            await withElementCall(async (call, watching) => {
+                expect(screen.queryByTestId("stream-pip")).toBeNull();
+
+                act(() => watching.watch("@bob:example.org:BOB"));
+                expect(screen.getByTestId("stream-pip")).toBeTruthy();
+                expect(screen.getByText("Bob")).toBeTruthy();
+                // The call's own window does not float with it.
+                expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+
+                act(() => watching.stopWatching("@bob:example.org:BOB"));
+                expect(screen.queryByTestId("stream-pip")).toBeNull();
+            });
+        });
+
+        it("closes when the user stops watching from it, and when the stream ends", async () => {
+            renderPip();
+
+            await withElementCall(async (call, watching) => {
+                act(() => watching.watch("@bob:example.org:BOB"));
+                await user.click(screen.getByTestId("stream-pip-stop-watching"));
+                expect(screen.queryByTestId("stream-pip")).toBeNull();
+                expect(watching.watchedStream).toBeNull();
+
+                act(() => watching.watch("@bob:example.org:BOB"));
+                expect(screen.getByTestId("stream-pip")).toBeTruthy();
+                act(() => watching.setStreams({}, []));
+                expect(screen.queryByTestId("stream-pip")).toBeNull();
+            });
+        });
+
+        it("goes back to the call from the stream", async () => {
+            renderPip();
+
+            await withElementCall(async (call, watching) => {
+                act(() => watching.watch("@bob:example.org:BOB"));
+                const dispatcherSpy = vi.fn();
+                const dispatcherRef = defaultDispatcher.register(dispatcherSpy);
+                await user.click(screen.getByTestId("stream-pip-return"));
+                expect(dispatcherSpy).toHaveBeenCalledWith(
+                    expect.objectContaining({ action: Action.ViewRoom, room_id: room.roomId, view_call: true }),
+                );
+                defaultDispatcher.unregister(dispatcherRef);
+            });
         });
     });
 

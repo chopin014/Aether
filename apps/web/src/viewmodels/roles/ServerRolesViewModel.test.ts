@@ -88,6 +88,8 @@ describe("ServerRolesViewModel", () => {
         makeRoom(TEXT, false, "general");
         set(SPACE, EventType.SpaceChild, { via: ["test"] }, TEXT, OWNER);
         vi.spyOn(client, "sendStateEvent").mockImplementation(async (roomId, type, content, key = "") => {
+            // As Synapse does: canonical JSON has no fractions.
+            if (/\d\.\d/.test(JSON.stringify(content))) throw new Error("M_BAD_JSON: Bad JSON value: float");
             writes.push({ roomId, type, key, content: content as Record<string, unknown> });
             return { event_id: set(roomId, type, content as object, key).getId()! };
         });
@@ -248,26 +250,131 @@ describe("ServerRolesViewModel", () => {
             expect(vm.getSnapshot().editor).toMatchObject({ name: "Helper", dirty: false, error: undefined });
         });
 
-        it("creates a role at the bottom and duplicates one just above it", async () => {
+        it("creates a role at the bottom and duplicates one just above it, in whole positions", async () => {
             load();
             vm.createRole();
             await vi.waitFor(() => expect(vm.getSnapshot().editor?.name).toBe("new role"));
-            const created = written(ROLE_EVENT_TYPE).at(-1)!;
-            expect(created.content.position).toBeGreaterThan(0);
-            expect(created.content.position).toBeLessThan(1);
+            // Mod at 2 and Helper at 1 leave no whole number below Helper, so the roles are spread out first.
+            expect(written(ROLE_EVENT_TYPE).map((w) => [w.key, w.content.position])).toEqual([
+                ["mod", 300],
+                ["helper", 200],
+                [expect.any(String), 100],
+            ]);
+            expect(written(ROLE_EVENT_TYPE).at(-1)!.content).toMatchObject({ name: "new role", permissions: [] });
+            // The moved roles keep everything else.
+            expect(written(ROLE_EVENT_TYPE)[0].content).toMatchObject({ name: "Mod", hoist: true });
+            expect(vm.getSnapshot().roles.map((r) => r.name)).toEqual(["Mod", "Helper", "new role"]);
             vm.closeEditor();
 
+            writes = [];
             vm.duplicateRole("helper");
-            await vi.waitFor(() => expect(written(ROLE_EVENT_TYPE).at(-1)!.content.name).toBe("Helper (copy)"));
-            expect(written(ROLE_EVENT_TYPE).at(-1)!.content.position).toBe(1.5);
+            await vi.waitFor(() => expect(written(ROLE_EVENT_TYPE).at(-1)?.content.name).toBe("Helper (copy)"));
+            expect(written(ROLE_EVENT_TYPE)).toHaveLength(1);
+            expect(written(ROLE_EVENT_TYPE)[0].content.position).toBe(250);
         });
 
-        it("moves only the dragged role, halfway between its new neighbours", async () => {
-            roleEvent("vip", { name: "VIP", position: 0.5, permissions: [] });
+        describe("when making room for a new role changes whose grants count", () => {
+            beforeEach(async () => {
+                // Alice, an admin, placed Ban above Mod after the moderator gave it to Bob, so the grant still counts.
+                // It stops counting once an owner's move confirms the place.
+                const alice = "@alice:test";
+                roleEvent("admin", { name: "Admin", position: 4, permissions: ["administrator"] });
+                give("admin", alice);
+                roleEvent("ban", { name: "Ban", position: 3, permissions: ["ban_members"] }, alice);
+                give("ban", BOB, MOD);
+                load();
+                vm.applyNow();
+                await vi.waitFor(() => expect(levels(TEXT).users).toHaveProperty(BOB));
+                await vi.waitFor(() => expect(vm.getSnapshot().status.progress).toBeUndefined());
+            });
+
+            it("brings the channels in line", async () => {
+                vm.createRole();
+                await vi.waitFor(() => expect(vm.getSnapshot().editor?.name).toBe("new role"));
+                await vi.waitFor(() => expect(vm.getSnapshot().busy).toBe(false));
+                expect(RoleStore.instance.rolesOf(rooms.get(SPACE)!).rolesOf(BOB)).toEqual([]);
+                expect(levels(TEXT).users).not.toHaveProperty(BOB);
+            });
+
+            it("brings them in line even if the settings close meanwhile", async () => {
+                vm.createRole();
+                vm.dispose();
+                await vi.waitFor(() => expect(levels(TEXT).users).not.toHaveProperty(BOB));
+            });
+
+            it("brings them in line even if the moves don't come back through sync in time", async () => {
+                const send = vi.mocked(client.sendStateEvent).getMockImplementation()!;
+                vi.mocked(client.sendStateEvent).mockImplementation(async (...args) =>
+                    (args[1] as string) === ROLE_EVENT_TYPE ? { event_id: `$late${++nextId}` } : send(...args),
+                );
+                vm.createRole();
+                await vi.advanceTimersByTimeAsync(11_000);
+                await vi.waitFor(() => expect(vm.getSnapshot().busy).toBe(false));
+                expect(levels(TEXT).users).not.toHaveProperty(BOB);
+            });
+        });
+
+        it("moves only the dragged role when there is room above its new neighbour", async () => {
             load();
-            vm.reorderRoles(["mod", "vip", "helper"]);
+            vm.reorderRoles(["helper", "mod"]);
             await vi.waitFor(() => expect(written(ROLE_EVENT_TYPE)).toHaveLength(1));
-            expect(written(ROLE_EVENT_TYPE)[0]).toMatchObject({ key: "vip", content: { position: 1.5 } });
+            expect(written(ROLE_EVENT_TYPE)[0]).toMatchObject({
+                key: "helper",
+                content: { name: "Helper", position: 3 },
+            });
+        });
+
+        it("spreads the roles out when a dragged role has no room between its new neighbours", async () => {
+            roleEvent("vip", { name: "VIP", position: 3, permissions: [] });
+            load();
+            vm.reorderRoles(["mod", "helper", "vip"]);
+            await vi.waitFor(() => expect(vm.getSnapshot().roles.map((r) => r.id)).toEqual(["mod", "helper", "vip"]));
+            const positions = Object.fromEntries(written(ROLE_EVENT_TYPE).map((w) => [w.key, w.content.position]));
+            expect(positions).toEqual({ mod: 300, helper: 200, vip: 100 });
+        });
+
+        it("brings the channels in line with the moves that went through when one is refused", async () => {
+            give("helper", BOB);
+            roleEvent("vip", { name: "VIP", position: 3, permissions: [] });
+            load();
+            vm.applyNow();
+            await vi.waitFor(() => expect(levels(TEXT).users).toHaveProperty(BOB));
+            await vi.waitFor(() => expect(vm.getSnapshot().status.progress).toBeUndefined());
+            const users = (): Record<string, number> => levels(TEXT).users as Record<string, number>;
+            expect(users()[MOD]).toBeGreaterThan(users()[BOB]);
+
+            const send = vi.mocked(client.sendStateEvent).getMockImplementation()!;
+            vi.mocked(client.sendStateEvent).mockImplementation(async (...args) => {
+                if ((args[1] as string) === ROLE_EVENT_TYPE && args[3] === "mod") throw new Error("M_FORBIDDEN");
+                return send(...args);
+            });
+            writes = [];
+            // There is no room between VIP and Mod, so Helper moves up and Mod down, which is refused.
+            vm.reorderRoles(["vip", "helper", "mod"]);
+            await vi.waitFor(() => expect(vm.getSnapshot().busy).toBe(false));
+            expect(written(ROLE_EVENT_TYPE).map((w) => w.key)).toEqual(["helper"]);
+            expect(vm.getSnapshot().status.error).toBe(
+                "The homeserver didn't accept the change. Check your connection and try again.",
+            );
+            // Helper now ranks above Mod, and the channel follows.
+            expect(vm.getSnapshot().roles.map((r) => r.id)).toEqual(["vip", "helper", "mod"]);
+            expect(users()[BOB]).toBeGreaterThan(users()[MOD]);
+        });
+
+        it("refuses a moderator's move that would take a permission away from the role", async () => {
+            roleEvent("mod", { name: "Mod", position: 10, permissions: ["manage_roles", "kick_members"] });
+            roleEvent("low", { name: "Low", position: 5, permissions: ["kick_members"] });
+            me = MOD;
+            load();
+            // Helper grants Pin Messages, which the moderator doesn't have.
+            vm.reorderRoles(["mod", "helper", "low"]);
+            expect(vm.getSnapshot().status.error).toMatch(/^You can't move this role/);
+            expect(written(ROLE_EVENT_TYPE)).toHaveLength(0);
+
+            roleEvent("helper", { name: "Helper", position: 1, permissions: ["kick_members"] });
+            vm.reorderRoles(["mod", "helper", "low"]);
+            await vi.waitFor(() => expect(vm.getSnapshot().roles.map((r) => r.id)).toEqual(["mod", "helper", "low"]));
+            expect(written(ROLE_EVENT_TYPE).map((w) => w.key)).toEqual(["helper"]);
         });
 
         it("deletes a role and closes its editor", async () => {

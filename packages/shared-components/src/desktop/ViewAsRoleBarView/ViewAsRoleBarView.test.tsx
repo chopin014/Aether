@@ -37,6 +37,7 @@ describe("ViewAsRoleBarView", () => {
         render(<ViewAsRoleBarView vm={vm} />);
         await userEvent.click(screen.getByRole("button", { name: "Select Roles" }));
         const picker = screen.getByRole("dialog", { name: "Select Roles" });
+        expect(within(picker).getByRole("searchbox", { name: "Search Roles" })).toHaveFocus();
         const options = within(picker).getAllByRole("option");
         expect(options.map((option) => option.textContent)).toEqual(["Moderators", "Raid Team", "@everyone"]);
         expect(options.map((option) => option.getAttribute("aria-selected"))).toEqual(["true", "false", "true"]);

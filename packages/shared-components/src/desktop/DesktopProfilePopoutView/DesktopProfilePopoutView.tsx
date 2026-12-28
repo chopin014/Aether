@@ -69,6 +69,8 @@ export interface DesktopProfilePopoutViewActions {
     addRole?(this: void, roleId: string): void;
     /** Take a role from the person. Offered on roles marked removable. */
     removeRole?(this: void, roleId: string): void;
+    /** Open the server's role settings. Offered in the role picker when `canManageRoles`. */
+    manageRoles?(this: void): void;
     /** Open a room, such as the voice channel the person is in. */
     openRoom(this: void, id: string): void;
     /** Open the profile editor. Only offered on the person's own profile. */
@@ -229,8 +231,10 @@ export function DesktopProfilePopoutView({
                     <DesktopProfileRoles
                         roles={snapshot.roles}
                         assignable={snapshot.assignableRoles}
+                        canManageRoles={snapshot.canManageRoles}
                         onAdd={vm.addRole}
                         onRemove={vm.removeRole}
+                        onManageRoles={snapshot.canManageRoles ? vm.manageRoles : undefined}
                     />
                     {snapshot.isMe && (
                         <Button

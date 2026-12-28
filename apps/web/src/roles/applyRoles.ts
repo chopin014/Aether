@@ -37,6 +37,7 @@ import {
     newRoleId,
     type PermissionOverwrite,
     type Role,
+    type RoleEventContent,
     ROLE_EVENT_TYPE,
     ROLE_MEMBER_EVENT_TYPE,
     roleContent,
@@ -47,7 +48,7 @@ import {
 } from "./roleEvents";
 import { type Permission } from "./permissions";
 import { channelOverwrites, creatorsOf, hasChannelOverwrites, powerLevelsOf, readServerRoles } from "./RoleStore";
-import { type ServerRoles } from "./ServerRoles";
+import { type RoleEventInput, type ServerRoles } from "./ServerRoles";
 import {
     type ChannelAccessPlan,
     hasAccessWork,
@@ -468,35 +469,170 @@ export async function deleteRole(client: MatrixClient, space: Room, roleId: stri
     return sendRoleState(client, space.roomId, ROLE_EVENT_TYPE, {}, roleId);
 }
 
-/** Where a role goes when placed between two others: halfway, so only that role's event is written. */
-export function positionBetween(above: number | undefined, below: number): number {
-    return above === undefined ? below + 1 : (above + below) / 2;
+/** The gap left between roles when they are spread out again, so later placements fit without moving anything. */
+const POSITION_STEP = 100;
+
+/**
+ * Where every role whose place changes goes, so that `roleId` sits where it is in `order` (the roles from the highest to
+ * the lowest, without the everyone role). `roleId` may be a role that doesn't exist yet.
+ *
+ * Positions are whole numbers above zero: the homeserver refuses fractions in events, and a role nobody trusted yet
+ * ranks at zero (see ServerRoles.ts). When there is room between the neighbours, only `roleId` moves. Otherwise the
+ * roles from it down are spread out again, taking in the roles above it one by one until they fit. Gives undefined when
+ * that would move a role `actorId` can't manage.
+ */
+export function placeRole(
+    roles: ServerRoles,
+    order: readonly string[],
+    roleId: string,
+    actorId: string,
+): Map<string, number> | undefined {
+    const index = order.indexOf(roleId);
+    if (index < 0) return undefined;
+    const position = (id: string): number => Math.max(0, Math.floor(roles.role(id)?.position ?? 0));
+    const above = order[index - 1];
+    const below = order[index + 1];
+    const floor = below === undefined ? 0 : position(below);
+    if (above === undefined) return new Map([[roleId, floor + 1]]);
+    if (position(above) - floor >= 2) return new Map([[roleId, Math.floor((position(above) + floor) / 2)]]);
+
+    const movable = (id: string): boolean => {
+        const role = roles.role(id);
+        return id === roleId || (!!role && roles.canManageRole(actorId, role));
+    };
+    for (let start = index; start >= 0; start--) {
+        const segment = order.slice(start);
+        if (!movable(order[start])) return undefined;
+        const ceilingId = order[start - 1];
+        const ceiling = ceilingId === undefined ? Infinity : position(ceilingId);
+        if (ceiling !== Infinity && ceiling - 1 < segment.length) continue;
+        if (!segment.every(movable)) return undefined;
+        const moves = new Map<string, number>();
+        segment.forEach((id, i) => {
+            const rank = segment.length - i;
+            const next =
+                ceiling === Infinity ? rank * POSITION_STEP : Math.floor((ceiling * rank) / (segment.length + 1));
+            if (id === roleId || next !== position(id)) moves.set(id, next);
+        });
+        return moves;
+    }
+    return undefined;
+}
+
+/**
+ * The events to write to move roles, in the order to write them. Roles whose events are gone are skipped.
+ *
+ * Writing a role vouches for what it grants, so only the permissions that already count are written: the ones waiting
+ * for someone who can grant them are dropped, as {@link saveRole} does, and never confirmed by a move. For permissions
+ * this app doesn't know it can't tell, so an owner's move keeps them only from a role an owner wrote.
+ */
+function moveWrites(
+    space: Room,
+    moves: ReadonlyMap<string, number>,
+    actorId: string,
+): Array<RoleEventInput & { content: RoleEventContent }> {
+    const roles = readServerRoles(space);
+    const writes = [...moves].flatMap(([id, position]) => {
+        const role = roles.role(id);
+        const written = space.currentState.getStateEvents(ROLE_EVENT_TYPE, id)?.getContent<RoleEventContent>();
+        if (!role || !written) return [];
+        const vouches = roles.isOwner(actorId) && !(role.sender && roles.isOwner(role.sender));
+        const permissions = [...role.permissions, ...(vouches ? [] : role.unknownPermissions)];
+        const content = { ...written, position, permissions };
+        return [{ id, content, position, sender: actorId, rising: position > role.position }];
+    });
+    // Roles going up move from the highest down, then roles going down from the lowest up, so the roles keep their
+    // order between writes and nobody's rank flips while the moves arrive one by one.
+    writes.sort((a, b) =>
+        a.rising !== b.rising ? (a.rising ? -1 : 1) : a.rising ? b.position - a.position : a.position - b.position,
+    );
+    return writes.map(({ id, content, sender }) => ({ id, content, sender }));
+}
+
+/**
+ * Whether roles still grant what they do now, at the places planned, once `actorId` moves them. Moving a role makes
+ * `actorId` its last editor, so its permissions then only count as far as they can grant them, without counting what
+ * they hold through the moved roles themselves.
+ */
+export function movesKeepPermissions(space: Room, moves: ReadonlyMap<string, number>, actorId: string): boolean {
+    const before = readServerRoles(space);
+    const writes = moveWrites(space, moves, actorId);
+    const after = readServerRoles(space, writes);
+    return writes.every(({ id }) => {
+        const was = before.role(id)!;
+        const is = after.role(id);
+        if (!is || is.position !== moves.get(id) || is.permissions.size !== was.permissions.size) return false;
+        // Nobody can tell whether a moderator may grant a permission this app doesn't know.
+        if (was.unknownPermissions.length && !before.isOwner(actorId) && was.sender !== actorId) return false;
+        return [...was.permissions].every((permission) => is.permissions.has(permission));
+    });
+}
+
+/** What moving roles came to. */
+export interface MoveResult {
+    /** The role events written, for reading what the roles became before they come back through sync. */
+    written: RoleEventInput[];
+    /** The ID of the last event written. */
+    eventId?: string;
+    /** Why the homeserver refused a move. The roles after it were left where they were. */
+    error?: unknown;
+}
+
+/**
+ * Move roles to new positions, as {@link placeRole} plans, keeping everything else they are. Stops at the first move
+ * refused, telling which went through, so the server's rooms can still follow those.
+ *
+ * Others may change the roles while the moves wait their turn, so each is worked out again, and checked with
+ * {@link movesKeepPermissions}, right before every attempt to write it.
+ */
+export async function moveRoles(
+    client: MatrixClient,
+    space: Room,
+    moves: ReadonlyMap<string, number>,
+): Promise<MoveResult> {
+    const me = client.getSafeUserId();
+    const result: MoveResult = { written: [] };
+    try {
+        for (const { id } of moveWrites(space, moves, me)) {
+            let content: RoleEventContent | undefined;
+            const { event_id: eventId } = await withRetries(roleWriteLimit, async () => {
+                content = moveWrites(space, moves, me).find((write) => write.id === id)?.content;
+                if (!content || !movesKeepPermissions(space, moves, me)) {
+                    throw new Error("The roles changed while they were being moved");
+                }
+                return client.sendStateEvent(space.roomId, ROLE_EVENT_TYPE as keyof StateEvents, content as never, id);
+            });
+            result.eventId = eventId;
+            result.written.push({ id, content, sender: me });
+        }
+    } catch (error) {
+        result.error = error;
+    }
+    return result;
 }
 
 /**
  * A new role granting nothing, placed just above the everyone role as Discord does. `copyOf` duplicates a role instead,
- * placed just above it, with only the permissions `actorId` may grant.
+ * with only the permissions `actorId` may grant. Its position is left for {@link placeRole} to decide.
  */
 export function newRole(roles: ServerRoles, name: string, actorId: string, copyOf?: Role): Role {
     if (copyOf) {
-        const index = roles.roles.findIndex((role) => role.id === copyOf.id);
         const allowed = roles.permissionsEditableBy(actorId, copyOf);
         return {
             ...copyOf,
             id: newRoleId(),
             name,
-            position: positionBetween(roles.roles[index - 1]?.position, copyOf.position),
+            position: 0,
             permissions: new Set([...copyOf.permissions].filter((permission) => allowed.has(permission))),
             unknownPermissions: [...copyOf.unknownPermissions],
             sender: undefined,
             unconfirmed: undefined,
         };
     }
-    const lowest = roles.roles.at(-1)?.position;
     return {
         id: newRoleId(),
         name,
-        position: lowest === undefined ? 1 : lowest > 1 ? lowest - 1 : lowest / 2,
+        position: 0,
         hoist: false,
         mentionable: false,
         permissions: new Set(),

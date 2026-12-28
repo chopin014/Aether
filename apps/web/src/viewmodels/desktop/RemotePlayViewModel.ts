@@ -49,7 +49,7 @@ import {
 } from "../../activities/remote-play/RemotePlayHost";
 import { buttonOfMouseButton, usageOfCode } from "../../activities/remote-play/RemotePlayDesk";
 import { padStateFromGamepad, type GamepadLike } from "../../activities/remote-play/RemotePlayPad";
-import type { Device } from "../../activities/remote-play/RemotePlaySeats";
+import { type Device, sameDevice } from "../../activities/remote-play/RemotePlaySeats";
 import { Routes } from "../../activities/remote-play/RemotePlayTransport";
 import {
     DEFAULT_STREAM_SETTINGS,
@@ -61,6 +61,7 @@ import { NO_STATS } from "../../activities/remote-play/RemotePlayStreamStats";
 import { RemotePlaySound, type SoundLevel } from "../../activities/remote-play/RemotePlaySound";
 import SettingsStore from "../../settings/SettingsStore";
 import { getServerVoiceMute, onServerVoiceMutesChanged } from "../../utils/call/serverVoiceMute";
+import { StreamWatchingEvent } from "../../utils/call/StreamWatching";
 import { letsOthersPlay, setLetsOthersPlay } from "../../activities/remote-play/LetOthersPlay";
 
 interface Props {
@@ -195,6 +196,11 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         };
     }
 
+    /** The call's remote play while a view of the call has it, without keeping it for one more. */
+    public static of(call: ElementCall): RemotePlayViewModel | null {
+        return this.shared.get(call)?.vm ?? null;
+    }
+
     private readonly control: RemotePlayControl;
     private readonly routes: Routes;
     private readonly guest: RemotePlayGuest;
@@ -296,6 +302,8 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         this.disposables.track(onServerVoiceMutesChanged(props.client, () => this.sound.refresh()));
         this.disposables.trackListener(this.guest, GuestEvent.Changed, this.onGuestChanged);
 
+        this.disposables.trackListener(call.streamWatching, StreamWatchingEvent.Stopped, this.onStoppedWatching);
+        this.disposables.track(() => call.streamWatching.setPlayed([]));
         this.disposables.trackListener(call, CallEvent.RemotePlayTransport, this.bindTransport);
         this.disposables.trackListener(call, CallEvent.ScreenShare, this.onScreenShare);
         // Whether shares let others play follows the size of the call until the person chooses.
@@ -475,9 +483,38 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
             clearTimeout(this.endedTimer);
         }
         this.lastGuestPhase = phase;
+        this.updatePlayedShares();
         this.showPicture();
         this.playSound();
         this.refresh();
+    };
+
+    /** Every key of the screen share whose game the user plays or asked to play, and the device sharing it. */
+    private played: { host: Device; shares: readonly string[] } | null = null;
+
+    private updatePlayedShares(): void {
+        const phase = this.guest.phase;
+        if (phase.kind === "requesting" || phase.kind === "playing") {
+            const { host } = phase;
+            const shares = this.routes.allIdentitiesOf(host);
+            // The call can lose sight of the device for a while: what it was known by still counts.
+            if (shares.length > 0) this.played = { host, shares };
+            else if (!this.played || !sameDevice(this.played.host, host)) {
+                this.played = { host, shares: [this.shareOf(host)] };
+            }
+        } else {
+            this.played = null;
+        }
+        this.props.call.streamWatching.setPlayed(this.played?.shares ?? []);
+    }
+
+    /** Nobody plays a game they do not see: no longer watching its stream leaves it. */
+    private readonly onStoppedWatching = (...args: unknown[]): void => {
+        // trackListener types its listeners loosely; StreamWatchingEvent.Stopped passes the stream's key.
+        const [key] = args as [string];
+        if (!this.played?.shares.includes(key)) return;
+        this.guest.cancel();
+        this.guest.leave();
     };
 
     /**
@@ -507,6 +544,18 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         const video = this.pictureElement;
         const picture = this.guest.directPicture;
         if (video && video.srcObject !== picture) video.srcObject = picture;
+    }
+
+    /**
+     * The game straight from its host, while the user plays the game shared on a device and its picture comes that
+     * way. The call stops sending its own copy of that share meanwhile, so anything else showing the share shows this.
+     *
+     * @param identity - The sharing device's media identity.
+     */
+    public directPictureOf(identity: string): MediaStream | null {
+        const phase = this.guest.phase;
+        if (phase.kind !== "playing" || this.routes.identityOf(phase.host) !== identity) return null;
+        return this.guest.directPicture;
     }
 
     /** Plays the game's sound straight from its host, while it comes that way. */

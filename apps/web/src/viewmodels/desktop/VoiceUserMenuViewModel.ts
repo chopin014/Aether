@@ -55,6 +55,11 @@ import {
 } from "../../utils/call/serverVoiceMute";
 import { mayChangeNickname, serverOfRoom } from "../../utils/serverNickname";
 import { showServerNicknameDialog } from "../../components/views/desktop/DesktopServerNicknameDialog";
+import { isUserLive } from "../../utils/call/liveStreamers";
+import { watchStream } from "../../utils/call/watchStream";
+import { VOICE_STATE_EVENT_TYPE } from "../../utils/call/publishedVoiceState";
+import { CallStore } from "../../stores/CallStore";
+import { CallEvent } from "../../models/Call";
 
 /** The person a voice user menu is about, and where they were found. */
 export interface VoiceUserMenuViewModelProps {
@@ -93,6 +98,9 @@ export class VoiceUserMenuViewModel
                 const session = props.client.matrixRTC.getRoomSession(props.room);
                 this.disposables.trackListener(session, MatrixRTCSessionEvent.MembershipsChanged, this.refresh);
             }
+            // Whether the person is live, and so whether their stream can be watched, follows their screen share.
+            const call = CallStore.instance.getCall(props.room.roomId);
+            if (call) this.disposables.trackListener(call, CallEvent.ScreenShare, this.refresh);
         }
         this.disposables.track(onServerVoiceMutesChanged(props.client, this.refresh));
         void this.loadVerification();
@@ -131,6 +139,7 @@ export class VoiceUserMenuViewModel
             // The record this moderator's toggle changes, not a mute another server put on the person.
             serverVoiceMute: room ? moderatedVoiceMute(client, room.roomId, client.getSafeUserId(), userId) : undefined,
             canChangeNickname: VoiceUserMenuViewModel.canChangeNickname(client, room, userId),
+            live: !!room && !isSelf && isUserLive(client, room, userId),
         };
     }
 
@@ -210,7 +219,9 @@ export class VoiceUserMenuViewModel
     private readonly onRoomState = (...args: unknown[]): void => {
         // trackListener types its listeners loosely; RoomStateEvent.Events passes the event first.
         const type = (args[0] as MatrixEvent).getType();
-        if (type === EventType.RoomPowerLevels || type === EventType.RoomMember) this.refresh();
+        if (type === EventType.RoomPowerLevels || type === EventType.RoomMember || type === VOICE_STATE_EVENT_TYPE) {
+            this.refresh();
+        }
     };
 
     /** Verification is offered while the person's identity is not verified yet. */
@@ -372,6 +383,12 @@ export class VoiceUserMenuViewModel
         const { client, room, userId } = this.props;
         const server = room && serverOfRoom(client, room);
         if (server) showServerNicknameDialog(client, server, userId);
+    };
+
+    /** Watches the person's stream in the channel's call, joining it first if the user is not in it. */
+    public watchStream = (): void => {
+        const { room, userId } = this.props;
+        if (room) watchStream(room, userId);
     };
 
     /** Changes the person's power level in the room, with Element's warnings for changes that cannot be undone. */
