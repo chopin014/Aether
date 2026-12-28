@@ -13,12 +13,13 @@ import type { ConfigOptions } from "../config.js";
 import { revealMainWindow } from "../window-close.js";
 import { GlobalShortcutController, validateConfiguration } from "./GlobalShortcutController.js";
 import { NativeShortcutBackend } from "./NativeShortcutBackend.js";
-import { PortalShortcutBackend } from "./PortalShortcutBackend.js";
 import type { BackendFactory, ShortcutConfiguration } from "./types.js";
 
 /** Select a release-aware backend without falling back to XWayland key observation. */
 export const createShortcutBackend: BackendFactory = async (emit, failed) => {
     if (process.platform === "linux" && (process.env.XDG_SESSION_TYPE === "wayland" || process.env.WAYLAND_DISPLAY)) {
+        // Loaded here rather than with the app: its D-Bus library takes a while to load at startup.
+        const { PortalShortcutBackend } = await import("./PortalShortcutBackend.js");
         return new PortalShortcutBackend(
             emit,
             failed,

@@ -8,9 +8,18 @@ Please see LICENSE files in the repository root for full details.
 import React, { useEffect, type ComponentProps, type JSX } from "react";
 import { useCreateAutoDisposedViewModel } from "@element-hq/web-shared-components";
 
-import { RoomTimelineViewModel } from "../../viewmodels/room/timeline/RoomTimelineViewModel";
+import {
+    RoomTimelineViewModel,
+    type RoomTimelineViewSnapshot,
+} from "../../viewmodels/room/timeline/RoomTimelineViewModel";
 import { useMatrixClientContext } from "../../contexts/MatrixClientContext";
 import { NewTimelineRenderer } from "./NewTimelineRenderer";
+import { useFirstScreenPart } from "../../performance/useFirstScreenPart";
+
+/** Whether the timeline shows messages, rather than only loading or nothing. */
+function hasMessages({ items }: RoomTimelineViewSnapshot): boolean {
+    return items.some((item) => item.kind === "event" || item.kind === "event-group");
+}
 
 /** A room timeline that owns its view model; see {@link NewTimelinePanel}. */
 interface NewTimelinePanelProps extends Omit<ComponentProps<typeof NewTimelineRenderer>, "vm"> {
@@ -65,6 +74,8 @@ export function NewTimelinePanel({
         vm.start();
         // Disposal is handled by useCreateAutoDisposedViewModel; no cleanup needed here.
     }, [vm]);
+
+    useFirstScreenPart("room", vm, hasMessages, "room_shown");
 
     return <NewTimelineRenderer vm={vm} {...rendererProps} />;
 }

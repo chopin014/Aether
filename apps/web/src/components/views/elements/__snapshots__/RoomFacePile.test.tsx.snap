@@ -4,7 +4,7 @@ exports[`<RoomFacePile /> > renders 1`] = `
 <DocumentFragment>
   <div
     aria-describedby="react-use-id-1"
-    aria-labelledby="react-use-id-2"
+    aria-label="1 member"
     class="mx_AccessibleButton mx_FacePile"
     role="button"
     tabindex="0"

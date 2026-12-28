@@ -13,7 +13,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import userEvent from "@testing-library/user-event";
 
 import * as stories from "./VirtualizedRoomListView.stories";
-import { getScrollTargetEntryIndex, KEYBOARD_DRAG_OFFSET } from "./VirtualizedRoomListView";
+import { getInitialEntryIndex, getScrollTargetEntryIndex, KEYBOARD_DRAG_OFFSET } from "./VirtualizedRoomListView";
 
 const { Default, Sections, VoiceChannels, VoiceChannelsWithoutPower } = composeStories(stories);
 
@@ -91,6 +91,23 @@ describe("<VirtualizedRoomListView />", () => {
         ])("maps room index %#", (input, roomIndex, entryIndex) => {
             expect(getScrollTargetEntryIndex(input, roomIndex)).toBe(entryIndex);
         });
+    });
+
+    describe("getInitialEntryIndex", () => {
+        it.each([
+            ["no room is open", undefined, undefined],
+            ["the open room is the first entry", 0, undefined],
+            ["the open room is in view from the top", 10, undefined],
+            ["the open room is further down than the window shows", 11, 11],
+        ])("starts at the right entry when %s", (_when, activeEntryIndex, expected) => {
+            expect(getInitialEntryIndex(activeEntryIndex, 800)).toBe(expected);
+        });
+    });
+
+    it("shows its rooms in the first frame when the open room is not the first one", () => {
+        renderWithMockContext(<Default roomListState={{ activeRoomIndex: 2, spaceId: "!space:server" }} />);
+        expect(screen.getAllByRole("option")[2]).toHaveAttribute("aria-selected", "true");
+        for (const option of screen.getAllByRole("option")) expect(option).toBeVisible();
     });
 
     describe("updateVisibleRooms range reporting", () => {

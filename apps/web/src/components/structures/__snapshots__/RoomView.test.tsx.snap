@@ -339,7 +339,6 @@ exports[`RoomView > for a local room > in state NEW > should match the snapshot 
             >
               <svg
                 aria-label="Messages in this room are not end-to-end encrypted"
-                aria-labelledby="react-use-id-1"
                 class="mx_E2EIcon mx_MessageComposer_e2eIcon"
                 color="var(--cpd-color-icon-info-primary)"
                 fill="currentColor"
@@ -526,7 +525,6 @@ exports[`RoomView > for a local room > in state NEW > should match the snapshot 
               </div>
               <button
                 aria-label="Attachment"
-                aria-labelledby="react-use-id-2"
                 class="_icon-button"
                 data-kind="primary"
                 role="button"
@@ -626,7 +624,6 @@ exports[`RoomView > for a local room > in state NEW > that is encrypted > should
             </span>
             <svg
               aria-label="New members see history"
-              aria-labelledby="react-use-id-1"
               class="mx_RoomHeader_icon"
               color="var(--cpd-color-icon-info-primary)"
               fill="currentColor"
@@ -907,7 +904,6 @@ exports[`RoomView > for a local room > in state NEW > that is encrypted > should
               </div>
               <button
                 aria-label="Attachment"
-                aria-labelledby="react-use-id-2"
                 class="_icon-button"
                 data-kind="primary"
                 role="button"
@@ -1111,7 +1107,7 @@ exports[`RoomView > should hide the composer when hideComposer=true 1`] = `
               style="--cpd-icon-button-size: 100%;"
             >
               <svg
-                aria-labelledby="react-use-id-1"
+                aria-label="Video call"
                 fill="currentColor"
                 height="1em"
                 viewBox="0 0 24 24"
@@ -1138,7 +1134,7 @@ exports[`RoomView > should hide the composer when hideComposer=true 1`] = `
               style="--cpd-icon-button-size: 100%;"
             >
               <svg
-                aria-labelledby="react-use-id-2"
+                aria-label="Voice call"
                 fill="currentColor"
                 height="1em"
                 viewBox="0 0 24 24"
@@ -1153,7 +1149,6 @@ exports[`RoomView > should hide the composer when hideComposer=true 1`] = `
           </button>
           <button
             aria-label="Threads"
-            aria-labelledby="react-use-id-3"
             class="_icon-button"
             data-kind="primary"
             role="button"
@@ -1180,7 +1175,6 @@ exports[`RoomView > should hide the composer when hideComposer=true 1`] = `
           </button>
           <button
             aria-label="Room info"
-            aria-labelledby="react-use-id-4"
             class="_icon-button"
             data-kind="primary"
             role="button"
@@ -1209,8 +1203,7 @@ exports[`RoomView > should hide the composer when hideComposer=true 1`] = `
             class="_typography _font-body-sm-medium"
           >
             <div
-              aria-label="0 members"
-              aria-labelledby="react-use-id-5"
+              aria-label="People"
               class="mx_AccessibleButton mx_FacePile"
               role="button"
               tabindex="0"
@@ -1397,7 +1390,6 @@ exports[`RoomView > should hide the header when hideHeader=true 1`] = `
               >
                 <svg
                   aria-label="Messages in this room are not end-to-end encrypted"
-                  aria-labelledby="react-use-id-1"
                   class="mx_E2EIcon mx_MessageComposer_e2eIcon"
                   color="var(--cpd-color-icon-info-primary)"
                   fill="currentColor"
@@ -1584,7 +1576,6 @@ exports[`RoomView > should hide the header when hideHeader=true 1`] = `
                 </div>
                 <button
                   aria-label="Attachment"
-                  aria-labelledby="react-use-id-2"
                   class="_icon-button"
                   data-kind="primary"
                   role="button"
@@ -1716,7 +1707,7 @@ exports[`RoomView > should hide the pinned message banner when hidePinnedMessage
               style="--cpd-icon-button-size: 100%;"
             >
               <svg
-                aria-labelledby="react-use-id-1"
+                aria-label="Video call"
                 fill="currentColor"
                 height="1em"
                 viewBox="0 0 24 24"
@@ -1743,7 +1734,7 @@ exports[`RoomView > should hide the pinned message banner when hidePinnedMessage
               style="--cpd-icon-button-size: 100%;"
             >
               <svg
-                aria-labelledby="react-use-id-2"
+                aria-label="Voice call"
                 fill="currentColor"
                 height="1em"
                 viewBox="0 0 24 24"
@@ -1758,7 +1749,6 @@ exports[`RoomView > should hide the pinned message banner when hidePinnedMessage
           </button>
           <button
             aria-label="Threads"
-            aria-labelledby="react-use-id-3"
             class="_icon-button"
             data-kind="primary"
             role="button"
@@ -1785,7 +1775,6 @@ exports[`RoomView > should hide the pinned message banner when hidePinnedMessage
           </button>
           <button
             aria-label="Room info"
-            aria-labelledby="react-use-id-4"
             class="_icon-button"
             data-kind="primary"
             role="button"
@@ -1814,8 +1803,7 @@ exports[`RoomView > should hide the pinned message banner when hidePinnedMessage
             class="_typography _font-body-sm-medium"
           >
             <div
-              aria-label="0 members"
-              aria-labelledby="react-use-id-5"
+              aria-label="People"
               class="mx_AccessibleButton mx_FacePile"
               role="button"
               tabindex="0"
@@ -1907,7 +1895,6 @@ exports[`RoomView > should hide the pinned message banner when hidePinnedMessage
               >
                 <svg
                   aria-label="Messages in this room are not end-to-end encrypted"
-                  aria-labelledby="react-use-id-6"
                   class="mx_E2EIcon mx_MessageComposer_e2eIcon"
                   color="var(--cpd-color-icon-info-primary)"
                   fill="currentColor"
@@ -2094,7 +2081,6 @@ exports[`RoomView > should hide the pinned message banner when hidePinnedMessage
                 </div>
                 <button
                   aria-label="Attachment"
-                  aria-labelledby="react-use-id-7"
                   class="_icon-button"
                   data-kind="primary"
                   role="button"
@@ -2226,7 +2212,7 @@ exports[`RoomView > should hide the right panel when hideRightPanel=true 1`] = `
               style="--cpd-icon-button-size: 100%;"
             >
               <svg
-                aria-labelledby="react-use-id-1"
+                aria-label="Video call"
                 fill="currentColor"
                 height="1em"
                 viewBox="0 0 24 24"
@@ -2253,7 +2239,7 @@ exports[`RoomView > should hide the right panel when hideRightPanel=true 1`] = `
               style="--cpd-icon-button-size: 100%;"
             >
               <svg
-                aria-labelledby="react-use-id-2"
+                aria-label="Voice call"
                 fill="currentColor"
                 height="1em"
                 viewBox="0 0 24 24"
@@ -2268,7 +2254,6 @@ exports[`RoomView > should hide the right panel when hideRightPanel=true 1`] = `
           </button>
           <button
             aria-label="Threads"
-            aria-labelledby="react-use-id-3"
             class="_icon-button"
             data-kind="primary"
             role="button"
@@ -2295,7 +2280,6 @@ exports[`RoomView > should hide the right panel when hideRightPanel=true 1`] = `
           </button>
           <button
             aria-label="Room info"
-            aria-labelledby="react-use-id-4"
             class="_icon-button"
             data-kind="primary"
             role="button"
@@ -2324,8 +2308,7 @@ exports[`RoomView > should hide the right panel when hideRightPanel=true 1`] = `
             class="_typography _font-body-sm-medium"
           >
             <div
-              aria-label="0 members"
-              aria-labelledby="react-use-id-5"
+              aria-label="People"
               class="mx_AccessibleButton mx_FacePile mx_FacePile_toggled"
               role="button"
               tabindex="0"
@@ -2417,7 +2400,6 @@ exports[`RoomView > should hide the right panel when hideRightPanel=true 1`] = `
               >
                 <svg
                   aria-label="Messages in this room are not end-to-end encrypted"
-                  aria-labelledby="react-use-id-6"
                   class="mx_E2EIcon mx_MessageComposer_e2eIcon"
                   color="var(--cpd-color-icon-info-primary)"
                   fill="currentColor"
@@ -2604,7 +2586,6 @@ exports[`RoomView > should hide the right panel when hideRightPanel=true 1`] = `
                 </div>
                 <button
                   aria-label="Attachment"
-                  aria-labelledby="react-use-id-7"
                   class="_icon-button"
                   data-kind="primary"
                   role="button"
@@ -2736,7 +2717,7 @@ exports[`RoomView > should not display the timeline when the room encryption is 
               style="--cpd-icon-button-size: 100%;"
             >
               <svg
-                aria-labelledby="react-use-id-1"
+                aria-label="Video call"
                 fill="currentColor"
                 height="1em"
                 viewBox="0 0 24 24"
@@ -2763,7 +2744,7 @@ exports[`RoomView > should not display the timeline when the room encryption is 
               style="--cpd-icon-button-size: 100%;"
             >
               <svg
-                aria-labelledby="react-use-id-2"
+                aria-label="Voice call"
                 fill="currentColor"
                 height="1em"
                 viewBox="0 0 24 24"
@@ -2778,7 +2759,6 @@ exports[`RoomView > should not display the timeline when the room encryption is 
           </button>
           <button
             aria-label="Threads"
-            aria-labelledby="react-use-id-3"
             class="_icon-button"
             data-kind="primary"
             role="button"
@@ -2805,7 +2785,6 @@ exports[`RoomView > should not display the timeline when the room encryption is 
           </button>
           <button
             aria-label="Room info"
-            aria-labelledby="react-use-id-4"
             class="_icon-button"
             data-kind="primary"
             role="button"
@@ -2834,8 +2813,7 @@ exports[`RoomView > should not display the timeline when the room encryption is 
             class="_typography _font-body-sm-medium"
           >
             <div
-              aria-label="0 members"
-              aria-labelledby="react-use-id-5"
+              aria-label="People"
               class="mx_AccessibleButton mx_FacePile"
               role="button"
               tabindex="0"
@@ -2943,7 +2921,6 @@ exports[`RoomView > should not display the timeline when the room encryption is 
                 </span>
                 <svg
                   aria-label="New members see history"
-                  aria-labelledby="react-use-id-1"
                   class="mx_RoomHeader_icon"
                   color="var(--cpd-color-icon-info-primary)"
                   fill="currentColor"
@@ -2976,7 +2953,7 @@ exports[`RoomView > should not display the timeline when the room encryption is 
               style="--cpd-icon-button-size: 100%;"
             >
               <svg
-                aria-labelledby="react-use-id-2"
+                aria-label="Video call"
                 fill="currentColor"
                 height="1em"
                 viewBox="0 0 24 24"
@@ -3003,7 +2980,7 @@ exports[`RoomView > should not display the timeline when the room encryption is 
               style="--cpd-icon-button-size: 100%;"
             >
               <svg
-                aria-labelledby="react-use-id-3"
+                aria-label="Voice call"
                 fill="currentColor"
                 height="1em"
                 viewBox="0 0 24 24"
@@ -3018,7 +2995,6 @@ exports[`RoomView > should not display the timeline when the room encryption is 
           </button>
           <button
             aria-label="Threads"
-            aria-labelledby="react-use-id-4"
             class="_icon-button"
             data-kind="primary"
             role="button"
@@ -3045,7 +3021,6 @@ exports[`RoomView > should not display the timeline when the room encryption is 
           </button>
           <button
             aria-label="Room info"
-            aria-labelledby="react-use-id-5"
             class="_icon-button"
             data-kind="primary"
             role="button"
@@ -3074,8 +3049,7 @@ exports[`RoomView > should not display the timeline when the room encryption is 
             class="_typography _font-body-sm-medium"
           >
             <div
-              aria-label="0 members"
-              aria-labelledby="react-use-id-6"
+              aria-label="People"
               class="mx_AccessibleButton mx_FacePile"
               role="button"
               tabindex="0"
@@ -3169,7 +3143,7 @@ exports[`RoomView > should not display the timeline when the room encryption is 
                   tabindex="0"
                 >
                   <div
-                    aria-labelledby="react-use-id-7"
+                    aria-label="Everyone in this room is verified"
                     class="mx_E2EIcon mx_MessageComposer_e2eIcon"
                     data-testid="e2e-icon"
                     style="width: 12px; height: 12px;"
@@ -3364,7 +3338,6 @@ exports[`RoomView > should not display the timeline when the room encryption is 
                 </div>
                 <button
                   aria-label="Attachment"
-                  aria-labelledby="react-use-id-8"
                   class="_icon-button"
                   data-kind="primary"
                   role="button"
@@ -3514,7 +3487,6 @@ exports[`RoomView > video rooms > should render joined video room view 1`] = `
           </button>
           <button
             aria-label="Chat"
-            aria-labelledby="react-use-id-1"
             class="_icon-button"
             data-kind="primary"
             role="button"
@@ -3541,7 +3513,6 @@ exports[`RoomView > video rooms > should render joined video room view 1`] = `
           </button>
           <button
             aria-label="Threads"
-            aria-labelledby="react-use-id-2"
             class="_icon-button"
             data-kind="primary"
             role="button"
@@ -3568,7 +3539,6 @@ exports[`RoomView > video rooms > should render joined video room view 1`] = `
           </button>
           <button
             aria-label="Room info"
-            aria-labelledby="react-use-id-3"
             class="_icon-button"
             data-kind="primary"
             role="button"
@@ -3597,8 +3567,7 @@ exports[`RoomView > video rooms > should render joined video room view 1`] = `
             class="_typography _font-body-sm-medium"
           >
             <div
-              aria-label="0 members"
-              aria-labelledby="react-use-id-4"
+              aria-label="People"
               class="mx_AccessibleButton mx_FacePile"
               role="button"
               tabindex="0"

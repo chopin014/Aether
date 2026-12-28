@@ -83,10 +83,9 @@ describe("MemberTileView", () => {
             const { container } = render(
                 <RoomMemberTileView item={item} member={member} index={0} memberCount={1} onFocus={vi.fn()} />,
             );
-            await waitFor(async () => {
-                await userEvent.hover(container.querySelector(".mx_E2EIcon")!);
-                expect(screen.getByText("This user has not verified all of their devices.")).toBeInTheDocument();
-            });
+            await waitFor(() => expect(container.querySelector(".mx_E2EIconView")).toBeInTheDocument());
+            await userEvent.hover(container.querySelector(".mx_E2EIconView")!);
+            expect(await screen.findByText("This user has not verified all of their devices.")).toBeInTheDocument();
             expect(container).toMatchSnapshot();
         });
 
@@ -107,12 +106,11 @@ describe("MemberTileView", () => {
                 <RoomMemberTileView item={item} member={member} index={0} memberCount={1} onFocus={vi.fn()} />,
             );
 
-            await waitFor(async () => {
-                await userEvent.hover(container.querySelector(".mx_E2EIcon")!);
-                expect(
-                    screen.getByText("You have verified this user. This user has verified all of their devices."),
-                ).toBeInTheDocument();
-            });
+            await waitFor(() => expect(container.querySelector(".mx_E2EIconView")).toBeInTheDocument());
+            await userEvent.hover(container.querySelector(".mx_E2EIconView")!);
+            expect(
+                await screen.findByText("You have verified this user. This user has verified all of their devices."),
+            ).toBeInTheDocument();
             expect(container).toMatchSnapshot();
         });
 

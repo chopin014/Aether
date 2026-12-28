@@ -9,8 +9,7 @@ Please see LICENSE files in the repository root for full details.
 // We are using experimental APIs here, so we need to disable the linter
 // eslint-disable-next-line no-restricted-imports
 import { PolicyRecommendation } from "matrix-js-sdk/src/models/invites-ignorer";
-
-import { MatrixGlob } from "../utils/MatrixGlob";
+import { GlobMatcher } from "matrix-js-sdk/src/utils";
 
 // Inspiration largely taken from Mjolnir itself
 
@@ -31,14 +30,14 @@ export function recommendationToStable(
 }
 
 export class ListRule {
-    private _glob: MatrixGlob;
+    private _glob: GlobMatcher;
     private readonly _entity: string;
     private readonly _action: string | null;
     private readonly _reason: string;
     private readonly _kind: string;
 
     public constructor(entity: string, action: PolicyRecommendation, reason: string, kind: string) {
-        this._glob = new MatrixGlob(entity);
+        this._glob = new GlobMatcher(entity);
         this._entity = entity;
         this._action = recommendationToStable(action, false);
         this._reason = reason;

@@ -29,6 +29,7 @@ import * as RoomInvite from "../../RoomInvite";
 import { VoiceUserPreferences, VoiceUserPreferencesEvent } from "../../audio/desktop/VoiceUserPreferences";
 import { VoiceUserMenuViewModel } from "./VoiceUserMenuViewModel";
 import { getServerVoiceMute, onServerVoiceMutesChanged } from "../../utils/call/serverVoiceMute";
+import { VOICE_STATE_EVENT_TYPE } from "../../utils/call/publishedVoiceState";
 
 vi.mock("../../utils/call/serverVoiceMute", async (importOriginal) => ({
     ...(await importOriginal<typeof import("../../utils/call/serverVoiceMute")>()),
@@ -918,6 +919,42 @@ describe("DesktopCallStageViewModel", () => {
             // The stand-in takes the tile Element Call gave the user, so the tile stays rather than being redrawn.
             expect(vm.getSnapshot().participants.map((tile) => tile.id)).toEqual(["p-me"]);
             expect(vm.getSnapshot().callees.map((callee) => callee.userId)).toEqual(["@bob:example.org"]);
+            vm.dispose();
+        });
+
+        it("shows the people already in the call muted or deafened as they published, while joining", () => {
+            const published: Record<string, { muted: boolean; deafened: boolean }> = {
+                "_@bob:example.org_BOB": { muted: true, deafened: true },
+                "_@cat:example.org_CAT": { muted: true, deafened: false },
+            };
+            const room = {
+                isElementVideoRoom: () => false,
+                isCallRoom: () => true,
+                getMember: () => me,
+                currentState: {
+                    getStateEvents: (type: string, stateKey: string) => {
+                        const content = type === VOICE_STATE_EVENT_TYPE ? published[stateKey] : undefined;
+                        return content && { getSender: () => stateKey.slice(1, -4), getContent: () => content };
+                    },
+                },
+            };
+            const call = asked(true);
+            const participants = call.participants as Map<unknown, Set<string>>;
+            const person = (userId: string, name: string): unknown => ({ userId, name, getMxcAvatarUrl: () => null });
+            participants.set(person("@bob:example.org", "Bob"), new Set(["BOB"]));
+            participants.set(person("@cat:example.org", "Cat"), new Set(["CAT"]));
+            participants.set(person("@dan:example.org", "Dan"), new Set(["DAN"]));
+            const vm = new DesktopCallStageViewModel({
+                client: clientFor(room),
+                call,
+                bridge: createBridge({ phase: "joining" }),
+            });
+            const tile = (userId: string) =>
+                vm.getSnapshot().participants.find((participant) => participant.userId === userId);
+            expect(tile("@bob:example.org")).toMatchObject({ audioEnabled: false, deafened: true });
+            expect(tile("@cat:example.org")).toMatchObject({ audioEnabled: false, deafened: false });
+            // Nothing published yet: shown as they would be by default.
+            expect(tile("@dan:example.org")).toMatchObject({ audioEnabled: true, deafened: false });
             vm.dispose();
         });
 

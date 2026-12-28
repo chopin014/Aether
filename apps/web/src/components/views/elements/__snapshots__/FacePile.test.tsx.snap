@@ -3,7 +3,7 @@
 exports[`<FacePile /> > renders with a tooltip 1`] = `
 <DocumentFragment>
   <div
-    aria-labelledby="react-use-id-1"
+    aria-label="tooltip"
     class="mx_AccessibleButton mx_FacePile"
     role="button"
     tabindex="0"

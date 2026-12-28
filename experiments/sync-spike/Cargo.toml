@@ -1,0 +1,24 @@
+[package]
+name = "sync-spike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Measures matrix-rust-sdk sync speed against a test homeserver. Experiment only, not shipped."
+
+# Standalone: not part of any workspace in this repository.
+[workspace]
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+futures-util = "0.3"
+libc = "0.2"
+matrix-sdk = { version = "=0.21.0", features = ["bundled-sqlite"] }
+matrix-sdk-ui = "=0.21.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "fs", "signal"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.release]
+debug = false

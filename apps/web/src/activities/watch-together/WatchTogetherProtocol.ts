@@ -18,7 +18,12 @@ const MAX_TITLE = 120;
 const MAX_CHANNEL = 60;
 const MAX_URL = 2048;
 const MAX_ID = 64;
-const MAX_POSITION = 7 * 24 * 3600;
+/** The longest Matrix user ID the spec allows. */
+export const WATCH_MAX_USER_ID = 255;
+/** The furthest playback position, and item start, anyone accepts: a week, in seconds. */
+export const WATCH_MAX_POSITION = 7 * 24 * 3600;
+/** The earliest playback position anyone accepts, in seconds: the countdown before a new item starts. */
+export const WATCH_MIN_POSITION = -10;
 
 /**
  * Where an item plays from: a YouTube video, an audio or video file any browser can play, or a video on any
@@ -92,10 +97,11 @@ function parseItem(value: unknown): WatchItem | undefined {
     const item = value as Record<string, unknown>;
     if (!SOURCES.includes(item.source as WatchSource)) return;
     const source = item.source as WatchSource;
-    if (!isString(item.id, MAX_ID) || !isString(item.addedBy, 255) || !isValidRef(source, item.ref)) return;
+    if (!isString(item.id, MAX_ID) || !isString(item.addedBy, WATCH_MAX_USER_ID) || !isValidRef(source, item.ref))
+        return;
     if (item.title !== undefined && !isString(item.title, MAX_TITLE)) return;
     if (item.channel !== undefined && !isString(item.channel, MAX_CHANNEL)) return;
-    if (item.start !== undefined && (!isFiniteNumber(item.start) || item.start < 0 || item.start > MAX_POSITION))
+    if (item.start !== undefined && (!isFiniteNumber(item.start) || item.start < 0 || item.start > WATCH_MAX_POSITION))
         return;
     return {
         id: item.id,
@@ -112,13 +118,19 @@ function parseItem(value: unknown): WatchItem | undefined {
 export function parseState(value: unknown): WatchState | undefined {
     if (!value || typeof value !== "object") return;
     const state = value as Record<string, unknown>;
-    if (!isString(state.session, MAX_ID) || !isString(state.author, 255) || !isString(state.origin, MAX_ID)) return;
+    if (
+        !isString(state.session, MAX_ID) ||
+        !isString(state.author, WATCH_MAX_USER_ID) ||
+        !isString(state.origin, MAX_ID)
+    )
+        return;
     if (!Number.isSafeInteger(state.revision) || (state.revision as number) < 1) return;
     if (!Array.isArray(state.items) || state.items.length > WATCH_MAX_ITEMS) return;
     const items = state.items.map(parseItem);
     if (items.some((item) => !item) || new Set(items.map((item) => item!.id)).size !== items.length) return;
     if (typeof state.playing !== "boolean" || typeof state.ended !== "boolean") return;
-    if (!isFiniteNumber(state.position) || state.position < -10 || state.position > MAX_POSITION) return;
+    if (!isFiniteNumber(state.position) || state.position < WATCH_MIN_POSITION || state.position > WATCH_MAX_POSITION)
+        return;
     if (!isFiniteNumber(state.rate) || !WATCH_RATES.includes(state.rate)) return;
     const index = state.index;
     if (!Number.isSafeInteger(index)) return;

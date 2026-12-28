@@ -29,6 +29,7 @@ import { initRageshake, initRageshakeStore } from "./rageshakesetup";
 import { ModuleApi } from "../modules/Api.ts";
 import { type URLParams } from "./url_utils.ts";
 import { markStartup } from "../performance/StartupTimings";
+import type * as AppModule from "./app";
 
 export const rageshakePromise = initRageshake();
 
@@ -131,13 +132,24 @@ export async function loadTheme(): Promise<void> {
     return setTheme();
 }
 
-export async function loadApp(urlParams: URLParams): Promise<void> {
-    // load app.js async so that its code is not executed immediately and we can catch any exceptions
-    const module = await import(
+let appModulePromise: Promise<typeof AppModule> | undefined;
+
+/**
+ * Begin fetching and evaluating the main app bundle before language, theme, and plugins finish
+ * settling so network/IO startup work overlaps with script evaluation.
+ */
+export function preloadApp(): Promise<typeof AppModule> {
+    appModulePromise ??= import(
         /* webpackChunkName: "element-web-app" */
         /* webpackPreload: true */
         "./app"
     );
+    return appModulePromise;
+}
+
+export async function loadApp(urlParams: URLParams): Promise<void> {
+    // load app.js async so that its code is not executed immediately and we can catch any exceptions
+    const module = await preloadApp();
     function setWindowMatrixChat(matrixChat: MatrixChat): void {
         window.matrixChat = matrixChat;
     }

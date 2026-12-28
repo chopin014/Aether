@@ -78,6 +78,7 @@ describe("UnreadConversationsViewModel", () => {
         spaceStore = Object.assign(new TypedEventEmitter<string, Record<string, () => void>>(), {
             isRoomInSpace: vi.fn((space: string, id: string) => space === MetaSpace.Home && homeRooms.has(id)),
             setActiveSpace: vi.fn(),
+            whenRoomsApplied: vi.fn((run: () => void) => run()),
         }) as unknown as SpaceStore;
         vi.spyOn(RoomNotifs, "getRoomNotifsState").mockImplementation((_client, roomId) =>
             states.get(roomId)?.muted ? RoomNotifs.RoomNotifState.Mute : RoomNotifs.RoomNotifState.AllMessages,

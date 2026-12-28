@@ -10,6 +10,7 @@ import { expect, describe, it, beforeAll, beforeEach, vi } from "vitest";
 import { app, dialog, safeStorage } from "electron";
 
 import Store, { SafeStorageDecryptionError, clearData } from "./store.js";
+import { rememberHomeserverOrigin } from "./homeserver-preconnect.js";
 
 // In-memory ElectronStore replacement so the tests don't touch the filesystem or real config.
 const backing = new Map<string, unknown>();
@@ -207,6 +208,25 @@ describe("Store secret encryption (safeStorage)", () => {
             expect(backing.size).toBe(0);
             expect(electronSession.flushStorageData).toHaveBeenCalled();
             expect(electronSession.clearStorageData).toHaveBeenCalled();
+        });
+
+        it("forgets the signed-in homeserver, so the next sign-in saves it again", async () => {
+            rememberHomeserverOrigin(store, new URL("https://matrix.example.org/_matrix/client/v3/sync"), [
+                "authorization",
+            ]);
+            expect(backing.get("homeserverOrigin")).toBe("https://matrix.example.org");
+            const electronSession = {
+                flushStorageData: vi.fn(),
+                clearStorageData: vi.fn(),
+            } as unknown as Electron.Session;
+
+            await clearData(electronSession);
+            expect(backing.has("homeserverOrigin")).toBe(false);
+
+            rememberHomeserverOrigin(store, new URL("https://matrix.example.org/_matrix/client/v3/sync"), [
+                "authorization",
+            ]);
+            expect(backing.get("homeserverOrigin")).toBe("https://matrix.example.org");
         });
     });
 

@@ -1,0 +1,87 @@
+// @vitest-environment happy-dom
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { FirstScreen } from "./FirstScreen";
+
+describe("FirstScreen", () => {
+    beforeEach(() => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame"] });
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    /** Run the frame the screen is drawn in, and the task after it. */
+    const drawFrame = (): void => {
+        vi.advanceTimersToNextFrame();
+        vi.advanceTimersByTime(1);
+    };
+
+    it("tells the host after the next frame when a screen with nothing more to wait for shows", () => {
+        const tell = vi.fn();
+        const firstScreen = new FirstScreen(tell, 1000);
+
+        firstScreen.screenShown();
+        expect(firstScreen.shown).toBe(true);
+        expect(tell).not.toHaveBeenCalled();
+
+        drawFrame();
+        expect(tell).toHaveBeenCalledTimes(1);
+    });
+
+    it("waits for every part of a signed-in screen", () => {
+        const tell = vi.fn();
+        const firstScreen = new FirstScreen(tell, 1000);
+
+        firstScreen.signedInScreenShowing(["chats", "room"]);
+        firstScreen.partDrawn("chats");
+        drawFrame();
+        expect(tell).not.toHaveBeenCalled();
+        expect(firstScreen.shown).toBe(false);
+
+        firstScreen.partDrawn("room");
+        drawFrame();
+        expect(tell).toHaveBeenCalledTimes(1);
+    });
+
+    it("counts parts drawn before the signed-in screen said what it waits for", () => {
+        const tell = vi.fn();
+        const firstScreen = new FirstScreen(tell, 1000);
+
+        firstScreen.partDrawn("chats");
+        firstScreen.signedInScreenShowing(["chats"]);
+        drawFrame();
+        expect(tell).toHaveBeenCalledTimes(1);
+    });
+
+    it("tells the host with what it has when a part never comes", () => {
+        const tell = vi.fn();
+        const firstScreen = new FirstScreen(tell, 1000);
+
+        firstScreen.signedInScreenShowing(["chats", "room"]);
+        firstScreen.partDrawn("chats");
+        vi.advanceTimersByTime(900);
+        drawFrame();
+        expect(tell).not.toHaveBeenCalled();
+
+        vi.advanceTimersByTime(100);
+        drawFrame();
+        expect(tell).toHaveBeenCalledTimes(1);
+    });
+
+    it("tells the host once", () => {
+        const tell = vi.fn();
+        const firstScreen = new FirstScreen(tell, 1000);
+
+        firstScreen.screenShown();
+        firstScreen.signedInScreenShowing(["chats"]);
+        firstScreen.partDrawn("chats");
+        firstScreen.screenShown();
+        drawFrame();
+        vi.advanceTimersByTime(5000);
+        drawFrame();
+        expect(tell).toHaveBeenCalledTimes(1);
+    });
+});

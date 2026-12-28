@@ -6,7 +6,7 @@ SPDX-License-Identifier: AGPL-3.0-only OR GPL-3.0-only OR LicenseRef-Element-Com
 Please see LICENSE files in the repository root for full details.
 */
 
-import React, { type JSX, createRef, lazy } from "react";
+import React, { type JSX, createRef, lazy, startTransition } from "react";
 import {
     ClientEvent,
     createClient,
@@ -52,6 +52,7 @@ import Modal from "../../Modal";
 import { showRoomInviteDialog, showStartChatInviteDialog } from "../../RoomInvite";
 import * as Rooms from "../../Rooms";
 import * as Lifecycle from "../../Lifecycle";
+import { ResumeSession } from "../../sliding-sync/ResumeSession";
 // LifecycleStore is not used but does listen to and dispatch actions
 import "../../stores/LifecycleStore";
 import PageType from "../../PageTypes";
@@ -101,7 +102,15 @@ import ErrorBoundary from "../views/elements/ErrorBoundary";
 import VerificationRequestToast from "../views/toasts/VerificationRequestToast";
 import PerformanceMonitor, { PerformanceEntryNames } from "../../performance";
 import { markStartup } from "../../performance/StartupTimings";
+import { FirstScreen } from "../../performance/FirstScreen";
+import {
+    applyCheckedServerConfig,
+    isServerConfigCheckPending,
+    serverConfigChecked,
+} from "../../utils/ServerConfigCheck";
 import { prefetchAliasPreview } from "../../performance/AliasRoomSummary";
+import { slicesRoomComposer } from "../../performance/SlicedRoomSwitch";
+import { composerKeyBuffer } from "../../performance/ComposerKeyBuffer";
 import UIStore, { UI_EVENTS } from "../../stores/UIStore";
 import SoftLogout from "./auth/SoftLogout";
 import { initSentry } from "../../sentry";
@@ -216,6 +225,11 @@ interface IState {
     hideToSRUsers: boolean;
     syncError: Error | null;
     serverConfig?: ValidatedServerConfig;
+    /**
+     * The default server's configuration is still being checked in the background (see {@link serverConfigChecked}).
+     * Screens that sign in or register wait for it, as they offer what the server supports.
+     */
+    serverConfigPending: boolean;
 
     /** Has our MatrixClient started? */
     ready: boolean;
@@ -253,6 +267,8 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
 
     // What to focus on next component update, if anything
     private focusNext: FocusNextType;
+    /** The room whose view is being drawn as a transition, when room switches are sliced; see `viewRoom`. */
+    private pendingRoomSwitch: string | null = null;
     private subTitleStatus: string;
     private prevWindowWidth: number;
 
@@ -282,9 +298,12 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
 
             syncError: null, // If the current syncing status is ERROR, the error object, otherwise null.
             ready: false,
+            serverConfigPending: isServerConfigCheckPending(),
         };
 
         SdkConfig.put(this.props.config);
+        // The config was taken before the default server was checked: keep what the check found, if it has finished.
+        applyCheckedServerConfig();
 
         // Back from signing in through the browser, which reloads the app: carry the arrival on from where it was.
         const arrivalSession = this.props.urlParams?.oauth2 && isArrivalEnabled() ? loadArrivalSession() : null;
@@ -350,6 +369,13 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
         if (platform && !(await platform.getSessionLock(() => this.onSessionLockStolen()))) {
             // we failed to get the lock. onSessionLockStolen should already have been called, so nothing left to do.
             return;
+        }
+        // A login with resumable sliding sync, or state saved by it, is owned by one window at a time. Until this one
+        // owns it, it opens no crypto, touches no saved rooms and syncs nothing: the window before it may still be
+        // finishing.
+        if (SettingsStore.getValue("feature_sliding_sync_resume") || ResumeSession.instance.hasPriorState()) {
+            await ResumeSession.instance.acquire(() => !Lifecycle.isSessionLockStolen());
+            if (Lifecycle.isSessionLockStolen()) return;
         }
 
         // If the user was soft-logged-out, we want to make the SoftLogout component responsible for doing any
@@ -520,6 +546,12 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
         window.addEventListener("resize", this.onWindowResized);
         InitialCryptoSetupStore.sharedInstance().on("update", this.onInitialCryptoSetupUpdate);
 
+        if (this.state.serverConfigPending) {
+            // Show the sign-in screens, and anything else reading the default server's configuration, with what the
+            // check found.
+            void serverConfigChecked().then(() => this.setState({ serverConfigPending: false }));
+        }
+
         // Once we start loading the MatrixClient, we can't stop, even if MatrixChat gets unmounted (as it does
         // in React's Strict Mode). So, start loading the session now, but only if this MatrixChat was not previously
         // mounted.
@@ -537,6 +569,7 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
 
     public componentDidUpdate(prevProps: IProps, prevState: IState): void {
         this.followArrival();
+        this.reportFirstScreen();
         if (this.shouldTrackPageChange(prevState, this.state)) {
             const durationMs = this.stopPageChangeTimer();
             if (durationMs != null) {
@@ -640,7 +673,8 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
         const { arrival, view } = this.state;
         markArrivalOnBody(!!arrival);
         if (!arrival) {
-            if (view === Views.WELCOME && isArrivalEnabled()) {
+            // The arrival offers to sign in with what the default server supports, so it waits for the check.
+            if (view === Views.WELCOME && isArrivalEnabled() && !this.state.serverConfigPending) {
                 this.setState({ arrival: this.createArrival("welcome") });
             }
             return;
@@ -1161,6 +1195,7 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
             );
 
             // If the hs url matches then take the hs name we know locally as it is likely prettier
+            await serverConfigChecked();
             const defaultConfig = SdkConfig.get("validated_server_config");
             if (defaultConfig && defaultConfig.hsUrl === newState.serverConfig.hsUrl) {
                 newState.serverConfig.hsName = defaultConfig.hsName;
@@ -1199,7 +1234,7 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
             const unknownDestination =
                 Boolean(roomInfo.room_alias || roomInfo.room_id) && !client.getRoom(roomInfo.room_id);
             const canOpenPreview = client.clientRunning && unknownDestination;
-            if (canOpenPreview && (await this.shouldForceVerification())) return;
+            if (canOpenPreview && (await this.shouldForceVerification(true))) return;
             if (!canOpenPreview) await this.firstSyncPromise.promise;
         }
 
@@ -1250,21 +1285,50 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
         if (roomInfo.event_id && roomInfo.highlighted) {
             presentedId += "/" + roomInfo.event_id;
         }
-        this.setState(
-            {
-                view: Views.LOGGED_IN,
-                currentRoomId: roomInfo.room_id ?? null,
-                page_type: PageType.RoomView,
-                threepidInvite: roomInfo.threepid_invite,
-                roomOobData: roomInfo.oob_data,
-                forceTimeline: roomInfo.forceTimeline,
-                ready: true,
-                roomJustCreatedOpts: roomInfo.justCreatedOpts,
-            },
-            () => {
-                this.notifyNewScreen("room/" + presentedId, replaceLast);
-            },
-        );
+        const nextState = {
+            view: Views.LOGGED_IN,
+            currentRoomId: roomInfo.room_id ?? null,
+            page_type: PageType.RoomView,
+            threepidInvite: roomInfo.threepid_invite,
+            roomOobData: roomInfo.oob_data,
+            forceTimeline: roomInfo.forceTimeline,
+            ready: true,
+            roomJustCreatedOpts: roomInfo.justCreatedOpts,
+        };
+        const notifyNewScreen = (): void => this.notifyNewScreen("room/" + presentedId, replaceLast);
+
+        // A switch still being drawn is superseded: keys typed from now on go where this navigation leads.
+        if (this.pendingRoomSwitch !== null && this.pendingRoomSwitch !== roomInfo.room_id) {
+            composerKeyBuffer.stopExpecting(this.pendingRoomSwitch);
+            this.pendingRoomSwitch = null;
+        }
+        const nextRoomId = roomInfo.room_id;
+        const switchesRooms =
+            this.state.view === Views.LOGGED_IN &&
+            this.state.page_type === PageType.RoomView &&
+            !!this.state.currentRoomId &&
+            !!nextRoomId &&
+            nextRoomId !== this.state.currentRoomId;
+        if (!switchesRooms || !slicesRoomComposer()) {
+            this.setState(nextState, notifyNewScreen);
+            return;
+        }
+
+        // Draw the next room's view as a transition, which React splits into short tasks, rather than all in the task
+        // that handled the click. The room on screen stays until then, so the keys typed meanwhile are kept for the next
+        // room's composer instead of reaching this one's.
+        this.pendingRoomSwitch = nextRoomId;
+        composerKeyBuffer.expect(nextRoomId);
+        startTransition(() => {
+            this.setState(nextState, () => {
+                if (this.pendingRoomSwitch === nextRoomId) this.pendingRoomSwitch = null;
+                // Drawn or not, the room's own view now waits for its composer if it is shown.
+                if (this.state.page_type !== PageType.RoomView || this.state.currentRoomId !== nextRoomId) {
+                    composerKeyBuffer.stopExpecting(nextRoomId);
+                }
+                notifyNewScreen();
+            });
+        });
     }
 
     private viewSomethingBehindModal(): void {
@@ -1575,20 +1639,27 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
     /**
      * Returns true if the user must go through the device verification process before they
      * can use the app.
+     * @param starting - Whether the app is starting. A device found ready before syncing is then let in at once.
      * @returns true if the user must verify
      */
-    private async shouldForceVerification(): Promise<boolean> {
-        if (!SdkConfig.get("force_verification")) return false;
-        const mustVerifyFlag = localStorage.getItem("force_verification_on_at_login");
-        if (!mustVerifyFlag) return false;
-
+    private async shouldForceVerification(starting = false): Promise<boolean> {
         const client = MatrixClientPeg.safeGet();
-        if (client.isGuest()) return false;
+        if (!this.mayForceVerification(client)) return false;
+        if (starting && (await MatrixClientPeg.crossSigningReadyBeforeSync())) return false;
 
         const crypto = client.getCrypto();
         const crossSigningReady = await crypto?.isCrossSigningReady();
 
         return !crossSigningReady;
+    }
+
+    /** Whether the user has to verify this device if it is not verified. */
+    private mayForceVerification(client: MatrixClient): boolean {
+        return (
+            !!SdkConfig.get("force_verification") &&
+            !!localStorage.getItem("force_verification_on_at_login") &&
+            !client.isGuest()
+        );
     }
 
     /**
@@ -2039,7 +2110,7 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
             );
         }
 
-        const shouldForceVerification = await this.shouldForceVerification();
+        const shouldForceVerification = await this.shouldForceVerification(true);
 
         // Cannot be done in OnLoggedIn as at that point the AccountSettingsHandler doesn't yet have a client
         // Will be moved to a pre-login flow as well
@@ -2069,7 +2140,44 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
                 await this.firstSyncPromise.promise;
             }
             this.onShowPostLoginScreen();
+            this.recheckVerification(cli).catch((e) => logger.error("Could not check verification again", e));
         }
+    }
+
+    /**
+     * Asks again whether the user must verify this device, once the server has said what changed while the app was
+     * closed. The device may have been let in by what it knew before that, and the user may have reset their identity
+     * elsewhere since.
+     */
+    private async recheckVerification(cli: MatrixClient): Promise<void> {
+        const crypto = cli.getCrypto();
+        if (!crypto || !this.mayForceVerification(cli)) return;
+
+        const nextSync = (): Promise<void> =>
+            new Promise((resolve) => {
+                const onSync = (state: SyncState): void => {
+                    if (state !== SyncState.Syncing) return;
+                    cli.off(ClientEvent.Sync, onSync);
+                    resolve();
+                };
+                cli.on(ClientEvent.Sync, onSync);
+            });
+        if (cli.getSyncState() !== SyncState.Syncing) await nextSync();
+        for (let fetched = false; !fetched;) {
+            try {
+                // Fetches the user's own keys. Asking whether the device is ready does not wait long enough for them.
+                await crypto.userHasCrossSigningKeys();
+                fetched = true;
+            } catch (e) {
+                logger.warn("Could not fetch the user's identity, trying again with the next sync", e);
+                await nextSync();
+            }
+        }
+
+        // The user may have signed out in the meantime
+        if (MatrixClientPeg.get() !== cli || !(await this.shouldForceVerification())) return;
+        if (MatrixClientPeg.get() !== cli || this.state.view !== Views.LOGGED_IN) return;
+        this.setStateForNewView({ view: Views.COMPLETE_SECURITY });
     }
 
     /**
@@ -2172,17 +2280,21 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
         } else if (screen === "discover") {
             dis.fire(Action.ViewDiscover);
         } else if (screen === "start_sso" || screen === "start_cas") {
-            let cli = MatrixClientPeg.get();
-            if (!cli) {
-                const { hsUrl, isUrl } = this.getServerProperties().serverConfig;
-                cli = createClient({
-                    baseUrl: hsUrl,
-                    idBaseUrl: isUrl,
-                });
-            }
-
             const type = screen === "start_sso" ? "sso" : "cas";
-            PlatformPeg.get()?.startSingleSignOn(cli, type, this.getFragmentAfterLogin());
+            const startSingleSignOn = (): void => {
+                let cli = MatrixClientPeg.get();
+                if (!cli) {
+                    const { hsUrl, isUrl } = this.getServerProperties().serverConfig;
+                    cli = createClient({
+                        baseUrl: hsUrl,
+                        idBaseUrl: isUrl,
+                    });
+                }
+                PlatformPeg.get()?.startSingleSignOn(cli, type, this.getFragmentAfterLogin());
+            };
+            // Without a client, single sign-on goes to the default server, once it is checked.
+            if (isServerConfigCheckPending()) void serverConfigChecked().then(startSingleSignOn);
+            else startSingleSignOn();
         } else if (screen.indexOf("room/") === 0) {
             // Rooms can have the following formats:
             // #room_alias:domain or !opaque_id:domain
@@ -2454,8 +2566,48 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
         return fragmentAfterLogin;
     }
 
+    /**
+     * Tell the desktop host once the first screen that is not a loading screen is showing, so it shows its window with
+     * that screen in it. For someone signed in, that is their chats and the room they had open.
+     */
+    private reportFirstScreen(): void {
+        const firstScreen = FirstScreen.instance;
+        if (firstScreen.shown) return;
+        // A sign-in screen waiting for the default server's check shows the loading screen: see getView.
+        if (this.state.serverConfigPending && SERVER_CONFIG_VIEWS.has(this.state.view)) return;
+        switch (this.state.view) {
+            case Views.LOADING:
+            case Views.PENDING_CLIENT_START:
+                return;
+            case Views.LOGGED_IN:
+                // Until then, the loading screen shows: see getView.
+                if (!this.state.ready || !this.state.page_type) return;
+                firstScreen.signedInScreenShowing(
+                    this.state.page_type === PageType.RoomView && this.state.currentRoomId
+                        ? ["chats", "room"]
+                        : ["chats"],
+                );
+                return;
+            default:
+                firstScreen.screenShown();
+        }
+    }
+
     private getView(): JSX.Element {
         const fragmentAfterLogin = this.getFragmentAfterLogin();
+
+        // However the app got to a screen that signs in or registers, it shows what the default server supports, so
+        // it waits until the server is checked.
+        if (this.state.serverConfigPending && SERVER_CONFIG_VIEWS.has(this.state.view)) {
+            if (this.state.view === Views.WELCOME && isArrivalEnabled()) {
+                return <div className="mx_MatrixChat_arrivalVoid" />;
+            }
+            return (
+                <div className="mx_MatrixChat_splash">
+                    <Spinner />
+                </div>
+            );
+        }
 
         switch (this.state.view) {
             case Views.LOADING:
@@ -2604,6 +2756,9 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
         );
     }
 }
+
+/** The screens that offer to sign in or register on the default server, with what it supports. */
+const SERVER_CONFIG_VIEWS = new Set<Views>([Views.WELCOME, Views.LOGIN, Views.REGISTER, Views.FORGOT_PASSWORD]);
 
 /** Aether's arrival replaces the welcome and the sign-in hand-off in the desktop shell. */
 function isArrivalEnabled(): boolean {
