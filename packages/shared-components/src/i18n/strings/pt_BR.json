@@ -605,7 +605,13 @@
                 "one": "%(count)s pessoa em voz",
                 "other": "%(count)s pessoas em voz"
             },
-            "presence_busy": "Não perturbe"
+            "presence_busy": "Não perturbe",
+            "role_search": "Cargo",
+            "role_search_empty": "Nenhum cargo encontrado",
+            "no_roles_to_add": "Não há mais cargos que você possa dar",
+            "manage_roles": "Gerenciar cargos",
+            "add_role": "Adicionar cargo",
+            "remove_role": "Remover cargo %(role)s"
         },
         "category_dialog": {
             "create": "Criar categoria",

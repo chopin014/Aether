@@ -67,13 +67,17 @@ export function ownersOf(space: Room): Set<string> {
     return owners;
 }
 
-/** Read a server's roles from its state. */
-export function readServerRoles(space: Room): ServerRoles {
-    const roles: RoleEventInput[] = space.currentState.getStateEvents(ROLE_EVENT_TYPE).map((event) => ({
-        id: event.getStateKey()!,
-        content: event.getContent(),
-        sender: event.getSender(),
-    }));
+/**
+ * Read a server's roles from its state. `changed` are role events to read in place of the ones in the state, to see
+ * what the roles would become before writing them.
+ */
+export function readServerRoles(space: Room, changed: readonly RoleEventInput[] = []): ServerRoles {
+    const replaced = new Set(changed.map(({ id }) => id));
+    const roles: RoleEventInput[] = space.currentState
+        .getStateEvents(ROLE_EVENT_TYPE)
+        .filter((event) => !replaced.has(event.getStateKey()!))
+        .map((event) => ({ id: event.getStateKey()!, content: event.getContent(), sender: event.getSender() }));
+    roles.push(...changed);
     const grants: RoleGrantInput[] = [];
     for (const event of space.currentState.getStateEvents(ROLE_MEMBER_EVENT_TYPE)) {
         const key = parseRoleMemberStateKey(event.getStateKey() ?? "");
