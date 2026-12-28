@@ -292,6 +292,50 @@ describe("ServerRolesViewModel", () => {
             expect(positions).toEqual({ mod: 300, helper: 200, vip: 100 });
         });
 
+        it("brings the channels in line with the moves that went through when one is refused", async () => {
+            give("helper", BOB);
+            roleEvent("vip", { name: "VIP", position: 3, permissions: [] });
+            load();
+            vm.applyNow();
+            await vi.waitFor(() => expect(levels(TEXT).users).toHaveProperty(BOB));
+            await vi.waitFor(() => expect(vm.getSnapshot().status.progress).toBeUndefined());
+            const users = (): Record<string, number> => levels(TEXT).users as Record<string, number>;
+            expect(users()[MOD]).toBeGreaterThan(users()[BOB]);
+
+            const send = vi.mocked(client.sendStateEvent).getMockImplementation()!;
+            vi.mocked(client.sendStateEvent).mockImplementation(async (...args) => {
+                if (args[1] === ROLE_EVENT_TYPE && args[3] === "mod") throw new Error("M_FORBIDDEN");
+                return send(...args);
+            });
+            writes = [];
+            // There is no room between VIP and Mod, so Helper moves up and Mod down, which is refused.
+            vm.reorderRoles(["vip", "helper", "mod"]);
+            await vi.waitFor(() => expect(vm.getSnapshot().busy).toBe(false));
+            expect(written(ROLE_EVENT_TYPE).map((w) => w.key)).toEqual(["helper"]);
+            expect(vm.getSnapshot().status.error).toBe(
+                "The homeserver didn't accept the change. Check your connection and try again.",
+            );
+            // Helper now ranks above Mod, and the channel follows.
+            expect(vm.getSnapshot().roles.map((r) => r.id)).toEqual(["vip", "helper", "mod"]);
+            expect(users()[BOB]).toBeGreaterThan(users()[MOD]);
+        });
+
+        it("refuses a moderator's move that would take a permission away from the role", async () => {
+            roleEvent("mod", { name: "Mod", position: 10, permissions: ["manage_roles", "kick_members"] });
+            roleEvent("low", { name: "Low", position: 5, permissions: ["kick_members"] });
+            me = MOD;
+            load();
+            // Helper grants Pin Messages, which the moderator doesn't have.
+            vm.reorderRoles(["mod", "helper", "low"]);
+            expect(vm.getSnapshot().status.error).toMatch(/^You can't move this role/);
+            expect(written(ROLE_EVENT_TYPE)).toHaveLength(0);
+
+            roleEvent("helper", { name: "Helper", position: 1, permissions: ["kick_members"] });
+            vm.reorderRoles(["mod", "helper", "low"]);
+            await vi.waitFor(() => expect(vm.getSnapshot().roles.map((r) => r.id)).toEqual(["mod", "helper", "low"]));
+            expect(written(ROLE_EVENT_TYPE).map((w) => w.key)).toEqual(["helper"]);
+        });
+
         it("deletes a role and closes its editor", async () => {
             load();
             vm.openRole("helper");

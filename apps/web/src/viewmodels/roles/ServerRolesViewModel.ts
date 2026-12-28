@@ -37,6 +37,7 @@ import {
     needsWrite,
     planServerRoles,
     moveRoles,
+    movesKeepPermissions,
     placeRole,
     withMoves,
     proposeRoleSetup,
@@ -550,14 +551,17 @@ export class ServerRolesViewModel
         const index = aboveOf ? order.indexOf(aboveOf) : -1;
         order.splice(index < 0 ? order.length : index, 0, role.id);
         const moves = placeRole(roles, order, role.id, this.me);
-        if (!moves) this.snapshot.merge({ status: { ...this.getSnapshot().status, error: _t("roles|error_no_room") } });
-        return moves;
+        if (moves && movesKeepPermissions(this.props.space, moves, this.me)) return moves;
+        this.snapshot.merge({ status: { ...this.getSnapshot().status, error: _t("roles|error_no_room") } });
+        return undefined;
     }
 
     /** Make room for a new role, then write it at its place. */
     private async writeNew(role: Role, moves: ReadonlyMap<string, number>): Promise<void> {
         const others = new Map([...moves].filter(([id]) => id !== role.id));
-        await moveRoles(this.props.client, this.props.space, others);
+        const { error } = await moveRoles(this.props.client, this.props.space, others);
+        // The roles that did move kept their order, so no room's levels change.
+        if (error) throw error;
         role.position = moves.get(role.id)!;
         await saveRole(this.props.client, this.props.space, role);
     }
@@ -590,10 +594,17 @@ export class ServerRolesViewModel
             this.snapshot.merge({ status: { ...this.getSnapshot().status, error: _t("roles|error_above_own") } });
             return;
         }
+        if (!moves || !movesKeepPermissions(this.props.space, moves, this.me)) {
+            this.snapshot.merge({
+                status: { ...this.getSnapshot().status, error: _t("roles|error_move_permissions") },
+            });
+            return;
+        }
         void this.write(async () => {
-            // Only positions change, so each role keeps everything else its event says.
-            const eventId = await moveRoles(this.props.client, this.props.space, moves!);
-            if (eventId) await this.afterWrite(eventId, () => withMoves(roles, moves!));
+            const { moved: done, eventId, error } = await moveRoles(this.props.client, this.props.space, moves);
+            // Even when a move was refused, the rooms follow the ones that went through.
+            if (eventId) await this.afterWrite(eventId, () => withMoves(roles, done));
+            if (error) throw error;
         });
     };
 

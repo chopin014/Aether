@@ -479,8 +479,7 @@ const POSITION_STEP = 100;
  * Positions are whole numbers above zero: the homeserver refuses fractions in events, and a role nobody trusted yet
  * ranks at zero (see ServerRoles.ts). When there is room between the neighbours, only `roleId` moves. Otherwise the
  * roles from it down are spread out again, taking in the roles above it one by one until they fit. Gives undefined when
- * that would move a role `actorId` may not move: one they can't manage, or, unless they are an owner, one granting a
- * permission they lack, which saving the role under their name would switch off.
+ * that would move a role `actorId` can't manage.
  */
 export function placeRole(
     roles: ServerRoles,
@@ -497,13 +496,9 @@ export function placeRole(
     if (above === undefined) return new Map([[roleId, floor + 1]]);
     if (position(above) - floor >= 2) return new Map([[roleId, Math.floor((position(above) + floor) / 2)]]);
 
-    const isOwner = roles.isOwner(actorId);
-    const mine = roles.serverPermissions(actorId);
     const movable = (id: string): boolean => {
-        if (id === roleId) return true;
         const role = roles.role(id);
-        if (!role || !roles.canManageRole(actorId, role)) return false;
-        return isOwner || [...role.permissions].every((permission) => mine.has(permission));
+        return id === roleId || (!!role && roles.canManageRole(actorId, role));
     };
     for (let start = index; start >= 0; start--) {
         const segment = order.slice(start);
@@ -525,30 +520,83 @@ export function placeRole(
 }
 
 /**
- * Move roles to new positions, keeping everything else their events say, as {@link placeRole} plans. Roles whose
- * events are gone are skipped. Gives the ID of the last event written.
+ * The events to write to move roles, in the order to write them. Roles whose events are gone are skipped.
+ *
+ * Writing a role vouches for what it grants, so only the permissions that already count are written: the ones waiting
+ * for someone who can grant them are dropped, as {@link saveRole} does, and never confirmed by a move. For permissions
+ * this app doesn't know it can't tell, so an owner's move keeps them only from a role an owner wrote.
  */
-export async function moveRoles(
-    client: MatrixClient,
+function moveWrites(
     space: Room,
     moves: ReadonlyMap<string, number>,
-): Promise<string | undefined> {
-    const writes = [...moves].flatMap(([roleId, position]) => {
-        const content = space.currentState.getStateEvents(ROLE_EVENT_TYPE, roleId)?.getContent<RoleEventContent>();
-        if (!content || Object.keys(content).length === 0) return [];
-        const before = typeof content.position === "number" ? content.position : 0;
-        return [{ roleId, position, content, rising: position > before }];
+    actorId: string,
+): Array<{ id: string; content: RoleEventContent; sender: string }> {
+    const roles = readServerRoles(space);
+    const writes = [...moves].flatMap(([id, position]) => {
+        const role = roles.role(id);
+        const written = space.currentState.getStateEvents(ROLE_EVENT_TYPE, id)?.getContent<RoleEventContent>();
+        if (!role || !written) return [];
+        const vouches = roles.isOwner(actorId) && !(role.sender && roles.isOwner(role.sender));
+        const permissions = [...role.permissions, ...(vouches ? [] : role.unknownPermissions)];
+        const content = { ...written, position, permissions };
+        return [{ id, content, position, sender: actorId, rising: position > role.position }];
     });
     // Roles going up move from the highest down, then roles going down from the lowest up, so the roles keep their
     // order between writes and nobody's rank flips while the moves arrive one by one.
     writes.sort((a, b) =>
         a.rising !== b.rising ? (a.rising ? -1 : 1) : a.rising ? b.position - a.position : a.position - b.position,
     );
-    let last: string | undefined;
-    for (const { roleId, position, content } of writes) {
-        last = await sendRoleState(client, space.roomId, ROLE_EVENT_TYPE, { ...content, position }, roleId);
+    return writes.map(({ id, content, sender }) => ({ id, content, sender }));
+}
+
+/**
+ * Whether roles still grant what they do now, at the places planned, once `actorId` moves them. Moving a role makes
+ * `actorId` its last editor, so its permissions then only count as far as they can grant them, without counting what
+ * they hold through the moved roles themselves.
+ */
+export function movesKeepPermissions(space: Room, moves: ReadonlyMap<string, number>, actorId: string): boolean {
+    const before = readServerRoles(space);
+    const writes = moveWrites(space, moves, actorId);
+    const after = readServerRoles(space, writes);
+    return writes.every(({ id }) => {
+        const was = before.role(id)!;
+        const is = after.role(id);
+        if (!is || is.position !== moves.get(id) || is.permissions.size !== was.permissions.size) return false;
+        // Nobody can tell whether a moderator may grant a permission this app doesn't know.
+        if (was.unknownPermissions.length && !before.isOwner(actorId) && was.sender !== actorId) return false;
+        return [...was.permissions].every((permission) => is.permissions.has(permission));
+    });
+}
+
+/** What moving roles came to. */
+export interface MoveResult {
+    /** The roles moved, and where to. */
+    moved: Map<string, number>;
+    /** The ID of the last event written. */
+    eventId?: string;
+    /** Why the homeserver refused a move. The roles after it were left where they were. */
+    error?: unknown;
+}
+
+/**
+ * Move roles to new positions, as {@link placeRole} plans, keeping everything else they are. Stops at the first move
+ * refused, telling which went through, so the server's rooms can still follow those.
+ */
+export async function moveRoles(
+    client: MatrixClient,
+    space: Room,
+    moves: ReadonlyMap<string, number>,
+): Promise<MoveResult> {
+    const result: MoveResult = { moved: new Map() };
+    try {
+        for (const { id, content } of moveWrites(space, moves, client.getSafeUserId())) {
+            result.eventId = await sendRoleState(client, space.roomId, ROLE_EVENT_TYPE, content, id);
+            result.moved.set(id, moves.get(id)!);
+        }
+    } catch (error) {
+        result.error = error;
     }
-    return last;
+    return result;
 }
 
 /** These roles with some roles at new positions. For previews and checks. */

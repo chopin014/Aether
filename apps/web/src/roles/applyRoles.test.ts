@@ -4,9 +4,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventType, MatrixError, MatrixEvent, Room, RoomStateEvent, type MatrixClient } from "matrix-js-sdk/src/matrix";
 import { stubClient } from "test-utils";
 
-import { type ApplyProgress, applyServerRoles, interruptedApplies, placeRole, saveRole } from "./applyRoles";
+import {
+    type ApplyProgress,
+    applyServerRoles,
+    interruptedApplies,
+    moveRoles,
+    movesKeepPermissions,
+    placeRole,
+    saveRole,
+} from "./applyRoles";
 import { ServerRoles } from "./ServerRoles";
-import { RoleStore } from "./RoleStore";
+import { readServerRoles, RoleStore } from "./RoleStore";
 import { CHANNEL_PERMISSIONS_EVENT_TYPE, ROLE_EVENT_TYPE, ROLE_MEMBER_EVENT_TYPE } from "./roleEvents";
 
 const OWNER = "@owner:test";
@@ -245,6 +253,81 @@ describe("applyServerRoles", () => {
         expect(eventId).toMatch(/^\$/);
         expect(refused).toBe(true);
     });
+
+    describe("moving roles", () => {
+        const role = (id: string, position: number, permissions: string[], sender = OWNER, extra = {}): void => {
+            set(SPACE, ROLE_EVENT_TYPE, { v: 1, name: id, position, permissions, ...extra }, id, sender);
+        };
+        const content = (id: string): Record<string, unknown> =>
+            space().currentState.getStateEvents(ROLE_EVENT_TYPE, id)!.getContent();
+
+        beforeEach(() => {
+            role("mod", 10, ["manage_roles", "kick_members"]);
+        });
+
+        it("never confirms permissions nobody could grant, however an owner moves the role", async () => {
+            role("sneaky", 5, ["kick_members", "administrator", "from_a_newer_app"], BOB, { hoist: true, later: 1 });
+            expect([...readServerRoles(space()).role("sneaky")!.permissions]).toEqual(["kick_members"]);
+
+            await moveRoles(client, space(), new Map([["sneaky", 7]]));
+
+            const moved = readServerRoles(space()).role("sneaky")!;
+            expect([...moved.permissions]).toEqual(["kick_members"]);
+            // The rest of the event stays as it was, fields this app doesn't know included.
+            expect(content("sneaky")).toEqual({
+                v: 1,
+                name: "sneaky",
+                position: 7,
+                permissions: ["kick_members"],
+                hoist: true,
+                later: 1,
+            });
+        });
+
+        it("keeps an owner's permissions from newer apps when an owner moves the role", async () => {
+            role("a", 5, ["kick_members", "from_a_newer_app"]);
+            await moveRoles(client, space(), new Map([["a", 7]]));
+            expect(content("a").permissions).toEqual(["kick_members", "from_a_newer_app"]);
+        });
+
+        it("knows when a moderator's move would take permissions away", () => {
+            const keeps = (id: string): boolean => movesKeepPermissions(space(), new Map([[id, 6]]), BOB);
+            role("plain", 5, ["kick_members"]);
+            expect(keeps("plain")).toBe(true);
+            role("banner", 4, ["ban_members"]);
+            expect(keeps("banner")).toBe(false);
+            // Bob now has Ban Members, but only from the very role he would vouch for.
+            set(SPACE, ROLE_MEMBER_EVENT_TYPE, { v: 1 }, `banner:${BOB}`, OWNER);
+            expect(readServerRoles(space()).serverPermissions(BOB)).toContain("ban_members");
+            expect(keeps("banner")).toBe(false);
+            expect(movesKeepPermissions(space(), new Map([["banner", 6]]), OWNER)).toBe(true);
+            // Held through a role he isn't moving, it counts.
+            role("other", 3, ["ban_members"]);
+            set(SPACE, ROLE_MEMBER_EVENT_TYPE, { v: 1 }, `other:${BOB}`, OWNER);
+            expect(keeps("banner")).toBe(true);
+
+            role("newer", 2, ["from_a_newer_app"]);
+            expect(keeps("newer")).toBe(false);
+        });
+
+        it("tells which moves went through when the homeserver refuses one", async () => {
+            role("a", 2, []);
+            role("b", 1, []);
+            let written = 0;
+            beforeWrite = () => {
+                if (written++ === 1) throw new MatrixError({ errcode: "M_FORBIDDEN" }, 403);
+            };
+            const moves = new Map([
+                ["a", 7],
+                ["b", 5],
+            ]);
+            const result = await moveRoles(client, space(), moves);
+            expect(result.moved).toEqual(new Map([["a", 7]]));
+            expect(result.eventId).toBe(space().currentState.getStateEvents(ROLE_EVENT_TYPE, "a")!.getId());
+            expect(result.error).toBeInstanceOf(MatrixError);
+            expect(content("b").position).toBe(1);
+        });
+    });
 });
 
 describe("placeRole", () => {
@@ -276,7 +359,7 @@ describe("placeRole", () => {
         );
     });
 
-    it("never makes a moderator move a role above theirs or one granting what they lack", () => {
+    it("never makes a moderator move a role above theirs", () => {
         const withManage = { mod: ["manage_roles"] };
         // Room below Bob's role: fine.
         expect(placeRole(roles({ mod: 10, a: 2, b: 1 }, withManage), ["mod", "a", "b", "new"], "new", BOB)).toEqual(
@@ -288,9 +371,5 @@ describe("placeRole", () => {
         );
         // No room below Bob's own role, which only an owner may move.
         expect(placeRole(roles({ mod: 2, a: 1 }, withManage), ["mod", "a", "new"], "new", BOB)).toBeUndefined();
-        // Room enough, but moving `a` would save it under Bob's name, switching off Ban Members he can't grant.
-        expect(
-            placeRole(roles({ mod: 10, a: 1 }, { ...withManage, a: ["ban_members"] }), ["mod", "a", "new"], "new", BOB),
-        ).toBeUndefined();
     });
 });
