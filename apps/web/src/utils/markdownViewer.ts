@@ -31,10 +31,14 @@ export function isMarkdownEvent(mxEvent: MatrixEvent): boolean {
     if (!MediaEventHelper.isEligible(mxEvent)) return false;
 
     const content = mxEvent.getContent<MediaEventContent & FileContent>();
-    const mimetype = content.info?.mimetype?.split(";")[0].trim().toLowerCase();
+    // Whoever sent it wrote these, so they may be anything at all.
+    const type: unknown = content.info?.mimetype;
+    const mimetype = typeof type === "string" ? type.split(";")[0].trim().toLowerCase() : undefined;
     if (mimetype && MARKDOWN_MIMETYPES.has(mimetype)) return true;
     if (mimetype && !GENERIC_MIMETYPES.has(mimetype)) return false;
 
-    const name = (content.filename || content.body || "").toLowerCase();
+    const fileName: unknown = content.filename || content.body;
+    if (typeof fileName !== "string") return false;
+    const name = fileName.toLowerCase();
     return MARKDOWN_EXTENSIONS.some((extension) => name.endsWith(extension));
 }

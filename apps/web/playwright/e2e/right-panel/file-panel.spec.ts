@@ -175,7 +175,7 @@ test.describe("FilePanel", () => {
         });
 
         test("should render file size in kibibytes on a file tile", async ({ page, app }) => {
-            const size = "1.12 KB"; // actual file size in kibibytes (1024 bytes)
+            const size = "1.1 KB"; // actual file size in kibibytes (1024 bytes)
 
             // Upload a file
             await uploadFile(app, "matrix-org-client-versions.json");
@@ -183,7 +183,7 @@ test.describe("FilePanel", () => {
             const tile = page.locator(".mx_FilePanel .mx_EventTile");
             // Assert that the file size is displayed in kibibytes, not kilobytes (1000 bytes)
             // See: https://github.com/vector-im/element-web/issues/24866
-            // The panel renders files as a preview tile, which shows the size as the tile body.
+            // The panel renders files as cards, which show the size under the name.
             await expect(tile.getByText(size)).toBeVisible();
         });
     });

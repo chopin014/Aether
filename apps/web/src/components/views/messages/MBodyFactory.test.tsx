@@ -112,7 +112,7 @@ describe("MBodyFactory", () => {
 
     /**
      * Render a media body inside the contexts it needs: the room context, whose rendering type
-     * decides which body is picked, and the linked text context the preview tile reads.
+     * decides which body is picked, and the linked text context the file card reads.
      */
     const renderInRoomContext = (node: ReactNode, timelineRenderingType: TimelineRenderingType): RenderResult =>
         // Wrapped in a fragment because `renderMBody` can return null, which `render` itself rejects.
@@ -265,7 +265,7 @@ describe("MBodyFactory", () => {
     });
 
     it.each([TimelineRenderingType.Room, TimelineRenderingType.File])(
-        "renderMBody shows the preview tile for m.file in %s",
+        "renderMBody shows the file card for m.file in %s",
         async (timelineRenderingType) => {
             const mediaEvent = new MatrixEvent({
                 room_id: "!room:server",
@@ -298,9 +298,9 @@ describe("MBodyFactory", () => {
         },
     );
 
-    describe("PreviewFileBody", () => {
+    describe("the file card", () => {
         // A real MediaEventHelper never yields an empty file name, so stub it to exercise the
-        // preview tile's own fallbacks.
+        // card's own fallbacks.
         const mkFileHelper = (fileName: string, blob: Blob): MediaEventHelper =>
             ({
                 fileName,
@@ -314,7 +314,7 @@ describe("MBodyFactory", () => {
                 TimelineRenderingType.Room,
             );
 
-        it("shows the file size as the tile body when the event declares one", () => {
+        it("shows the file size when the event declares one", () => {
             const mediaEvent = mkEvent("m.file", { info: { size: 2048, mimetype: "application/pdf" } });
 
             renderPreview(mediaEvent, mkFileHelper("report.pdf", new Blob(["pdf"])));
@@ -323,7 +323,7 @@ describe("MBodyFactory", () => {
             expect(screen.getByText("2 KB")).toBeInTheDocument();
         });
 
-        it("shows a placeholder as the tile body when the event declares no size", () => {
+        it("shows a placeholder when the event declares no size", () => {
             const mediaEvent = mkEvent("m.file");
 
             renderPreview(mediaEvent, mkFileHelper("report.pdf", new Blob(["pdf"])));

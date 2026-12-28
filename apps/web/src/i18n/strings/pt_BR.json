@@ -3466,8 +3466,7 @@
             "voice_call_unsupported": "%(senderName)s iniciou uma chamada de voz. (não suportada por este navegador)"
         },
         "m.file": {
-            "error_decrypting": "Erro ao descriptografar o anexo",
-            "size_unknown": "Tamanho desconhecido"
+            "error_decrypting": "Erro ao descriptografar o anexo"
         },
         "m.image": {
             "error": "Não é possível mostrar a imagem devido a um erro",

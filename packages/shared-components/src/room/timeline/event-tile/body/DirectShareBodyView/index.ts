@@ -1,6 +1,7 @@
 export {
     DirectShareBodyView,
     formatShareSize,
+    type DirectSharePerson,
     type DirectShareBodyState,
     type DirectShareBodyViewActions,
     type DirectShareBodyViewModel,

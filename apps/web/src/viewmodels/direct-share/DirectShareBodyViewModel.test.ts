@@ -4,11 +4,21 @@
 // oxlint-disable-next-line no-restricted-imports
 import { EventEmitter } from "events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type MatrixClient, MatrixEvent } from "matrix-js-sdk/src/matrix";
+import { type MatrixClient, MatrixEvent, User, UserEvent } from "matrix-js-sdk/src/matrix";
+import { type DirectSharePerson } from "@element-hq/web-shared-components";
 
 import { cardState, DirectShareBodyViewModel } from "./DirectShareBodyViewModel";
 import { DirectShareEvent, type DirectShareManager, type DirectShareView } from "../../direct-share/DirectShareManager";
+import { AetherPresenceService } from "../../presence/AetherPresenceService";
 import { askDirectShareConsent, explainDirectShare } from "../../components/views/direct-share/DirectShareDialog";
+
+const presence = vi.hoisted(() => ({ current: "online", source: "server" }));
+vi.mock("../../presence/useMergedPresence", () => ({
+    getMergedPresence: () => ({ state: presence.current, source: presence.source }),
+}));
+vi.mock("../../presence/AetherPresenceService", () => ({
+    AetherPresenceService: { instance: { activity: undefined, store: undefined } },
+}));
 
 vi.mock("../../components/views/direct-share/DirectShareDialog", () => ({
     askDirectShareConsent: vi.fn(),
@@ -42,37 +52,47 @@ function makeEvent(
     });
 }
 
-const client = {
-    getRoom: () => ({ getMember: (userId: string) => ({ name: userId === "@alice:x" ? "Alice" : "Bob" }) }),
+const client = Object.assign(new EventEmitter(), {
+    getRoom: () => ({
+        getMember: (userId: string) => ({
+            name: userId === "@alice:x" ? "Alice" : "Bob",
+            getMxcAvatarUrl: () => undefined,
+        }),
+    }),
     getUser: () => null,
-} as unknown as MatrixClient;
+}) as unknown as MatrixClient & EventEmitter;
 
-const names = (userId: string): string => userId.slice(1, 2).toUpperCase();
+const person = (id: string): DirectSharePerson => ({
+    id,
+    name: id.slice(1, 2).toUpperCase(),
+    colour: "red",
+    presence: "online",
+});
 
 describe("cardState", () => {
     it("says what each transfer state means on the card", () => {
-        expect(cardState({ state: "sharing", peers: 2, rate: 5 }, names)).toEqual({
+        expect(cardState({ state: "sharing", to: [{ userId: "@bob:x", progress: 0.5 }], rate: 5 }, person)).toEqual({
             kind: "sharing",
-            downloading: 2,
+            to: [{ person: person("@bob:x"), progress: 0.5 }],
             rate: 5,
         });
-        expect(cardState({ state: "idle" }, names)).toEqual({ kind: "ready" });
-        expect(cardState({ state: "connecting", to: ["@bob:x"] }, names)).toEqual({ kind: "connecting", to: ["B"] });
+        expect(cardState({ state: "idle" }, person)).toEqual({ kind: "ready" });
+        expect(cardState({ state: "connecting", to: ["@bob:x"] }, person)).toEqual({ kind: "connecting", to: ["B"] });
         expect(
             cardState(
-                { state: "downloading", done: 1, rate: 2, eta: 3, sources: ["@alice:x"], localNetwork: true },
-                names,
+                { state: "downloading", done: 1, rate: 2, eta: 3, from: [{ userId: "@alice:x", bytes: 1 }] },
+                person,
             ),
-        ).toEqual({ kind: "downloading", done: 1, rate: 2, eta: 3, sources: ["A"], localNetwork: true });
-        expect(cardState({ state: "paused", done: 7 }, names)).toEqual({ kind: "paused", done: 7 });
-        expect(cardState({ state: "complete", peers: 1, rate: 0 }, names)).toEqual({ kind: "complete", uploading: 1 });
-        expect(cardState({ state: "failed", reason: "no_space", needed: 9 }, names)).toEqual({
+        ).toEqual({ kind: "downloading", done: 1, rate: 2, eta: 3, from: [{ id: "@alice:x", bytes: 1 }] });
+        expect(cardState({ state: "paused", done: 7 }, person)).toEqual({ kind: "paused", done: 7 });
+        expect(cardState({ state: "complete", peers: 1, rate: 0 }, person)).toEqual({ kind: "complete", uploading: 1 });
+        expect(cardState({ state: "failed", reason: "no_space", needed: 9 }, person)).toEqual({
             kind: "no_space",
             needed: 9,
             free: null,
         });
-        expect(cardState({ state: "failed", reason: "changed" }, names)).toEqual({ kind: "changed" });
-        expect(cardState({ state: "waiting" }, names)).toEqual({ kind: "waiting" });
+        expect(cardState({ state: "failed", reason: "changed" }, person)).toEqual({ kind: "changed" });
+        expect(cardState({ state: "waiting" }, person)).toEqual({ kind: "waiting" });
     });
 });
 
@@ -83,7 +103,8 @@ describe("DirectShareBodyViewModel", () => {
     let vm: DirectShareBodyViewModel | undefined;
 
     beforeEach(() => {
-        view = { status: { state: "idle" }, mine: false, helping: false, peopleWithIt: 2 };
+        view = { status: { state: "idle" }, mine: false, people: ["@alice:x", "@bob:x"] };
+        presence.current = "online";
         actions = {
             viewOf: vi.fn(() => view),
             download: vi.fn(async () => {}),
@@ -94,6 +115,7 @@ describe("DirectShareBodyViewModel", () => {
             open: vi.fn(async () => {}),
             showInFolder: vi.fn(async () => {}),
             stopSharing: vi.fn(),
+            lookUpPeople: vi.fn(async () => {}),
         };
         manager = Object.assign(new EventEmitter(), { ready: Promise.resolve() }, actions);
     });
@@ -121,8 +143,11 @@ describe("DirectShareBodyViewModel", () => {
             fileCount: 3,
             mine: false,
             sharerName: "Alice",
-            peopleWithIt: 2,
-            helping: false,
+            mimetype: undefined,
+            people: [
+                expect.objectContaining({ id: "@alice:x", name: "Alice", presence: "online" }),
+                expect.objectContaining({ id: "@bob:x", name: "Bob", presence: "online" }),
+            ],
             state: { kind: "ready" },
         });
     });
@@ -130,6 +155,63 @@ describe("DirectShareBodyViewModel", () => {
     it("tells the web app to open the desktop app", () => {
         expect(create(false).getSnapshot().state).toEqual({ kind: "unsupported" });
         expect(actions.viewOf).not.toHaveBeenCalled();
+        expect(actions.lookUpPeople).not.toHaveBeenCalled();
+    });
+
+    it("asks who has the files, once the message is really there", () => {
+        create();
+        expect(actions.lookUpPeople).toHaveBeenCalledWith(
+            expect.objectContaining({ id: "share" }),
+            "!room:x",
+            "$share",
+        );
+        vm!.dispose();
+        actions.lookUpPeople.mockClear();
+        const sending = makeEvent();
+        sending.event.event_id = "~!room:x:m1";
+        create(true, sending);
+        expect(actions.lookUpPeople).not.toHaveBeenCalled();
+    });
+
+    it("follows whether the people who have it are around", () => {
+        create();
+        presence.current = "offline";
+        /** Someone's first status, offline, which the SDK does not count as a change. */
+        const receiveFrom = (userId: string): void => {
+            const user = new User(userId);
+            for (const event of [UserEvent.Presence, UserEvent.LastPresenceTs]) {
+                user.on(event, (...args: unknown[]) => void client.emit(event, ...args));
+            }
+            user.setPresenceEvent(
+                new MatrixEvent({ type: "m.presence", sender: userId, content: { presence: "offline" } }),
+            );
+        };
+        receiveFrom("@carol:x");
+        expect(vm!.getSnapshot().people[0].presence).toBe("online");
+        receiveFrom("@alice:x");
+        expect(vm!.getSnapshot().people[0].presence).toBe("offline");
+    });
+
+    it("stops calling someone online for something they did long ago", () => {
+        vi.useFakeTimers();
+        const seenAt = Date.now() - 29 * 60_000;
+        const activity = Object.assign(new EventEmitter(), { getLastActive: () => seenAt });
+        Object.assign(AetherPresenceService.instance, { activity });
+        presence.source = "activity";
+        try {
+            create();
+            expect(vm!.getSnapshot().people[0].presence).toBe("online");
+            presence.current = "offline";
+            vi.advanceTimersByTime(59_000);
+            expect(vm!.getSnapshot().people[0].presence).toBe("online");
+            vi.advanceTimersByTime(2_000);
+            expect(vm!.getSnapshot().people[0].presence).toBe("unknown");
+            expect(vi.getTimerCount()).toBe(0);
+        } finally {
+            presence.source = "server";
+            Object.assign(AetherPresenceService.instance, { activity: undefined });
+            vi.useRealTimers();
+        }
     });
 
     it("shows an error for a share message it cannot read", () => {
@@ -180,6 +262,7 @@ describe("DirectShareBodyViewModel", () => {
         create();
         vm!.dispose();
         expect(manager.listenerCount(DirectShareEvent.Update)).toBe(0);
+        expect(client.listenerCount(UserEvent.LastPresenceTs)).toBe(0);
         vm = undefined;
     });
 });

@@ -89,8 +89,8 @@ export class PeerSession {
     public strikes = 0;
     public opened = false;
     public closed = false;
-    /** Whether the connection stays on the local network. */
-    public localNetwork = false;
+    /** Bytes of the files sent to the other side. */
+    public sentBytes = 0;
 
     public constructor(
         public readonly link: PeerLink,
@@ -112,10 +112,6 @@ export class PeerSession {
         this.link.send({ type: "hello", share: this.host.shareId, calm: this.host.calm() });
         this.sendPieces();
         this.updateCalm();
-        void this.link.isLocalNetwork().then((local) => {
-            this.localNetwork = local;
-            this.host.onSessionChange(this);
-        });
         this.host.onSessionChange(this);
     };
 
@@ -356,8 +352,11 @@ export class PeerSession {
                     if (this.closed) return;
                     this.link.send({ type: "piece", piece, offset, data });
                     this.sentWindow.push({ at: Date.now(), bytes: data.length });
+                    this.sentBytes += data.length;
                 }
                 if (this.uploads[0] === piece) this.uploads.shift();
+                // For the sharer's view of how far along it is.
+                this.host.onSessionChange(this);
             }
         } finally {
             this.uploading = false;

@@ -48,7 +48,7 @@ export interface TransferContext {
 
 /**
  * What people see about a share on this device:
- * - sharing: this device shares it; `peers` people are downloading from it now.
+ * - sharing: this device shares it; `to` are the people downloading from it now.
  * - stopped: this device stopped sharing it.
  * - changed: the files changed on this device after being shared, so they can no longer be shared.
  * - idle: not downloaded here; nothing is happening.
@@ -59,7 +59,12 @@ export interface TransferContext {
  * - failed: see `reason`.
  */
 export type TransferStatus =
-    | { state: "sharing"; peers: number; rate: number }
+    | {
+          state: "sharing";
+          /** How much of it each has, from 0 to 1. */
+          to: Array<{ userId: string; progress: number }>;
+          rate: number;
+      }
     | { state: "stopped" }
     | { state: "changed" }
     | { state: "idle" }
@@ -73,10 +78,8 @@ export type TransferStatus =
           rate: number;
           /** Seconds left, if the speed is known. */
           eta: number | null;
-          /** The people it comes from now. */
-          sources: string[];
-          /** Whether everything comes across the local network. */
-          localNetwork: boolean;
+          /** How many bytes came from each person, first come first. */
+          from: Array<{ userId: string; bytes: number }>;
       }
     | { state: "paused"; done: number }
     | { state: "checking" }
@@ -113,6 +116,8 @@ export type StoredTransfer = (
           status: "downloading" | "paused" | "complete";
           /** Whether this device helps share it once it has it. */
           help: boolean;
+          /** How many bytes came from each person, while it is not complete. */
+          from?: Record<string, number>;
       }
 ) & {
     /** The account and session it belongs to, so another sign-in on this computer leaves it alone. */
@@ -221,10 +226,20 @@ export abstract class Transfer implements SessionHost {
         return rate;
     }
 
-    protected uploadingPeers(): number {
-        let count = 0;
-        for (const session of this.sessions) if (session.isUploading) count++;
-        return count;
+    /** The people downloading from this device now, and how much of it each has, from 0 to 1. */
+    protected uploadingTo(): Array<{ userId: string; progress: number }> {
+        const people = new Map<string, number>();
+        for (const session of this.sessions) {
+            if (!session.isUploading) continue;
+            // Someone who does not help share it does not say which pieces they have, so count what was sent too.
+            const pieces = session.remotePieces;
+            const progress = Math.max(
+                pieces && pieces.length > 0 ? pieces.count / pieces.length : 0,
+                this.info.size > 0 ? Math.min(1, session.sentBytes / this.info.size) : 0,
+            );
+            people.set(session.peer.userId, Math.max(progress, people.get(session.peer.userId) ?? 0));
+        }
+        return [...people].map(([userId, progress]) => ({ userId, progress }));
     }
 
     /**
@@ -321,7 +336,7 @@ export class ShareTask extends Transfer {
 
     public get status(): TransferStatus {
         if (this.state !== "active") return { state: this.state };
-        return { state: "sharing", peers: this.uploadingPeers(), rate: this.uploadRate() };
+        return { state: "sharing", to: this.uploadingTo(), rate: this.uploadRate() };
     }
 
     public setEventId(eventId: string): void {
@@ -411,6 +426,8 @@ export class DownloadTask extends Transfer {
     /** Pieces received and checked, waiting to be written; written one after another. */
     private writing: Promise<void> = Promise.resolve();
     private finishing = false;
+    /** How many bytes came from each person. */
+    private readonly receivedFrom = new Map<string, number>();
 
     /**
      * @param sender - Who shared it.
@@ -441,6 +458,7 @@ export class DownloadTask extends Transfer {
         task.known = { manifest, bytes };
         const count = pieceCount(manifest.size, manifest.pieceSize);
         task.have = stored.status === "complete" ? PieceSet.full(count) : PieceSet.fromBase64(count, stored.pieces);
+        for (const [userId, received] of Object.entries(stored.from ?? {})) task.receivedFrom.set(userId, received);
         task.state = stored.status === "complete" ? "complete" : stored.status === "paused" ? "paused" : "idle";
         return task;
     }
@@ -879,6 +897,8 @@ export class DownloadTask extends Transfer {
                 return;
             }
             this.have.add(index);
+            const { userId } = session.peer;
+            this.receivedFrom.set(userId, (this.receivedFrom.get(userId) ?? 0) + bytes.length);
             for (const other of this.sessions) other.announce(index);
             this.saveSoon();
             if (this.have.complete) void this.finish();
@@ -934,7 +954,7 @@ export class DownloadTask extends Transfer {
         const now = Date.now();
         switch (this.state) {
             case "complete":
-                return { state: "complete", peers: this.uploadingPeers(), rate: this.uploadRate() };
+                return { state: "complete", peers: this.uploadingTo().length, rate: this.uploadRate() };
             case "checking":
                 return { state: "checking" };
             case "failed":
@@ -950,7 +970,6 @@ export class DownloadTask extends Transfer {
             const left = this.known.manifest.size - done;
             // Measured over the last few seconds, which keeps the time left steady.
             const rate = downloading.reduce((total, session) => total + session.downloadRate(now), 0);
-            const sources = [...new Set(downloading.filter((s) => s.downloadRate(now) > 0).map((s) => s.peer.userId))];
             // The speed climbs for the first moments of a download, so a time left from then would be far too long.
             const settled = downloading.some((session) => session.receivingFor(now) >= ETA_SETTLE_MS);
             return {
@@ -958,8 +977,7 @@ export class DownloadTask extends Transfer {
                 done,
                 rate,
                 eta: settled && rate > 1024 ? Math.ceil(left / rate) : null,
-                sources: sources.length > 0 ? sources : [...new Set(downloading.map((s) => s.peer.userId))],
-                localNetwork: downloading.every((session) => session.localNetwork),
+                from: [...this.receivedFrom].map(([userId, bytes]) => ({ userId, bytes })),
             };
         }
         const holders = [...this.holders.values()].filter((holder) => !holder.gone && !holder.banned);
@@ -997,6 +1015,7 @@ export class DownloadTask extends Transfer {
             pieces: this.have!.toBase64(),
             status: this.state === "complete" ? "complete" : this.state === "paused" ? "paused" : "downloading",
             help: this.help,
+            ...(this.state === "complete" ? {} : { from: Object.fromEntries(this.receivedFrom) }),
             owner: ownerOf(this.context.self),
         };
     }
