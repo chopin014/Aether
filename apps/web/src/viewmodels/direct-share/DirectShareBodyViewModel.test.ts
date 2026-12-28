@@ -242,6 +242,45 @@ describe("DirectShareBodyViewModel", () => {
         expect(askDirectShareConsent).toHaveBeenCalledWith({ mode: "download", sharerName: "Alice" });
     });
 
+    it("shows a video as its hint, then plays it, and falls back to a card if it cannot", () => {
+        const preview = {
+            image: "UklGRh4AAABXRUJQVlA4TBEAAAAvDwACAAdQlCIXpf+BiOh/AAA=",
+            width: 1920,
+            height: 1080,
+            duration: 72.5,
+        };
+        const event = makeEvent({
+            "msgtype": "io.aether.direct_share",
+            "body": "",
+            "io.aether.direct_share": { ...info, name: "clip.mp4", kind: "file", files: 1, preview },
+        });
+        const video = {
+            width: 1920,
+            height: 1080,
+            duration: 72.5,
+            poster: "data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvDwACAAdQlCIXpf+BiOh/AAA=",
+        };
+        create(false, event);
+        expect(vm!.getSnapshot().video).toEqual(video);
+        vm!.dispose();
+
+        create(true, event);
+        expect(vm!.getSnapshot().video).toEqual(video);
+        view = { ...view, status: { state: "complete", peers: 0, rate: 0 }, mediaUrl: "aether-media://x/1" };
+        manager.emit(DirectShareEvent.Update, "share");
+        expect(vm!.getSnapshot().video).toEqual({ ...video, src: "aether-media://x/1" });
+
+        vm!.videoFailed();
+        expect(vm!.getSnapshot().video).toBeUndefined();
+        manager.emit(DirectShareEvent.Update, "share");
+        expect(vm!.getSnapshot().video).toBeUndefined();
+        vm!.dispose();
+
+        // An older desktop app has no way to play it.
+        view = { ...view, mediaUrl: undefined };
+        expect(create(true, event).getSnapshot().video).toBeUndefined();
+    });
+
     it("passes the card's buttons on to the manager", () => {
         create();
         vm!.pause();

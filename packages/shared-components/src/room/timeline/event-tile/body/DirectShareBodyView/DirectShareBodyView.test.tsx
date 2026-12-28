@@ -21,6 +21,7 @@ class TestViewModel extends MockViewModel<DirectShareBodyViewSnapshot> implement
     public showInFolder = vi.fn();
     public stopSharing = vi.fn();
     public explain = vi.fn();
+    public videoFailed = vi.fn();
 }
 
 const GB = 1024 * 1024 * 1024;
@@ -226,5 +227,68 @@ describe("DirectShareBodyView", () => {
             "2 GB · Open Aether for desktop to download it",
         );
         expect(screen.queryByRole("button")).toBeNull();
+    });
+
+    describe("for a video", () => {
+        const video = { width: 1920, height: 1080, duration: 72.4, poster: "data:image/webp;base64,UklGRg==" };
+        const clip = { ...file, name: "clip.mp4", people: [ALICE, BOB], video };
+        const frame = (): HTMLElement => document.querySelector("img")!.parentElement!;
+
+        it("shows a hint of it, with the orbit over it, until it is here", () => {
+            const vm = renderCard({ kind: "ready" }, clip);
+
+            expect(document.querySelector("video")).toBeNull();
+            expect(document.querySelector("img")).toHaveAttribute("src", video.poster);
+            expect(screen.getByText("1:12")).toBeInTheDocument();
+            expect(screen.getByText("clip.mp4")).toBeInTheDocument();
+            expect(document.querySelector("[aria-live]")).toHaveTextContent("2 GB · 2 people have it");
+            fireEvent.click(screen.getByRole("button", { name: "Download" }));
+            expect(vm.download).toHaveBeenCalled();
+        });
+
+        it.each([
+            ["wide", 1920, 1080, 400, 225],
+            ["tall", 1080, 1920, 180, 320],
+            ["very tall", 100, 4000, 180, 320],
+            ["very wide", 4000, 100, 400, 120],
+            ["small", 64, 64, 320, 320],
+        ])("fits a %s video in the timeline", (_, width, height, shownWidth, shownHeight) => {
+            renderCard({ kind: "ready" }, { ...clip, video: { ...video, width, height } });
+            expect(frame().style.width).toBe(`${shownWidth}px`);
+            expect(frame().style.aspectRatio).toBe(`${shownWidth} / ${shownHeight}`);
+        });
+
+        it("plays where it is once downloaded, and can be shown in its folder", () => {
+            const vm = renderCard(
+                { kind: "complete", uploading: 0 },
+                { ...clip, video: { ...video, src: "data:video/mp4;base64,AAAA" } },
+            );
+
+            const player = document.querySelector("video")!;
+            expect(player.controls).toBe(true);
+            expect(player).toHaveAccessibleName("clip.mp4");
+            expect(screen.queryByText("1:12")).toBeNull();
+            fireEvent.click(screen.getByRole("button", { name: "Show in folder" }));
+            expect(vm.showInFolder).toHaveBeenCalled();
+
+            fireEvent.error(player);
+            expect(vm.videoFailed).toHaveBeenCalled();
+        });
+
+        it("lets the person sharing it watch it and stop", () => {
+            const vm = renderCard(
+                { kind: "sharing", to: [], rate: 0 },
+                { ...clip, mine: true, people: [], video: { ...video, src: "data:video/mp4;base64,AAAA" } },
+            );
+            expect(screen.queryByRole("button", { name: "Show in folder" })).toBeNull();
+            fireEvent.click(screen.getByRole("button", { name: "Stop sharing" }));
+            expect(vm.stopSharing).toHaveBeenCalled();
+        });
+
+        it("offers another try over the picture", () => {
+            const vm = renderCard({ kind: "error" }, clip);
+            fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+            expect(vm.retry).toHaveBeenCalled();
+        });
     });
 });

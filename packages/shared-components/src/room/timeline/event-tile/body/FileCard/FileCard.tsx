@@ -9,18 +9,21 @@ import styles from "./FileCard.module.css";
 /** What a card's second line says something about: a problem, a thing gone right, or neither. */
 export type FileCardTone = "neutral" | "good" | "warning" | "critical";
 
-export interface FileCardProps {
-    /** The file's name, or the folder's. */
-    name: string;
-    mimetype?: string;
-    folder?: boolean;
-    /** The line under the name. */
+export interface FileCardLineProps {
+    /** What it says. */
     status: ReactNode;
     /** Buttons that read as part of the line under the name; they stay when the line itself is cut short. */
     links?: ReactNode;
     tone?: FileCardTone;
     /** Whether the line changes many times a second, so assistive technology should not read each change out. */
     ticking?: boolean;
+}
+
+export interface FileCardProps extends FileCardLineProps {
+    /** The file's name, or the folder's. */
+    name: string;
+    mimetype?: string;
+    folder?: boolean;
     /** What is at the end of the card. */
     actions?: ReactNode;
     /** What is under the row, such as the first lines of the file. */
@@ -30,19 +33,26 @@ export interface FileCardProps {
     className?: string;
 }
 
+/** The line that says how a file is doing, under its name. */
+export function FileCardLine({ status, links, tone = "neutral", ticking }: FileCardLineProps): JSX.Element {
+    return (
+        <div className={styles.status} data-tone={tone} aria-live={ticking ? "off" : "polite"}>
+            <span className={styles.statusText}>{status}</span>
+            {links}
+        </div>
+    );
+}
+
 /** The frame every file in the timeline shares: its icon, its name, one line about it and what can be done with it. */
 export function FileCard({
     name,
     mimetype,
     folder,
-    status,
-    links,
-    tone = "neutral",
-    ticking,
     actions,
     children,
     quiet,
     className,
+    ...line
 }: FileCardProps): JSX.Element {
     return (
         <div className={classNames(styles.card, className)} data-quiet={quiet || undefined}>
@@ -50,10 +60,7 @@ export function FileCard({
                 <FileSheet name={name} mimetype={mimetype} folder={folder} />
                 <div className={styles.titles}>
                     <FileName name={name} />
-                    <div className={styles.status} data-tone={tone} aria-live={ticking ? "off" : "polite"}>
-                        <span className={styles.statusText}>{status}</span>
-                        {links}
-                    </div>
+                    <FileCardLine {...line} />
                 </div>
                 {actions && <div className={styles.actions}>{actions}</div>}
             </div>

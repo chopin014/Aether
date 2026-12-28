@@ -62,6 +62,7 @@ import { setupHomeserverFetch } from "./homeserver-fetch.js";
 import { warmHomeserverConnection } from "./homeserver-preconnect.js";
 import { setupSiteView } from "./site-view.js";
 import { setupDirectShare } from "./direct-share.js";
+import { MEDIA_SCHEME } from "./direct-share-media.js";
 import { handleWindowClose, revealMainWindow } from "./window-close.js";
 import { showAtStartup, WindowReveal } from "./window-reveal.js";
 import { type RendererRecovery, setupRendererRecovery } from "./renderer-recovery.js";
@@ -158,6 +159,11 @@ protocol.registerSchemesAsPrivileged([
             // megabytes of JavaScript again before anything is drawn.
             codeCache: true,
         },
+    },
+    {
+        // Streamed, so that a video can start, and be moved through, without being read whole.
+        scheme: MEDIA_SCHEME,
+        privileges: { standard: true, secure: true, stream: true },
     },
 ]);
 

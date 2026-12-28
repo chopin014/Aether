@@ -227,6 +227,7 @@ contextBridge.exposeInMainWorld("electron", {
         open: (id: string) => ipcRenderer.invoke("aether:direct-share-open", id),
         freeSpace: () => ipcRenderer.invoke("aether:direct-share-free-space"),
         keepAwake: () => ipcRenderer.invoke("aether:direct-share-keep-awake"),
+        mediaUrl: (id: string) => `aether-media://direct-share/${id}`,
     } satisfies DirectShareApi,
 
     // Homeserver requests without a CORS preflight before each one; see homeserver-fetch.ts.

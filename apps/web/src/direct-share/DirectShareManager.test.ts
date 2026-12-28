@@ -5,6 +5,7 @@
 import { EventEmitter } from "events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ClientEvent, type MatrixClient, MatrixEvent, RoomEvent } from "matrix-js-sdk/src/matrix";
+import { sleep } from "matrix-js-sdk/src/utils";
 import { type DirectShareApi, type DirectShareBundle } from "shared-types";
 
 import { DirectShareEvent, DirectShareManager } from "./DirectShareManager";
@@ -158,6 +159,62 @@ describe("DirectShareManager", () => {
         expect(JSON.parse(vi.mocked(api.setState).mock.calls.at(-1)![1])).toEqual(
             expect.objectContaining({ role: "share", eventId: "$share", owner: `${ME} MYDEVICE` }),
         );
+    });
+
+    it("says where a single file that is here can be played, while it is shared", async () => {
+        api.mediaUrl = (id: string) => `aether-media://direct-share/${id}`;
+        const preview = { image: "UklGRh4AAABXRUJQVlA4TBEAAAAvDwACAAdQlCIXpf+BiOh/AAA=", width: 16, height: 9 };
+        manager.start(client);
+        await manager.ready;
+        const send = (kind: "file" | "folder", hint: Promise<typeof preview>): Promise<string | null> =>
+            manager.share(
+                { ...bundle, kind },
+                ROOM,
+                null,
+                () => {},
+                () => {},
+                () => false,
+                { preview: hint },
+            );
+        await send("file", Promise.resolve(preview));
+        expect(sharedInfo().preview).toEqual(preview);
+        const info = sharedInfo();
+        expect(manager.viewOf(info, "$share", ME).mediaUrl).toBe("aether-media://direct-share/bundle");
+        manager.stopSharing(info.id);
+        expect(manager.viewOf(info, "$share", ME).mediaUrl).toBeUndefined();
+
+        // A hint that could not be made does not hold the files back.
+        vi.mocked(client.sendMessage).mockClear();
+        await send("file", Promise.reject(new Error("no frame")));
+        expect(sharedInfo().preview).toBeUndefined();
+        vi.mocked(client.sendMessage).mockClear();
+        await send("folder", Promise.resolve(preview));
+        expect(sharedInfo().preview).toBeUndefined();
+        expect(manager.viewOf(sharedInfo(), "$share", ME).mediaUrl).toBeUndefined();
+    });
+
+    it("sends nothing when the person cancels while the hint of a video is made", async () => {
+        manager.start(client);
+        await manager.ready;
+        let cancelled = false;
+        const hint = Promise.withResolvers<undefined>();
+        const sending = manager.share(
+            { ...bundle, kind: "file" },
+            ROOM,
+            null,
+            () => {},
+            () => {},
+            () => cancelled,
+            { preview: hint.promise },
+        );
+        // Long enough for the files to have been checked.
+        await vi.waitFor(() => expect(api.hash).toHaveBeenCalled());
+        await sleep(20);
+        cancelled = true;
+        hint.resolve(undefined);
+        expect(await sending).toBeNull();
+        expect(client.sendMessage).not.toHaveBeenCalled();
+        expect(api.remove).toHaveBeenCalledWith("bundle");
     });
 
     it("forgets the files when the person cancelled while they were checked", async () => {
