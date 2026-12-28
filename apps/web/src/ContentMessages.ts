@@ -65,6 +65,7 @@ import { blobIsAnimated } from "./utils/Image.ts";
 import { PosthogAnalytics } from "./PosthogAnalytics.ts";
 import { cacheUploadedMedia } from "./utils/UploadedMediaCache";
 import { DirectShareManager } from "./direct-share/DirectShareManager";
+import { makeVideoPreview } from "./direct-share/videoPreview";
 import { askDirectShareConsent, confirmDirectShareSend } from "./components/views/direct-share/DirectShareDialog";
 
 // scraped out of a macOS hidpi (5660ppm) screenshot png
@@ -623,14 +624,14 @@ export default class ContentMessages {
                 matrixClient,
             );
         }
-        for (const { bundle, mimetype } of directBundles) {
+        for (const { bundle, file } of directBundles) {
             const loopPromiseBefore = promBefore;
             promBefore = doMaybeLocalRoomAction(
                 roomId,
                 (actualRoomId) =>
                     this.sendDirectShare(
                         bundle,
-                        mimetype,
+                        file,
                         actualRoomId,
                         relation,
                         matrixClient,
@@ -872,7 +873,7 @@ export default class ContentMessages {
         files: File[],
         config: IMediaConfig,
         reviewed: boolean,
-    ): Promise<Array<{ bundle: DirectShareBundle; mimetype?: string }>> {
+    ): Promise<Array<{ bundle: DirectShareBundle; file: File }>> {
         const manager = DirectShareManager.instance;
         let bundles: Array<DirectShareBundle | null>;
         try {
@@ -881,9 +882,7 @@ export default class ContentMessages {
             logger.warn("Could not read the files to share directly", error);
             bundles = [];
         }
-        const ready = bundles.flatMap((bundle, i) =>
-            bundle ? [{ bundle, mimetype: files[i].type || undefined }] : [],
-        );
+        const ready = bundles.flatMap((bundle, i) => (bundle ? [{ bundle, file: files[i] }] : []));
         if (ready.length < files.length) {
             const missing = files.filter((_, i) => !bundles[i]).map((file) => file.name);
             Modal.createDialog(ErrorDialog, {
@@ -986,10 +985,13 @@ export default class ContentMessages {
         }
     }
 
-    /** Shares files straight from this computer, showing their check in the upload bar. */
+    /**
+     * Shares files straight from this computer, showing their check in the upload bar.
+     * @param file - The file as the page has it, if a single file was dropped or picked.
+     */
     private async sendDirectShare(
         bundle: DirectShareBundle,
-        mimetype: string | undefined,
+        file: File | undefined,
         roomId: string,
         relation: IEventRelation | undefined,
         matrixClient: MatrixClient,
@@ -1015,7 +1017,11 @@ export default class ContentMessages {
                     dis.dispatch<UploadProgressPayload>({ action: Action.UploadProgress, upload });
                 },
                 () => upload.cancelled,
-                { mimetype, before: promBefore },
+                {
+                    mimetype: file?.type || undefined,
+                    before: promBefore,
+                    preview: file && bundle.kind === "file" ? makeVideoPreview(file) : undefined,
+                },
             );
             if (eventId) {
                 dis.dispatch<UploadFinishedPayload>({ action: Action.UploadFinished, upload });

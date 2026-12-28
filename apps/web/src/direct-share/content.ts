@@ -19,6 +19,23 @@ export const DIRECT_SHARE_HAVE_EVENT_TYPE = "io.aether.direct_share.have";
 /** The encrypted to-device messages that set up the direct connections; see {@link DirectShareSignal}. */
 export const DIRECT_SHARE_SIGNAL_TYPE = "io.aether.direct_share.signal";
 
+/**
+ * A hint of what a video shows, small enough to travel in the message itself, so that nothing about it is kept on a
+ * homeserver. Clients that do not know it ignore it.
+ */
+export interface DirectSharePreview {
+    /** One frame, a few dozen pixels across, as base64 WebP. It is meant to be shown blurred. */
+    image: string;
+    /** The size of the video itself, in pixels. */
+    width: number;
+    height: number;
+    /** How long it is, in seconds. */
+    duration?: number;
+}
+
+/** The longest {@link DirectSharePreview.image} there may be; more would weigh on everyone who opens the room. */
+export const MAX_PREVIEW_LENGTH = 4096;
+
 /** What a direct share message shares. */
 export interface DirectShareInfo {
     /** The version of the format. */
@@ -38,6 +55,8 @@ export interface DirectShareInfo {
     device_id: string;
     /** The file's MIME type, if a single file and known. */
     mimetype?: string;
+    /** For a single video. */
+    preview?: DirectSharePreview;
 }
 
 /** The content of a {@link DIRECT_SHARE_HAVE_EVENT_TYPE} event. */
@@ -49,6 +68,16 @@ export interface DirectShareHaveContent {
 
 function isPositiveInteger(value: unknown): value is number {
     return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function parsePreview(preview: Partial<DirectSharePreview> | undefined): DirectSharePreview | undefined {
+    if (!preview || typeof preview !== "object") return undefined;
+    const { image, width, height, duration } = preview;
+    if (typeof image !== "string" || image.length > MAX_PREVIEW_LENGTH) return undefined;
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(image)) return undefined;
+    if (!isPositiveInteger(width) || !isPositiveInteger(height) || width === 0 || height === 0) return undefined;
+    const known = typeof duration === "number" && Number.isFinite(duration) && duration >= 0;
+    return { image, width, height, ...(known ? { duration } : {}) };
 }
 
 /**
@@ -66,6 +95,7 @@ export function parseDirectShare(content: IContent | undefined): DirectShareInfo
     if (info.kind === "file" && info.files !== 1) return null;
     if (typeof info.manifest !== "string" || info.manifest.length < 40 || info.manifest.length > 64) return null;
     if (typeof info.device_id !== "string" || info.device_id.length === 0) return null;
+    const preview = info.kind === "file" ? parsePreview(info.preview) : undefined;
     return {
         v: 1,
         id: info.id,
@@ -76,6 +106,7 @@ export function parseDirectShare(content: IContent | undefined): DirectShareInfo
         manifest: info.manifest,
         device_id: info.device_id,
         mimetype: typeof info.mimetype === "string" ? info.mimetype : undefined,
+        ...(preview ? { preview } : {}),
     };
 }
 

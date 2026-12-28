@@ -160,6 +160,38 @@ describe("DirectShareManager", () => {
         );
     });
 
+    it("says where a single file that is here can be played, while it is shared", async () => {
+        api.mediaUrl = (id: string) => `aether-media://direct-share/${id}`;
+        const preview = { image: "UklGRg==", width: 16, height: 9 };
+        manager.start(client);
+        await manager.ready;
+        const send = (kind: "file" | "folder", hint: Promise<typeof preview>): Promise<string | null> =>
+            manager.share(
+                { ...bundle, kind },
+                ROOM,
+                null,
+                () => {},
+                () => {},
+                () => false,
+                { preview: hint },
+            );
+        await send("file", Promise.resolve(preview));
+        expect(sharedInfo().preview).toEqual(preview);
+        const info = sharedInfo();
+        expect(manager.viewOf(info, "$share", ME).mediaUrl).toBe("aether-media://direct-share/bundle");
+        manager.stopSharing(info.id);
+        expect(manager.viewOf(info, "$share", ME).mediaUrl).toBeUndefined();
+
+        // A hint that could not be made does not hold the files back.
+        vi.mocked(client.sendMessage).mockClear();
+        await send("file", Promise.reject(new Error("no frame")));
+        expect(sharedInfo().preview).toBeUndefined();
+        vi.mocked(client.sendMessage).mockClear();
+        await send("folder", Promise.resolve(preview));
+        expect(sharedInfo().preview).toBeUndefined();
+        expect(manager.viewOf(sharedInfo(), "$share", ME).mediaUrl).toBeUndefined();
+    });
+
     it("forgets the files when the person cancelled while they were checked", async () => {
         manager.start(client);
         const result = await manager.share(

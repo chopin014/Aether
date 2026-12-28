@@ -42,6 +42,25 @@ describe("direct share content", () => {
         expect(parseDirectShare({ msgtype: "m.text", body: "hi" })).toBeNull();
     });
 
+    it("keeps the hint of a video only when it is what it should be", () => {
+        const clip: DirectShareInfo = { ...info, kind: "file", files: 1 };
+        const preview = { image: "UklGRg==", width: 1920, height: 1080, duration: 72.5 };
+        const previewOf = (change: Record<string, unknown>, base = clip): unknown => {
+            const content = makeDirectShareContent({ ...base, preview: { ...preview, ...change } as never });
+            // Whatever it holds, the files can still be downloaded.
+            const parsed = parseDirectShare(content);
+            expect(parsed).not.toBeNull();
+            return parsed!.preview;
+        };
+        expect(previewOf({})).toEqual(preview);
+        expect(previewOf({ duration: "long" })).toEqual({ image: "UklGRg==", width: 1920, height: 1080 });
+        expect(previewOf({}, info)).toBeUndefined();
+        expect(previewOf({ image: 'x"onerror="' })).toBeUndefined();
+        expect(previewOf({ image: "A".repeat(5000) })).toBeUndefined();
+        expect(previewOf({ width: 0 })).toBeUndefined();
+        expect(previewOf({ height: -5 })).toBeUndefined();
+    });
+
     it("writes sizes for people", () => {
         expect(plainSize(512)).toBe("512 bytes");
         expect(plainSize(9_500_000)).toBe("9.5 MB");

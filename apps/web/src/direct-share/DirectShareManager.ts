@@ -23,6 +23,7 @@ import {
     DIRECT_SHARE_MSGTYPE,
     type DirectShareHaveContent,
     type DirectShareInfo,
+    type DirectSharePreview,
     makeDirectShareContent,
     parseDirectShare,
 } from "./content";
@@ -86,6 +87,8 @@ export interface DirectShareView {
     status: TransferStatus;
     /** Whether this device shares it (it was shared from here). */
     mine: boolean;
+    /** Where it can be played from, once a single file is all here. Only means something for videos. */
+    mediaUrl?: string;
     /** The user IDs of everyone else who has it: the sharer, then those whose devices say so. */
     people: string[];
 }
@@ -299,6 +302,7 @@ export class DirectShareManager extends TypedEventEmitter<DirectShareEvent, Hand
         return {
             status: task?.status ?? (mine ? { state: "stopped" } : { state: "idle" }),
             mine,
+            mediaUrl: this.mediaUrlOf(task),
             people: [...new Set([...(sender && !mine ? [sender] : []), ...people])],
         };
     }
@@ -350,7 +354,11 @@ export class DirectShareManager extends TypedEventEmitter<DirectShareEvent, Hand
         decorate: (content: IContent) => void,
         onProgress: (done: number, total: number) => void,
         isCancelled: () => boolean,
-        { mimetype, before }: { mimetype?: string; before?: Promise<unknown> } = {},
+        {
+            mimetype,
+            before,
+            preview,
+        }: { mimetype?: string; before?: Promise<unknown>; preview?: Promise<DirectSharePreview | undefined> } = {},
     ): Promise<string | null> {
         const client = this.client!;
         const pieceSize = pieceSizeFor(bundle.size);
@@ -382,6 +390,7 @@ export class DirectShareManager extends TypedEventEmitter<DirectShareEvent, Hand
             hashes,
         };
         const bytes = encodeManifest(manifest);
+        const shown = bundle.kind === "file" ? await preview?.catch(() => undefined) : undefined;
         const info: DirectShareInfo = {
             v: 1,
             id: secureRandomString(24),
@@ -392,6 +401,7 @@ export class DirectShareManager extends TypedEventEmitter<DirectShareEvent, Hand
             manifest: await manifestDigest(bytes),
             device_id: client.getDeviceId()!,
             ...(bundle.kind === "file" && mimetype ? { mimetype } : {}),
+            ...(shown ? { preview: shown } : {}),
         };
         // Ready before the message goes out: someone may ask for the files the moment they see it.
         const task = new ShareTask(this.context, info, roomId, undefined, bundle, { manifest, bytes });
@@ -408,6 +418,12 @@ export class DirectShareManager extends TypedEventEmitter<DirectShareEvent, Hand
             void this.api.remove(bundle.id).catch(() => {});
             throw error;
         }
+    }
+
+    private mediaUrlOf(task: Transfer | undefined): string | undefined {
+        const { bundle } = task ?? {};
+        const here = task instanceof DownloadTask ? task.isComplete : task?.status.state === "sharing";
+        return here && bundle?.kind === "file" ? this.api.mediaUrl?.(bundle.id) : undefined;
     }
 
     /** Stops sharing files shared from this device. */
