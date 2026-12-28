@@ -18,6 +18,7 @@ import React, {
 } from "react";
 import {
     EventStatus,
+    EventType,
     type MatrixEvent,
     MatrixEventEvent,
     type Relations,
@@ -113,6 +114,7 @@ import { TileErrorViewModel } from "../../../viewmodels/message-body/TileErrorVi
 import { useSettingValue } from "../../../hooks/useSettings";
 import { resolveRoomMemberProfile, roomMemberToMemberInfo } from "../../../hooks/room/useRoomMemberProfile";
 import { EventTileE2eViewModel } from "../../../viewmodels/room/timeline/event-tile/EventTileE2eViewModel";
+import { isSlicedRoomSwitch } from "../../../performance/SlicedRoomSwitch";
 import { shouldHighlightEventTile } from "../../../viewmodels/room/timeline/event-tile/EventTileHighlightState";
 import { shouldHideEventTile } from "../../../viewmodels/room/timeline/event-tile/EventTileVisibilityState";
 import { UnreadNotificationBadgeViewModel } from "../../../viewmodels/room/notification-badge/UnreadNotificationBadgeViewModel";
@@ -321,6 +323,8 @@ export class UnwrappedEventTile extends React.Component<EventTileProps, IState> 
     declare public context: EventTileContextValue;
 
     private readonly id = uniqueId();
+    /** Whether the tile has started watching its event's encryption; see {@link watchesEncryption}. */
+    private watchingEncryption = false;
     private staleHoverCheckActive = false;
 
     public constructor(props: EventTileProps, context: EventTileContextValue) {
@@ -388,21 +392,47 @@ export class UnwrappedEventTile extends React.Component<EventTileProps, IState> 
         });
     }
 
+    /**
+     * Whether the tile watches its event's encryption: always, unless room switches are split into shorter tasks, which
+     * leaves it out for an event sent in the clear in a room known to be unencrypted. Such an event shows no padlock,
+     * and is neither decrypted nor reported as failing to decrypt. Once the room or the event is encrypted, the tile
+     * watches it from its next update on.
+     */
+    private get watchesEncryption(): boolean {
+        if (!isSlicedRoomSwitch()) return true;
+        const event = this.props.mxEvent;
+        return (
+            this.context.isRoomEncrypted !== false ||
+            event.isEncrypted() ||
+            event.getWireType() === EventType.RoomMessageEncrypted
+        );
+    }
+
+    /** Start watching the event's encryption, once; see {@link watchesEncryption}. */
+    private startWatchingEncryption(): void {
+        if (this.watchingEncryption) return;
+        this.watchingEncryption = true;
+        this.e2eViewModel.start();
+        if (!this.props.forExport) {
+            this.props.mxEvent.on(MatrixEventEvent.Decrypted, this.onDecrypted);
+            DecryptionFailureTracker.instance.addVisibleEvent(this.props.mxEvent);
+        }
+        void MatrixClientPeg.safeGet().decryptEventIfNeeded(this.props.mxEvent);
+    }
+
     public componentDidMount(): void {
         this.suppressReadReceiptAnimation = false;
         this.e2eViewModelSubscription = this.e2eViewModel.subscribe(() => {
             this.forceUpdate();
         });
-        this.e2eViewModel.start();
+        if (this.watchesEncryption) this.startWatchingEncryption();
         this.unreadNotificationBadgeViewModelSubscription = this.unreadNotificationBadgeViewModel?.subscribe(() => {
             this.forceUpdate();
         });
 
         const client = MatrixClientPeg.safeGet();
         if (!this.props.forExport) {
-            this.props.mxEvent.on(MatrixEventEvent.Decrypted, this.onDecrypted);
             this.props.mxEvent.on(MatrixEventEvent.Replaced, this.onReplaced);
-            DecryptionFailureTracker.instance.addVisibleEvent(this.props.mxEvent);
             if (this.props.showReactions) {
                 this.props.mxEvent.on(MatrixEventEvent.RelationsCreated, this.onReactionsCreated);
             }
@@ -414,8 +444,6 @@ export class UnwrappedEventTile extends React.Component<EventTileProps, IState> 
         }
 
         this.props.mxEvent.on(ThreadEvent.Update, this.updateThread);
-
-        void client.decryptEventIfNeeded(this.props.mxEvent);
 
         const room = client.getRoom(this.props.mxEvent.getRoomId());
         room?.on(ThreadEvent.New, this.onNewThread);
@@ -466,6 +494,8 @@ export class UnwrappedEventTile extends React.Component<EventTileProps, IState> 
         } else if (prevState.interaction.hover && !this.state.interaction.hover) {
             this.stopStaleHoverCheck();
         }
+
+        if (!this.watchingEncryption && this.watchesEncryption) this.startWatchingEncryption();
 
         // If we're not listening for receipts and expect to be, register a listener.
         if (!this.isListeningForReceipts && this.receiptState.shouldListenForReceipts) {

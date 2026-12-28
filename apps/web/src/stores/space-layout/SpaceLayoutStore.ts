@@ -60,6 +60,8 @@ export class SpaceLayoutStore extends TypedEventEmitter<SpaceLayoutStoreEvent, E
     private readonly hideMutedEchoes = new Map<string, boolean>();
     /** Which client the edits belong to, changing whenever another client takes over. */
     private generation = 0;
+    /** The Spaces whose state changed and whose change is told once the state arriving with it is in place. */
+    private readonly changed = new Set<string>();
 
     /** Follow a client's state and account data. Safe to call again with the same client. */
     public watch(client: MatrixClient): void {
@@ -70,6 +72,7 @@ export class SpaceLayoutStore extends TypedEventEmitter<SpaceLayoutStoreEvent, E
         this.client?.off(RoomEvent.AccountData, this.onAccountData);
         this.echoes.clear();
         this.hideMutedEchoes.clear();
+        this.changed.clear();
         this.client = client;
         client.on(RoomStateEvent.Events, this.onStateEvent);
         client.on(RoomEvent.AccountData, this.onAccountData);
@@ -188,8 +191,23 @@ export class SpaceLayoutStore extends TypedEventEmitter<SpaceLayoutStoreEvent, E
         }
         // Before then, remember what arrived, to tell once the request finishes whether ours came and went.
         echo?.seen.add(event.getId()!);
-        this.emit(SpaceLayoutStoreEvent.Changed, spaceId);
+        this.tellSoon(spaceId);
     };
+
+    /**
+     * Tell of a Space's change once for all the state that arrives at once: a Space arrives with an event for each of
+     * its channels, and laying them all out again for each takes the square of their number.
+     */
+    private tellSoon(spaceId: string): void {
+        if (this.changed.size === 0) {
+            queueMicrotask(() => {
+                const spaces = [...this.changed];
+                this.changed.clear();
+                for (const id of spaces) this.emit(SpaceLayoutStoreEvent.Changed, id);
+            });
+        }
+        this.changed.add(spaceId);
+    }
 
     private readonly onAccountData = (event: MatrixEvent, room: Room): void => {
         if (event.getType() !== SPACE_SIDEBAR_ACCOUNT_DATA_TYPE) return;

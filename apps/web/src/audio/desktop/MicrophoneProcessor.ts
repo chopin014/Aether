@@ -394,12 +394,15 @@ export class MicrophoneProcessor implements ElementCallMicrophoneProcessor {
                 | { level: number; open: boolean; threshold: number | null }
                 | { denoiser: DenoiserStatus }
                 | { inputSilent: boolean }
+                | { denoiserRestarted: true }
                 | { ready: true };
             this.hasDenoiser = prepared ? prepared.denoiser : denoiserModule !== undefined;
             this.processor.port.onmessage = (event: MessageEvent<Report>): void => {
                 if (generation !== this.generation) return;
                 if ("denoiser" in event.data) this.reportDenoiser(event.data.denoiser);
-                else if ("inputSilent" in event.data) {
+                else if ("denoiserRestarted" in event.data) {
+                    logger.warn("Noise suppression produced invalid audio and was restarted");
+                } else if ("inputSilent" in event.data) {
                     this.inputSilent = event.data.inputSilent;
                     this.updateInputProblem();
                 } else if ("level" in event.data)

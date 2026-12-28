@@ -8,7 +8,15 @@ Please see LICENSE files in the repository root for full details.
 
 // @vitest-environment happy-dom
 
-import { EventType, type IContent, type MatrixClient, MatrixEvent, Room, User } from "matrix-js-sdk/src/matrix";
+import {
+    EventType,
+    type IContent,
+    type IStateEventWithRoomId,
+    type MatrixClient,
+    MatrixEvent,
+    Room,
+    User,
+} from "matrix-js-sdk/src/matrix";
 import { KnownMembership } from "matrix-js-sdk/src/types";
 import { vi, describe, it, expect, beforeEach, afterEach } from "vitest";
 import { stubClient, TestSDKContext } from "test-utils";
@@ -188,6 +196,58 @@ describe("MemberListStore", () => {
             expect(getUser).toHaveBeenCalledTimes(2);
             expect(presence).toHaveBeenCalledOnce();
             expect(room.loadMembersIfNeeded).toHaveBeenCalledOnce();
+        });
+
+        describe("the known list", () => {
+            const memberEvent = (userId: string, membership: string, displayname?: string): IStateEventWithRoomId => ({
+                type: EventType.RoomMember,
+                state_key: userId,
+                sender: userId,
+                room_id: roomId,
+                event_id: `$saved-${userId}`,
+                origin_server_ts: 0,
+                content: { membership, displayname },
+            });
+
+            beforeEach(() => {
+                vi.mocked(room.loadMembersIfNeeded).mockReturnValue(new Promise(() => {}));
+                client.getEventMapper = () => (event) => new MatrixEvent(event);
+                client.store.getOutOfBandMembers = vi.fn().mockResolvedValue(null);
+            });
+
+            it("is what the room has when that is everyone", async () => {
+                addMember(room, bob, KnownMembership.Invite);
+                room.currentState.setJoinedMemberCount(1);
+                room.currentState.setInvitedMemberCount(1);
+                expect(await store.loadKnownMemberList(roomId)).toEqual({
+                    joined: [room.getMember(alice)],
+                    invited: [room.getMember(bob)],
+                });
+                expect(client.store.getOutOfBandMembers).not.toHaveBeenCalled();
+                expect(room.loadMembersIfNeeded).not.toHaveBeenCalled();
+            });
+
+            it("adds the members saved in an earlier session, without giving them to the room", async () => {
+                setPowerLevels(room, { users: { [charlie]: 50 } });
+                addMember(room, bob, KnownMembership.Leave);
+                room.currentState.setJoinedMemberCount(2);
+                vi.mocked(client.store.getOutOfBandMembers).mockResolvedValue([
+                    memberEvent(charlie, KnownMembership.Join, "Charlie"),
+                    memberEvent(bob, KnownMembership.Join),
+                ]);
+                const known = await store.loadKnownMemberList(roomId);
+                expect(known!.joined.map((m) => [m.userId, m.name, m.powerLevel])).toEqual([
+                    [charlie, "Charlie", 50],
+                    [alice, alice, 0],
+                ]);
+                expect(room.getMember(charlie)).toBeNull();
+            });
+
+            it("is nothing when members are missing and none are saved", async () => {
+                room.currentState.setJoinedMemberCount(2);
+                expect(await store.loadKnownMemberList(roomId)).toBeUndefined();
+                expect(await store.loadKnownMemberList("!idontexist:bar")).toBeUndefined();
+            });
         });
 
         it("retries storage-backed member hydration after a failed attempt", async () => {

@@ -1,4 +1,4 @@
-import React from "react";
+import React, { type JSX } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@test-utils";
 import userEvent from "@testing-library/user-event";
@@ -163,6 +163,49 @@ describe("DesktopFullProfileView", () => {
         render(<DesktopFullProfileView vm={makeVm()} />);
         await userEvent.click(screen.getByRole("tab", { name: "Activity" }));
         expect(screen.getByText("Robin isn't doing anything right now")).toBeVisible();
+    });
+
+    it("keeps the activity and games slots mounted out of sight so they can report what they hold", () => {
+        const activityProbe = vi.fn();
+        const gamesProbe = vi.fn();
+        const Probe = ({ onMount }: { onMount: () => void }): JSX.Element => {
+            React.useEffect(onMount, [onMount]);
+            return <span>probe</span>;
+        };
+        render(
+            <DesktopFullProfileView
+                vm={makeVm()}
+                activitySlot={<Probe onMount={activityProbe} />}
+                gamesSlot={<Probe onMount={gamesProbe} />}
+            />,
+        );
+        expect(activityProbe).toHaveBeenCalled();
+        expect(gamesProbe).toHaveBeenCalled();
+        expect(screen.queryByRole("tab", { name: "Board" })).toBeNull();
+    });
+
+    it("offers the board for games alone and opens on it", () => {
+        render(
+            <DesktopFullProfileView
+                vm={makeVm()}
+                hasGamesSlotContent
+                gamesSlot={<section aria-label="Favourite game">Hades</section>}
+            />,
+        );
+        expect(screen.getByRole("tab", { name: "Board", selected: true })).toBeVisible();
+        expect(screen.getByRole("region", { name: "Favourite game" })).toBeVisible();
+    });
+
+    it("shows what a playing person is doing even when it is not a voice call", async () => {
+        render(
+            <DesktopFullProfileView
+                vm={makeVm()}
+                hasActivitySlotContent
+                activitySlot={<section aria-label="Playing">Factorio</section>}
+            />,
+        );
+        await userEvent.click(screen.getByRole("tab", { name: "Activity" }));
+        expect(screen.getByRole("region", { name: "Playing" })).toBeVisible();
     });
 
     it("sets the presence dot on the edge of the avatar, as Discord does", () => {

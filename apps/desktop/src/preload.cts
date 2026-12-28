@@ -11,6 +11,8 @@ Please see LICENSE files in the repository root for full details.
 import { ipcRenderer, contextBridge, webUtils, type IpcRendererEvent } from "electron";
 import type { ConfigOptions } from "./config.js" with { "resolution-mode": "import" };
 import type {
+    DesktopActivitiesApi,
+    DesktopActivitiesState,
     DesktopAudioApi,
     DirectShareApi,
     DesktopAudioPacket,
@@ -55,6 +57,7 @@ const CHANNELS = [
     "userAccessToken",
     "homeserverUrl",
     "serverSupportedVersions",
+    "mediaSession",
     "showToast",
 ];
 
@@ -98,6 +101,10 @@ contextBridge.exposeInMainWorld("electron", {
     },
     async getSettingValue(settingName: string): Promise<any> {
         return ipcRenderer.invoke("getSettingValue", settingName);
+    },
+    /** Tell the host the app drew its first screen, so it can show the window. */
+    appContentShown(): void {
+        ipcRenderer.send("app-content-shown");
     },
 
     desktopAudio:
@@ -159,6 +166,21 @@ contextBridge.exposeInMainWorld("electron", {
         },
     } satisfies SiteViewApi,
 
+    activities: {
+        configure: (config) => ipcRenderer.invoke("aether:activities-configure", config),
+        getState: () => ipcRenderer.invoke("aether:activities-get-state"),
+        onState: (listener) => {
+            const handler = (_event: IpcRendererEvent, state: DesktopActivitiesState): void => listener(state);
+            ipcRenderer.on("aether:activities-state", handler);
+            return () => ipcRenderer.removeListener("aether:activities-state", handler);
+        },
+        searchGames: (query, limit) => ipcRenderer.invoke("aether:activities-search", query, limit),
+        gameIcon: (game) => ipcRenderer.invoke("aether:activities-icon", game),
+        gameCover: (game) => ipcRenderer.invoke("aether:activities-cover", game),
+        prepareStream: (pid) => ipcRenderer.invoke("aether:activities-prepare-stream", pid),
+        cancelStream: () => ipcRenderer.invoke("aether:activities-cancel-stream"),
+    } satisfies DesktopActivitiesApi,
+
     globalShortcuts: {
         configure: (configuration: ShortcutConfiguration): Promise<ShortcutResult> =>
             ipcRenderer.invoke("aether:configure-global-shortcuts", configuration),
@@ -204,6 +226,7 @@ contextBridge.exposeInMainWorld("electron", {
         showInFolder: (id: string) => ipcRenderer.invoke("aether:direct-share-show", id),
         open: (id: string) => ipcRenderer.invoke("aether:direct-share-open", id),
         freeSpace: () => ipcRenderer.invoke("aether:direct-share-free-space"),
+        keepAwake: () => ipcRenderer.invoke("aether:direct-share-keep-awake"),
     } satisfies DirectShareApi,
 
     // Homeserver requests without a CORS preflight before each one; see homeserver-fetch.ts.

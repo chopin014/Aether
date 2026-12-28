@@ -18,6 +18,7 @@ import { useFeatureEnabled } from "../../../../hooks/useSettings";
 import { _t } from "../../../../languageHandler";
 import { useDesktopMemberListViewModel } from "../../../../viewmodels/memberlist/useDesktopMemberListViewModel";
 import { isMemberHeading, type DesktopMemberListItem } from "../../../../viewmodels/memberlist/desktopMemberGroups";
+import { MemberListActivitySection } from "../../activities/MemberListActivitySection";
 
 interface IProps {
     roomId: string;
@@ -41,6 +42,7 @@ const MemberListView: React.FC<IProps> = (props: IProps) => {
     const vm = useMemberListViewModel(props.roomId);
     const { isPresenceEnabled, memberCount } = vm;
     const desktopShell = useFeatureEnabled("feature_desktop_shell");
+    const activities = useFeatureEnabled("feature_activities");
     const items = useDesktopMemberListViewModel(props.roomId, vm, desktopShell);
     const { memberPositions, offlineItems } = useMemo(() => {
         const positions = new Map<MemberListItem, number>();
@@ -143,6 +145,7 @@ const MemberListView: React.FC<IProps> = (props: IProps) => {
                     </Form.Root>
                 )}
                 {desktopShell && vm.isLoading && <span role="status">{_t("common|loading")}</span>}
+                {desktopShell && activities && <MemberListActivitySection roomId={props.roomId} />}
                 <FlatVirtualizedList
                     items={items}
                     getItemComponent={getItemComponent}

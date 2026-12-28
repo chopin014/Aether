@@ -1,7 +1,26 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { access, constants, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { MATRIX_SCHEME } from "./matrix-uri.js";
+
+const run = promisify(execFile);
+
+/**
+ * Register the sign-in scheme directly, even if the desktop has not indexed the launcher yet.
+ * xdg-settings can mistake the quotes around an AppImage path for part of the executable name.
+ */
+export async function registerLinuxSignInHandler(protocol: string, desktopName: string): Promise<void> {
+    const mime = `x-scheme-handler/${protocol}`;
+    const options = { timeout: 5000 };
+    try {
+        await run("gio", ["mime", mime, desktopName], options);
+    } catch {
+        // Minimal desktops may only have xdg-utils installed.
+        await run("xdg-mime", ["default", desktopName, mime], options);
+    }
+}
 
 /** Key marking desktop entries that Aether wrote for itself and may rewrite. */
 const MANAGED_KEY = "X-Aether-AppImage";

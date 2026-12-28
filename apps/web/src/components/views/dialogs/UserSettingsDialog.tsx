@@ -26,6 +26,7 @@ import BlockIcon from "@vector-im/compound-design-tokens/assets/web/icons/block"
 import HelpIcon from "@vector-im/compound-design-tokens/assets/web/icons/help";
 import DownloadIcon from "@vector-im/compound-design-tokens/assets/web/icons/download";
 import SignOutIcon from "@vector-im/compound-design-tokens/assets/web/icons/sign-out";
+import VisibilityOffIcon from "@vector-im/compound-design-tokens/assets/web/icons/visibility-off";
 import {
     SettingsSidebarHeaderView,
     ToastContext,
@@ -33,6 +34,7 @@ import {
     useCreateAutoDisposedViewModel,
     desktopVoiceVideoSectionId,
     type DesktopVoiceVideoSection,
+    GameControllerIcon,
 } from "@element-hq/web-shared-components";
 
 import TabbedView, { Tab, type TabAnchor, useActiveTabWithDefault } from "../../structures/TabbedView";
@@ -62,6 +64,8 @@ import { useSettingValue } from "../../../hooks/useSettings";
 import { NoChange, useEventEmitterAsyncState, type AsyncStateCallbackResult } from "../../../hooks/useEventEmitter";
 import { EncryptionUserSettingsTab, type State } from "../settings/tabs/user/EncryptionUserSettingsTab";
 import { DesktopUpdatesSettings } from "../settings/tabs/user/DesktopUpdatesSettings";
+import { ActivityPrivacySettings } from "../settings/tabs/user/ActivityPrivacySettings";
+import { RegisteredGamesSettings } from "../settings/tabs/user/RegisteredGamesSettings";
 import { SettingsSidebarHeaderViewModel } from "../../../viewmodels/settings/SettingsSidebarHeaderViewModel";
 import { OwnProfileStore } from "../../../stores/OwnProfileStore";
 import { useMatrixClientContext } from "../../../contexts/MatrixClientContext";
@@ -121,6 +125,10 @@ function titleForTabID(tabId: UserTab): React.ReactNode {
             return _t("setting|help_about|dialog_title", undefined, subs);
         case UserTab.Updates:
             return _t("desktop|updates|nav_title");
+        case UserTab.ActivityPrivacy:
+            return _t("activities|settings_privacy_title");
+        case UserTab.RegisteredGames:
+            return _t("activities|settings_games_title");
     }
 }
 
@@ -182,6 +190,14 @@ const PAGE_TEXT: Partial<Record<UserTab, { description: TranslationKey; keywords
         description: _td("settings|pages|help_description"),
         keywords: _td("settings|pages|help_keywords"),
     },
+    [UserTab.ActivityPrivacy]: {
+        description: _td("activities|settings_privacy_description"),
+        keywords: _td("activities|settings_privacy_keywords"),
+    },
+    [UserTab.RegisteredGames]: {
+        description: _td("activities|settings_games_description"),
+        keywords: _td("activities|settings_games_keywords"),
+    },
 };
 
 /** Lower-case text without accents, so "senha" finds "Senha" and "video" finds "vídeo". */
@@ -238,6 +254,7 @@ export default function UserSettingsDialog(props: IProps): JSX.Element {
     const voipEnabled = useSettingValue(UIFeature.Voip);
     const mjolnirEnabled = useSettingValue("feature_mjolnir");
     const desktopShell = useSettingValue("feature_desktop_shell");
+    const activitiesEnabled = useSettingValue("feature_activities");
     // store these props in state as changing tabs back and forth should clear them
     const [showMsc4108QrCode, setShowMsc4108QrCode] = useState(props.showMsc4108QrCode);
     const [initialEncryptionState, setInitialEncryptionState] = useState(props.initialEncryptionState);
@@ -323,6 +340,15 @@ export default function UserSettingsDialog(props: IProps): JSX.Element {
             <SessionManagerTab showMsc4108QrCode={showMsc4108QrCode} />,
             accountGroup,
         );
+        if (activitiesEnabled) {
+            add(
+                UserTab.ActivityPrivacy,
+                _td("activities|settings_privacy_title"),
+                <VisibilityOffIcon />,
+                <ActivityPrivacySettings />,
+                accountGroup,
+            );
+        }
         if (mjolnirEnabled) {
             add(
                 UserTab.Mjolnir,
@@ -354,6 +380,15 @@ export default function UserSettingsDialog(props: IProps): JSX.Element {
                 "UserSettingsVoiceVideo",
                 undefined,
                 desktopShell ? VOICE_VIDEO_ANCHORS : undefined,
+            );
+        }
+        if (activitiesEnabled) {
+            add(
+                UserTab.RegisteredGames,
+                _td("activities|settings_games_title"),
+                <GameControllerIcon />,
+                <RegisteredGamesSettings />,
+                appGroup,
             );
         }
         add(

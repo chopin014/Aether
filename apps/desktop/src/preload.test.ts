@@ -82,6 +82,12 @@ describe("preload x509 ipc", () => {
         expect(ipcRenderer.send).toHaveBeenCalledWith("aether:update-state", state);
     });
 
+    it("tells the host when the app drew its first screen", () => {
+        const api = exposed.get("electron") as { appContentShown: () => void };
+        api.appContentShown();
+        expect(ipcRenderer.send).toHaveBeenCalledWith("app-content-shown");
+    });
+
     it("calls getUserCertificate correctly", async () => {
         const result = { ok: true, data: "certificate" };
         invoke.mockResolvedValueOnce(result);

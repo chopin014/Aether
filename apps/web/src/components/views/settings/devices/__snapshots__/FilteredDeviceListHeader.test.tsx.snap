@@ -23,7 +23,6 @@ exports[`<FilteredDeviceListHeader /> > renders correctly when all devices are s
             >
               <input
                 aria-label="Deselect all"
-                aria-labelledby="react-use-id-1"
                 checked=""
                 class="_input"
                 data-testid="device-select-all-checkbox"
@@ -89,7 +88,6 @@ exports[`<FilteredDeviceListHeader /> > renders correctly when no devices are se
             >
               <input
                 aria-label="Select all"
-                aria-labelledby="react-use-id-1"
                 class="_input"
                 data-testid="device-select-all-checkbox"
                 id="device-select-all-checkbox"

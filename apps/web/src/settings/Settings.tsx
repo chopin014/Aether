@@ -38,6 +38,7 @@ import { ImageSize } from "./enums/ImageSize";
 import { MetaSpace } from "../stores/spaces";
 import SdkConfig from "../SdkConfig";
 import SlidingSyncController from "./controllers/SlidingSyncController";
+import { SlidingSyncResumeController } from "./controllers/SlidingSyncResumeController";
 import { FontWatcher } from "./watchers/FontWatcher";
 import ServerSupportUnstableFeatureController from "./controllers/ServerSupportUnstableFeatureController";
 import { WatchManager } from "./WatchManager";
@@ -199,6 +200,7 @@ export interface Settings {
     // We can't use the following type because of `feature_sliding_sync_proxy_url` & `feature_hidebold` being in the namespace incorrectly
     // [settingName: `feature_${string}`]: IFeature;
     "feature_desktop_shell": IFeature;
+    "feature_activities": IFeature;
     "feature_video_rooms": IFeature;
     [Features.NotificationSettings2]: IFeature;
     "feature_msc3531_hide_messages_pending_moderation": IFeature;
@@ -210,6 +212,7 @@ export interface Settings {
     "feature_jump_to_date": IFeature;
     "feature_sliding_sync": IBaseSetting<boolean>;
     "feature_simplified_sliding_sync": IFeature;
+    "feature_sliding_sync_resume": IFeature;
     "feature_element_call_video_rooms": IFeature;
     "feature_element_call_react": IFeature;
     "feature_matrixrtc_slots": IFeature;
@@ -219,7 +222,9 @@ export interface Settings {
     "feature_pdf_viewer": IFeature;
     "feature_retention": IFeature;
     "feature_new_timeline": IFeature;
+    "feature_open_on_press": IFeature;
     "feature_retained_room_timeline": IFeature;
+    "feature_sliced_room_switch": IFeature;
     "feature_ask_to_join": IFeature;
     "feature_notifications": IFeature;
     "feature_msc4362_encrypted_state_events": IFeature;
@@ -274,6 +279,10 @@ export interface Settings {
     "custom_themes": IBaseSetting<CustomTheme[]>;
     "desktopColorTheme": IBaseSetting<ColorThemeSetting>;
     "desktopMessageGroupSpacing": IBaseSetting<number>;
+    "Activities.memberListCollapsed": IBaseSetting<boolean>;
+    "Activities.memberListHiddenEverywhere": IBaseSetting<boolean>;
+    "Activities.memberListHiddenSpaces": IBaseSetting<string[]>;
+    "Activities.activeNowHiddenUsers": IBaseSetting<string[]>;
     "use_system_theme": IBaseSetting<boolean>;
     "useBundledEmojiFont": IBaseSetting<boolean>;
     "useSystemFont": IBaseSetting<boolean>;
@@ -359,6 +368,13 @@ export interface Settings {
     "desktopVoiceSoundToggles": IBaseSetting<Record<string, boolean>>;
     "desktopMicrophoneVolume": IBaseSetting<number>;
     "desktopSpeakerVolume": IBaseSetting<number>;
+    "desktopLetOthersPlay": IBaseSetting<boolean | null>;
+    "desktopScreenShareQuality": IBaseSetting<{
+        resolutionHeight: number | null;
+        frameRate: number;
+        maxBitrate: number | null;
+        includeSystemAudio: boolean;
+    } | null>;
     "desktopVoiceUserPreferences": IBaseSetting<Record<string, VoiceUserPreference>>;
     "desktopInputProfile": IBaseSetting<"voice_isolation" | "studio" | "custom">;
     "desktopAnsMigrated": IBaseSetting<boolean>;
@@ -416,6 +432,18 @@ export const SETTINGS: Settings & { test_setting: IBaseSetting<string> } = {
         supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS_WITH_CONFIG,
         default: false,
         controller: new ReloadOnChangeController(),
+    },
+
+    "feature_activities": {
+        isFeature: true,
+        labsGroup: LabGroup.Profile,
+        displayName: _td("labs|activities"),
+        description: _td("labs|activities_description"),
+        // On for everyone: people choose what they share in the activity privacy settings. The config wins over a
+        // value saved on the device, so a deployment can still turn the whole feature off.
+        supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS_WITH_CONFIG_PRIORITISED,
+        supportedLevelsAreOrdered: true,
+        default: true,
     },
 
     "feature_video_rooms": {
@@ -589,6 +617,17 @@ export const SETTINGS: Settings & { test_setting: IBaseSetting<string> } = {
         default: true,
         controller: new SlidingSyncController(),
     },
+    "feature_sliding_sync_resume": {
+        isFeature: true,
+        labsGroup: LabGroup.Developer,
+        // This device only: whether a saved position can be continued depends on this device's own storage.
+        supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS,
+        displayName: _td("labs|sliding_sync_resume"),
+        description: _td("labs|sliding_sync_resume_description"),
+        // Only used while sliding sync is, and where the saved position can be trusted: see ResumeSession.isEligible.
+        default: true,
+        controller: new SlidingSyncResumeController(),
+    },
     "feature_element_call_video_rooms": {
         isFeature: true,
         labsGroup: LabGroup.VoiceAndVideo,
@@ -659,6 +698,20 @@ export const SETTINGS: Settings & { test_setting: IBaseSetting<string> } = {
         default: true,
         controller: new ReloadOnChangeController(),
     },
+    "feature_open_on_press": {
+        // A deployment's config.json wins over the choice saved on the device, so it can turn it off.
+        supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS_WITH_CONFIG_PRIORITISED,
+        supportedLevelsAreOrdered: true,
+        labsGroup: LabGroup.Ui,
+        displayName: _td("labs|open_on_press"),
+        description: _td("labs|open_on_press_description"),
+        isFeature: true,
+        // On by default: opening a channel as the mouse button goes down, as Discord does, saves the time the button
+        // is held, which is longer than the rest of a switch to a visited channel.
+        default: true,
+        // Rows read it as they are built, so a change takes effect on reload rather than leaving some rows behind.
+        controller: new ReloadOnChangeController(),
+    },
     "feature_retained_room_timeline": {
         // A deployment's config.json wins over the choice saved on the device, so it can turn the experiment off.
         supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS_WITH_CONFIG_PRIORITISED,
@@ -670,6 +723,18 @@ export const SETTINGS: Settings & { test_setting: IBaseSetting<string> } = {
         default: false,
         // The room view chooses how to draw its timeline as it mounts, so a change takes effect on reload. It works only
         // with the new timeline.
+        controller: [new ReloadOnChangeController(), new RequiresSettingsController(["feature_new_timeline"])],
+    },
+    "feature_sliced_room_switch": {
+        // A deployment's config.json wins over the choice saved on the device, so it can turn the experiment off.
+        supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS_WITH_CONFIG_PRIORITISED,
+        supportedLevelsAreOrdered: true,
+        labsGroup: LabGroup.Ui,
+        displayName: _td("labs|sliced_room_switch"),
+        description: _td("labs|sliced_room_switch_description"),
+        isFeature: true,
+        default: false,
+        // Read as a room opens, which spans several components: a reload keeps them in step.
         controller: [new ReloadOnChangeController(), new RequiresSettingsController(["feature_new_timeline"])],
     },
     // Covers every document viewer, not only PDFs. The key predates the Markdown viewer and is kept so
@@ -1008,6 +1073,23 @@ export const SETTINGS: Settings & { test_setting: IBaseSetting<string> } = {
     "desktopMessageGroupSpacing": {
         supportedLevels: LEVELS_ACCOUNT_SETTINGS,
         default: 16,
+    },
+    // How the viewer arranged other people's activity. Kept on this device only: it is about what they see here.
+    "Activities.memberListCollapsed": {
+        supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS,
+        default: true,
+    },
+    "Activities.memberListHiddenEverywhere": {
+        supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS,
+        default: false,
+    },
+    "Activities.memberListHiddenSpaces": {
+        supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS,
+        default: [],
+    },
+    "Activities.activeNowHiddenUsers": {
+        supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS,
+        default: [],
     },
     "use_system_theme": {
         supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS,
@@ -1472,6 +1554,16 @@ export const SETTINGS: Settings & { test_setting: IBaseSetting<string> } = {
     "desktopSpeakerVolume": {
         supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS,
         default: 100,
+    },
+    // Whether screen shares let people in the call play and use this computer; null follows the size of the call.
+    "desktopLetOthersPlay": {
+        supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS,
+        default: null,
+    },
+    // The last screen share quality and sound choice on this device; null until one is made.
+    "desktopScreenShareQuality": {
+        supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS,
+        default: null,
     },
     // How each person is played in calls on this device, by Matrix user ID: their volume and what is muted.
     "desktopVoiceUserPreferences": {

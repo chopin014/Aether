@@ -98,11 +98,15 @@ export default {
                 "src/preload.cts!",
                 // Started as a separate process by seshat.ts with utilityProcess.fork.
                 "src/seshat-host.ts!",
+                // Started as a separate process by activities/setupActivities.ts with utilityProcess.fork.
+                "src/activities/activities-host.ts!",
                 "electron-builder.ts!",
                 "scripts/**",
             ],
             project: ["**/*.{js,ts,pcss}"],
             ignoreBinaries: [
+                // GIO is a Linux system tool used by the sign-in callback integration test.
+                "gio",
                 // Used by the fetch-package script (optional)
                 "gpg",
                 // System tools the Linux NVENC driver build uses to patch and compile native code.
@@ -133,6 +137,8 @@ export default {
         },
         ".": {
             entry: ["scripts/**", "docs/**"],
+            // Standalone experiments: their scripts run by hand and are not part of the app.
+            ignore: ["experiments/**"],
         },
     },
     ignoreDependencies: [

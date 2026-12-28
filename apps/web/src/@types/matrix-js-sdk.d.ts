@@ -21,6 +21,7 @@ import type { PublishedVoiceStateContent } from "../utils/call/publishedVoiceSta
 import type { VoiceMoveContent } from "../utils/call/voiceMove";
 import type { ServerVoiceMuteContent } from "../utils/call/serverVoiceMute";
 import type { MemberNickContent, ServerNicknamesContent } from "../utils/serverNickname";
+import type { ActivitySettingsContent } from "../activities/MatrixActivitySource";
 
 // Extend Matrix JS SDK types via Typescript declaration merging to support unspecced event fields and types
 declare module "matrix-js-sdk/src/@types/state_events" {
@@ -112,6 +113,8 @@ declare module "matrix-js-sdk/src/types" {
     export interface AccountDataEvents {
         // The user's per-server nicknames, see utils/serverNickname.ts
         "io.aether.server_nicknames": ServerNicknamesContent;
+        // The user's activity sharing choices, see activities/MatrixActivitySource.ts
+        "io.aether.activity_settings": ActivitySettingsContent;
         // Emoji and sticker packs, read defensively by stores/image-packs/imagePackEvents.ts
         "m.image_pack.rooms": { rooms?: Record<string, Record<string, object>> };
         "im.ponies.emote_rooms": { rooms?: Record<string, Record<string, object>> };

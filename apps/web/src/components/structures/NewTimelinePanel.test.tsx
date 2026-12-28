@@ -32,6 +32,7 @@ import { SDKContext } from "../../contexts/SDKContext";
 import * as roomEntry from "../../performance/RoomEntryReady";
 import * as roomSwitch from "../../performance/RoomSwitchPerformance";
 import DMRoomMap from "../../utils/DMRoomMap";
+import { FirstScreen } from "../../performance/FirstScreen";
 
 // The room's introduction has its own tests and needs the whole room view around it.
 vi.mock("../views/rooms/NewRoomIntro", () => ({
@@ -160,9 +161,11 @@ vi.mock("../../viewmodels/room/timeline/RoomTimelineViewModel", () => ({
 
 // EventTile pulls in a large tree that isn't what these tests are about; record
 // what the row asked for instead.
-const { tileProps, tileMounts } = vi.hoisted(() => ({
+const { tileProps, tileMounts, unmountChecks } = vi.hoisted(() => ({
     tileProps: { current: [] as Record<string, unknown>[] },
     tileMounts: { current: 0 },
+    /** What each tile's `checkUnmounting` said as the tile was removed, as a receipt avatar asks it then. */
+    unmountChecks: { current: [] as (boolean | undefined)[] },
 }));
 
 vi.mock("../views/rooms/LegacyEventTileAdapter", () => ({
@@ -171,6 +174,13 @@ vi.mock("../views/rooms/LegacyEventTileAdapter", () => ({
         React.useEffect(() => {
             tileMounts.current++;
         }, []);
+        const checkUnmounting = props.checkUnmounting as (() => boolean) | undefined;
+        React.useLayoutEffect(
+            () => () => {
+                unmountChecks.current.push(checkUnmounting?.());
+            },
+            [checkUnmounting],
+        );
         return <div data-testid="event-row" />;
     },
 }));
@@ -209,6 +219,7 @@ describe("<NewTimelinePanel />", () => {
         vi.restoreAllMocks();
         tileProps.current = [];
         tileMounts.current = 0;
+        unmountChecks.current = [];
         rowsRendered.current = [];
         vmState.setRows([]);
         for (const spy of [
@@ -451,6 +462,23 @@ describe("<NewTimelinePanel />", () => {
         expect(mark).toHaveBeenCalledWith("painted", ROOM_ID);
     });
 
+    it("tells the app's first screen when the room shows messages, and not while it only loads", async () => {
+        const firstScreen = new FirstScreen(() => {});
+        vi.spyOn(FirstScreen, "instance", "get").mockReturnValue(firstScreen);
+        const partDrawn = vi.spyOn(firstScreen, "partDrawn");
+        const nextFrame = (): Promise<number> => new Promise((resolve) => requestAnimationFrame(resolve));
+
+        withItems([{ kind: "loading", key: "loading" } as TimelineItem]);
+        renderPanel().unmount();
+        await nextFrame();
+        expect(partDrawn).not.toHaveBeenCalled();
+
+        withItems([eventRow(event)]);
+        renderPanel();
+        await nextFrame();
+        expect(partDrawn).toHaveBeenCalledExactlyOnceWith("room");
+    });
+
     it("notifies its first paint again for a new visit to the room while it is still shown", () => {
         const ready = vi.spyOn(roomEntry, "notifyRoomEntryReady");
         withItems([eventRow(event)]);
@@ -514,6 +542,17 @@ describe("<NewTimelinePanel />", () => {
 
         expect(screen.getByTestId("event-row")).toBeInTheDocument();
         expect(tileProps.current[0].mxEvent).toBe(event);
+    });
+
+    it("tells its tiles when the whole timeline is being removed, so receipt avatars skip measuring themselves", () => {
+        withItems([eventRow(event)]);
+        const { unmount } = renderPanel();
+        const checkUnmounting = tileProps.current.at(-1)?.checkUnmounting as () => boolean;
+        expect(checkUnmounting()).toBe(false);
+
+        unmount();
+
+        expect(unmountChecks.current).toEqual([true]);
     });
 
     it("keeps a message's tile as its id changes from the one it was sent with to the server's", () => {

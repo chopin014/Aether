@@ -37,6 +37,13 @@ import {
     type ProfileNameStyle,
     type ProfileTheme,
 } from "../ProfileAppearance";
+import {
+    type DesktopProfileEditorGame,
+    type DesktopProfileEditorGameList,
+    type DesktopProfileEditorGames,
+    ProfileGamesEditor,
+    type ProfileGamesEditorActions,
+} from "./ProfileGamesEditor";
 import styles from "./DesktopProfileEditorView.module.css";
 
 const DECORATION_LABELS: Record<ProfileDecorationId, TranslationKey> = {
@@ -138,7 +145,7 @@ export interface DesktopProfileEditorBoardItem {
 }
 
 /** What the editor's fields currently hold. Saved only when the person asks. */
-export interface DesktopProfileEditorDraft {
+export interface DesktopProfileEditorDraft extends DesktopProfileEditorGames {
     displayName: string;
     pronouns: string;
     bio: string;
@@ -185,10 +192,18 @@ export interface DesktopProfileEditorViewSnapshot {
     tooLarge: boolean;
     maxLinks: number;
     maxBoardItems: number;
+    /** How many games each list holds. */
+    maxGames: number;
+    maxRotation: number;
+    maxWantToPlay: number;
+    /** Games matching the last search in a game picker. */
+    gameResults: DesktopProfileEditorGame[];
+    /** The picker that searched last. */
+    gameSearchList?: DesktopProfileEditorGameList;
 }
 
 /** What the editor can ask for. */
-export interface DesktopProfileEditorViewActions {
+export interface DesktopProfileEditorViewActions extends ProfileGamesEditorActions {
     update(this: void, patch: Partial<DesktopProfileEditorDraft>): void;
     chooseAvatar(this: void, file: File): void;
     removeAvatar(this: void): void;
@@ -856,6 +871,19 @@ export function DesktopProfileEditorView({ vm }: DesktopProfileEditorViewProps):
                                 />
                             </div>
                         )}
+                    </Section>
+                    <Section title={_t("desktop|profile_editor|games")} hint={_t("desktop|profile_editor|games_hint")}>
+                        <ProfileGamesEditor
+                            vm={vm}
+                            draft={draft}
+                            results={snapshot.gameResults}
+                            resultsFor={snapshot.gameSearchList}
+                            max={{
+                                rotation: snapshot.maxRotation,
+                                liked: snapshot.maxGames,
+                                want: snapshot.maxWantToPlay,
+                            }}
+                        />
                     </Section>
                 </div>
 

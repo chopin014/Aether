@@ -6,6 +6,7 @@ import { type PeerLink, type PeerLinkCloseReason } from "./PeerLink";
 import { PieceSet } from "./PieceSet";
 import { type SignalSender } from "./Signaling";
 import { type Frame, MAX_FRAME_DATA } from "./wire";
+import { clearSteadyTimer, setSteadyInterval, setSteadyTimeout, type SteadyTimer } from "../utils/steadyTimers";
 
 const logger = rootLogger.getChild("DirectShare");
 
@@ -80,7 +81,7 @@ export class PeerSession {
     private uploading = false;
     private readonly pacer = new Pacer();
     private remoteCalm = false;
-    private pingTimer: ReturnType<typeof setInterval> | undefined;
+    private pingTimer: SteadyTimer | undefined;
     /** Bytes received recently, for the download speed. */
     private receivedWindow: Array<{ at: number; bytes: number }> = [];
     private sentWindow: Array<{ at: number; bytes: number }> = [];
@@ -120,7 +121,7 @@ export class PeerSession {
 
     private readonly onClose = (reason: PeerLinkCloseReason): void => {
         this.closed = true;
-        clearInterval(this.pingTimer);
+        clearSteadyTimer(this.pingTimer);
         this.uploads.length = 0;
         this.host.onClose(this, reason);
     };
@@ -327,7 +328,7 @@ export class PeerSession {
     private async uploadLoop(): Promise<void> {
         if (this.uploading) return;
         this.uploading = true;
-        this.pingTimer ??= setInterval(() => {
+        this.pingTimer ??= setSteadyInterval(() => {
             if (this.isUploading) this.link.send({ type: "ping", time: performance.now() });
         }, PING_INTERVAL_MS);
         try {
@@ -372,7 +373,8 @@ export class PeerSession {
         for (;;) {
             const wait = this.pacer.delayFor(bytes, performance.now());
             if (wait === 0 || this.closed) return;
-            await new Promise((resolve) => setTimeout(resolve, wait));
+            // Not the page's timers: a hidden window would send one small burst a second.
+            await new Promise<void>((resolve) => setSteadyTimeout(resolve, wait));
         }
     }
 

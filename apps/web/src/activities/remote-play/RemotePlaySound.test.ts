@@ -81,6 +81,32 @@ describe("RemotePlaySound", () => {
         expect(audio.setSinkId).toHaveBeenLastCalledWith("headset");
     });
 
+    it("follows the speaker volume, as voices do", () => {
+        sound.setLevel({ volume: 0.8, muted: false });
+        sound.play(stream);
+        settings.desktopSpeakerVolume = 50;
+        watchers.get("desktopSpeakerVolume")!();
+        expect(audio.volume).toBeCloseTo(0.4);
+        // Louder speakers still play at most full.
+        settings.desktopSpeakerVolume = 200;
+        watchers.get("desktopSpeakerVolume")!();
+        expect(audio.volume).toBe(1);
+    });
+
+    it("goes silent while the server deafens this person", () => {
+        let serverDeafened = false;
+        sound.dispose();
+        sound = new RemotePlaySound(() => serverDeafened);
+        sound.play(stream);
+        expect(audio.muted).toBe(false);
+        serverDeafened = true;
+        sound.refresh();
+        expect(audio.muted).toBe(true);
+        serverDeafened = false;
+        sound.refresh();
+        expect(audio.muted).toBe(false);
+    });
+
     it("stops when the sound goes, and stops watching settings once disposed", () => {
         sound.play(stream);
         sound.play(null);

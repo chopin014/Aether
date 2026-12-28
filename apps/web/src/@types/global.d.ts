@@ -11,9 +11,17 @@ import "matrix-js-sdk/src/@types/global"; // load matrix-js-sdk's type extension
 
 import type { ModuleLoader, X509Api } from "@element-hq/element-web-module-api";
 import type { logger } from "matrix-js-sdk/src/logger";
-import type { DesktopAudioApi, DirectShareApi, HomeserverFetchApi, RemotePlayPadApi, SiteViewApi } from "shared-types";
+import type {
+    DesktopActivitiesApi,
+    DesktopAudioApi,
+    DirectShareApi,
+    HomeserverFetchApi,
+    RemotePlayPadApi,
+    SiteViewApi,
+} from "shared-types";
 import type ContentMessages from "../ContentMessages";
 import { type IMatrixClientPeg } from "../MatrixClientPeg";
+import { type SlidingSyncManager } from "../SlidingSyncManager";
 import type ToastStore from "../stores/ToastStore";
 import { type DeviceListener } from "../device-listener";
 import { type PlatformPeg } from "../PlatformPeg";
@@ -21,6 +29,7 @@ import { type IntegrationManagers } from "../integrations/IntegrationManagers";
 import { type ModalManager } from "../Modal";
 import type SettingsStore from "../settings/SettingsStore";
 import type UserActivity from "../UserActivity";
+import type { ActivityDevtools } from "../activities/presence/currentActivitySource";
 import { type ModalWidgetStore } from "../stores/ModalWidgetStore";
 import { type EventIndexPeg } from "../indexing/EventIndexPeg";
 import { type VoiceRecordingStore } from "../stores/VoiceRecordingStore";
@@ -63,6 +72,7 @@ type ElectronChannel =
     | "userAccessToken"
     | "homeserverUrl"
     | "serverSupportedVersions"
+    | "mediaSession"
     | "showToast";
 
 declare global {
@@ -81,6 +91,7 @@ declare global {
         mxLoginWithAccessToken: (hsUrl: string, accessToken: string) => Promise<void>;
         mxDispatcher: MatrixDispatcher;
         mxMatrixClientPeg: IMatrixClientPeg;
+        mxSlidingSyncManager: SlidingSyncManager;
         mxReactSdkConfig: DeepReadonly<IConfigOptions>;
 
         // https://docs.microsoft.com/en-us/previous-versions/hh772328(v=vs.85)
@@ -97,6 +108,7 @@ declare global {
         singletonModalManager: ModalManager;
         mxSettingsStore: SettingsStore;
         mxUserActivity: UserActivity;
+        mxActivities?: ActivityDevtools;
         mxModalWidgetStore: ModalWidgetStore;
         mxVoiceRecordingStore: VoiceRecordingStore;
         mxEventIndexPeg: EventIndexPeg;
@@ -123,6 +135,8 @@ declare global {
 
     interface Electron {
         desktopAudio?: DesktopAudioApi;
+        /** Game detection, Rich Presence and music on the desktop host. */
+        activities?: DesktopActivitiesApi;
         globalShortcuts?: GlobalShortcutApi;
         /** The embedded browser for watching websites together. */
         siteView?: SiteViewApi;
@@ -144,6 +158,8 @@ declare global {
         // Settings
         setSettingValue(settingName: string, value: any): Promise<void>;
         getSettingValue(settingName: string): Promise<any>;
+        /** Tells the desktop host the app drew its first screen, so it can show its window. */
+        appContentShown?: () => void;
         // X.509 hardware key IPC
         x509?: X509Api;
         // Homeserver requests without a CORS preflight before each one

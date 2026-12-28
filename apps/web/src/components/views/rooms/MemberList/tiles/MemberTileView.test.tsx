@@ -29,6 +29,9 @@ import SettingsStore from "../../../../../settings/SettingsStore";
 import MatrixClientContext from "../../../../../contexts/MatrixClientContext";
 import { VoiceActivityIndex } from "../../../../../profile/voiceActivity";
 import { type MergedPresence } from "../../../../../presence/mergedPresence";
+import { setActivitySource } from "../../../../../activities/presence/currentActivitySource";
+import { InMemoryActivitySource } from "../../../../../activities/presence/InMemoryActivitySource";
+import { ActivityKind } from "../../../../../activities/presence/UserActivity";
 
 // Null, as with the desktop shell off, unless a test sets a status.
 const mergedPresence = vi.hoisted(() => ({ current: null as MergedPresence | null }));
@@ -80,10 +83,9 @@ describe("MemberTileView", () => {
             const { container } = render(
                 <RoomMemberTileView item={item} member={member} index={0} memberCount={1} onFocus={vi.fn()} />,
             );
-            await waitFor(async () => {
-                await userEvent.hover(container.querySelector(".mx_E2EIcon")!);
-                expect(screen.getByText("This user has not verified all of their devices.")).toBeInTheDocument();
-            });
+            await waitFor(() => expect(container.querySelector(".mx_E2EIconView")).toBeInTheDocument());
+            await userEvent.hover(container.querySelector(".mx_E2EIconView")!);
+            expect(await screen.findByText("This user has not verified all of their devices.")).toBeInTheDocument();
             expect(container).toMatchSnapshot();
         });
 
@@ -104,12 +106,11 @@ describe("MemberTileView", () => {
                 <RoomMemberTileView item={item} member={member} index={0} memberCount={1} onFocus={vi.fn()} />,
             );
 
-            await waitFor(async () => {
-                await userEvent.hover(container.querySelector(".mx_E2EIcon")!);
-                expect(
-                    screen.getByText("You have verified this user. This user has verified all of their devices."),
-                ).toBeInTheDocument();
-            });
+            await waitFor(() => expect(container.querySelector(".mx_E2EIconView")).toBeInTheDocument());
+            await userEvent.hover(container.querySelector(".mx_E2EIconView")!);
+            expect(
+                await screen.findByText("You have verified this user. This user has verified all of their devices."),
+            ).toBeInTheDocument();
             expect(container).toMatchSnapshot();
         });
 
@@ -149,6 +150,47 @@ describe("MemberTileView", () => {
                 mergedPresence.current = { state: "online", source: "aether" } as MergedPresence;
                 renderTile();
                 expect(screen.getByText("In Geral")).toBeInTheDocument();
+            });
+
+            describe("with activities", () => {
+                let source: InMemoryActivitySource;
+
+                beforeEach(() => {
+                    vi.mocked(SettingsStore.getValue).mockImplementation(
+                        (settingName) =>
+                            settingName === "feature_desktop_shell" || settingName === "feature_activities",
+                    );
+                    source = new InMemoryActivitySource();
+                    setActivitySource(source);
+                    source.setActivities(member.userId, [
+                        {
+                            id: "valorant",
+                            kind: ActivityKind.Playing,
+                            name: "VALORANT",
+                            origin: "rich-presence",
+                            updatedAt: Date.now(),
+                            expiresAt: Date.now() + 60_000,
+                        },
+                    ]);
+                });
+
+                afterEach(() => {
+                    setActivitySource(undefined);
+                });
+
+                it("names the game under the name, counting the voice channel", () => {
+                    mergedPresence.current = { state: "online", source: "aether" } as MergedPresence;
+                    renderTile();
+                    expect(screen.getByText("VALORANT")).toBeInTheDocument();
+                    expect(screen.getByText("+1")).toBeInTheDocument();
+                    expect(screen.queryByText("In Geral")).toBeNull();
+                });
+
+                it("shows no activity for someone who appears offline", () => {
+                    mergedPresence.current = { state: "offline", source: "aether" } as MergedPresence;
+                    renderTile();
+                    expect(screen.queryByText("VALORANT")).toBeNull();
+                });
             });
 
             it("shows no voice channel for someone who appears offline, such as an invisible person", () => {

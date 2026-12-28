@@ -1,3 +1,4 @@
+import { logger } from "matrix-js-sdk/src/logger";
 import type { ReactNode } from "react";
 import {
     BaseViewModel,
@@ -49,6 +50,7 @@ import {
     VoiceUserPreferencesEvent,
 } from "../../audio/desktop/VoiceUserPreferences";
 import { getServerVoiceMute, onServerVoiceMutesChanged } from "../../utils/call/serverVoiceMute";
+import { getPublishedVoiceState, type PublishedVoiceStateContent } from "../../utils/call/publishedVoiceState";
 import { DesktopCallRingtone } from "../../audio/DesktopCallRingtone";
 
 /** The existing call engine and Matrix client shown by the desktop stage. */
@@ -60,8 +62,6 @@ export interface DesktopCallStageViewModelProps {
 
 /** The frame rate of a share others play a game on. */
 const REMOTE_PLAY_FRAME_RATE = 60;
-/** How long a screen share started to share the computer may take to show as on, once the engine says it started. */
-const SHARE_COMPUTER_WAIT_MS = 5_000;
 
 const clampVolumePercent = (percent: number): number =>
     Number.isFinite(percent) ? Math.max(0, Math.min(MAX_USER_VOLUME * 100, Math.round(percent))) : 100;
@@ -108,7 +108,11 @@ const mapParticipantTile = (
 const mapScreenShareTile = (
     client: MatrixClient,
     item: AetherScreenShareMediaItem,
+    sharesWithSound?: Set<string>,
 ): DesktopCallStageScreenShareTile => {
+    // A share keeps its volume once it had sound, so the control does not vanish while its sound comes another way.
+    if (item.audioEnabled) sharesWithSound?.add(item.id);
+    const hasSound = item.audioEnabled || !!sharesWithSound?.has(item.id);
     const avatarUrl = item.avatarMxcUrl
         ? (mediaFromMxc(item.avatarMxcUrl, client).getSquareThumbnailHttp(96) ?? undefined)
         : undefined;
@@ -126,7 +130,8 @@ const mapScreenShareTile = (
         unencryptedWarning: item.unencryptedWarning,
         encryptionStatus: item.encryptionStatus,
         video: item.video,
-        hasStreamAudioVolumeControl: !item.local && vol !== null,
+        // Only a share that carries sound has a volume to set.
+        hasStreamAudioVolumeControl: !item.local && vol !== null && hasSound,
         streamAudioVolumePercent: vol ? clampVolumePercent(vol.volume * 100) : 100,
         streamAudioMuted: vol ? vol.muted : false,
     };
@@ -171,12 +176,17 @@ const conversationCallees = (
         });
 };
 
-/** A tile for someone the call has not reported media for yet: the user while joining, or a person already in it. */
+/**
+ * A tile for someone the call has not reported media for yet: the user while joining, or a person already in it.
+ * Someone already in it is shown muted or deafened as their devices published, so the tile does not change when
+ * their media arrives.
+ */
 const pendingParticipant = (
     client: MatrixClient,
     person: { userId: string; name: string; mxc?: string | null },
     local: boolean,
     id = `pending:${person.userId}`,
+    published?: PublishedVoiceStateContent,
 ): AetherParticipantMediaItem => ({
     id,
     userId: person.userId,
@@ -184,9 +194,9 @@ const pendingParticipant = (
     avatarMxcUrl: person.mxc ?? undefined,
     local,
     speaking: false,
-    audioEnabled: local ? !SettingsStore.getValue("audioInputMuted") : true,
+    audioEnabled: local ? !SettingsStore.getValue("audioInputMuted") : !published?.muted,
     videoEnabled: false,
-    deafened: local ? SettingsStore.getValue("desktopDeafened") : false,
+    deafened: local ? SettingsStore.getValue("desktopDeafened") : (published?.deafened ?? false),
     mirror: false,
     waitingForMedia: true,
     unencryptedWarning: false,
@@ -256,13 +266,16 @@ const presentedState = (
     }
     const me = client.getUserId();
     const participants = [...withLocalUser(client, call, state.participants, localTileId)];
-    for (const member of call.participants.keys()) {
+    const room = client.getRoom(call.roomId);
+    for (const [member, devices] of call.participants) {
         if (member.userId === me || participants.some((participant) => participant.userId === member.userId)) continue;
         participants.push(
             pendingParticipant(
                 client,
                 { userId: member.userId, name: member.name, mxc: member.getMxcAvatarUrl() },
                 false,
+                undefined,
+                room ? getPublishedVoiceState(room, member.userId, devices) : undefined,
             ),
         );
     }
@@ -302,6 +315,8 @@ export class DesktopCallStageViewModel
     /** Microphone playback of each remote person, by user ID; someone in the call twice has two. */
     private readonly participantVolumes = new Map<string, AetherMediaVolumeController[]>();
     private readonly screenShareVolumes = new Map<string, AetherMediaVolumeController>();
+    /** Screen shares that carried sound at some point, by tile id. */
+    private readonly sharesWithSound = new Set<string>();
     private readonly profileSubscriptions = new Map<string, () => void>();
     private deviceChangeGeneration = 0;
     private deviceEnumerationGeneration = 0;
@@ -400,7 +415,11 @@ export class DesktopCallStageViewModel
             }
         });
         this.remotePlay = remotePlay.vm;
-        this.snapshot.merge({ remotePlay: remotePlay.vm, shareComputer: remotePlay.vm.getSnapshot().shareComputer });
+        this.snapshot.merge({
+            remotePlay: remotePlay.vm,
+            shareComputer: remotePlay.vm.getSnapshot().shareComputer,
+            letOthersPlay: remotePlay.vm.getSnapshot().letOthersPlay,
+        });
         this.disposables.track(remotePlay.vm.subscribe(this.onRemotePlayChanged));
         this.syncGameSound();
         if (watchTogether.vm.getSnapshot().active) {
@@ -484,7 +503,10 @@ export class DesktopCallStageViewModel
      */
     private readonly onRemotePlayChanged = (): void => {
         // The call controls show whether the computer is shared or only its screen.
-        this.snapshot.merge({ shareComputer: this.remotePlay?.getSnapshot().shareComputer });
+        this.snapshot.merge({
+            shareComputer: this.remotePlay?.getSnapshot().shareComputer,
+            letOthersPlay: this.remotePlay?.getSnapshot().letOthersPlay,
+        });
         const hosting = this.remotePlay?.getSnapshot().host?.kind === "on";
         if (hosting === this.remotePlayHosting) return;
         this.remotePlayHosting = hosting;
@@ -620,7 +642,7 @@ export class DesktopCallStageViewModel
             participants: presented.participants.map((p) =>
                 mapParticipantTile(this.props.client, p, this.props.call.soundboardUserIds),
             ),
-            screenShares: state.screenShares.map((s) => mapScreenShareTile(this.props.client, s)),
+            screenShares: state.screenShares.map((s) => mapScreenShareTile(this.props.client, s, this.sharesWithSound)),
             lobbyPreviewVideo: state.lobbyPreviewVideo,
             screenShareQuality: state.screenShareQuality,
             screenSharePolicyLimits: state.screenSharePolicyLimits,
@@ -882,48 +904,9 @@ export class DesktopCallStageViewModel
         void Promise.resolve(this.bridge.actions.startScreenShare(merged)).catch(this.reportActionError);
     };
 
-    public shareComputer = (): void => {
-        const remotePlay = this.remotePlay;
-        if (!remotePlay) return;
-        const stopWaiting = remotePlay.hostWhenShared();
-        // Players hear the game: sharing the computer turns the share's sound on, as the share menu would, so later
-        // quality changes keep it.
-        const { canShareSystemAudio, screenShareQuality } = this.snapshot.current;
-        if (this.snapshot.current.sharingScreen) {
-            if (canShareSystemAudio && !screenShareQuality.includeSystemAudio) {
-                void this.updateScreenShareQuality({ includeSystemAudio: true });
-            }
-            return;
-        }
-        const resolved = resolveScreenShareQuality(
-            { ...screenShareQuality, includeSystemAudio: true },
-            this.snapshot.current.screenSharePolicyLimits,
-        );
-        const quality = { ...resolved, includeSystemAudio: canShareSystemAudio };
-        this.saveScreenShareQuality(quality);
-        this.snapshot.merge({ screenShareQuality: quality });
-        void Promise.resolve(this.bridge.actions.startScreenShare(quality)).then(
-            () => {
-                // Started, or did nothing; a share that never comes must not start sharing the computer later.
-                setTimeout(stopWaiting, SHARE_COMPUTER_WAIT_MS);
-            },
-            (error: unknown) => {
-                stopWaiting();
-                if (!(error instanceof Error && error.name === "ScreenShareCancelledError"))
-                    this.reportActionError(error);
-            },
-        );
-    };
-
-    public stopSharingComputer = (): void => {
-        this.remotePlay?.stopHosting();
-        if (this.snapshot.current.sharingScreen) {
-            void Promise.resolve(this.bridge.actions.stopScreenShare()).catch(this.reportActionError);
-        }
-    };
-
-    public shareScreenOnly = (): void => {
-        this.remotePlay?.stopHosting();
+    /** Chooses whether screen shares let others play: a share that is on starts or stops taking players at once. */
+    public setLetOthersPlay = (on: boolean): void => {
+        this.remotePlay?.setLetOthersPlay(on);
     };
 
     public updateScreenShareQuality = (quality: Partial<DesktopCallStageQualityState>): Promise<void> => {
@@ -1150,13 +1133,15 @@ export class DesktopCallStageViewModel
         });
     };
 
-    public toggleFullscreen = (stageElement?: HTMLElement | null): void => {
+    public toggleFullscreen = async (stageElement?: HTMLElement | null): Promise<void> => {
         if (typeof document === "undefined") return;
         const ownerDocument = stageElement?.ownerDocument ?? document;
         if (ownerDocument.fullscreenElement) {
-            void ownerDocument.exitFullscreen().catch(() => {});
+            await ownerDocument.exitFullscreen().catch(() => {});
         } else if (stageElement?.requestFullscreen) {
-            void stageElement.requestFullscreen().catch(() => {});
+            await stageElement
+                .requestFullscreen()
+                .catch((error) => logger.warn("Could not show the call fullscreen", error));
         }
     };
 

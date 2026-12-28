@@ -1,4 +1,5 @@
 import { type MatrixClient } from "matrix-js-sdk/src/matrix";
+import type { DesktopActivitiesApi } from "shared-types";
 import React, { type JSX, useContext, useEffect } from "react";
 import {
     DesktopAccountDockView,
@@ -17,6 +18,9 @@ import { type ResizerViewModel } from "../../../viewmodels/structures/ResizerVie
 
 import { CallStore } from "../../../stores/CallStore";
 import { DesktopVoiceControlsViewModel } from "../../../viewmodels/desktop/DesktopVoiceControlsViewModel";
+import { ActivityPanelViewModel } from "../../../viewmodels/activities/ActivityPanelViewModel";
+import { getActivitySource } from "../../../activities/presence/currentActivitySource";
+import { useFeatureEnabled } from "../../../hooks/useSettings";
 
 import { Action } from "../../../dispatcher/actions";
 
@@ -74,7 +78,26 @@ function DesktopDockWithVoice({ vm }: { vm: UserMenuViewModel }): JSX.Element {
         () => new DesktopVoiceControlsViewModel({ client: client!, callStore: CallStore.instance }),
     );
     useEffect(() => voice.startShortcuts(), [voice]);
+    const activities = useFeatureEnabled("feature_activities");
+    const desktop = window.electron?.activities;
+    if (activities && desktop) return <DockWithActivity vm={vm} voice={voice} desktop={desktop} />;
     return <DesktopAccountDockView vm={vm} voice={voice} />;
+}
+
+/** The dock with the game panel on top, for the desktop app with activities on. */
+function DockWithActivity({
+    vm,
+    voice,
+    desktop,
+}: {
+    vm: UserMenuViewModel;
+    voice: DesktopVoiceControlsViewModel;
+    desktop: DesktopActivitiesApi;
+}): JSX.Element {
+    const activity = useCreateAutoDisposedViewModel(
+        () => new ActivityPanelViewModel({ desktop, source: getActivitySource(), callStore: CallStore.instance }),
+    );
+    return <DesktopAccountDockView vm={vm} voice={voice} activity={activity} />;
 }
 
 /** The server rail's width: 48px icons with a 12px inset on each side, as `.mx_SpacePanel` lays them out. */

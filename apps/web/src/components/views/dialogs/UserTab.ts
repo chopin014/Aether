@@ -22,4 +22,6 @@ export enum UserTab {
     Help = "USER_HELP_TAB",
     SessionManager = "USER_SESSION_MANAGER_TAB",
     Updates = "USER_UPDATES_TAB",
+    ActivityPrivacy = "USER_ACTIVITY_PRIVACY_TAB",
+    RegisteredGames = "USER_REGISTERED_GAMES_TAB",
 }

@@ -56,6 +56,12 @@ export function DesktopScreenSharePickerView({ vm }: { vm: DesktopScreenSharePic
     const framerates = choices([15, 30, 60], state.limits.maxFrameRate);
     const bitrates = choices([1_500_000, 3_500_000, 6_000_000], state.limits.maxBitrate);
     const hasThumbnail = (url: string): boolean => Boolean(url) && !url.endsWith(",");
+    const qualitySummary = [
+        state.quality.resolutionHeight
+            ? `${state.quality.resolutionHeight}p`
+            : _t("desktop|call_stage|resolution_source"),
+        `${state.quality.frameRate} FPS`,
+    ].join(" · ");
     return (
         <div className={styles.picker}>
             <Text as="p" size="sm" className={styles.description}>
@@ -226,21 +232,23 @@ export function DesktopScreenSharePickerView({ vm }: { vm: DesktopScreenSharePic
                             fps: state.limits.maxFrameRate ?? "—",
                         })}
                     </Text>
-                    {state.canShareSystemAudio ? (
-                        <label>
-                            <input
-                                type="checkbox"
-                                checked={state.quality.includeSystemAudio}
-                                onChange={(event) => vm.setQuality({ includeSystemAudio: event.target.checked })}
-                            />
-                            {_t("desktop|call_stage|share_system_audio")}
-                        </label>
-                    ) : (
-                        <Text as="p" size="sm" className={styles.description}>
-                            {_t("desktop|share_picker|audio_unavailable")}
-                        </Text>
-                    )}
                 </div>
+            )}
+            {state.canShareSystemAudio ? (
+                <label className={styles.sound}>
+                    <input
+                        type="checkbox"
+                        checked={state.quality.includeSystemAudio}
+                        onChange={(event) => vm.setQuality({ includeSystemAudio: event.target.checked })}
+                    />
+                    {_t("desktop|call_stage|share_sound")}
+                </label>
+            ) : (
+                !sourceStep && (
+                    <Text as="p" size="sm" className={styles.description}>
+                        {_t("desktop|share_picker|audio_unavailable")}
+                    </Text>
+                )
             )}
             {state.error && (
                 <div role="alert" className={styles.error}>
@@ -256,13 +264,22 @@ export function DesktopScreenSharePickerView({ vm }: { vm: DesktopScreenSharePic
                 <Button kind="tertiary" onClick={sourceStep ? vm.cancel : vm.back}>
                     {sourceStep ? _t("action|cancel") : _t("action|back")}
                 </Button>
-                <Button
-                    kind="primary"
-                    onClick={sourceStep ? vm.next : vm.confirm}
-                    disabled={!state.selectedSource || state.loading}
-                >
-                    {sourceStep ? _t("desktop|share_picker|continue") : _t("desktop|share_picker|share")}
-                </Button>
+                <div className={styles.footerActions}>
+                    {/* Most shares go straight out; the quality is one step aside for those who want it. */}
+                    {sourceStep && (
+                        <Button
+                            kind="secondary"
+                            onClick={vm.next}
+                            disabled={!state.selectedSource || state.loading}
+                            aria-label={_t("desktop|share_picker|quality_button_label", { summary: qualitySummary })}
+                        >
+                            {qualitySummary}
+                        </Button>
+                    )}
+                    <Button kind="primary" onClick={vm.confirm} disabled={!state.selectedSource || state.loading}>
+                        {_t("desktop|share_picker|share")}
+                    </Button>
+                </div>
             </div>
         </div>
     );
