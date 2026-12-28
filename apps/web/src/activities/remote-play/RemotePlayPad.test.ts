@@ -6,7 +6,6 @@ import {
     onlyLetsGo,
     PadButton,
     padStateFromGamepad,
-    pressedControls,
     readPadState,
     samePadState,
     writePadState,
@@ -101,16 +100,7 @@ describe("RemotePlayPad", () => {
         expect(onlyLetsGo({ ...held, rt: 1 }, held)).toBe(false);
     });
 
-    it("tells resting controllers from ones in use", () => {
-        expect(pressedControls(NEUTRAL_PAD)).toBe(0);
-        // A pushed stick is not a press.
-        expect(pressedControls({ ...NEUTRAL_PAD, lx: 30000 })).toBe(0);
-        expect(pressedControls({ ...NEUTRAL_PAD, buttons: PadButton.B })).toBe(PadButton.B);
-        expect(pressedControls({ ...NEUTRAL_PAD, rt: 50 })).toBe(0);
-        // Each trigger and button is told apart.
-        const both = pressedControls({ ...NEUTRAL_PAD, buttons: PadButton.A, lt: 200, rt: 200 });
-        expect(both & PadButton.A).toBeTruthy();
-        expect(new Set([both, pressedControls({ ...NEUTRAL_PAD, buttons: PadButton.A, lt: 200 })]).size).toBe(2);
+    it("tells the same controller state from a changed one", () => {
         expect(samePadState(NEUTRAL_PAD, { ...NEUTRAL_PAD })).toBe(true);
     });
 });

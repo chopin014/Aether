@@ -174,21 +174,6 @@ export function padStateFromGamepad(gamepad: GamepadLike, touchpad = false): Pad
     };
 }
 
-/** Bits of {@link pressedControls} for the triggers, above the buttons' own. */
-const LEFT_TRIGGER_PRESSED = 1 << 16;
-const RIGHT_TRIGGER_PRESSED = 1 << 17;
-
-/**
- * What is pressed on a controller, as a bit mask: its buttons, and its triggers when pulled past halfway. A bit that
- * appears is a new press, which is how a guest asks to play. Sticks do not count: they are easily nudged.
- */
-export function pressedControls(state: PadState): number {
-    let pressed = state.buttons;
-    if (state.lt > 128) pressed |= LEFT_TRIGGER_PRESSED;
-    if (state.rt > 128) pressed |= RIGHT_TRIGGER_PRESSED;
-    return pressed;
-}
-
 /**
  * Whether a controller is at rest, allowing for worn sticks that never quite centre: a seat starts driving its virtual
  * controller only from such a state.
