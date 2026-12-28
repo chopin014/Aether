@@ -576,9 +576,27 @@
     pointer-events: none;
 }
 
+/* What the offer holds stands in a column, and gives up the avatar and then the title where the tile is too short. */
+.tile[data-watching="false"] {
+    container-type: size;
+    flex-direction: column;
+}
+
 .streamOffer .avatarCircle {
-    width: clamp(40px, 8cqw, 72px);
-    height: clamp(40px, 8cqw, 72px);
+    width: clamp(40px, 16cqw, 72px);
+    height: clamp(40px, 16cqw, 72px);
+}
+
+@container (max-height: 220px) {
+    .streamOffer:has(+ :not(.tileTopBar, :empty)) .avatarCircle {
+        display: none;
+    }
+}
+
+@container (max-height: 150px) {
+    .streamOffer:has(+ :not(.tileTopBar, :empty)) .streamOfferTitle {
+        display: none;
+    }
 }
 
 .streamOfferTitle {

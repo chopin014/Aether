@@ -1410,6 +1410,17 @@ describe("Watching streams", () => {
         expect(vm.watchStream).toHaveBeenCalledWith("share-1");
     });
 
+    /** Bob's invitation to join in on his computer. */
+    const openOffer = {
+        kind: "offer",
+        open: true,
+        full: false,
+        busy: false,
+        hasController: true,
+        control: false,
+        controlNeedsVerifiedDevice: false,
+    } as const;
+
     it("lets people join a shared computer they do not watch yet, which watches it", () => {
         const requestToPlay = vi.fn();
         const vm = new WatchingViewModel({
@@ -1417,15 +1428,7 @@ describe("Watching streams", () => {
             remotePlay: Object.assign(
                 makeRemotePlay({
                     guests: {
-                        "@bob:example.org:BOB": {
-                            kind: "offer",
-                            open: true,
-                            full: false,
-                            busy: false,
-                            hasController: true,
-                            control: false,
-                            controlNeedsVerifiedDevice: false,
-                        },
+                        "@bob:example.org:BOB": openOffer,
                     },
                 }),
                 { requestToPlay },
@@ -1437,6 +1440,28 @@ describe("Watching streams", () => {
         expect(vm.watchStream).toHaveBeenCalledWith("share-1");
         expect(vm.setSpotlightTileId).toHaveBeenCalledWith("share-1");
         expect(requestToPlay).toHaveBeenCalledWith("@bob:example.org:BOB");
+    });
+
+    it.each([640, 340, 240])("keeps watching and joining apart on an offered stream %d pixels wide", (width) => {
+        const vm = new WatchingViewModel({
+            layoutMode: "grid",
+            screenShares: [makeScreenShare({ sharerIdentity: "@bob:example.org:BOB", watching: false })],
+            remotePlay: makeRemotePlay({ guests: { "@bob:example.org:BOB": openOffer } }),
+        });
+        render(
+            <div style={{ width, height: width }}>
+                <DesktopCallStageView vm={vm} />
+            </div>,
+        );
+        const tile = screen.getByTestId("call-tile-stream-offer-@bob:example.org");
+        // The size under test, whatever the grid would give it.
+        tile.style.cssText = `position: fixed; inset: 0 auto auto 0; z-index: 99; width: ${width}px; height: ${(width * 9) / 16}px`;
+        const watch = screen.getByTestId("stream-watch-@bob:example.org").getBoundingClientRect();
+        const invitation = screen.getByTestId("remote-play-offer").getBoundingClientRect();
+        const box = tile.getBoundingClientRect();
+        expect(invitation.top).toBeGreaterThanOrEqual(watch.bottom);
+        expect(watch.top).toBeGreaterThanOrEqual(box.top);
+        expect(invitation.bottom).toBeLessThanOrEqual(box.bottom);
     });
 
     it("watches someone's stream from the LIVE button on their tile", () => {

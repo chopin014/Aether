@@ -723,6 +723,7 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
                     displayName={tile.displayName}
                     local={false}
                     stage={remotePlayStage(tile)}
+                    inline
                 />
             )}
             <div className={styles.tileTopBar}>
