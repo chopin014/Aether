@@ -82,8 +82,19 @@ export interface DirectShareApi {
      */
     keepAwake?: () => Promise<void>;
     /**
-     * Where a video element can play a bundle from, once it is all here and if it is a single video file. Missing in
+     * Where a video element can play a bundle from, if it is a single video file. One that is still being downloaded
+     * plays as it comes where there is {@link onWanted}, and only once it is all here where there is not. Missing in
      * older versions of the desktop app.
      */
     mediaUrl?: (id: string) => string;
+    /**
+     * Says which pieces of an unfinished download are here, one bit per piece, when it goes on after a restart; those
+     * written since are known. Missing in older versions of the desktop app.
+     */
+    setPieces?: (id: string, pieceSize: number, pieces: Uint8Array) => Promise<void>;
+    /**
+     * Reports the bytes of an unfinished download that a video is held up at, by where they are in the bundle, the most
+     * wanted first. Missing in older versions of the desktop app.
+     */
+    onWanted?: (listener: (id: string, offsets: number[]) => void) => () => void;
 }

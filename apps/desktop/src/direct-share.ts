@@ -46,8 +46,13 @@ export function makeKeepAwake(): () => void {
  * @returns The store, so the app can tell whether anything is still being shared before quitting.
  */
 export function setupDirectShare(getWindow: () => BrowserWindow | null): DirectShareStore {
-    const store = new DirectShareStore(path.join(app.getPath("userData"), "direct-share.json"), () =>
-        app.getPath("downloads"),
+    const store = new DirectShareStore(
+        path.join(app.getPath("userData"), "direct-share.json"),
+        () => app.getPath("downloads"),
+        (id, offsets) => {
+            const contents = getWindow()?.webContents;
+            if (contents && !contents.isDestroyed()) contents.send("aether:direct-share-wanted", id, offsets);
+        },
     );
 
     const fromApp = (event: IpcMainInvokeEvent): boolean => {
@@ -106,6 +111,9 @@ export function setupDirectShare(getWindow: () => BrowserWindow | null): DirectS
     );
     handle("aether:direct-share-write", (_event, id: unknown, offset: number, data: Uint8Array) =>
         store.write(id, offset, data),
+    );
+    handle("aether:direct-share-set-pieces", (_event, id: unknown, pieceSize: number, pieces: Uint8Array) =>
+        store.setPieces(id, pieceSize, pieces),
     );
     handle("aether:direct-share-verify", (_event, id: unknown, pieceSize: number, hashes: Uint8Array) =>
         store.verify(id, pieceSize, hashes),
