@@ -203,6 +203,8 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
     private wasSharing = false;
     /** A choice just made, until the setting reports it. */
     private letOthersPlayChoice: boolean | null = null;
+    /** Whether the person turned letting others play off while it was starting. */
+    private startCancelled = false;
     /** Installing the missing controller driver, while it is missing. */
     private driver: RemotePlayDriverState = "ready";
     /** Whether the driver installer finished, so a driver still missing needs a restart rather than another install. */
@@ -800,6 +802,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
 
     public startHosting = async (): Promise<void> => {
         const pads = this.pads;
+        this.startCancelled = false;
         if (this.host || this.starting || !pads || !this.props.call.screenShare.sharing) return;
         this.starting = true;
         this.refresh();
@@ -813,8 +816,14 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
             this.starting = false;
         }
         if (this.unavailable === "missing_driver" && this.driverInstalled) this.driver = "restart";
-        // The share may have stopped while the controllers were checked.
-        if (this.unavailable || this.host || this.isDisposed || !this.props.call.screenShare.sharing) {
+        // The share may have stopped, or the person decided against it, while the controllers were checked.
+        if (
+            this.startCancelled ||
+            this.unavailable ||
+            this.host ||
+            this.isDisposed ||
+            !this.props.call.screenShare.sharing
+        ) {
             this.refresh();
             return;
         }
@@ -908,6 +917,11 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         if (!this.pads) return;
         this.letOthersPlayChoice = on;
         setLetsOthersPlay(on);
+        if (!on) {
+            // Also for a start still checking the controllers, and for a share that comes back shortly.
+            this.startCancelled = true;
+            this.resumeHostingUntil = 0;
+        }
         if (!this.props.call.screenShare.sharing) {
             this.refresh();
             return;
