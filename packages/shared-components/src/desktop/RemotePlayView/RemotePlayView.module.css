@@ -312,6 +312,17 @@
     background: var(--cpd-color-bg-subtle-primary);
     color: var(--cpd-color-text-primary);
 }
+.hostReason {
+    order: -1;
+    max-width: min(284px, 100%);
+    padding: var(--cpd-space-1-5x) var(--cpd-space-2x);
+    border-radius: var(--cpd-space-2x);
+    background: color-mix(in srgb, var(--cpd-color-bg-canvas-default) 72%, transparent);
+    backdrop-filter: blur(8px);
+    color: var(--cpd-color-text-secondary);
+    font: var(--cpd-font-body-xs-regular);
+    text-align: end;
+}
 
 .hostMenu {
     order: -1;

@@ -124,6 +124,21 @@ describe("DesktopScreenSharePickerViewModel", () => {
         vm.dispose();
     });
 
+    it("shares a chosen source straight from the source step, and nothing without one", async () => {
+        const onFinished = vi.fn();
+        const vm = new DesktopScreenSharePickerViewModel({ getSources: async () => [source], onFinished });
+        await vm.refresh();
+        vm.confirm();
+        await vm.refresh();
+        expect(onFinished).not.toHaveBeenCalled();
+        vm.selectSource(source.id);
+        expect(vm.getSnapshot().step).toBe("source");
+        vm.confirm();
+        await vm.refresh();
+        expect(onFinished).toHaveBeenCalledExactlyOnceWith(source);
+        vm.dispose();
+    });
+
     it("rejects a disappeared source immediately before confirming and does not change preferences on cancel", async () => {
         const getSources = vi.fn().mockResolvedValue([source]);
         const onFinished = vi.fn();

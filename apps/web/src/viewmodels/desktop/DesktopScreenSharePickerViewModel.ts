@@ -114,7 +114,8 @@ export class DesktopScreenSharePickerViewModel
     };
 
     public confirm = (): void => {
-        if (this.confirming || this.finished || this.isDisposed || this.snapshot.current.step !== "quality") return;
+        // A chosen source shares from either step: the quality step is only for those who want to change it.
+        if (this.confirming || this.finished || this.isDisposed || !this.snapshot.current.selectedSource) return;
         this.confirming = true;
         void this.confirmCurrentSource();
     };

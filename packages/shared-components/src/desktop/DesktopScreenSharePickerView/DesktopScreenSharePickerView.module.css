@@ -144,6 +144,18 @@
 .error {
     color: var(--cpd-color-text-critical-primary);
 }
+.footerActions {
+    display: flex;
+    gap: var(--cpd-space-2x);
+}
+.sound {
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-2x);
+    color: var(--cpd-color-text-primary);
+    font: var(--cpd-font-body-md-medium);
+    cursor: pointer;
+}
 
 @media (max-width: 480px) {
     .sources {
