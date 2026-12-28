@@ -376,6 +376,8 @@ export class DirectShareManager extends TypedEventEmitter<DirectShareEvent, Hand
         }
         // A failed earlier send does not hold this one back.
         await before?.catch(() => {});
+        // Making the hint of a video can take longer than checking its bytes.
+        const shown = bundle.kind === "file" ? await preview?.catch(() => undefined) : undefined;
         if (isCancelled()) {
             void this.api.remove(bundle.id).catch(() => {});
             return null;
@@ -390,7 +392,6 @@ export class DirectShareManager extends TypedEventEmitter<DirectShareEvent, Hand
             hashes,
         };
         const bytes = encodeManifest(manifest);
-        const shown = bundle.kind === "file" ? await preview?.catch(() => undefined) : undefined;
         const info: DirectShareInfo = {
             v: 1,
             id: secureRandomString(24),
