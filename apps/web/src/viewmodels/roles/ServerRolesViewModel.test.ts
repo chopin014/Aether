@@ -304,7 +304,7 @@ describe("ServerRolesViewModel", () => {
 
             const send = vi.mocked(client.sendStateEvent).getMockImplementation()!;
             vi.mocked(client.sendStateEvent).mockImplementation(async (...args) => {
-                if (args[1] === ROLE_EVENT_TYPE && args[3] === "mod") throw new Error("M_FORBIDDEN");
+                if ((args[1] as string) === ROLE_EVENT_TYPE && args[3] === "mod") throw new Error("M_FORBIDDEN");
                 return send(...args);
             });
             writes = [];
