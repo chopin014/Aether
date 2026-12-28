@@ -29,6 +29,7 @@ export function resolveScreenShareQuality(
         resolutionHeight: maxHeight !== null ? Math.min(height ?? maxHeight, maxHeight) : height,
         frameRate: Math.min(fps, maxFrameRate, 60),
         maxBitrate: bitrate !== null && maxBitrate !== null ? Math.min(bitrate, maxBitrate) : bitrate,
-        includeSystemAudio: typeof raw.includeSystemAudio === "boolean" ? raw.includeSystemAudio : false,
+        // A share carries its sound unless the person turned it off: people expect to hear what they are shown.
+        includeSystemAudio: typeof raw.includeSystemAudio === "boolean" ? raw.includeSystemAudio : true,
     };
 }

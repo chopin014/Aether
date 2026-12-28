@@ -7,6 +7,7 @@ import { DesktopVoicePipeline, getBrowserNoiseSuppression, getMicrophoneGateConf
 import { DesktopShortcutManager, type DesktopShortcutEvent } from "./DesktopShortcutManager";
 
 import SettingsStore from "../../settings/SettingsStore";
+import { SettingLevel } from "../../settings/SettingLevel";
 import MediaDeviceHandler from "../../MediaDeviceHandler";
 import { playDesktopVoiceSound } from "../DesktopVoiceSounds";
 import SdkConfig from "../../SdkConfig";
@@ -171,16 +172,16 @@ describe("DesktopVoicePipeline", () => {
             resolutionHeight: 540,
             frameRate: 12,
             maxBitrate: 750_000,
-            includeSystemAudio: false,
+            includeSystemAudio: true,
         });
         expect(handle.configureMedia).toHaveBeenLastCalledWith({
             screenShareQuality: pipeline.getScreenShareQuality(),
         });
-        expect(pipeline.setScreenShareQuality({ includeSystemAudio: true })).toEqual({
+        expect(pipeline.setScreenShareQuality({ includeSystemAudio: false })).toEqual({
             resolutionHeight: 540,
             frameRate: 12,
             maxBitrate: 750_000,
-            includeSystemAudio: true,
+            includeSystemAudio: false,
         });
         const calls = handle.configureMedia.mock.calls.length;
         detach();
@@ -190,7 +191,39 @@ describe("DesktopVoicePipeline", () => {
             resolutionHeight: 540,
             frameRate: 12,
             maxBitrate: null,
+            includeSystemAudio: false,
+        });
+    });
+
+    it("remembers the sharing preference on this device", () => {
+        const setValue = vi.spyOn(SettingsStore, "setValue").mockResolvedValue(undefined);
+        expect(pipeline.getScreenShareQuality()).toEqual({
+            resolutionHeight: 1080,
+            frameRate: 30,
+            maxBitrate: null,
             includeSystemAudio: true,
+        });
+        pipeline.setScreenShareQuality({ frameRate: 15, includeSystemAudio: false });
+        expect(setValue).toHaveBeenLastCalledWith("desktopScreenShareQuality", null, SettingLevel.DEVICE, {
+            resolutionHeight: 1080,
+            frameRate: 15,
+            maxBitrate: null,
+            includeSystemAudio: false,
+        });
+    });
+
+    it("starts from the preference saved on this device", () => {
+        values.desktopScreenShareQuality = {
+            resolutionHeight: 720,
+            frameRate: 60,
+            maxBitrate: 3_500_000,
+            includeSystemAudio: false,
+        };
+        expect(pipeline.getScreenShareQuality()).toEqual({
+            resolutionHeight: 720,
+            frameRate: 30,
+            maxBitrate: 3_500_000,
+            includeSystemAudio: false,
         });
     });
 
@@ -216,7 +249,7 @@ describe("DesktopVoicePipeline", () => {
             playbackVolume: 0.35,
             mirrorLocalVideo: true,
             microphoneProcessor: pipeline.microphoneProcessor,
-            screenShareQuality: { resolutionHeight: 1080, frameRate: 30, maxBitrate: null, includeSystemAudio: false },
+            screenShareQuality: { resolutionHeight: 1080, frameRate: 30, maxBitrate: null, includeSystemAudio: true },
         });
     });
 

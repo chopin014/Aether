@@ -2,6 +2,7 @@ import { logger } from "matrix-js-sdk/src/logger";
 import { type ElementCallMediaSettings, type ElementCallHandle } from "@element-hq/element-call-component/api";
 
 import SettingsStore from "../../settings/SettingsStore";
+import { SettingLevel } from "../../settings/SettingLevel";
 import MediaDeviceHandler from "../../MediaDeviceHandler";
 import { type MicrophoneGateConfig } from "./MicrophoneGate";
 import { MicrophoneProcessor } from "./MicrophoneProcessor";
@@ -103,12 +104,8 @@ export class DesktopVoicePipeline {
     private stopListening?: () => void;
     private stopShortcuts?: () => void;
     private screenShareQualityChanges = 0;
-    private screenShareQuality: ScreenShareQualityPreference = {
-        resolutionHeight: 1080,
-        frameRate: 30,
-        maxBitrate: null,
-        includeSystemAudio: false,
-    };
+    /** The preference, read from this device's settings when first needed. */
+    private screenShareQualityPreference?: ScreenShareQualityPreference;
 
     private preparationWatchers: string[] = [];
 
@@ -145,13 +142,30 @@ export class DesktopVoicePipeline {
         return resolveScreenShareQuality(this.screenShareQuality);
     }
 
+    private get screenShareQuality(): ScreenShareQualityPreference {
+        this.screenShareQualityPreference ??= resolveScreenShareQuality({
+            resolutionHeight: 1080,
+            frameRate: 30,
+            maxBitrate: null,
+            ...SettingsStore.getValue("desktopScreenShareQuality"),
+        });
+        return this.screenShareQualityPreference;
+    }
+
     /** Updates screen share quality preferences and forwards them to all active Element Call handles. */
     public setScreenShareQuality(patch: Partial<ScreenShareQualityPreference>): ScreenShareQualityPreference {
-        this.screenShareQuality = resolveScreenShareQuality({
+        this.screenShareQualityPreference = resolveScreenShareQuality({
             ...this.screenShareQuality,
             ...patch,
         });
         this.screenShareQualityChanges++;
+        // Remembered on this device, so the next share starts the way the person left it.
+        void SettingsStore.setValue(
+            "desktopScreenShareQuality",
+            null,
+            SettingLevel.DEVICE,
+            this.screenShareQualityPreference,
+        ).catch((error) => logger.warn("Could not save the screen share quality", error));
         for (const handle of this.handles) {
             handle
                 .configureMedia({ screenShareQuality: this.screenShareQuality })
