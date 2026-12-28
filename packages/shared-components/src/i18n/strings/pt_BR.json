@@ -320,7 +320,10 @@
         "download_action_downloading": "Baixando",
         "e2e_state": "Estado da criptografia de ponta a ponta",
         "m.file": {
-            "error_invalid": "Arquivo inválido"
+            "error_invalid": "Arquivo inválido",
+            "download_failed": "Não foi possível baixar",
+            "downloading": "Baixando",
+            "size_unknown": "Tamanho desconhecido"
         },
         "m.room.avatar": {
             "changed_img": "%(senderDisplayName)s alterou o avatar da sala para <img/>",

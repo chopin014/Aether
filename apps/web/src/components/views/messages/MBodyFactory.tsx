@@ -11,8 +11,8 @@ import { type ImageContent } from "matrix-js-sdk/src/types";
 import {
     DecryptionFailureBodyView,
     FileBodyView,
+    FileTileView,
     ImageBodyView,
-    MediaPreviewGroupPreview,
     RedactedBodyView,
     VideoBodyView,
     useCreateAutoDisposedViewModel,
@@ -31,14 +31,14 @@ import { getRedactedBodyViewModelProps } from "../../../viewmodels/room/timeline
 import { VideoBodyViewModel } from "../../../viewmodels/message-body/VideoBodyViewModel";
 import { isMimeTypeAllowed } from "../../../utils/blobs";
 import { type MediaEventHelper } from "../../../utils/MediaEventHelper";
-import { MBodyTileViewModel } from "../../../viewmodels/message-body/MBodyTileViewModel";
+import { FileTileViewModel } from "../../../viewmodels/message-body/FileTileViewModel";
 
 type MBodyComponent = React.ComponentType<IBodyProps>;
 
 type FileBodyProps = Pick<IBodyProps, "mxEvent" | "mediaEventHelper" | "forExport" | "showFileInfo">;
 
 export function FileBodyFactory(props: FileBodyProps): JSX.Element {
-    // Only the standalone m.file body uses the preview tile. Image/video/audio bodies embed this as a
+    // Only the standalone m.file body uses the file card. Image/video/audio bodies embed this as a
     // fallback for media they cannot render themselves — sometimes download-only (`showFileInfo: false`)
     // in the panels which don't render the media, e.g. the files and notification panels — and those,
     // like exports, keep the classic file body.
@@ -51,7 +51,7 @@ export function FileBodyFactory(props: FileBodyProps): JSX.Element {
         return <LegacyFileBody {...props} />;
     }
 
-    return <PreviewFileBody mediaEventHelper={props.mediaEventHelper} mxEvent={props.mxEvent} />;
+    return <FileTile mediaEventHelper={props.mediaEventHelper} mxEvent={props.mxEvent} />;
 }
 
 /// the old look for files, still used for images, videos, audio, voice messages
@@ -89,16 +89,16 @@ function LegacyFileBody({ mxEvent, mediaEventHelper, forExport, showFileInfo }: 
     return <FileBodyView vm={vm} refIFrame={refIFrame} refLink={refLink} className="mx_MFileBody" />;
 }
 
-interface PreviewFileBodyProps {
+interface FileTileProps {
     mxEvent: MatrixEvent;
     mediaEventHelper: MediaEventHelper;
 }
 
-/// the new preview file tile
-function PreviewFileBody({ mxEvent, mediaEventHelper }: PreviewFileBodyProps): JSX.Element {
+/** The card of a file sent as a file. */
+function FileTile({ mxEvent, mediaEventHelper }: FileTileProps): JSX.Element {
     const documentPreviewsEnabled = useSettingValue("feature_pdf_viewer");
     const vm = useCreateAutoDisposedViewModel(
-        () => new MBodyTileViewModel(mxEvent, mediaEventHelper, documentPreviewsEnabled),
+        () => new FileTileViewModel({ mxEvent, mediaEventHelper, documentPreviewsEnabled }),
     );
 
     // The view model is built once, so turning the lab on has to reach an already-rendered tile.
@@ -108,7 +108,7 @@ function PreviewFileBody({ mxEvent, mediaEventHelper }: PreviewFileBodyProps): J
 
     return (
         <div className="mx_EventTile_content">
-            <MediaPreviewGroupPreview vm={vm} />
+            <FileTileView vm={vm} />
         </div>
     );
 }
