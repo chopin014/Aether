@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MAX_PREVIEW_LENGTH } from "./content";
+import { isTinyFrame } from "./tinyFrame";
 import { makeVideoPreview } from "./videoPreview";
 
 /** Records a short clip of a canvas: black at first, then half red and half blue. */
@@ -37,6 +38,8 @@ describe("makeVideoPreview", () => {
 
         expect(preview).toMatchObject({ width: 320, height: 180 });
         expect(preview.image.length).toBeLessThan(MAX_PREVIEW_LENGTH);
+        // What others check before they show it.
+        expect(isTinyFrame(preview.image)).toBe(true);
         const image = new Image();
         image.src = `data:image/webp;base64,${preview.image}`;
         await image.decode();

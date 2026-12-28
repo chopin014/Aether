@@ -21,6 +21,9 @@ const info: DirectShareInfo = {
     device_id: "DEVICE",
 };
 
+/** 16 by 9 pixels of one colour. */
+const FRAME = "UklGRh4AAABXRUJQVlA4TBEAAAAvDwACAAdQlCIXpf+BiOh/AAA=";
+
 describe("direct share content", () => {
     it("round-trips and tells other clients what it is", () => {
         const content = makeDirectShareContent(info);
@@ -44,7 +47,7 @@ describe("direct share content", () => {
 
     it("keeps the hint of a video only when it is what it should be", () => {
         const clip: DirectShareInfo = { ...info, kind: "file", files: 1 };
-        const preview = { image: "UklGRg==", width: 1920, height: 1080, duration: 72.5 };
+        const preview = { image: FRAME, width: 1920, height: 1080, duration: 72.5 };
         const previewOf = (change: Record<string, unknown>, base = clip): unknown => {
             const content = makeDirectShareContent({ ...base, preview: { ...preview, ...change } as never });
             // Whatever it holds, the files can still be downloaded.
@@ -53,10 +56,12 @@ describe("direct share content", () => {
             return parsed!.preview;
         };
         expect(previewOf({})).toEqual(preview);
-        expect(previewOf({ duration: "long" })).toEqual({ image: "UklGRg==", width: 1920, height: 1080 });
+        expect(previewOf({ duration: "long" })).toEqual({ image: FRAME, width: 1920, height: 1080 });
         expect(previewOf({}, info)).toBeUndefined();
         expect(previewOf({ image: 'x"onerror="' })).toBeUndefined();
-        expect(previewOf({ image: "A".repeat(5000) })).toBeUndefined();
+        expect(previewOf({ image: FRAME.padEnd(5000, "A") })).toBeUndefined();
+        // Small to send, but 8192 pixels a side to draw.
+        expect(previewOf({ image: "UklGRj4KAABXRUJQVlA4TDIKAAAv/9//BwdQlCIXpf9BExIk" })).toBeUndefined();
         expect(previewOf({ width: 0 })).toBeUndefined();
         expect(previewOf({ height: -5 })).toBeUndefined();
     });

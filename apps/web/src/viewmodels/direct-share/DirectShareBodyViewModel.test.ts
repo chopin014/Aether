@@ -243,13 +243,23 @@ describe("DirectShareBodyViewModel", () => {
     });
 
     it("shows a video as its hint, then plays it, and falls back to a card if it cannot", () => {
-        const preview = { image: "UklGRg==", width: 1920, height: 1080, duration: 72.5 };
+        const preview = {
+            image: "UklGRh4AAABXRUJQVlA4TBEAAAAvDwACAAdQlCIXpf+BiOh/AAA=",
+            width: 1920,
+            height: 1080,
+            duration: 72.5,
+        };
         const event = makeEvent({
             "msgtype": "io.aether.direct_share",
             "body": "",
             "io.aether.direct_share": { ...info, name: "clip.mp4", kind: "file", files: 1, preview },
         });
-        const video = { width: 1920, height: 1080, duration: 72.5, poster: "data:image/webp;base64,UklGRg==" };
+        const video = {
+            width: 1920,
+            height: 1080,
+            duration: 72.5,
+            poster: "data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvDwACAAdQlCIXpf+BiOh/AAA=",
+        };
         create(false, event);
         expect(vm!.getSnapshot().video).toEqual(video);
         vm!.dispose();

@@ -1,5 +1,7 @@
 import { type IContent } from "matrix-js-sdk/src/matrix";
 
+import { isTinyFrame } from "./tinyFrame";
+
 /**
  * The msgtype of a message that shares files directly from the sender's computer. The files never go to a
  * homeserver: people who want them get them from the sender, or from others who already downloaded them, over a
@@ -74,7 +76,7 @@ function parsePreview(preview: Partial<DirectSharePreview> | undefined): DirectS
     if (!preview || typeof preview !== "object") return undefined;
     const { image, width, height, duration } = preview;
     if (typeof image !== "string" || image.length > MAX_PREVIEW_LENGTH) return undefined;
-    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(image)) return undefined;
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(image) || !isTinyFrame(image)) return undefined;
     if (!isPositiveInteger(width) || !isPositiveInteger(height) || width === 0 || height === 0) return undefined;
     const known = typeof duration === "number" && Number.isFinite(duration) && duration >= 0;
     return { image, width, height, ...(known ? { duration } : {}) };

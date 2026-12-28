@@ -1,6 +1,7 @@
 import { logger as rootLogger } from "matrix-js-sdk/src/logger";
 
 import { type DirectSharePreview, MAX_PREVIEW_LENGTH } from "./content";
+import { bareFrame } from "./tinyFrame";
 
 const logger = rootLogger.getChild("DirectShare");
 
@@ -33,9 +34,10 @@ function drawFrame(video: HTMLVideoElement): string | undefined {
     context.imageSmoothingQuality = "high";
     context.drawImage(video, 0, 0, canvas.width, canvas.height);
     for (const quality of QUALITIES) {
-        const [type, image] = canvas.toDataURL("image/webp", quality).split(";base64,");
+        const [type, picture] = canvas.toDataURL("image/webp", quality).split(";base64,");
         // Browsers that cannot write WebP give a PNG instead.
-        if (type !== "data:image/webp" || !image) return undefined;
+        const image = type === "data:image/webp" && picture ? bareFrame(picture) : undefined;
+        if (!image) return undefined;
         if (image.length <= MAX_PREVIEW_LENGTH) return image;
     }
     return undefined;
