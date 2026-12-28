@@ -1380,14 +1380,7 @@
         "upgrade_error_description": "Athugaðu vandlega hvort netþjónninn styðji ekki valda útgáfu spjallrása og reyndu aftur.",
         "upgrade_error_title": "Villa við að uppfæra spjallrás",
         "upgrade_warning_bar_admins": "Aðeins stjórnendur spjallrásar munu sjá þessa aðvörun",
-        "upgrade_warning_bar_upgraded": "Þessi spjallrás hefur þegar verið uppfærð.",
-        "upload": {
-            "uploading_multiple_file": {
-                "other": "Sendi inn %(filename)s og %(count)s til viðbótar",
-                "one": "Sendi inn %(filename)s og %(count)s til viðbótar"
-            },
-            "uploading_single_file": "Sendi inn %(filename)s"
-        }
+        "upgrade_warning_bar_upgraded": "Þessi spjallrás hefur þegar verið uppfærð."
     },
     "room_list": {
         "add_space_label": "Bæta við svæði",

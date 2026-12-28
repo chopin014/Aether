@@ -1707,13 +1707,6 @@
         "upgrade_warning_bar_admins": "Ny mpitantana ny efitrano ihany no hahita ity fampitandremana ity",
         "upgrade_warning_bar_unstable": "Ity efitrano ity dia dikan-trano mandeha<roomVersion /> , izay namarihan'ity homeserver ity ho<i> miovaova</i> .",
         "upgrade_warning_bar_upgraded": "Efa nohavaozina ity efitrano ity.",
-        "upload": {
-            "uploading_multiple_file": {
-                "one": "Hampiditra%(filename)s sy%(count)s hafa",
-                "other": "Hampiditra%(filename)s sy%(count)s ny hafa"
-            },
-            "uploading_single_file": "Hampiditra%(filename)s"
-        },
         "waiting_for_join_subtitle": "Rehefa niditra ny mpampiasa nasaina%(brand)s , dia ho afaka hifampiresaka ianao ary ny efitrano dia ho encryption amin'ny farany",
         "waiting_for_join_title": "Miandry ny mpampiasa hiditra%(brand)s"
     },

@@ -2009,13 +2009,6 @@
         "upgrade_warning_bar_admins": "Hanya administrator ruangan yang akan melihat peringatan ini",
         "upgrade_warning_bar_unstable": "Ruangan ini berjalan dengan versi ruangan <roomVersion />, yang homeserver ini menandainya sebagai <i>tidak stabil</i>.",
         "upgrade_warning_bar_upgraded": "Ruangan ini telah ditingkatkan.",
-        "upload": {
-            "uploading_multiple_file": {
-                "one": "Mengunggah %(filename)s dan %(count)s lainnya",
-                "other": "Mengunggah %(filename)s dan %(count)s lainnya"
-            },
-            "uploading_single_file": "Mengunggah %(filename)s"
-        },
         "video_room": "Ruangan ini adalah ruangan video",
         "waiting_for_join_subtitle": "Setelah pengguna yang diundang telah bergabung ke %(brand)s, Anda akan dapat bercakapan dan ruangan akan terenkripsi secara ujung ke ujung",
         "waiting_for_join_title": "Menunggu pengguna untuk bergabung ke %(brand)s"

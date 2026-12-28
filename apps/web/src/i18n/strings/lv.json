@@ -1657,13 +1657,6 @@
         "upgrade_warning_bar_admins": "Tikai istabas administratori redzēs šo brīdinājumu",
         "upgrade_warning_bar_unstable": "Šī istaba darbojas ar istabas versiju <roomVersion />, kuru šis mājasserveris ir atzīmējis kā <i>nenoturīgu</i>.",
         "upgrade_warning_bar_upgraded": "Šī istaba jau ir atjaunināta.",
-        "upload": {
-            "uploading_multiple_file": {
-                "one": "Tiek augšupielādēts %(filename)s un %(count)s citi",
-                "other": "Tiek augšupielādēts %(filename)s un %(count)s citi"
-            },
-            "uploading_single_file": "Tiek augšupielādēts %(filename)s"
-        },
         "waiting_for_join_subtitle": "Kad uzaicinātie lietotāji būs pievienojušies %(brand)s, jūs varēsiet tērzēt un istaba būs pilnībā šifrēta",
         "waiting_for_join_title": "Gaida lietotāju pievienošanos %(brand)s"
     },

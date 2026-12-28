@@ -9,7 +9,20 @@ Please see LICENSE files in the repository root for full details.
 import { type IEventRelation, type UploadProgress } from "matrix-js-sdk/src/matrix";
 import { type EncryptedFile } from "matrix-js-sdk/src/types";
 
+/** Why a file was not sent. */
+export type UploadFailure = "offline" | "connection" | "too-big" | "changed" | "other";
+
+let uploads = 0;
+
 export class RoomUpload {
+    /** Tells it apart from the other uploads since the app started; a later one has a higher number. */
+    public readonly id = ++uploads;
+    /** Why it was not sent, once that is so. */
+    public failure?: UploadFailure;
+    /** Sends it again after a failure, where that can help. */
+    public retry?: () => void;
+    /** Whether its message has gone out, so that the message in the timeline shows how it is doing from then on. */
+    public handedOver = false;
     public readonly abortController = new AbortController();
     public promise?: Promise<{ url?: string; file?: EncryptedFile }>;
     private uploaded = 0;
@@ -21,6 +34,10 @@ export class RoomUpload {
         public fileSize = 0,
         /** Whether the files are being made ready to share directly, rather than uploaded. */
         public readonly direct = false,
+        /** The file's type, if it is a single one and known. */
+        public readonly mimetype?: string,
+        /** Whether it is a folder. */
+        public readonly folder = false,
     ) {}
 
     public onProgress(progress: UploadProgress): void {

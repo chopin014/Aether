@@ -1722,13 +1722,6 @@
         "upgrade_warning_bar_admins": "Solo gli amministratori della stanza vedranno questo avviso",
         "upgrade_warning_bar_unstable": "La versione di questa stanza è <roomVersion />, che questo homeserver ha segnalato come <i>non stabile</i>.",
         "upgrade_warning_bar_upgraded": "Questa stanza è già stata aggiornata.",
-        "upload": {
-            "uploading_multiple_file": {
-                "other": "Invio di %(filename)s e altri %(count)s",
-                "one": "Invio di %(filename)s e altri %(count)s"
-            },
-            "uploading_single_file": "Invio di %(filename)s"
-        },
         "waiting_for_join_subtitle": "Una volta che gli utenti si saranno uniti a %(brand)s, potrete scrivervi e la stanza sarà crittografata end-to-end",
         "waiting_for_join_title": "In attesa che gli utenti si uniscano a %(brand)s"
     },

@@ -2645,13 +2645,7 @@
         "upload": {
             "direct_share_changed": "%(fileName)s changed while Aether was getting it ready. Try sharing it again.",
             "direct_share_failed": "Couldn't share %(fileName)s. Try again.",
-            "direct_share_unreadable": "Aether couldn't read %(fileName)s.",
-            "preparing_direct_share": "Getting %(filename)s ready to share",
-            "uploading_multiple_file": {
-                "one": "Uploading %(filename)s and %(count)s other",
-                "other": "Uploading %(filename)s and %(count)s others"
-            },
-            "uploading_single_file": "Uploading %(filename)s"
+            "direct_share_unreadable": "Aether couldn't read %(fileName)s."
         },
         "video_room": "This room is a video room",
         "waiting_for_join_subtitle": "Once invited users have joined %(brand)s, you will be able to chat and the room will be end-to-end encrypted",

@@ -373,6 +373,18 @@
             "seek": "Posição do vídeo",
             "unmute": "Ativar som",
             "volume": "Volume"
+        },
+        "upload": {
+            "failed_changed": "Não foi enviado · ele mudou nesse meio tempo",
+            "failed_connection": "Não foi enviado · a conexão caiu",
+            "failed_offline": "Não foi enviado · sem internet",
+            "failed_other": "Não foi enviado · algo deu errado",
+            "failed_too_big": "Não foi enviado · grande demais",
+            "list": "Arquivos sendo enviados",
+            "preparing": "Preparando para compartilhar · %(percent)s",
+            "send_again": "Reenviar",
+            "sending": "Enviando…",
+            "sending_progress": "Enviando · %(done)s de %(total)s"
         }
     },
     "presence_controls": {

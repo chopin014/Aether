@@ -1568,14 +1568,7 @@
         "upgrade_warning_bar": "Việc nâng cấp phòng này sẽ đóng phiên bản hiện tại của phòng và tạo một phòng được nâng cấp có cùng tên.",
         "upgrade_warning_bar_admins": "Chỉ quản trị viên phòng mới thấy cảnh báo này",
         "upgrade_warning_bar_unstable": "Phòng này đang chạy phiên bản phòng <roomVersion /> mà máy chủ này đã đánh dấu là không ổn định <i>unstable</i>.",
-        "upgrade_warning_bar_upgraded": "Phòng này đã được nâng cấp.",
-        "upload": {
-            "uploading_multiple_file": {
-                "one": "Đang tải lên %(filename)s và %(count)s tập tin khác",
-                "other": "Đang tải lên %(filename)s và %(count)s tập tin khác"
-            },
-            "uploading_single_file": "Đang tải lên %(filename)s"
-        }
+        "upgrade_warning_bar_upgraded": "Phòng này đã được nâng cấp."
     },
     "room_list": {
         "add_space_label": "Thêm space",

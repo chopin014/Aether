@@ -2461,6 +2461,18 @@
         },
         "pending_moderation": "Message pending moderation",
         "pending_moderation_reason": "Message pending moderation: %(reason)s",
+        "upload": {
+            "failed_changed": "Not sent · it changed meanwhile",
+            "failed_connection": "Not sent · the connection dropped",
+            "failed_offline": "Not sent · no internet",
+            "failed_other": "Not sent · something went wrong",
+            "failed_too_big": "Not sent · too big",
+            "list": "Files being sent",
+            "preparing": "Getting it ready to share · %(percent)s",
+            "send_again": "Send again",
+            "sending": "Sending…",
+            "sending_progress": "Sending · %(done)s of %(total)s"
+        },
         "url_preview": {
             "show_n_more": {
                 "one": "Show %(count)s other preview",

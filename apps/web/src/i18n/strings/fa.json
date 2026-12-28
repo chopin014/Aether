@@ -1132,14 +1132,7 @@
         "upgrade_warning_bar": "با ارتقا این اتاق نسخه فعلی اتاق خاموش شده و یک اتاق ارتقا یافته به همین نام ایجاد می شود.",
         "upgrade_warning_bar_admins": "فقط مدیران اتاق این هشدار را مشاهده خواهند کرد",
         "upgrade_warning_bar_unstable": "این اتاق از نسخه اتاق <roomVersion /> استفاده می کند، که این سرور آن را به عنوان <i> ناپایدار</i> علامت گذاری کرده است.",
-        "upgrade_warning_bar_upgraded": "این اتاق قبلاً ارتقا یافته است.",
-        "upload": {
-            "uploading_multiple_file": {
-                "other": "در حال بارگذاری %(filename)s و %(count)s مورد دیگر",
-                "one": "در حال بارگذاری %(filename)s و %(count)s مورد دیگر"
-            },
-            "uploading_single_file": "در حال بارگذاری %(filename)s"
-        }
+        "upgrade_warning_bar_upgraded": "این اتاق قبلاً ارتقا یافته است."
     },
     "room_list": {
         "failed_add_tag": "در افزودن تگ %(tagName)s موفقیت‌آمیز نبود",

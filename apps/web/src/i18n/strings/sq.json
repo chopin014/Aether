@@ -1611,13 +1611,6 @@
         "upgrade_warning_bar_admins": "Këtë sinjalizim mund ta shohin vetëm përgjegjësit e dhomës",
         "upgrade_warning_bar_unstable": "Kjo dhomë gjendet nën versionin <roomVersion /> e dhomës, të cilit shërbyesi Home i ka vënë shenjë si <i>i paqëndrueshëm</i>.",
         "upgrade_warning_bar_upgraded": "Kjo dhomë është përmirësuar tashmë.",
-        "upload": {
-            "uploading_multiple_file": {
-                "other": "Po ngarkohet %(filename)s dhe %(count)s të tjera",
-                "one": "Po ngarkohet %(filename)s dhe %(count)s tjetër"
-            },
-            "uploading_single_file": "Po ngarkohet %(filename)s"
-        },
         "waiting_for_join_subtitle": "Pasi përdoruesit e ftuar të kenë ardhur në %(brand)s, do të jeni në gjendje të bisedoni dhe dhoma do të jetë e fshehtëzuar skaj-më-skaj",
         "waiting_for_join_title": "Po pritet që përdorues të vijnë në %(brand)s"
     },

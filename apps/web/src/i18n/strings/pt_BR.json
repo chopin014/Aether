@@ -2109,13 +2109,7 @@
         "upload": {
             "direct_share_changed": "%(fileName)s mudou enquanto o Aether o preparava. Tente compartilhar de novo.",
             "direct_share_failed": "Não foi possível compartilhar %(fileName)s. Tente de novo.",
-            "direct_share_unreadable": "O Aether não conseguiu ler %(fileName)s.",
-            "preparing_direct_share": "Preparando %(filename)s para compartilhar",
-            "uploading_multiple_file": {
-                "one": "Enviando o arquivo %(filename)s e %(count)s outros arquivos",
-                "other": "Enviando o arquivo %(filename)s e %(count)s outros arquivos"
-            },
-            "uploading_single_file": "Enviando o arquivo %(filename)s"
+            "direct_share_unreadable": "O Aether não conseguiu ler %(fileName)s."
         },
         "video_room": "Esta sala é uma sala de vídeo",
         "waiting_for_join_subtitle": "Uma vez que os usuários convidados tenham entrado em %(brand)s, você poderá conversar e a sala será criptografada de ponta a ponta",

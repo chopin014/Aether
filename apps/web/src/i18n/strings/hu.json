@@ -2111,12 +2111,6 @@
         "upgrade_warning_bar_admins": "Csak a szoba adminisztrátorai látják ezt a figyelmeztetést",
         "upgrade_warning_bar_unstable": "A szoba verziója: <roomVersion />, amelyet a fiókszolgáltató <i>instabilnak</i> tekint.",
         "upgrade_warning_bar_upgraded": "Ez a szoba már fejlesztve van.",
-        "upload": {
-            "uploading_multiple_file": {
-                "%(filename)s és még %(count)s db másik feltöltése": "other"
-            },
-            "uploading_single_file": "%(filename)s feltöltése"
-        },
         "video_room": "Ez a szoba egy videószoba",
         "waiting_for_join_subtitle": "Miután a meghívott felhasználók csatlakoztak ide: %(brand)s, beszélgethet, és a szoba végponttól végpontig titkosítva lesz",
         "waiting_for_join_title": "Várakozás a felhasználók csatlakozására ide: %(brand)s"

@@ -1889,13 +1889,6 @@
         "upgrade_warning_bar_admins": "Apenas os administradores da sala verão este aviso",
         "upgrade_warning_bar_unstable": "Esta sala está executando a versão da sala<roomVersion /> , que este servidor doméstico marcou como<i> instável</i> .",
         "upgrade_warning_bar_upgraded": "Este quarto já foi atualizado.",
-        "upload": {
-            "uploading_multiple_file": {
-                "one": "Enviando o arquivo %(filename)s e %(count)s outros arquivos",
-                "other": "Enviando o arquivo %(filename)s e %(count)s outros arquivos"
-            },
-            "uploading_single_file": "Enviando o arquivo %(filename)s"
-        },
         "waiting_for_join_subtitle": "Quando os utilizadores convidados tiverem aderido a %(brand)s, poderás conversar e a sala será encriptada de ponta a ponta",
         "waiting_for_join_title": "Aguarda a adesão dos utilizadores %(brand)s"
     },

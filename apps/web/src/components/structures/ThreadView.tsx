@@ -37,8 +37,7 @@ import { Action } from "../../dispatcher/actions";
 import { type E2EStatus } from "../../utils/ShieldUtils";
 import EditorStateTransfer from "../../utils/EditorStateTransfer";
 import RoomContext, { TimelineRenderingType } from "../../contexts/RoomContext";
-import ContentMessages from "../../ContentMessages";
-import UploadBar from "./UploadBar";
+import { UploadList } from "./UploadList";
 import { _t } from "../../languageHandler";
 import ThreadListContextMenu from "../views/context_menus/ThreadListContextMenu";
 import RightPanelStore from "../../stores/right-panel/RightPanelStore";
@@ -490,9 +489,7 @@ export default class ThreadView extends React.Component<IProps, IState> {
                         <Measured breakpoint={400} sensor={this.card} onMeasurement={this.onMeasurement} />
                         <div className="mx_ThreadView_timelinePanelWrapper">{timeline}</div>
 
-                        {ContentMessages.sharedInstance().getCurrentUploads(threadRelation).length > 0 && (
-                            <UploadBar room={this.props.room} relation={threadRelation} />
-                        )}
+                        <UploadList room={this.props.room} relation={threadRelation} />
 
                         {this.state.thread?.timelineSet && (
                             <MessageComposer

@@ -1946,13 +1946,6 @@
         "upgrade_warning_bar_admins": "Միայն սենյակի ադմինիստրատորները կտեսնեն այս նախազգուշացումը",
         "upgrade_warning_bar_unstable": "Այս սենյակում աշխատում է <roomVersion /> սենյակի տարբերակը, որը այս սերվերը նշել է որպես <i>անկայուն</i>:",
         "upgrade_warning_bar_upgraded": "Այս սենյակն արդեն արդիականացվել է։",
-        "upload": {
-            "uploading_multiple_file": {
-                "one": "Բեռնվում է %(filename)s և %(count)s այլ ֆայլ",
-                "other": "Բեռնվում է %(filename)s և %(count)s այլ ֆայլեր"
-            },
-            "uploading_single_file": "Բեռնվում է %(filename)s-ը"
-        },
         "video_room": "Սենյակը նախատեսված է վիդեո կապի համար",
         "waiting_for_join_subtitle": "Երբ հրավիրված օգտատերերը միանան %(brand)s-ին, դուք կկարողանաք զրուցել և սենյակը կլինի ծայրից ծայր գաղտնագրված",
         "waiting_for_join_title": "Սպասում ենք %(brand)s-ին օգտատերերի միանալուն"
