@@ -526,7 +526,6 @@
         "description": "Description",
         "deselect_all": "Deselect all",
         "device": "Device",
-        "disabled_by_homeserver": "Disabled by your account provider",
         "edited": "edited",
         "email_address": "Email address",
         "emoji": "Emoji",
@@ -1949,8 +1948,6 @@
         "sliding_sync_resume_needs_sliding_sync": "Needs Sliding Sync mode",
         "sliding_sync_server_no_support": "Your server lacks support",
         "unrealiable_e2e": "Unreliable in encrypted rooms",
-        "url_preview_bundle": "URL Preview Bundle (MSC4095)",
-        "url_preview_bundle_description": "Sends URL previews bundled with the message content",
         "video_rooms": "Video rooms",
         "wysiwyg_composer": "Rich text editor"
     },
@@ -3206,9 +3203,6 @@
             "account": "User settings",
             "app": "App settings"
         },
-        "inline_url_previews_default": "Enable previews",
-        "inline_url_previews_encrypted": "Enable previews in encrypted rooms",
-        "inline_url_previews_encrypted_bundled_only": "Only show bundled previews in encrypted rooms",
         "insert_trailing_colon_mentions": "Insert a trailing colon after user mentions at the start of a message",
         "invite_controls": {
             "default_label": "Allow users to invite you to rooms"
@@ -3268,6 +3262,22 @@
         "language_time": {
             "dialog_title": "<strong>Settings:</strong> Language & time",
             "title": "Language & time"
+        },
+        "link_previews": {
+            "encrypted": "When a link comes without a preview in an encrypted conversation",
+            "encrypted_ask": "Only when I press Show",
+            "encrypted_ask_description": "Nothing is loaded until you ask for it.",
+            "encrypted_device": "Always, from my computer",
+            "encrypted_device_description": "The server does not see the link. The site sees your IP address, even if you never open the link.",
+            "encrypted_never": "Never",
+            "encrypted_never_description": "Just the link, without a card.",
+            "encrypted_server": "Always, from the server",
+            "encrypted_server_description": "The site does not see your IP address. The server gets to know the link.",
+            "heading": "Link previews",
+            "send": "Send the preview with the link",
+            "send_description": "Your computer opens the site and makes the preview. The site sees your IP address, as when you open the link. In encrypted conversations the server does not get to know the link.",
+            "show": "Show previews",
+            "show_description": "In conversations that are not encrypted, the server can read the messages anyway, so it gets the previews that are missing."
         },
         "media_preview": {
             "hide_avatars": "Hide avatars of room and inviter",
@@ -3377,8 +3387,6 @@
             "enable_content_protection": "Enable content protection",
             "enable_hardware_acceleration": "Enable hardware acceleration",
             "enable_tray_icon": "Show tray icon and minimise window to it on close",
-            "link_previews_description": "Shows information about links underneath messages",
-            "link_previews_heading": "Link previews",
             "media_heading": "Images, GIFs and videos",
             "presence_description": "Share your activity and status with others.",
             "publish_timezone": "Publish timezone on public profile",
@@ -4388,10 +4396,7 @@
             "one_user": "%(displayName)s is typing …",
             "two_users": "%(names)s and %(lastPerson)s are typing …"
         },
-        "undecryptable_tooltip": "This message could not be decrypted",
-        "url_preview": {
-            "open_link": "Open link"
-        }
+        "undecryptable_tooltip": "This message could not be decrypted"
     },
     "truncated_list_n_more": {
         "other": "And %(count)s more..."

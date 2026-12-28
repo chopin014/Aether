@@ -32,10 +32,10 @@ import { doMaybeLocalRoomAction } from "../../../utils/local-room";
 import { ScopedRoomContextProvider } from "../../../contexts/ScopedRoomContext.tsx";
 import { SDKContextClass } from "../../../contexts/SDKContextClass";
 import { RoomUploadContextProvider } from "../../../viewmodels/room/RoomUploadViewModel.tsx";
-import { MessageComposerUrlPreviewViewModel } from "../../../viewmodels/composer/MessageComposerUrlPreviewViewModel.ts";
+import { ComposerLinkPreviewsViewModel } from "../../../viewmodels/composer/ComposerLinkPreviewsViewModel.ts";
 import { SDKContext } from "../../../contexts/SDKContext.ts";
 import { UrlPreviewApi } from "../../../modules/UrlPreviewApi.ts";
-import { attachUrlPreviews } from "../../../utils/messages";
+import { attachLinkPreviews } from "../../../link-previews/attachLinkPreviews";
 import { ROOM_SWITCH_MARK_PREFIX, type RoomSwitchMarksWindow } from "../../../performance/RoomSwitchPerformance";
 import { composerKeyBuffer } from "../../../performance/ComposerKeyBuffer";
 
@@ -45,9 +45,9 @@ vi.mock("../../../utils/local-room", () => ({
 
 // Wrapped rather than replaced: every other test relies on the real attach behaviour, only the
 // cancellation test below overrides it.
-vi.mock("../../../utils/messages", async (importOriginal) => {
-    const actual = await importOriginal<typeof import("../../../utils/messages")>();
-    return { ...actual, attachUrlPreviews: vi.fn(actual.attachUrlPreviews) };
+vi.mock("../../../link-previews/attachLinkPreviews", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("../../../link-previews/attachLinkPreviews")>();
+    return { ...actual, attachLinkPreviews: vi.fn(actual.attachLinkPreviews) };
 });
 
 describe("<SendMessageComposer/>", () => {
@@ -196,11 +196,9 @@ describe("<SendMessageComposer/>", () => {
             spyDispatcher.mockReset().mockImplementation(() => {});
         });
 
-        const urlPreviewVm = new MessageComposerUrlPreviewViewModel({
+        const linkPreviewsVm = new ComposerLinkPreviewsViewModel({
             client: mockClient,
-            visible: false,
-            showTooltips: false,
-            moduleUrlPreviewApi: new UrlPreviewApi(),
+            modulePreviews: new UrlPreviewApi(),
         });
         const defaultProps = {
             room: mockRoom,
@@ -210,7 +208,7 @@ describe("<SendMessageComposer/>", () => {
             <MatrixClientContext.Provider value={client}>
                 <ScopedRoomContextProvider room={mockRoom} {...roomContext}>
                     <RoomUploadContextProvider>
-                        <SendMessageComposer {...defaultProps} {...props} urlPreviewVm={urlPreviewVm} />
+                        <SendMessageComposer {...defaultProps} {...props} linkPreviewsVm={linkPreviewsVm} />
                     </RoomUploadContextProvider>
                 </ScopedRoomContextProvider>
             </MatrixClientContext.Provider>
@@ -332,7 +330,7 @@ describe("<SendMessageComposer/>", () => {
             describe("while another room is being opened", () => {
                 // As in a browser, keys, pastes and input method compositions go to whatever has focus.
                 const focused = (): HTMLElement => (document.activeElement as HTMLElement | null) ?? document.body;
-                // Lets a send started by a key reach the client, as it would after attachUrlPreviews.
+                // Lets a send started by a key reach the client, as it would after attachLinkPreviews.
                 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 20));
                 const clipboard = (text: string): DataTransfer =>
                     ({
@@ -576,7 +574,7 @@ describe("<SendMessageComposer/>", () => {
             addTextToComposer(container, "test message");
             fireEvent.keyDown(container.querySelector(".mx_SendMessageComposer")!, { key: "Enter" });
 
-            // sending awaits attachUrlPreviews, so the message goes out a tick after the keypress
+            // sending awaits attachLinkPreviews, so the message goes out a tick after the keypress
             await waitFor(() =>
                 expect(mockClient.sendMessage).toHaveBeenCalledWith("myfakeroom", null, {
                     "body": "test message",
@@ -632,14 +630,14 @@ describe("<SendMessageComposer/>", () => {
                     return fn(roomId);
                 },
             );
-            vi.mocked(attachUrlPreviews).mockResolvedValueOnce(true);
+            vi.mocked(attachLinkPreviews).mockResolvedValueOnce(true);
 
             const { container } = getComponent();
 
             addTextToComposer(container, "cancelled message");
             fireEvent.keyDown(container.querySelector(".mx_SendMessageComposer")!, { key: "Enter" });
 
-            await waitFor(() => expect(attachUrlPreviews).toHaveBeenCalled());
+            await waitFor(() => expect(attachLinkPreviews).toHaveBeenCalled());
             // The client mock is shared across the suite, so look for this message specifically
             // rather than asserting that nothing at all was sent.
             expect(mockClient.sendMessage).not.toHaveBeenCalledWith(
@@ -794,11 +792,9 @@ describe("<SendMessageComposer/>", () => {
             cli.isRoomEncrypted = vi.fn().mockReturnValue(encrypted);
             const room = mkStubRoom("!roomId:server", "Room", cli);
             vi.mocked(room.getJoinedMemberCount).mockReturnValue(memberCount);
-            const urlPreviewVm = new MessageComposerUrlPreviewViewModel({
+            const linkPreviewsVm = new ComposerLinkPreviewsViewModel({
                 client: cli,
-                visible: false,
-                showTooltips: false,
-                moduleUrlPreviewApi: new UrlPreviewApi(),
+                modulePreviews: new UrlPreviewApi(),
             });
             vi.useFakeTimers();
             const { unmount } = render(
@@ -810,7 +806,7 @@ describe("<SendMessageComposer/>", () => {
                             <SendMessageComposer
                                 room={room}
                                 toggleStickerPickerOpen={vi.fn()}
-                                urlPreviewVm={urlPreviewVm}
+                                linkPreviewsVm={linkPreviewsVm}
                             />
                         </RoomUploadContextProvider>
                     </ScopedRoomContextProvider>
@@ -853,12 +849,7 @@ describe("<SendMessageComposer/>", () => {
 
     it("should call prepareToEncrypt when the user is typing", async () => {
         const cli = stubClient();
-        const urlPreviewVm = new MessageComposerUrlPreviewViewModel({
-            client: cli,
-            visible: false,
-            showTooltips: false,
-            moduleUrlPreviewApi: new UrlPreviewApi(),
-        });
+        const linkPreviewsVm = new ComposerLinkPreviewsViewModel({ client: cli, modulePreviews: new UrlPreviewApi() });
 
         cli.isRoomEncrypted = vi.fn().mockReturnValue(true);
         const room = mkStubRoom("!roomId:server", "Room", cli);
@@ -872,7 +863,7 @@ describe("<SendMessageComposer/>", () => {
                         <SendMessageComposer
                             room={room}
                             toggleStickerPickerOpen={vi.fn()}
-                            urlPreviewVm={urlPreviewVm}
+                            linkPreviewsVm={linkPreviewsVm}
                         />
                     </RoomUploadContextProvider>
                 </ScopedRoomContextProvider>

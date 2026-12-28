@@ -16,6 +16,8 @@ import { getConfig } from "./config.js";
 import { setDesktopShellTitleBarColors } from "./desktop-shell-titlebar.js";
 import { fetchDiscordTemplate } from "./discord-template.js";
 import { downloadFolder } from "./download-folder.js";
+import { fetchForLinkPreview } from "./link-preview-fetch.js";
+import { linkPreviewRequest } from "./link-preview-proxy.js";
 import type { DesktopUpdater } from "./updater.js";
 
 /**
@@ -249,6 +251,17 @@ async function handleIpcCall(_ev: IpcMainEvent, payload: any): Promise<void> {
                 ret = await fetchDiscordTemplate(args[0], (url, init) => net.fetch(url, init));
             } catch (e) {
                 error = { name: "DiscordTemplateError", message: e instanceof Error ? e.message : String(e) };
+            }
+            break;
+
+        case "fetchForLinkPreview":
+            // Only the app itself, as above.
+            if (_ev.sender !== global.mainWindow.webContents || _ev.senderFrame !== _ev.sender.mainFrame) return;
+            try {
+                const request = linkPreviewRequest(global.mainWindow.webContents.session);
+                ret = await fetchForLinkPreview(args[0], args[1], app.getLocale(), request);
+            } catch (e) {
+                error = { name: "LinkPreviewError", message: e instanceof Error ? e.message : String(e) };
             }
             break;
 

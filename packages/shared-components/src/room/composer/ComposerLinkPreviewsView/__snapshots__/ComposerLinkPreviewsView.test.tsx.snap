@@ -1,0 +1,170 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`ComposerLinkPreviewsView > shows a preview 1`] = `
+<div>
+  <ul
+    aria-label="Link previews"
+    class="ComposerLinkPreviewsView-module_previews"
+  >
+    <li>
+      <div
+        class="LinkPreviewsView-module_row"
+      >
+        <span
+          aria-hidden="true"
+          class="LinkPreviewsView-module_tile"
+        >
+          <img
+            alt=""
+            draggable="false"
+            src="/static/element.png"
+          />
+        </span>
+        <div
+          class="LinkPreviewsView-module_titles"
+        >
+          <a
+            class="LinkPreviewsView-module_title"
+            href="https://example.org/design"
+            rel="noreferrer noopener"
+            target="_blank"
+            title="https://example.org/design"
+          >
+            Design Builder: everything your team needs to ship a brand in one afternoon
+          </a>
+          <div
+            class="LinkPreviewsView-module_status"
+          >
+            example.org
+          </div>
+        </div>
+        <span
+          class="LinkPreviewsView-module_end"
+        >
+          <span
+            class="ComposerLinkPreviewsView-module_end"
+          >
+            <span
+              class="LinkPreviewsView-module_thumbnail"
+              data-wide="true"
+            >
+              <span
+                class="LinkPreviewsView-module_picture"
+                style="aspect-ratio: 1200 / 630;"
+              >
+                <img
+                  alt=""
+                  class="LinkPreviewsView-module_image"
+                  draggable="false"
+                  src="/static/element.png"
+                />
+              </span>
+            </span>
+            <button
+              aria-label="Send without the preview"
+              class="ComposerLinkPreviewsView-module_remove"
+              title="Send without the preview"
+              type="button"
+            >
+              <svg
+                aria-hidden="true"
+                fill="currentColor"
+                height="20"
+                viewBox="0 0 24 24"
+                width="20"
+                xmlns="http://www.w3.org/2000/svg"
+              >
+                <path
+                  d="M6.293 6.293a1 1 0 0 1 1.414 0L12 10.586l4.293-4.293a1 1 0 1 1 1.414 1.414L13.414 12l4.293 4.293a1 1 0 0 1-1.414 1.414L12 13.414l-4.293 4.293a1 1 0 0 1-1.414-1.414L10.586 12 6.293 7.707a1 1 0 0 1 0-1.414"
+                />
+              </svg>
+            </button>
+          </span>
+        </span>
+      </div>
+    </li>
+  </ul>
+</div>
+`;
+
+exports[`ComposerLinkPreviewsView > shows one that is being made 1`] = `
+<div>
+  <ul
+    aria-label="Link previews"
+    class="ComposerLinkPreviewsView-module_previews"
+  >
+    <li>
+      <div
+        class="LinkPreviewsView-module_row"
+      >
+        <span
+          aria-hidden="true"
+          class="LinkPreviewsView-module_tile"
+        >
+          N
+        </span>
+        <div
+          class="LinkPreviewsView-module_titles"
+        >
+          <a
+            class="LinkPreviewsView-module_title"
+            href="https://news.example.org/in-kernel-parsing"
+            rel="noreferrer noopener"
+            target="_blank"
+            title="https://news.example.org/in-kernel-parsing"
+          >
+            news.example.org
+          </a>
+          <div
+            class="LinkPreviewsView-module_status"
+          >
+            Making the preview…
+          </div>
+        </div>
+        <span
+          class="LinkPreviewsView-module_end"
+        >
+          <span
+            class="ComposerLinkPreviewsView-module_end"
+          >
+            <svg
+              class="_icon_1855a_18"
+              fill="currentColor"
+              height="1em"
+              style="width: 20px; height: 20px;"
+              viewBox="0 0 24 24"
+              width="1em"
+              xmlns="http://www.w3.org/2000/svg"
+            >
+              <path
+                clip-rule="evenodd"
+                d="M12 4.031a8 8 0 1 0 8 8 1 1 0 0 1 2 0c0 5.523-4.477 10-10 10s-10-4.477-10-10 4.477-10 10-10a1 1 0 1 1 0 2"
+                fill-rule="evenodd"
+              />
+            </svg>
+            <button
+              aria-label="Send without the preview"
+              class="ComposerLinkPreviewsView-module_remove"
+              title="Send without the preview"
+              type="button"
+            >
+              <svg
+                aria-hidden="true"
+                fill="currentColor"
+                height="20"
+                viewBox="0 0 24 24"
+                width="20"
+                xmlns="http://www.w3.org/2000/svg"
+              >
+                <path
+                  d="M6.293 6.293a1 1 0 0 1 1.414 0L12 10.586l4.293-4.293a1 1 0 1 1 1.414 1.414L13.414 12l4.293 4.293a1 1 0 0 1-1.414 1.414L12 13.414l-4.293 4.293a1 1 0 0 1-1.414-1.414L10.586 12 6.293 7.707a1 1 0 0 1 0-1.414"
+                />
+              </svg>
+            </button>
+          </span>
+        </span>
+      </div>
+    </li>
+  </ul>
+</div>
+`;

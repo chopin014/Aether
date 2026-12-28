@@ -256,48 +256,6 @@ describe("SettingsStore", () => {
         });
     });
 
-    describe("urlPreviewsEnabled", () => {
-        let client: MatrixClient;
-
-        beforeEach(() => {
-            client = stubClient();
-            MatrixClientBackedController.matrixClient = client;
-        });
-
-        afterEach(() => {
-            vi.restoreAllMocks();
-        });
-
-        it.each([
-            ["no capability is advertised", {}, undefined],
-            ["the stable capability is enabled", { "m.preview_url": { enabled: true } }, undefined],
-            ["the unstable capability is enabled", { "io.element.msc4452.preview_url": { enabled: true } }, undefined],
-            [
-                "the stable capability is disabled",
-                { "m.preview_url": { enabled: false } },
-                "Disabled by your account provider",
-            ],
-            [
-                "the unstable capability is disabled",
-                { "io.element.msc4452.preview_url": { enabled: false } },
-                "Disabled by your account provider",
-            ],
-            [
-                "the stable capability is enabled and the unstable capability is disabled",
-                { "m.preview_url": { enabled: true }, "io.element.msc4452.preview_url": { enabled: false } },
-                undefined,
-            ],
-            [
-                "the stable capability is disabled and the unstable capability is enabled",
-                { "m.preview_url": { enabled: false }, "io.element.msc4452.preview_url": { enabled: true } },
-                "Disabled by your account provider",
-            ],
-        ])("has the expected disabled message when %s", (_desc, caps, expected) => {
-            vi.mocked(client.getCachedCapabilities).mockReturnValue(caps);
-            expect(SettingsStore.disabledMessage("urlPreviewsEnabled")).toEqual(expected);
-        });
-    });
-
     describe("exportForRageshake", () => {
         it("should not export settings marked as non-exportable", async () => {
             await SettingsStore.setValue("userTimezone", null, SettingLevel.DEVICE, "Europe/London");
@@ -305,6 +263,35 @@ describe("SettingsStore", () => {
             for (const exportedKey of Object.keys(values) as SettingKey[]) {
                 expect(SETTINGS[exportedKey].shouldExportToRageshake).not.toEqual(false);
             }
+        });
+    });
+
+    describe("previews in encrypted rooms from before", () => {
+        beforeEach(() => localStorage.removeItem("aether_encrypted_link_previews_migrated"));
+
+        it.each([
+            // The homeserver was asked, was asked but only without the other setting, or was never asked.
+            [{ urlPreviewsEnabled_e2ee: true, urlPreviewsEnabled_e2ee_bundled_only: false }, "server"],
+            [{ urlPreviewsEnabled_e2ee: true }, "ask"],
+            [{ urlPreviewsEnabled_e2ee: false, urlPreviewsEnabled_e2ee_bundled_only: false }, "ask"],
+            [{}, "ask"],
+        ])("%o becomes %s, once", (before, after) => {
+            localStorage.setItem("mx_local_settings", JSON.stringify(before));
+            SettingsStore.runMigrations(false);
+            expect(SettingsStore.getValue("encryptedLinkPreviews")).toBe(after);
+            const setValue = vi.spyOn(SettingsStore, "setValue");
+            SettingsStore.runMigrations(false);
+            expect(setValue).not.toHaveBeenCalledWith("encryptedLinkPreviews", null, expect.anything(), "server");
+        });
+
+        it.each([
+            [{ urlPreviewsEnabled_e2ee: false }, false],
+            [{ urlPreviewsEnabled_e2ee: true }, true],
+            [{}, true],
+        ])("%o makes sending previews %s", async (before, after) => {
+            localStorage.setItem("mx_local_settings", JSON.stringify(before));
+            SettingsStore.runMigrations(false);
+            await vi.waitFor(() => expect(SettingsStore.getValue("sendLinkPreviews")).toBe(after));
         });
     });
 

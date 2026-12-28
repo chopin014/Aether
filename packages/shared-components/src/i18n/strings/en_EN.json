@@ -316,22 +316,16 @@
             "remove": "Remove %(name)s",
             "view": "View %(name)s"
         },
+        "link_previews": {
+            "label": "Link previews",
+            "loading": "Making the preview…",
+            "remove": "Send without the preview"
+        },
         "sticker_picker": {
             "label": "Stickers",
             "no_results": "No stickers match your search",
             "packs": "Sticker packs",
             "search": "Search stickers"
-        },
-        "url_preview": {
-            "clear_all": "Clear all",
-            "collapse": "Collapse URL previews",
-            "failed": "Failed to fetch preview",
-            "loading": "Fetching preview…",
-            "n_links": {
-                "one": "%(count)s link",
-                "other": "%(count)s links"
-            },
-            "remove": "Remove URL preview"
         }
     },
     "desktop": {
@@ -2426,6 +2420,25 @@
         "download_action_decrypting": "Decrypting",
         "download_action_downloading": "Downloading",
         "e2e_state": "State of the end-to-end encryption",
+        "link_preview": {
+            "always": "Always",
+            "always_here": "Always show previews in this conversation?",
+            "fewer": "Show fewer",
+            "loading": "Loading the preview…",
+            "more": {
+                "one": "%(count)s more link",
+                "other": "%(count)s more links"
+            },
+            "none_sent": "Sent without a preview",
+            "not_now": "Not now",
+            "play": "Play %(title)s",
+            "show": "Show",
+            "stop": "Stop loading the preview",
+            "unavailable": "No preview for this site",
+            "watch_added": "Added to the call",
+            "watch_failed": "Could not be added",
+            "watch_together": "Watch together"
+        },
         "m.audio": {
             "audio_player": "Audio player",
             "error_playing": "Couldn't play it",

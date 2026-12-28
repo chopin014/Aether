@@ -719,6 +719,22 @@ export default class SettingsStore {
         } // else, we don't set anything and use the server value
     }
 
+    /** Keeps the choice of people who had turned previews in encrypted rooms on or off. */
+    private static migrateEncryptedLinkPreviews(): void {
+        const MIGRATION_DONE_FLAG = "aether_encrypted_link_previews_migrated";
+        if (localStorage.getItem(MIGRATION_DONE_FLAG)) return;
+        const device = JSON.parse(localStorage.getItem("mx_local_settings") ?? "{}");
+        // The other setting took the homeserver out of it again.
+        if (device?.["urlPreviewsEnabled_e2ee"] === true && device["urlPreviewsEnabled_e2ee_bundled_only"] === false) {
+            void this.setValue("encryptedLinkPreviews", null, SettingLevel.DEVICE, "server");
+        }
+        // Making previews for others asks the sites from this device, which nobody who wanted none should find on.
+        if (device?.["urlPreviewsEnabled_e2ee"] === false) {
+            void this.setValue("sendLinkPreviews", null, SettingLevel.DEVICE, false);
+        }
+        localStorage.setItem(MIGRATION_DONE_FLAG, "true");
+    }
+
     /**
      * Runs or queues any setting migrations needed.
      */
@@ -736,6 +752,12 @@ export default class SettingsStore {
         SettingsStore.migrateMediaControlsToSetting(isFreshLogin).catch((e) => {
             logger.error("Failed to migrate media config settings", e);
         });
+
+        // This can be removed once enough users have run a version of Aether with this migration.
+        // The consequences of missing the migration are that people who had the homeserver make previews in encrypted
+        // rooms are asked before each one, and that people who had turned them off send previews with their own links.
+        SettingsStore.migrateEncryptedLinkPreviews();
+
         // Dev notes: to add your migration, just add a new `migrateMyFeature` function, call it, and
         // add a comment to note when it can be removed.
         return;

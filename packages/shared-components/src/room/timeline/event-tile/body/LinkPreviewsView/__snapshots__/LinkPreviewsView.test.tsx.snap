@@ -1,0 +1,452 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`LinkPreviewsView > shows a link without a picture 1`] = `
+<div>
+  <div
+    class="LinkPreviewsView-module_previews"
+  >
+    <div
+      class="LinkPreviewsView-module_card"
+    >
+      <div
+        class="LinkPreviewsView-module_row"
+      >
+        <span
+          aria-hidden="true"
+          class="LinkPreviewsView-module_tile"
+        >
+          N
+        </span>
+        <div
+          class="LinkPreviewsView-module_titles"
+        >
+          <a
+            class="LinkPreviewsView-module_title"
+            href="https://news.example.org/in-kernel-parsing"
+            rel="noreferrer noopener"
+            target="_blank"
+            title="https://news.example.org/in-kernel-parsing"
+          >
+            Accelerating web servers with in-kernel parsing
+          </a>
+          <div
+            class="LinkPreviewsView-module_status"
+          >
+            news.example.org
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+`;
+
+exports[`LinkPreviewsView > shows a page 1`] = `
+<div>
+  <div
+    class="LinkPreviewsView-module_previews"
+  >
+    <div
+      class="LinkPreviewsView-module_card"
+    >
+      <div
+        class="LinkPreviewsView-module_cover"
+      >
+        <span
+          class="LinkPreviewsView-module_picture"
+          style="aspect-ratio: 1200 / 630;"
+        >
+          <img
+            alt=""
+            class="LinkPreviewsView-module_image"
+            data-loaded="true"
+            draggable="false"
+            src="/static/element.png"
+          />
+        </span>
+      </div>
+      <div
+        class="LinkPreviewsView-module_about"
+      >
+        <a
+          class="LinkPreviewsView-module_title"
+          href="https://example.org/design"
+          rel="noreferrer noopener"
+          target="_blank"
+          title="https://example.org/design"
+        >
+          Design Builder: everything your team needs to ship a brand in one afternoon
+        </a>
+        <div
+          class="LinkPreviewsView-module_description"
+        >
+          Templates, colours and type in one place. Build a page, share it with your team and publish it.
+        </div>
+        <div
+          class="LinkPreviewsView-module_site"
+        >
+          <img
+            alt=""
+            class="LinkPreviewsView-module_icon"
+            draggable="false"
+            src="/static/element.png"
+          />
+          <span
+            class="LinkPreviewsView-module_domain"
+          >
+            example.org
+          </span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+`;
+
+exports[`LinkPreviewsView > shows a preview that came late 1`] = `
+<div>
+  <div
+    class="LinkPreviewsView-module_previews"
+  >
+    <div
+      class="LinkPreviewsView-module_card"
+    >
+      <div
+        class="LinkPreviewsView-module_row"
+      >
+        <span
+          aria-hidden="true"
+          class="LinkPreviewsView-module_tile"
+        >
+          <img
+            alt=""
+            draggable="false"
+            src="/static/element.png"
+          />
+        </span>
+        <div
+          class="LinkPreviewsView-module_titles"
+        >
+          <a
+            class="LinkPreviewsView-module_title"
+            href="https://example.org/design"
+            rel="noreferrer noopener"
+            target="_blank"
+            title="https://example.org/design"
+          >
+            Design Builder: everything your team needs to ship a brand in one afternoon
+          </a>
+          <div
+            class="LinkPreviewsView-module_status"
+          >
+            example.org · Templates, colours and type in one place. Build a page, share it with your team and publish it.
+          </div>
+        </div>
+        <span
+          class="LinkPreviewsView-module_end"
+        >
+          <span
+            class="LinkPreviewsView-module_thumbnail"
+            data-wide="true"
+          >
+            <span
+              class="LinkPreviewsView-module_picture"
+              style="aspect-ratio: 1200 / 630;"
+            >
+              <img
+                alt=""
+                class="LinkPreviewsView-module_image"
+                data-loaded="true"
+                draggable="false"
+                src="/static/element.png"
+              />
+            </span>
+          </span>
+        </span>
+      </div>
+    </div>
+  </div>
+</div>
+`;
+
+exports[`LinkPreviewsView > shows a square picture 1`] = `
+<div>
+  <div
+    class="LinkPreviewsView-module_previews"
+  >
+    <div
+      class="LinkPreviewsView-module_card"
+    >
+      <div
+        class="LinkPreviewsView-module_row"
+      >
+        <span
+          aria-hidden="true"
+          class="LinkPreviewsView-module_tile"
+        >
+          N
+        </span>
+        <div
+          class="LinkPreviewsView-module_titles"
+        >
+          <a
+            class="LinkPreviewsView-module_title"
+            href="https://news.example.org/in-kernel-parsing"
+            rel="noreferrer noopener"
+            target="_blank"
+            title="https://news.example.org/in-kernel-parsing"
+          >
+            Accelerating web servers with in-kernel parsing
+          </a>
+          <div
+            class="LinkPreviewsView-module_status"
+          >
+            news.example.org
+          </div>
+        </div>
+        <span
+          class="LinkPreviewsView-module_end"
+        >
+          <span
+            class="LinkPreviewsView-module_thumbnail"
+          >
+            <span
+              class="LinkPreviewsView-module_picture"
+              style="aspect-ratio: 640 / 640;"
+            >
+              <img
+                alt=""
+                class="LinkPreviewsView-module_image"
+                data-loaded="true"
+                draggable="false"
+                src="/static/element.png"
+              />
+            </span>
+          </span>
+        </span>
+      </div>
+    </div>
+  </div>
+</div>
+`;
+
+exports[`LinkPreviewsView > shows a video 1`] = `
+<div>
+  <div
+    class="LinkPreviewsView-module_previews"
+  >
+    <div
+      class="LinkPreviewsView-module_video"
+    >
+      <div
+        class="LinkPreviewsView-module_frame"
+        style="max-width: 676px;"
+      >
+        <span
+          class="LinkPreviewsView-module_picture"
+          style="aspect-ratio: 1200 / 675;"
+        >
+          <img
+            alt=""
+            class="LinkPreviewsView-module_image"
+            data-loaded="true"
+            draggable="false"
+            src="/static/element.png"
+          />
+        </span>
+        <button
+          aria-label="Play Never gonna give you up"
+          class="LinkPreviewsView-module_start"
+          type="button"
+        >
+          <span
+            class="LinkPreviewsView-module_play"
+          >
+            <svg
+              fill="currentColor"
+              height="1em"
+              viewBox="0 0 24 24"
+              width="1em"
+              xmlns="http://www.w3.org/2000/svg"
+            >
+              <path
+                d="m8.98 4.677 9.921 5.58c1.36.764 1.36 2.722 0 3.486l-9.92 5.58C7.647 20.073 6 19.11 6 17.58V6.42c0-1.53 1.647-2.493 2.98-1.743"
+              />
+            </svg>
+          </span>
+        </button>
+        <button
+          aria-disabled="false"
+          class="LinkPreviewsView-module_together"
+          type="button"
+        >
+          <svg
+            aria-hidden="true"
+            fill="currentColor"
+            height="1em"
+            viewBox="0 0 24 24"
+            width="1em"
+            xmlns="http://www.w3.org/2000/svg"
+          >
+            <path
+              d="M1 17.2q0-.85.438-1.562.437-.713 1.162-1.088a14.8 14.8 0 0 1 3.15-1.163A13.8 13.8 0 0 1 9 13q1.65 0 3.25.387 1.6.388 3.15 1.163.724.375 1.162 1.087Q17 16.35 17 17.2v.8q0 .824-.587 1.413A1.93 1.93 0 0 1 15 20H3q-.824 0-1.412-.587A1.93 1.93 0 0 1 1 18zM21 20h-2.55q.274-.45.413-.962Q19 18.525 19 18v-1q0-1.1-.613-2.113-.612-1.012-1.737-1.737 1.275.15 2.4.512 1.125.363 2.1.888.9.5 1.375 1.112T23 17v1q0 .824-.587 1.413A1.93 1.93 0 0 1 21 20M9 12q-1.65 0-2.825-1.175T5 8t1.175-2.825T9 4t2.825 1.175T13 8t-1.175 2.825T9 12m10-4q0 1.65-1.175 2.825T15 12q-.275 0-.7-.062a6 6 0 0 1-.7-.138 6 6 0 0 0 1.037-1.775Q15 9.05 15 8t-.363-2.025A6 6 0 0 0 13.6 4.2a3 3 0 0 1 .7-.163Q14.65 4 15 4q1.65 0 2.825 1.175T19 8M3 18h12v-.8a.97.97 0 0 0-.5-.85q-1.35-.675-2.725-1.012a11.6 11.6 0 0 0-5.55 0Q4.85 15.675 3.5 16.35a.97.97 0 0 0-.5.85zm6-8q.825 0 1.412-.588Q11 8.826 11 8q0-.824-.588-1.412A1.93 1.93 0 0 0 9 6q-.825 0-1.412.588A1.93 1.93 0 0 0 7 8q0 .825.588 1.412Q8.175 10 9 10"
+            />
+          </svg>
+          <span
+            aria-live="polite"
+          >
+            Watch together
+          </span>
+        </button>
+      </div>
+      <a
+        class="LinkPreviewsView-module_title"
+        href="https://youtu.be/dQw4w9WgXcQ"
+        rel="noreferrer noopener"
+        target="_blank"
+        title="https://youtu.be/dQw4w9WgXcQ"
+      >
+        Never gonna give you up
+      </a>
+      <div
+        class="LinkPreviewsView-module_site"
+      >
+        <img
+          alt=""
+          class="LinkPreviewsView-module_icon"
+          draggable="false"
+          src="/static/element.png"
+        />
+        <span
+          class="LinkPreviewsView-module_domain"
+        >
+          youtu.be
+        </span>
+        <span
+          aria-hidden="true"
+        >
+          ·
+        </span>
+        <span
+          class="LinkPreviewsView-module_maker"
+        >
+          Rick Astley
+        </span>
+      </div>
+    </div>
+  </div>
+</div>
+`;
+
+exports[`LinkPreviewsView > shows several links 1`] = `
+<div>
+  <div
+    class="LinkPreviewsView-module_previews"
+  >
+    <div
+      class="LinkPreviewsView-module_card"
+    >
+      <div
+        class="LinkPreviewsView-module_row"
+      >
+        <span
+          aria-hidden="true"
+          class="LinkPreviewsView-module_tile"
+        >
+          <img
+            alt=""
+            draggable="false"
+            src="/static/element.png"
+          />
+        </span>
+        <div
+          class="LinkPreviewsView-module_titles"
+        >
+          <a
+            class="LinkPreviewsView-module_title"
+            href="https://example.org/design"
+            rel="noreferrer noopener"
+            target="_blank"
+            title="https://example.org/design"
+          >
+            Design Builder: everything your team needs to ship a brand in one afternoon
+          </a>
+          <div
+            class="LinkPreviewsView-module_status"
+          >
+            example.org · Templates, colours and type in one place. Build a page, share it with your team and publish it.
+          </div>
+        </div>
+        <span
+          class="LinkPreviewsView-module_end"
+        >
+          <span
+            class="LinkPreviewsView-module_thumbnail"
+            data-wide="true"
+          >
+            <span
+              class="LinkPreviewsView-module_picture"
+              style="aspect-ratio: 1200 / 630;"
+            >
+              <img
+                alt=""
+                class="LinkPreviewsView-module_image"
+                data-loaded="true"
+                draggable="false"
+                src="/static/element.png"
+              />
+            </span>
+          </span>
+        </span>
+      </div>
+      <div
+        class="LinkPreviewsView-module_row"
+      >
+        <span
+          aria-hidden="true"
+          class="LinkPreviewsView-module_tile"
+        >
+          N
+        </span>
+        <div
+          class="LinkPreviewsView-module_titles"
+        >
+          <a
+            class="LinkPreviewsView-module_title"
+            href="https://news.example.org/in-kernel-parsing"
+            rel="noreferrer noopener"
+            target="_blank"
+            title="https://news.example.org/in-kernel-parsing"
+          >
+            Accelerating web servers with in-kernel parsing
+          </a>
+          <div
+            class="LinkPreviewsView-module_status"
+          >
+            news.example.org
+          </div>
+        </div>
+      </div>
+      <button
+        aria-expanded="false"
+        class="LinkPreviewsView-module_more"
+        type="button"
+      >
+        3 more links
+        <svg
+          aria-hidden="true"
+          fill="currentColor"
+          height="18"
+          viewBox="0 0 24 24"
+          width="18"
+          xmlns="http://www.w3.org/2000/svg"
+        >
+          <path
+            d="M12 14.95q-.2 0-.375-.062a.9.9 0 0 1-.325-.213l-4.6-4.6a.95.95 0 0 1-.275-.7q0-.425.275-.7a.95.95 0 0 1 .7-.275q.425 0 .7.275l3.9 3.9 3.9-3.9a.95.95 0 0 1 .7-.275q.425 0 .7.275a.95.95 0 0 1 .275.7.95.95 0 0 1-.275.7l-4.6 4.6q-.15.15-.325.212a1.1 1.1 0 0 1-.375.063"
+          />
+        </svg>
+      </button>
+    </div>
+  </div>
+</div>
+`;

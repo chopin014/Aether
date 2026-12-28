@@ -52,7 +52,12 @@ import { serverVersionsForMedia } from "./serverVersionsForMedia";
 import { _t } from "../../languageHandler";
 import { BadgeOverlayRenderer } from "../../favicon";
 import { GenericToast } from "@element-hq/web-shared-components";
-import { type DesktopUpdateState, type DiscordTemplateFetchResult } from "shared-types";
+import {
+    type DesktopUpdateState,
+    type DiscordTemplateFetchResult,
+    type LinkPreviewFetchKind,
+    type LinkPreviewFetchResult,
+} from "shared-types";
 
 interface SquirrelUpdate {
     releaseNotes: string;
@@ -552,6 +557,15 @@ export default class ElectronPlatform extends BasePlatform {
         return async (name) => {
             await this.ipc.call("expectDownload", folder, name);
         };
+    }
+
+    public get canFetchLinkPreviews(): boolean {
+        return true;
+    }
+
+    /** Has the desktop host's main process ask the site, with its own limits on what may be asked. */
+    public async fetchForLinkPreview(url: string, kind: LinkPreviewFetchKind): Promise<LinkPreviewFetchResult> {
+        return this.ipc.call("fetchForLinkPreview", url, kind);
     }
 
     /** Reads the system's Do Not Disturb state from the desktop host, where the desktop exposes it. */

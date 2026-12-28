@@ -1201,7 +1201,6 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
                 this.setState({ showHiddenEvents: value! }),
             ),
             SettingsStore.watchSetting("urlPreviewsEnabled", null, this.onUrlPreviewsEnabledChange),
-            SettingsStore.watchSetting("urlPreviewsEnabled_e2ee", null, this.onUrlPreviewsEnabledChange),
             SettingsStore.watchSetting("feature_dynamic_room_predecessors", null, (...[, , , value]) =>
                 this.setState({ msc3946ProcessDynamicPredecessor: value! }),
             ),
@@ -1815,13 +1814,12 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
     }
 
     /**
-     * Whether to show URL previews, which ask the homeserver about the links in messages: by the setting for encrypted
-     * rooms or the one for other rooms, as last answered while this view was shown (see {@link checkedEncryption}).
-     * Until then they stay off: a room whose encryption is not yet known may be encrypted.
+     * Whether to show link previews. They stay off until it is known whether the room is encrypted (see
+     * {@link checkedEncryption}), as that decides who may be asked about a link.
      */
     private getPreviewUrlVisibility(): boolean {
         if (this.checkedEncryption === null) return false;
-        return SettingsStore.getValue(this.checkedEncryption ? "urlPreviewsEnabled_e2ee" : "urlPreviewsEnabled");
+        return SettingsStore.getValue("urlPreviewsEnabled", this.state?.roomId);
     }
 
     private onRoom = (room: Room): void => {

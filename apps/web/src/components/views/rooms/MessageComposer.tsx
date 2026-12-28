@@ -6,7 +6,7 @@ SPDX-License-Identifier: AGPL-3.0-only OR GPL-3.0-only OR LicenseRef-Element-Com
 Please see LICENSE files in the repository root for full details.
 */
 
-import React, { type JSX, createRef, type ReactNode, useContext, useEffect } from "react";
+import React, { type JSX, createRef, type ReactNode, useContext } from "react";
 import classNames from "classnames";
 import {
     type IEventRelation,
@@ -70,10 +70,9 @@ import { formatDate, formatTimeLeft } from "../../../DateUtils";
 import { myTimeoutEnd } from "../../../roles/RoleStore";
 import { viewedAsPermissions } from "../../../roles/ViewAsRoleStore";
 import RoomReplacedSvg from "../../../../res/img/room_replaced.svg";
-import { MessageComposerUrlPreviewWrapper } from "./MessageComposerUrlPreview";
-import { MessageComposerUrlPreviewViewModel } from "../../../viewmodels/composer/MessageComposerUrlPreviewViewModel";
-import { useScopedRoomContext } from "../../../contexts/ScopedRoomContext";
-import PlatformPeg from "../../../PlatformPeg";
+import { textOfHtml } from "../../../link-previews/findLinks";
+import { ComposerLinkPreviews } from "./ComposerLinkPreviews";
+import { ComposerLinkPreviewsViewModel } from "../../../viewmodels/composer/ComposerLinkPreviewsViewModel";
 import { ModuleApi } from "../../../modules/Api";
 import { SDKContext } from "../../../contexts/SDKContext";
 import { type MemberListStore } from "../../../stores/MemberListStore";
@@ -118,7 +117,7 @@ interface IProps extends MatrixClientProps {
     relation?: IEventRelation;
     e2eStatus?: E2EStatus;
     compact?: boolean;
-    urlPreviewVm: MessageComposerUrlPreviewViewModel;
+    linkPreviewsVm: ComposerLinkPreviewsViewModel;
     memberListStore: MemberListStore;
 }
 
@@ -442,11 +441,8 @@ export class MessageComposer extends React.Component<IProps, IState> {
     };
 
     private sendMessage = async (): Promise<void> => {
-        // snapshot need to be captured before the composer is cleared
-        // otherwise the send message function will think there are no URLs in
-        // message and will not attach URL bundles
-        const urlPreviewSnapshot = this.props.urlPreviewVm.getSnapshot();
-        this.props.urlPreviewVm.updateWithText({ content: "", debounced: false });
+        // Taken before the composer is cleared, which forgets them.
+        const linkPreviews = this.props.linkPreviewsVm.take();
         if (this.state.haveRecording && this.voiceRecordingButton.current) {
             // There shouldn't be any text message to send when a voice recording is active, so
             // just send out the voice recording.
@@ -454,7 +450,7 @@ export class MessageComposer extends React.Component<IProps, IState> {
             return;
         }
 
-        void this.messageComposerInput.current?.sendMessage({ urlPreviewSnapshot });
+        void this.messageComposerInput.current?.sendMessage({ linkPreviews });
 
         if (this.state.isWysiwygLabEnabled) {
             const { relation, replyToEvent } = this.props;
@@ -469,23 +465,20 @@ export class MessageComposer extends React.Component<IProps, IState> {
                 roomContext: this.context,
                 relation,
                 replyToEvent,
-                urlPreviewSnapshot,
+                linkPreviews,
             });
         }
     };
 
     private onChange = (model: EditorModel): void => {
-        this.props.urlPreviewVm.updateWithText({
-            content: model.contentPlainText,
-            debounced: true,
-        });
+        this.props.linkPreviewsVm.setText(model.contentPlainText);
         this.setState({
             isComposerEmpty: model.isEmpty,
         });
     };
 
     private onWysiwygChange = (content: string): void => {
-        this.props.urlPreviewVm.updateWithText({ content, debounced: true });
+        this.props.linkPreviewsVm.setText(this.state.isRichTextEnabled ? textOfHtml(content) : content);
         this.setState({
             composerContent: content,
             isComposerEmpty: content?.length === 0,
@@ -652,7 +645,7 @@ export class MessageComposer extends React.Component<IProps, IState> {
                         onChange={this.onChange}
                         disabled={this.state.haveRecording}
                         toggleStickerPickerOpen={this.toggleStickerPickerOpen}
-                        urlPreviewVm={this.props.urlPreviewVm}
+                        linkPreviewsVm={this.props.linkPreviewsVm}
                     />
                 );
             }
@@ -746,7 +739,7 @@ export class MessageComposer extends React.Component<IProps, IState> {
         return (
             <div className={classes} ref={this.ref} role="region" aria-label={_t("a11y|message_composer")}>
                 <div className="mx_MessageComposer_wrapper">
-                    <MessageComposerUrlPreviewWrapper urlPreviewVm={this.props.urlPreviewVm} />
+                    <ComposerLinkPreviews vm={this.props.linkPreviewsVm} />
                     <UserIdentityWarning room={this.props.room} key={this.props.room.roomId} />
                     <ReplyPreview
                         replyToEvent={this.props.replyToEvent}
@@ -810,24 +803,20 @@ export class MessageComposer extends React.Component<IProps, IState> {
 const MessageComposerWithMatrixClient = withMatrixClientHOC(MessageComposer);
 
 export default function MessageComposerWrapper(
-    props: Omit<IProps, "mxClient" | "urlPreviewVm" | "memberListStore">,
+    props: Omit<IProps, "mxClient" | "linkPreviewsVm" | "memberListStore">,
 ): JSX.Element {
-    const { showUrlPreview } = useScopedRoomContext("showUrlPreview");
     const client = useMatrixClientContext();
     const { memberListStore } = useContext(SDKContext);
-    const urlPreviewVm = useCreateAutoDisposedViewModel(
+    const linkPreviewsVm = useCreateAutoDisposedViewModel(
         () =>
-            new MessageComposerUrlPreviewViewModel({
+            new ComposerLinkPreviewsViewModel({
                 client,
-                visible: showUrlPreview,
-                showTooltips: PlatformPeg.get()?.needsUrlTooltips() ?? true,
-                moduleUrlPreviewApi: ModuleApi.instance.urlPreviews,
+                roomId: props.room.roomId,
+                modulePreviews: ModuleApi.instance.urlPreviews,
             }),
     );
 
-    useEffect(() => {
-        urlPreviewVm.updateUrlPreviewVisible(showUrlPreview);
-    }, [urlPreviewVm, showUrlPreview]);
-
-    return <MessageComposerWithMatrixClient {...props} urlPreviewVm={urlPreviewVm} memberListStore={memberListStore} />;
+    return (
+        <MessageComposerWithMatrixClient {...props} linkPreviewsVm={linkPreviewsVm} memberListStore={memberListStore} />
+    );
 }

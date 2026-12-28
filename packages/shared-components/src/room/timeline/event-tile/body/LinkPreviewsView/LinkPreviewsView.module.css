@@ -1,0 +1,421 @@
+.previews {
+    /* The same surface as the file cards. */
+    --link-card-background: var(--ae-file-card, var(--cpd-color-bg-subtle-secondary));
+
+    /* A definite width, not just a cap: the bubble layout sizes the message to its contents. */
+    width: 440px;
+    max-width: 100%;
+    margin: 6px 0 var(--cpd-space-1x);
+    isolation: isolate;
+    color: var(--cpd-color-text-primary);
+    font: var(--cpd-font-body-md-regular);
+}
+
+.card {
+    position: relative;
+    box-sizing: border-box;
+    overflow: hidden;
+    border: 1px solid var(--cpd-color-border-interactive-secondary);
+    border-radius: 14px;
+    background: var(--link-card-background);
+}
+
+.card[data-narrow] {
+    max-width: 360px;
+}
+
+.picture {
+    position: relative;
+    display: block;
+    width: 100%;
+    overflow: hidden;
+    background: color-mix(in srgb, var(--cpd-color-text-primary) 9%, transparent);
+}
+
+.blur,
+.image {
+    position: absolute !important;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+}
+
+.image {
+    object-fit: cover;
+    opacity: 0;
+    transition: opacity 160ms ease-out;
+}
+
+.image[data-loaded] {
+    opacity: 1;
+}
+
+.about {
+    padding: 11px 14px 12px;
+}
+
+.title {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    font: var(--cpd-font-body-md-medium);
+    overflow-wrap: anywhere;
+
+    &,
+    &:hover,
+    &:visited {
+        color: var(--cpd-color-text-primary);
+        text-decoration: none;
+    }
+
+    /* The whole card opens the link; its buttons are laid over this. */
+    &::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: 14px;
+    }
+
+    &:focus-visible {
+        outline: none;
+    }
+
+    &:focus-visible::after {
+        outline: 2px solid var(--cpd-color-border-focused);
+        outline-offset: -2px;
+    }
+}
+
+.card:hover .about .title,
+.video:hover .title,
+.row:hover .title {
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 2px;
+}
+
+.description {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    margin-top: 3px;
+    font: var(--cpd-font-body-sm-regular);
+    color: var(--cpd-color-text-secondary);
+    overflow-wrap: anywhere;
+}
+
+/* What someone wrote is the point of a post, so more of it is shown, in its own lines. */
+.description[data-post] {
+    -webkit-line-clamp: 6;
+    font: var(--cpd-font-body-md-regular);
+    color: var(--cpd-color-text-primary);
+}
+
+.author {
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-2x);
+    margin-bottom: 6px;
+}
+
+.avatar {
+    flex: none;
+    width: 28px;
+    height: 28px;
+    overflow: hidden;
+    border-radius: 50%;
+}
+
+.site {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    margin-top: 9px;
+    font: var(--cpd-font-body-sm-regular);
+    color: var(--cpd-color-text-secondary);
+    white-space: nowrap;
+}
+
+.domain {
+    flex: none;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.maker {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.icon {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    object-fit: contain;
+}
+
+.video {
+    position: relative;
+}
+
+.video .title {
+    margin-top: 7px;
+}
+
+.video .site {
+    margin-top: 3px;
+}
+
+.frame {
+    position: relative;
+    overflow: hidden;
+    border-radius: 14px;
+
+    /* Over the picture, so that a picture as dark as the chat still has an edge. */
+    &::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border: 1px solid var(--cpd-color-border-interactive-secondary);
+        border-radius: 14px;
+        pointer-events: none;
+    }
+}
+
+.play {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    display: grid;
+    place-items: center;
+    width: 56px;
+    height: 56px;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    /* On a picture, so the same in every theme. */
+    background: #f3f3f4;
+    color: #1c1d22;
+    box-shadow: 0 2px 16px rgb(0 0 0 / 40%);
+
+    > svg {
+        width: 30px;
+        height: 30px;
+    }
+}
+
+.cover {
+    position: relative;
+}
+
+/* The whole picture starts the video; the title still opens the link. */
+.start {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
+}
+
+.start:hover .play {
+    background: #ffffff;
+}
+
+.start:focus-visible {
+    outline: 2px solid var(--cpd-color-border-focused);
+    outline-offset: -4px;
+    border-radius: 14px;
+}
+
+.player {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    width: 100%;
+    height: 100%;
+    border: 0;
+}
+
+.together {
+    position: absolute;
+    right: 10px;
+    bottom: 10px;
+    /* Over the link that covers the card, and over the button that starts the video. */
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-2x);
+    height: 32px;
+    padding: 0 13px 0 10px;
+    border: 0;
+    border-radius: 16px;
+    /* On a picture, so the same in every theme. */
+    background: rgb(28 29 34 / 88%);
+    color: #ffffff;
+    font: var(--cpd-font-body-sm-medium);
+    cursor: pointer;
+
+    > svg {
+        width: 18px;
+        height: 18px;
+    }
+
+    &:hover {
+        background: rgb(28 29 34);
+    }
+
+    &[aria-disabled="true"] {
+        cursor: default;
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--cpd-color-border-focused);
+        outline-offset: 2px;
+    }
+}
+
+.row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-3x);
+    box-sizing: border-box;
+    height: 72px;
+    padding: 0 var(--cpd-space-3x);
+
+    & + & {
+        border-top: 1px solid var(--cpd-color-border-interactive-secondary);
+    }
+
+    .title {
+        display: block;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+}
+
+.tile {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 42px;
+    height: 42px;
+    border-radius: 11px;
+    background: color-mix(in srgb, var(--cpd-color-text-primary) 11%, var(--link-card-background, transparent));
+    color: var(--cpd-color-text-link-external);
+    font: var(--cpd-font-heading-sm-medium);
+    user-select: none;
+
+    > img {
+        width: 22px;
+        height: 22px;
+        border-radius: 5px;
+        object-fit: contain;
+    }
+}
+
+.titles {
+    flex: 1;
+    min-width: 0;
+}
+
+.status {
+    overflow: hidden;
+    margin-top: 2px;
+    font: var(--cpd-font-body-sm-regular);
+    color: var(--cpd-color-text-secondary);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.end {
+    position: relative;
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: var(--cpd-space-2x);
+}
+
+.thumbnail {
+    width: 48px;
+    height: 48px;
+    overflow: hidden;
+    border-radius: 8px;
+    /* The picture is part of the link; clicks go through to it. */
+    pointer-events: none;
+
+    &[data-wide] {
+        width: 76px;
+    }
+
+    .picture {
+        height: 100%;
+        aspect-ratio: auto !important;
+    }
+}
+
+.more {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    height: 38px;
+    padding: 0 14px;
+    border: 0;
+    border-top: 1px solid var(--cpd-color-border-interactive-secondary);
+    background: none;
+    color: var(--cpd-color-text-secondary);
+    font: var(--cpd-font-body-sm-medium);
+    cursor: pointer;
+
+    &:hover {
+        color: var(--cpd-color-text-primary);
+    }
+
+    &[aria-expanded="true"] > svg {
+        rotate: 180deg;
+    }
+}
+
+.offer {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 0.4em;
+    margin-top: 8px;
+    font: var(--cpd-font-body-sm-regular);
+    color: var(--cpd-color-text-secondary);
+}
+
+.answer {
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: var(--cpd-color-text-primary);
+    font: var(--cpd-font-body-sm-medium);
+    cursor: pointer;
+
+    &:hover {
+        text-decoration: underline;
+    }
+}
+
+.more:focus-visible,
+.answer:focus-visible {
+    outline: 2px solid var(--cpd-color-border-focused);
+    outline-offset: -2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .image {
+        transition: none;
+    }
+}

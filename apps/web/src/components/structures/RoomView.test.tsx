@@ -1200,8 +1200,8 @@ describe("RoomView", () => {
             ask.mockReturnValue(new Promise(() => {}));
             const ref = createRef<RoomView>();
             const { container } = await mountRoomView(ref, { hideHeader: true, hideComposer: true });
-            expect(ref.current!.state.isRoomEncrypted).toBe(true);
-            expect(ref.current!.state.showUrlPreview).toBe(false);
+            // Link previews are only on along with the encryption, by which it is decided who may be asked about a link.
+            expect(ref.current!.state).toMatchObject({ isRoomEncrypted: true, showUrlPreview: true });
             expect(container.querySelector(".mx_RoomView_messagePanel")).not.toBeNull();
             expect(ask).not.toHaveBeenCalled();
         });
@@ -1251,12 +1251,10 @@ describe("RoomView", () => {
             await act(async () => after.resolve(true));
             await act(async () => before.resolve(false));
 
-            expect(ref.current!.state.isRoomEncrypted).toBe(true);
-            // By the setting for encrypted rooms, off by default, rather than the one for other rooms.
-            expect(ref.current!.state.showUrlPreview).toBe(false);
+            expect(ref.current!.state).toMatchObject({ isRoomEncrypted: true, showUrlPreview: true });
         });
 
-        it("stops URL previews as soon as the room is encrypted, before its trust shield is worked out", async () => {
+        it("stops link previews as soon as the room is encrypted, until it shows as encrypted", async () => {
             ask.mockResolvedValue(false);
             const ref = createRef<RoomView>();
             await mountRoomView(ref, { hideHeader: true, hideComposer: true });
@@ -1274,18 +1272,18 @@ describe("RoomView", () => {
             expect(ref.current!.state.showUrlPreview).toBe(false);
 
             await act(async () => answer.resolve(true));
-            expect(ref.current!.state.isRoomEncrypted).toBe(true);
-            expect(ref.current!.state.showUrlPreview).toBe(false);
+            expect(ref.current!.state).toMatchObject({ isRoomEncrypted: true, showUrlPreview: true });
         });
 
-        it("goes by the room's state when there is no crypto, keeping URL previews to the encrypted rooms' setting", async () => {
+        it("goes by the room's state when there is no crypto, for link previews too", async () => {
             vi.spyOn(cli, "getCrypto").mockReturnValue(undefined);
             room.currentState.setStateEvents([encryptionEvent()]);
             const ref = createRef<RoomView>();
             await mountRoomView(ref, { hideHeader: true, hideComposer: true });
 
-            await waitFor(() => expect(ref.current!.state.isRoomEncrypted).toBe(true));
-            expect(ref.current!.state.showUrlPreview).toBe(false);
+            await waitFor(() =>
+                expect(ref.current!.state).toMatchObject({ isRoomEncrypted: true, showUrlPreview: true }),
+            );
         });
     });
 

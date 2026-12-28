@@ -21,6 +21,7 @@ const {
     getUpdaterFeedUrl,
     netFetch,
     fetchDiscordTemplate,
+    fetchForLinkPreview,
 } = vi.hoisted(() => ({
     ipcHandlers: {} as Record<string, (...args: unknown[]) => unknown>,
     mockStore: {
@@ -37,10 +38,15 @@ const {
     getUpdaterFeedUrl: vi.fn(),
     netFetch: vi.fn(),
     fetchDiscordTemplate: vi.fn(),
+    fetchForLinkPreview: vi.fn(),
 }));
 
 vi.mock("electron", () => ({
-    app: { getVersion: vi.fn(() => "1.0.0"), getPreferredSystemLanguages: vi.fn(() => ["pt-BR", "en-US"]) },
+    app: {
+        getVersion: vi.fn(() => "1.0.0"),
+        getLocale: vi.fn(() => "pt-BR"),
+        getPreferredSystemLanguages: vi.fn(() => ["pt-BR", "en-US"]),
+    },
     desktopCapturer: { getSources: vi.fn() },
     ipcMain: {
         on: vi.fn((channel: string, cb: (...a: unknown[]) => unknown) => {
@@ -83,6 +89,8 @@ const isDoNotDisturbActive = vi.fn<() => Promise<boolean | undefined>>();
 vi.mock("./system-do-not-disturb.js", () => ({ systemDoNotDisturb: { isActive: isDoNotDisturbActive } }));
 
 vi.mock("./discord-template.js", () => ({ fetchDiscordTemplate }));
+vi.mock("./link-preview-fetch.js", () => ({ fetchForLinkPreview }));
+vi.mock("./link-preview-proxy.js", () => ({ linkPreviewRequest: vi.fn(() => "request") }));
 
 await import("./ipc.js");
 
@@ -443,6 +451,38 @@ describe("system idle time IPC", () => {
         await callIpc("getSystemIdleTime");
         expect(powerMonitor.getSystemIdleTime).toHaveBeenCalled();
         expect(send).toHaveBeenCalledWith("ipcReply", { id: 1, reply: 42 });
+    });
+});
+
+describe("ipcCall: fetchForLinkPreview", () => {
+    const LINK = "https://example.org/";
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        (global as unknown as { mainWindow: unknown }).mainWindow = { webContents: { mainFrame: {}, send } };
+    });
+
+    it("reads a site for the app's own page, in the person's language", async () => {
+        fetchForLinkPreview.mockResolvedValue({ status: 200 });
+        await callIpc("fetchForLinkPreview", 71, [LINK, "page"]);
+        expect(fetchForLinkPreview).toHaveBeenCalledWith(LINK, "page", "pt-BR", "request");
+        expect(send).toHaveBeenCalledWith("ipcReply", { id: 71, reply: { status: 200 } });
+    });
+
+    it("answers a failure with an error", async () => {
+        fetchForLinkPreview.mockRejectedValue(new Error("Not on the internet"));
+        await callIpc("fetchForLinkPreview", 72, ["http://127.0.0.1/", "page"]);
+        const error = { name: "LinkPreviewError", message: "Not on the internet" };
+        expect(send).toHaveBeenCalledWith("ipcReply", { id: 72, error });
+    });
+
+    it("does nothing for other windows and for frames in the page", async () => {
+        const sender = global.mainWindow!.webContents;
+        const payload = { id: 73, name: "fetchForLinkPreview", args: [LINK, "page"] };
+        await ipcHandlers["ipcCall"]({ sender, senderFrame: {} }, payload);
+        const other = { mainFrame: {} };
+        await ipcHandlers["ipcCall"]({ sender: other, senderFrame: other.mainFrame }, payload);
+        expect(fetchForLinkPreview).not.toHaveBeenCalled();
     });
 });
 

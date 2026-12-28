@@ -305,6 +305,25 @@
             "who_has_it": "Quem tem: %(names)s",
             "why": "Por quê?"
         },
+        "link_preview": {
+            "always": "Sempre",
+            "always_here": "Mostrar sempre nesta conversa?",
+            "fewer": "Mostrar menos",
+            "loading": "Carregando a prévia…",
+            "more": {
+                "one": "Mais %(count)s link",
+                "other": "Mais %(count)s links"
+            },
+            "none_sent": "Veio sem prévia",
+            "not_now": "Agora não",
+            "play": "Reproduzir %(title)s",
+            "show": "Mostrar",
+            "stop": "Parar de carregar a prévia",
+            "unavailable": "Este site não tem prévia",
+            "watch_added": "Adicionado à chamada",
+            "watch_failed": "Não deu para adicionar",
+            "watch_together": "Assistir juntos"
+        },
         "download_action_decrypting": "Descriptografando",
         "download_action_downloading": "Baixando",
         "e2e_state": "Estado da criptografia de ponta a ponta",
@@ -366,16 +385,6 @@
         },
         "pending_moderation": "Mensagem pendente de moderação",
         "pending_moderation_reason": "Mensagem pendente de moderação: %(reason)s",
-        "url_preview": {
-            "show_n_more": {
-                "one": "Mostrar mais %(count)s pré-visualização",
-                "other": "Mostrar mais %(count)s pré-visualizações"
-            },
-            "view_audio": "Ver áudio",
-            "view_file": "Ver arquivo",
-            "view_image": "Ver imagem",
-            "view_video": "Ver vídeo"
-        },
         "video_player": {
             "exit_full_screen": "Sair da tela cheia",
             "full_screen": "Tela cheia",
@@ -1696,6 +1705,11 @@
         "error_start_thread_existing_relation": "Você não pode iniciar uma tópico a partir desta mensagem."
     },
     "composer": {
+        "link_previews": {
+            "label": "Prévias dos links",
+            "loading": "Montando a prévia…",
+            "remove": "Enviar sem a prévia"
+        },
         "url_preview": {
             "clear_all": "Limpar tudo",
             "collapse": "Recolher pré-visualizações de URLs",

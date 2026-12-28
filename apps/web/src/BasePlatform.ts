@@ -34,7 +34,12 @@ import SdkConfig from "./SdkConfig";
 import { buildAndEncodePickleKey, encryptPickleKey } from "./utils/tokens/pickling";
 import Favicon from "./favicon.ts";
 import { getVectorConfig } from "./vector/getconfig.ts";
-import { type DesktopUpdateState, type DiscordTemplateFetchResult } from "shared-types";
+import {
+    type DesktopUpdateState,
+    type DiscordTemplateFetchResult,
+    type LinkPreviewFetchKind,
+    type LinkPreviewFetchResult,
+} from "shared-types";
 
 export const SSO_HOMESERVER_URL_KEY = "mx_sso_hs_url";
 export const SSO_ID_SERVER_URL_KEY = "mx_sso_is_url";
@@ -381,6 +386,23 @@ export default abstract class BasePlatform {
             // Not JSON: the status alone says what happened.
         }
         return { status: response.status, body };
+    }
+
+    /**
+     * Whether this device can read a website to make a link's preview, which web pages are not allowed to do.
+     */
+    public get canFetchLinkPreviews(): boolean {
+        return false;
+    }
+
+    /**
+     * Gets a page or a picture for a link's preview straight from its site.
+     * @param url - A public website's address.
+     * @param kind - What is expected there.
+     * @throws when the address is not allowed or does not answer in time.
+     */
+    public async fetchForLinkPreview(url: string, kind: LinkPreviewFetchKind): Promise<LinkPreviewFetchResult> {
+        throw new Error("Not available on this platform");
     }
 
     public setLanguage(preferredLangs: string[]): void | Promise<void> {}

@@ -37,6 +37,7 @@ import type BasePlatform from "./BasePlatform.ts";
 import * as createMatrixClientModule from "./utils/createMatrixClient";
 import { RichProfileStore } from "./profile/RichProfileStore";
 import { AccessTokenRenewal, ownsStoredSession } from "./utils/tokens/AccessTokenRenewal";
+import { LinkPreviewCache } from "./link-previews/LinkPreviewCache";
 import { ResumeSession } from "./sliding-sync/ResumeSession";
 import { SlidingSyncManager } from "./SlidingSyncManager";
 
@@ -733,6 +734,18 @@ describe("Lifecycle", () => {
             await Promise.all([loggedOut, loggedIn]);
 
             expect(localStorage.getItem("mx_user_id")).toEqual(userId);
+        });
+
+        it("should forget the links that were seen", async () => {
+            const cache = LinkPreviewCache.instance;
+            cache.set("https://example.org/a", { title: "A" }, true);
+            const loggedOut = Lifecycle.onLoggedOut();
+            // One that was being looked up when it was signed out.
+            cache.set("https://example.org/b", { title: "B" }, true);
+            await loggedOut;
+            expect(cache.get("https://example.org/a")).toBeUndefined();
+            expect(cache.get("https://example.org/b")).toBeUndefined();
+            expect(localStorage.getItem("aether_link_previews")).toBeNull();
         });
 
         it("should still log in after a logout failed to clear storage", async () => {
