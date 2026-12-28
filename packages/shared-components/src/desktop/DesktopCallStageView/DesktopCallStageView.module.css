@@ -1895,8 +1895,8 @@
  * avatar decoration stays), and nothing is written under an avatar while its media connects.
  */
 .stage[data-presentation="conversation"][data-audio-only="true"] {
-    /* Discord's size: about 62px across a stage 1,700px wide. */
-    --conversation-avatar-size: clamp(56px, 3.6cqw, 80px);
+    /* Discord's size: about 62px across a stage 1,700px wide. In whole pixels, so circles are not drawn as ovals. */
+    --conversation-avatar-size: round(clamp(56px, 3.6cqw, 80px), 1px);
 }
 
 .stage[data-presentation="conversation"][data-audio-only="true"] .tile {
@@ -1943,8 +1943,8 @@
 }
 
 .stage[data-presentation="conversation"][data-audio-only="true"] .statusIconBadge {
-    width: calc(var(--conversation-avatar-size) * 0.3);
-    height: calc(var(--conversation-avatar-size) * 0.3);
+    width: round(calc(var(--conversation-avatar-size) * 0.3), 1px);
+    height: round(calc(var(--conversation-avatar-size) * 0.3), 1px);
     background: var(--cpd-color-bg-critical-primary);
     box-shadow: 0 0 0 calc(var(--conversation-avatar-size) * 0.045)
         var(--aether-call-background, var(--cpd-color-bg-canvas-default));
