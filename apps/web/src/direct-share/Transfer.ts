@@ -9,6 +9,7 @@ import { type PeerLink, type PeerLinkCloseReason } from "./PeerLink";
 import { PeerSession, type SessionHost } from "./PeerSession";
 import { PieceSet } from "./PieceSet";
 import { type DirectShareSignal, type SignalSender } from "./Signaling";
+import { clearSteadyTimer, setSteadyInterval, setSteadyTimeout, type SteadyTimer } from "../utils/steadyTimers";
 
 const logger = rootLogger.getChild("DirectShare");
 
@@ -375,7 +376,7 @@ export class ShareTask extends Transfer {
 /** Someone who has a share's files, and how reaching them has gone. */
 interface Holder extends SignalSender {
     /** The connection attempt waiting for an answer. */
-    pending?: { session: string; link: PeerLink; timer: ReturnType<typeof setTimeout> };
+    pending?: { session: string; link: PeerLink; timer: SteadyTimer };
     /** Whether a connection attempt is being set up, before it waits for an answer. */
     connecting?: boolean;
     /** Whether they ever answered, meaning they were online. */
@@ -401,8 +402,8 @@ export class DownloadTask extends Transfer {
     private readonly holders = new Map<string, Holder>();
     private state: "idle" | "active" | "paused" | "checking" | "complete" | "failed" = "idle";
     private failure: Extract<TransferStatus, { state: "failed" }> | undefined;
-    private timer: ReturnType<typeof setInterval> | undefined;
-    private saveTimer: ReturnType<typeof setTimeout> | undefined;
+    private timer: SteadyTimer | undefined;
+    private saveTimer: SteadyTimer | undefined;
     /** Pieces received and checked, waiting to be written; written one after another. */
     private writing: Promise<void> = Promise.resolve();
     private finishing = false;
@@ -484,7 +485,7 @@ export class DownloadTask extends Transfer {
             holder.failures = 0;
             if (holder.gone === "stopped") holder.gone = undefined;
         }
-        this.timer ??= setInterval(() => this.tick(), 1_000);
+        this.timer ??= setSteadyInterval(() => this.tick(), 1_000);
         void this.save();
         this.tick();
         if (this.have?.complete) void this.finish();
@@ -519,11 +520,11 @@ export class DownloadTask extends Transfer {
     }
 
     private stopConnecting(): void {
-        clearInterval(this.timer);
+        clearSteadyTimer(this.timer);
         this.timer = undefined;
         for (const holder of this.holders.values()) {
             if (holder.pending) {
-                clearTimeout(holder.pending.timer);
+                clearSteadyTimer(holder.pending.timer);
                 holder.pending.link.close();
                 holder.pending = undefined;
             }
@@ -532,7 +533,7 @@ export class DownloadTask extends Transfer {
 
     public dispose(): void {
         this.stopConnecting();
-        clearTimeout(this.saveTimer);
+        clearSteadyTimer(this.saveTimer);
         super.dispose();
     }
 
@@ -584,7 +585,7 @@ export class DownloadTask extends Transfer {
             link.close();
             return;
         }
-        const timer = setTimeout(() => {
+        const timer = setSteadyTimeout(() => {
             // No answer: probably offline. Their device answers "online" when it gets the offer later.
             if (holder.pending?.session !== session) return;
             holder.pending = undefined;
@@ -601,14 +602,14 @@ export class DownloadTask extends Transfer {
                 sdp,
             });
             if (!sent && holder.pending?.session === session) {
-                clearTimeout(timer);
+                clearSteadyTimer(timer);
                 holder.pending = undefined;
                 link.close();
                 this.retryLater(holder);
             }
         } catch (error) {
             logger.warn("Could not start a connection", error);
-            clearTimeout(timer);
+            clearSteadyTimer(timer);
             if (holder.pending?.session === session) holder.pending = undefined;
             link.close();
             this.retryLater(holder);
@@ -637,7 +638,7 @@ export class DownloadTask extends Transfer {
                 return;
             case "decline":
                 if (holder.pending?.session !== signal.session) return;
-                clearTimeout(holder.pending.timer);
+                clearSteadyTimer(holder.pending.timer);
                 holder.pending.link.close();
                 holder.pending = undefined;
                 holder.answered = true;
@@ -652,7 +653,7 @@ export class DownloadTask extends Transfer {
             case "answer": {
                 const pending = holder.pending;
                 if (pending?.session !== signal.session || !signal.sdp) return;
-                clearTimeout(pending.timer);
+                clearSteadyTimer(pending.timer);
                 holder.pending = undefined;
                 holder.answered = true;
                 try {
@@ -850,7 +851,7 @@ export class DownloadTask extends Transfer {
 
     private saveSoon(): void {
         if (this.saveTimer) return;
-        this.saveTimer = setTimeout(() => {
+        this.saveTimer = setSteadyTimeout(() => {
             this.saveTimer = undefined;
             void this.save();
         }, SAVE_DELAY_MS);
