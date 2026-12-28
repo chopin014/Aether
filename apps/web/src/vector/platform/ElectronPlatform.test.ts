@@ -567,6 +567,26 @@ describe("ElectronPlatform", () => {
         });
     });
 
+    it("has the desktop host read sites for link previews", async () => {
+        const platform = new ElectronPlatform();
+        expect(platform.canFetchLinkPreviews).toBe(true);
+        mockElectron.send.mockClear();
+        const page = platform.fetchForLinkPreview("https://example.org/", "page");
+        const [channel, { id, name, args }] = mockElectron.send.mock.calls[0];
+        expect(channel).toBe("ipcCall");
+        expect(name).toBe("fetchForLinkPreview");
+        expect(args).toEqual(["https://example.org/", "page"]);
+        const [, reply] = getElectronEventHandlerCall("ipcReply")!;
+        const answer = {
+            status: 200,
+            url: "https://example.org/",
+            contentType: "text/html",
+            body: new Uint8Array([1]),
+        };
+        reply({}, { id, reply: answer });
+        await expect(page).resolves.toEqual(answer);
+    });
+
     it("keeps notification sounds when an older desktop host cannot read Do Not Disturb", async () => {
         const platform = new ElectronPlatform();
         mockElectron.send.mockClear();
