@@ -49,7 +49,7 @@ import {
 } from "../../activities/remote-play/RemotePlayHost";
 import { buttonOfMouseButton, usageOfCode } from "../../activities/remote-play/RemotePlayDesk";
 import { padStateFromGamepad, type GamepadLike } from "../../activities/remote-play/RemotePlayPad";
-import type { Device } from "../../activities/remote-play/RemotePlaySeats";
+import { type Device, sameDevice } from "../../activities/remote-play/RemotePlaySeats";
 import { Routes } from "../../activities/remote-play/RemotePlayTransport";
 import {
     DEFAULT_STREAM_SETTINGS,
@@ -303,7 +303,7 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
         this.disposables.trackListener(this.guest, GuestEvent.Changed, this.onGuestChanged);
 
         this.disposables.trackListener(call.streamWatching, StreamWatchingEvent.Stopped, this.onStoppedWatching);
-        this.disposables.track(() => call.streamWatching.setPlayed(null));
+        this.disposables.track(() => call.streamWatching.setPlayed([]));
         this.disposables.trackListener(call, CallEvent.RemotePlayTransport, this.bindTransport);
         this.disposables.trackListener(call, CallEvent.ScreenShare, this.onScreenShare);
         // Whether shares let others play follows the size of the call until the person chooses.
@@ -483,23 +483,36 @@ export class RemotePlayViewModel extends BaseViewModel<RemotePlayViewSnapshot, P
             clearTimeout(this.endedTimer);
         }
         this.lastGuestPhase = phase;
-        this.props.call.streamWatching.setPlayed(this.playedShare);
+        this.updatePlayedShares();
         this.showPicture();
         this.playSound();
         this.refresh();
     };
 
-    /** The screen share whose game the user plays or asked to play, if any. */
-    private get playedShare(): string | null {
+    /** Every key of the screen share whose game the user plays or asked to play, and the device sharing it. */
+    private played: { host: Device; shares: readonly string[] } | null = null;
+
+    private updatePlayedShares(): void {
         const phase = this.guest.phase;
-        return phase.kind === "requesting" || phase.kind === "playing" ? this.shareOf(phase.host) : null;
+        if (phase.kind === "requesting" || phase.kind === "playing") {
+            const { host } = phase;
+            const shares = this.routes.allIdentitiesOf(host);
+            // The call can lose sight of the device for a while: what it was known by still counts.
+            if (shares.length > 0) this.played = { host, shares };
+            else if (!this.played || !sameDevice(this.played.host, host)) {
+                this.played = { host, shares: [this.shareOf(host)] };
+            }
+        } else {
+            this.played = null;
+        }
+        this.props.call.streamWatching.setPlayed(this.played?.shares ?? []);
     }
 
     /** Nobody plays a game they do not see: no longer watching its stream leaves it. */
     private readonly onStoppedWatching = (...args: unknown[]): void => {
         // trackListener types its listeners loosely; StreamWatchingEvent.Stopped passes the stream's key.
         const [key] = args as [string];
-        if (key !== this.playedShare) return;
+        if (!this.played?.shares.includes(key)) return;
         this.guest.cancel();
         this.guest.leave();
     };

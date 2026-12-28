@@ -211,16 +211,38 @@ describe("StreamWatching", () => {
         watching.on(StreamWatchingEvent.Stopped, stopped);
         watching.setStreams(stage, [bob]);
         watching.watch(streamKey(bob));
-        watching.setPlayed(streamKey(bob));
+        watching.setPlayed([streamKey(bob)]);
         watching.setStreams(stage, []);
         vi.advanceTimersByTime(STREAM_RETURN_GRACE_MS * 3);
         expect(watching.isWatching(bob)).toBe(true);
 
         // Once the game is over, the stream has its usual time to come back.
-        watching.setPlayed(null);
+        watching.setPlayed([]);
         vi.advanceTimersByTime(STREAM_RETURN_GRACE_MS);
         expect(watching.isWatching(bob)).toBe(false);
         expect(stopped).toHaveBeenCalledExactlyOnceWith(streamKey(bob));
+    });
+
+    it("goes on watching a played stream that comes back under its device's other identity", () => {
+        const sound = new EngineSound().controller();
+        const before = share("@bob:server", { identity: "bob-legacy" });
+        const after = share("@bob:server", { identity: "bob-derived", volume: sound });
+        const stopped = vi.fn();
+        watching.on(StreamWatchingEvent.Stopped, stopped);
+        watching.setStreams(stage, [before]);
+        watching.watch("bob-legacy");
+        watching.setPlayed(["bob-derived", "bob-legacy"]);
+        watching.setStreams(stage, []);
+        vi.advanceTimersByTime(STREAM_RETURN_GRACE_MS * 3);
+
+        watching.setStreams(stage, [after]);
+        expect(watching.watchedStream).toBe(after);
+        expect(watching.isMuted(sound)).toBe(false);
+        expect(stopped).not.toHaveBeenCalled();
+        // Stopping it is still the user's to do.
+        watching.stopWatching("bob-derived");
+        expect(watching.watchedStream).toBeNull();
+        expect(stopped).toHaveBeenCalledExactlyOnceWith("bob-derived");
     });
 
     describe("stream sound", () => {

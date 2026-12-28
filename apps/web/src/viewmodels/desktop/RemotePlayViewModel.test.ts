@@ -1021,7 +1021,11 @@ describe("RemotePlayViewModel", () => {
             });
             const leave = vi.spyOn(guest, "leave");
             const cancel = vi.spyOn(guest, "cancel").mockImplementation(() => {});
+            guest.emit(GuestEvent.Changed);
             call.streamWatching.watch(aliceShare);
+            // The call losing sight of her device for a while changes nothing.
+            network.members = network.members.filter((member) => !sameDevice(member, alice));
+            guest.emit(GuestEvent.Changed);
             call.streamWatching.watch("@carol:example.org:CAROL");
             call.streamWatching.stopWatching("@carol:example.org:CAROL");
             expect(cancel).not.toHaveBeenCalled();
