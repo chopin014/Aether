@@ -854,7 +854,7 @@ describe("DesktopCallStageViewModel", () => {
                     },
                 },
             };
-            const call = asked(true);
+            const call = Object.assign(asked(true), { deviceJoinedAt: () => undefined });
             const participants = call.participants as Map<unknown, Set<string>>;
             const person = (userId: string, name: string): unknown => ({ userId, name, getMxcAvatarUrl: () => null });
             participants.set(person("@bob:example.org", "Bob"), new Set(["BOB"]));

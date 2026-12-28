@@ -27,6 +27,9 @@ function voiceState(sender: string, userId: string, deviceId: string, content: o
     });
 }
 
+/** What a device in the call publishes about itself while sharing its screen, or not. */
+const sharing = (screensharing: boolean): object => ({ muted: false, deafened: false, screensharing });
+
 /** A device's membership in the room's call session, begun at the given time. */
 function membership(userId: string, deviceId: string, createdTs = 0): CallMembership {
     return { sender: userId, userId, deviceId, createdTs: () => createdTs } as unknown as CallMembership;
@@ -79,7 +82,7 @@ describe("liveStreamers", () => {
         it("is true when one of the person's devices says it shares its screen", () => {
             room.currentState.setStateEvents([
                 voiceState(BOB, BOB, "PHONE", { muted: false }),
-                voiceState(BOB, BOB, "LAPTOP", { screensharing: true }),
+                voiceState(BOB, BOB, "LAPTOP", sharing(true)),
             ]);
             expect(isPublishedLive(room, BOB, ["PHONE", "LAPTOP"])).toBe(true);
             expect(isPublishedLive(room, BOB, ["PHONE"])).toBe(false);
@@ -88,14 +91,14 @@ describe("liveStreamers", () => {
         it("ignores devices that do not publish the field, and states sent by someone else", () => {
             room.currentState.setStateEvents([
                 voiceState(BOB, BOB, "LAPTOP", { muted: true }),
-                voiceState("@mallory:server", BOB, "PHONE", { screensharing: true }),
+                voiceState("@mallory:server", BOB, "PHONE", sharing(true)),
             ]);
             expect(isPublishedLive(room, BOB, ["LAPTOP", "PHONE"])).toBe(false);
         });
 
         it("ignores a share from before the device's current visit to the call", () => {
             // Sent while sharing, before the client crashed; the device has since rejoined without sharing.
-            room.currentState.setStateEvents([voiceState(BOB, BOB, "LAPTOP", { screensharing: true }, 1000)]);
+            room.currentState.setStateEvents([voiceState(BOB, BOB, "LAPTOP", sharing(true), 1000)]);
             expect(isPublishedLive(room, BOB, ["LAPTOP"], () => 5000)).toBe(false);
             // Sent once the current visit had begun, or when the call cannot say, it counts.
             expect(isPublishedLive(room, BOB, ["LAPTOP"], () => 1000)).toBe(true);
@@ -105,7 +108,7 @@ describe("liveStreamers", () => {
 
     describe("isUserLive", () => {
         it("is never true of the user themselves", () => {
-            room.currentState.setStateEvents([voiceState(ME, ME, "MINE", { screensharing: true })]);
+            room.currentState.setStateEvents([voiceState(ME, ME, "MINE", sharing(true))]);
             vi.mocked(client.matrixRTC.getRoomSession).mockReturnValue({
                 memberships: [membership(ME, "MINE")],
             } as unknown as MatrixRTCSession);
@@ -113,7 +116,7 @@ describe("liveStreamers", () => {
         });
 
         it("asks the call while the user is connected to it", () => {
-            room.currentState.setStateEvents([voiceState(CAROL, CAROL, "C", { screensharing: true })]);
+            room.currentState.setStateEvents([voiceState(CAROL, CAROL, "C", sharing(true))]);
             vi.mocked(CallStore.instance.getCall).mockReturnValue(
                 fakeCall({ connected: true, remoteSharerIds: [BOB] }),
             );
@@ -123,7 +126,7 @@ describe("liveStreamers", () => {
 
         it("reads what the person's devices in the call published while the user is not connected", () => {
             const bob = member(BOB, "Bob");
-            room.currentState.setStateEvents([voiceState(BOB, BOB, "B", { screensharing: true })]);
+            room.currentState.setStateEvents([voiceState(BOB, BOB, "B", sharing(true))]);
             vi.mocked(CallStore.instance.getCall).mockReturnValue(
                 fakeCall({ participants: new Map([[bob, new Set(["B"])]]) }),
             );
@@ -132,7 +135,7 @@ describe("liveStreamers", () => {
         });
 
         it("reads the room's call session when there is no call object", () => {
-            room.currentState.setStateEvents([voiceState(BOB, BOB, "B", { screensharing: true })]);
+            room.currentState.setStateEvents([voiceState(BOB, BOB, "B", sharing(true))]);
             vi.mocked(client.matrixRTC.getRoomSession).mockReturnValue({
                 memberships: [membership(BOB, "B")],
             } as unknown as MatrixRTCSession);
@@ -141,7 +144,7 @@ describe("liveStreamers", () => {
 
         it("is not live from a share sent before the device rejoined the call", () => {
             const bob = member(BOB, "Bob");
-            room.currentState.setStateEvents([voiceState(BOB, BOB, "B", { screensharing: true }, 1000)]);
+            room.currentState.setStateEvents([voiceState(BOB, BOB, "B", sharing(true), 1000)]);
             vi.mocked(CallStore.instance.getCall).mockReturnValue(
                 fakeCall({ participants: new Map([[bob, new Set(["B"])]]), joinedAt: { [BOB]: { B: 5000 } } }),
             );
@@ -164,10 +167,10 @@ describe("liveStreamers", () => {
                 [member("@dave:server", "Dave"), new Set(["D"])],
             ]);
             room.currentState.setStateEvents([
-                voiceState(ME, ME, "MINE", { screensharing: true }),
-                voiceState(CAROL, CAROL, "C", { screensharing: true }),
-                voiceState(BOB, BOB, "B", { screensharing: true }),
-                voiceState("@dave:server", "@dave:server", "D", { screensharing: false }),
+                voiceState(ME, ME, "MINE", sharing(true)),
+                voiceState(CAROL, CAROL, "C", sharing(true)),
+                voiceState(BOB, BOB, "B", sharing(true)),
+                voiceState("@dave:server", "@dave:server", "D", sharing(false)),
             ]);
             expect(liveStreamersOf(client, fakeCall({ participants }))).toEqual([
                 { userId: BOB, displayName: "Bob", avatarUrl: undefined, initialLetter: "B" },
@@ -177,7 +180,7 @@ describe("liveStreamers", () => {
 
         it("leaves out someone whose share was sent before their device rejoined the call", () => {
             const participants = new Map([[member(BOB, "Bob"), new Set(["B"])]]);
-            room.currentState.setStateEvents([voiceState(BOB, BOB, "B", { screensharing: true }, 1000)]);
+            room.currentState.setStateEvents([voiceState(BOB, BOB, "B", sharing(true), 1000)]);
             expect(liveStreamersOf(client, fakeCall({ participants, joinedAt: { [BOB]: { B: 5000 } } }))).toEqual([]);
         });
 
