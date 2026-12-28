@@ -22,6 +22,7 @@ import {
     SpotlightViewIcon,
     HeadphonesOffSolidIcon,
     MicOffIcon,
+    MicOffSolidIcon,
     OverflowHorizontalIcon,
     PopOutIcon,
     RaisedHandSolidIcon,
@@ -30,6 +31,7 @@ import {
     UserAddSolidIcon,
     VoiceCallSolidIcon,
     VolumeOffIcon,
+    VolumeOffSolidIcon,
     VolumeOnIcon,
 } from "@vector-im/compound-design-tokens/assets/web/icons";
 
@@ -1115,12 +1117,31 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
         );
     };
 
+    const audioOnly = snapshot.screenShares.length === 0 && !snapshot.participants.some((p) => p.videoEnabled);
+    const audioOnlyConversation = audioOnly && snapshot.presentation === "conversation";
+
     const renderParticipantTile = (tile: DesktopCallStageParticipantTile, isSpotlight: boolean): JSX.Element => {
         const isMenuOpen = snapshot.openTileMenuId === tile.id;
         const streamTileId = tile.screenShareTileId;
         const watchLabel = tile.local
             ? _t("desktop|call_stage|show_your_stream")
             : _t("desktop|call_stage|watch_stream", { name: tile.displayName });
+        const mutedByYou = tile.locallyMuted && {
+            label: _t("desktop|call_stage|muted_by_you_badge"),
+            Icon: audioOnlyConversation ? VolumeOffSolidIcon : VolumeOffIcon,
+        };
+        const muted = !tile.audioEnabled && {
+            label: _t("desktop|call_stage|mic_muted_badge"),
+            Icon: audioOnlyConversation ? MicOffSolidIcon : MicOffIcon,
+        };
+        const deafened = tile.deafened && {
+            label: _t("desktop|call_stage|deafened_badge"),
+            Icon: HeadphonesOffSolidIcon,
+        };
+        // An avatar on its own has room for one badge, so it shows the state that says the most.
+        const badges = (
+            audioOnlyConversation ? [mutedByYou || deafened || muted] : [mutedByYou, muted, deafened]
+        ).filter((badge) => badge !== false);
         return (
             <ParticipantSurface
                 key={tile.id}
@@ -1244,33 +1265,17 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
                                 )}
                             </div>
                             <div className={styles.statusIcons}>
-                                {tile.locallyMuted && (
+                                {badges.map(({ label, Icon }) => (
                                     <span
+                                        key={label}
                                         className={styles.statusIconBadge}
-                                        title={_t("desktop|call_stage|muted_by_you_badge")}
-                                        aria-label={_t("desktop|call_stage|muted_by_you_badge")}
+                                        role="img"
+                                        title={label}
+                                        aria-label={label}
                                     >
-                                        <VolumeOffIcon />
+                                        <Icon aria-hidden="true" />
                                     </span>
-                                )}
-                                {!tile.audioEnabled && (
-                                    <span
-                                        className={styles.statusIconBadge}
-                                        title={_t("desktop|call_stage|mic_muted_badge")}
-                                        aria-label={_t("desktop|call_stage|mic_muted_badge")}
-                                    >
-                                        <MicOffIcon />
-                                    </span>
-                                )}
-                                {tile.deafened && (
-                                    <span
-                                        className={styles.statusIconBadge}
-                                        title={_t("desktop|call_stage|deafened_badge")}
-                                        aria-label={_t("desktop|call_stage|deafened_badge")}
-                                    >
-                                        <HeadphonesOffSolidIcon />
-                                    </span>
-                                )}
+                                ))}
                             </div>
                         </div>
                     </>
@@ -1426,9 +1431,7 @@ export function DesktopCallStageView({ vm }: DesktopCallStageViewProps): JSX.Ele
             ref={stageRef}
             className={styles.stage}
             data-presentation={snapshot.presentation}
-            data-audio-only={
-                allScreenShares.length === 0 && !allParticipants.some((p) => p.videoEnabled) ? "true" : undefined
-            }
+            data-audio-only={audioOnly ? "true" : undefined}
             data-mini={snapshot.miniMode ? "true" : undefined}
             data-fullscreen={snapshot.isFullscreen || undefined}
             data-immersive={immersive || undefined}

@@ -1932,15 +1932,29 @@
     justify-content: flex-end;
 }
 
+/*
+ * One solid badge in the avatar's corner, sized with the avatar as Discord's is (19px on a 63px avatar), with a ring
+ * of the call's background that cuts it out of the avatar and its decoration.
+ */
 .stage[data-presentation="conversation"][data-audio-only="true"] .tileBottomBar {
     left: auto;
     right: 0;
-    bottom: var(--cpd-space-2x);
+    bottom: 0;
 }
 
 .stage[data-presentation="conversation"][data-audio-only="true"] .statusIconBadge {
-    background: var(--cpd-color-bg-canvas-default);
-    box-shadow: 0 0 0 var(--cpd-border-width-2) var(--cpd-color-bg-canvas-default);
+    width: calc(var(--conversation-avatar-size) * 0.3);
+    height: calc(var(--conversation-avatar-size) * 0.3);
+    background: var(--cpd-color-bg-critical-primary);
+    box-shadow: 0 0 0 calc(var(--conversation-avatar-size) * 0.045)
+        var(--aether-call-background, var(--cpd-color-bg-canvas-default));
+    /* White on red in both themes: the text colours turn dark in one or the other. */
+    color: #fff;
+}
+
+.stage[data-presentation="conversation"][data-audio-only="true"] .statusIconBadge svg {
+    width: 66%;
+    height: 66%;
 }
 
 .stage[data-presentation="conversation"][data-audio-only="true"] .tile::after {
