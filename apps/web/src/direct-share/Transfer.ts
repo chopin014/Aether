@@ -147,6 +147,8 @@ export abstract class Transfer implements SessionHost {
     public bundle: DirectShareBundle | undefined;
     private readonly readCache = new Map<number, Promise<Uint8Array>>();
     protected disposed = false;
+    /** The devices whose last connection could not be opened: the next one takes its time to find every address. */
+    protected readonly unreached = new Set<string>();
 
     protected constructor(
         protected readonly context: TransferContext,
@@ -214,9 +216,20 @@ export abstract class Transfer implements SessionHost {
 
     public onGone(_session: PeerSession, _reason: "stopped" | "changed"): void {}
 
-    public onClose(session: PeerSession, _reason: PeerLinkCloseReason): void {
+    public onClose(session: PeerSession, reason: PeerLinkCloseReason): void {
         this.sessions.delete(session);
+        if (reason === "unreachable") this.unreached.add(holderKey(session.peer));
+        else if (session.opened) this.unreached.delete(holderKey(session.peer));
         this.context.changed(this);
+    }
+
+    /** Whether the last connection with a device could not be opened, or one has not opened so far. */
+    protected isHardToReach(peer: SignalSender): boolean {
+        const key = holderKey(peer);
+        return (
+            this.unreached.has(key) ||
+            [...this.sessions].some((session) => !session.opened && holderKey(session.peer) === key)
+        );
     }
 
     /** The others' calls changed: tell each connection. */
@@ -272,7 +285,7 @@ export abstract class Transfer implements SessionHost {
         let link: PeerLink | undefined;
         try {
             link = await this.context.newLink();
-            const sdp = await link.acceptOffer(signal.sdp!);
+            const sdp = await link.acceptOffer(signal.sdp!, this.isHardToReach(from));
             const session = new PeerSession(link, from, this);
             this.sessions.add(session);
             await this.context.sendSignal(from, { ...this.signalBase(signal.session), kind: "answer", sdp });
@@ -633,7 +646,7 @@ export class DownloadTask extends Transfer {
         }, ANSWER_TIMEOUT_MS);
         holder.pending = { session, link, timer };
         try {
-            const sdp = await link.createOffer();
+            const sdp = await link.createOffer(this.isHardToReach(holder));
             if (holder.pending?.session !== session) return;
             const sent = await this.context.sendSignal(holder, {
                 ...this.signalBase(session),
@@ -778,6 +791,7 @@ export class DownloadTask extends Transfer {
     }
 
     public onClose(session: PeerSession, reason: PeerLinkCloseReason): void {
+        const wasUnreached = this.unreached.has(holderKey(session.peer));
         super.onClose(session, reason);
         const holder = this.holders.get(holderKey(session.peer));
         if (holder && !holder.gone) {
@@ -785,6 +799,8 @@ export class DownloadTask extends Transfer {
             if (reason !== "closed") this.retryLater(holder);
             // A connection that worked and dropped (a network change) is tried again straight away.
             if (reason === "lost") holder.retryAt = Date.now() + 2_000;
+            // The first one may have missed an address that took a while to find: the next one waits for all of them.
+            if (reason === "unreachable" && !wasUnreached) holder.retryAt = 0;
         }
         this.checkAllGone();
         this.schedule();

@@ -26,11 +26,16 @@ class FakeLink {
         FakeLink.byId.set(this.id, this);
     }
 
-    public async createOffer(): Promise<string> {
+    /** Whether each offer and answer took its time to find every address. */
+    public static thorough: boolean[] = [];
+
+    public async createOffer(thorough = false): Promise<string> {
+        FakeLink.thorough.push(thorough);
         return this.id;
     }
 
-    public async acceptOffer(sdp: string): Promise<string> {
+    public async acceptOffer(sdp: string, thorough = false): Promise<string> {
+        FakeLink.thorough.push(thorough);
         this.peer = FakeLink.byId.get(sdp);
         return this.id;
     }
@@ -259,6 +264,7 @@ function downloaded(device: Device): Uint8Array | undefined {
 
 afterEach(() => {
     FakeLink.unreachable = false;
+    FakeLink.thorough = [];
     vi.useRealTimers();
 });
 
@@ -460,6 +466,11 @@ describe("direct transfers", { timeout: 30_000 }, () => {
         const task = download(ana, info, "@caio:hs");
         task.start();
         await vi.waitFor(() => expect(task.status.state).toBe("unreachable"), { timeout: 5_000 });
+
+        // Finding the addresses may have been cut short, so it tries again soon, and both take their time for it.
+        await vi.waitFor(() => expect(FakeLink.thorough).toEqual([false, false, true, true]), { timeout: 5_000 });
+        await new Promise((resolve) => setTimeout(resolve, 1_500));
+        expect(FakeLink.thorough).toHaveLength(4);
     });
 
     it("starts one connection at a time to each device, and tries later when one cannot be set up", async () => {

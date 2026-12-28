@@ -62,6 +62,17 @@ describe("PeerLink", () => {
         expect(done).toHaveBeenCalledOnce();
     });
 
+    it("waits for every address when asked to, as after a connection that could not be opened", async () => {
+        const thorough = vi.fn();
+        void new PeerLink([]).createOffer(true).then(thorough);
+        await vi.advanceTimersByTimeAsync(0);
+        FakeConnection.last.find("srflx");
+        await vi.advanceTimersByTimeAsync(2_400);
+        expect(thorough).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(200);
+        expect(thorough).toHaveBeenCalledOnce();
+    });
+
     it("sends its offer at once when everything is found", async () => {
         FakeConnection.last.iceGatheringState = "complete";
         FakeConnection.last.dispatchEvent(new Event("icegatheringstatechange"));
