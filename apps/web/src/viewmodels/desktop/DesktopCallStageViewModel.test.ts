@@ -1404,16 +1404,30 @@ describe("DesktopCallStageViewModel", () => {
         vm.dispose();
     });
 
-    it("clears desktopDeafened when unmuting local audio while deafened", () => {
+    it.each([
+        { phase: "in_call", connected: true, reconnecting: false },
+        { phase: "reconnecting", connected: false, reconnecting: true },
+    ] as const)("undeafens through the voice controls when unmuting in a call ($phase)", (state) => {
         vi.spyOn(SettingsStore, "getValue").mockImplementation((setting: string) => setting === "desktopDeafened");
         const setValueSpy = vi.spyOn(SettingsStore, "setValue").mockResolvedValue(undefined);
+        const dispatch = vi.spyOn(defaultDispatcher, "dispatch").mockImplementation(() => {});
+        const bridge = createBridge({ ...state, localAudioEnabled: false });
+        const call = Object.assign(Object.create(mockCall), { connected: true }) as ElementCall;
+        const vm = new DesktopCallStageViewModel({ client: mockClient, call, bridge });
 
-        const bridge = createBridge({ localAudioEnabled: false });
-        const vm = new DesktopCallStageViewModel({
-            client: mockClient,
-            call: mockCall,
-            bridge,
-        });
+        vm.toggleLocalAudio();
+        expect(dispatch).toHaveBeenCalledWith({ action: Action.ToggleDesktopMicrophone });
+        // The voice controls do all of it, the call's sound included: turning the microphone on here as well would turn it off again.
+        expect(bridge.actions.toggleLocalAudio).not.toHaveBeenCalled();
+        expect(setValueSpy).not.toHaveBeenCalled();
+        vm.dispose();
+    });
+
+    it("clears the saved deafen when unmuting before the call connects", () => {
+        vi.spyOn(SettingsStore, "getValue").mockImplementation((setting: string) => setting === "desktopDeafened");
+        const setValueSpy = vi.spyOn(SettingsStore, "setValue").mockResolvedValue(undefined);
+        const bridge = createBridge({ phase: "lobby", connected: false, localAudioEnabled: false });
+        const vm = new DesktopCallStageViewModel({ client: mockClient, call: mockCall, bridge });
 
         vm.toggleLocalAudio();
         expect(setValueSpy).toHaveBeenCalledWith("desktopDeafened", null, expect.anything(), false);
