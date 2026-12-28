@@ -3,6 +3,12 @@ import { clearSteadyTimer, setSteadyTimeout, type SteadyTimer } from "../utils/s
 
 /** How long ICE candidates are gathered before an offer or answer is sent with what was found. */
 const GATHER_TIMEOUT_MS = 2_500;
+/**
+ * How long to go on gathering after the last candidate, once this computer's public address is among them. A server
+ * that cannot be reached over one of its networks would otherwise hold up every connection until the timeout. This can
+ * miss an address that comes late, so it is not done again after a connection that could not be opened.
+ */
+const GATHER_QUIET_MS = 250;
 /** How long a connection may take to open once both sides have each other's description. */
 const CONNECT_TIMEOUT_MS = 25_000;
 /** How long a dropped connection may take to come back on its own, such as after a short Wi-Fi blip. */
@@ -80,21 +86,36 @@ export class PeerLink {
         for (const wake of waiters) wake();
     }
 
-    /** Waits until ICE gathering finishes, or {@link GATHER_TIMEOUT_MS}, so one message carries every candidate. */
-    private gathered(): Promise<void> {
+    /**
+     * Waits until ICE gathering finishes, or seems to (see {@link GATHER_QUIET_MS}), or {@link GATHER_TIMEOUT_MS}, so
+     * one message carries every candidate.
+     * @param thorough - Whether to wait for all of them, also when it seems to be done.
+     */
+    private gathered(thorough: boolean): Promise<void> {
         if (this.pc.iceGatheringState === "complete") return Promise.resolve();
         return new Promise((resolve) => {
             const timer = setSteadyTimeout(done, GATHER_TIMEOUT_MS);
             const pc = this.pc;
+            let quiet: SteadyTimer | undefined;
+            let isPublic = false;
             function done(): void {
                 clearSteadyTimer(timer);
+                clearSteadyTimer(quiet);
                 pc.removeEventListener("icegatheringstatechange", check);
+                pc.removeEventListener("icecandidate", onCandidate);
                 resolve();
+            }
+            function onCandidate({ candidate }: RTCPeerConnectionIceEvent): void {
+                isPublic ||= candidate?.type === "srflx";
+                if (thorough || !isPublic) return;
+                clearSteadyTimer(quiet);
+                quiet = setSteadyTimeout(done, GATHER_QUIET_MS);
             }
             function check(): void {
                 if (pc.iceGatheringState === "complete") done();
             }
             pc.addEventListener("icegatheringstatechange", check);
+            pc.addEventListener("icecandidate", onCandidate);
         });
     }
 
@@ -105,18 +126,24 @@ export class PeerLink {
         }, CONNECT_TIMEOUT_MS);
     }
 
-    /** The offer to send to the other side, with all the candidates found. */
-    public async createOffer(): Promise<string> {
+    /**
+     * The offer to send to the other side, with all the candidates found.
+     * @param thorough - Takes longer to find every address, for when the last connection could not be opened.
+     */
+    public async createOffer(thorough = false): Promise<string> {
         await this.pc.setLocalDescription(await this.pc.createOffer());
-        await this.gathered();
+        await this.gathered(thorough);
         return this.pc.localDescription!.sdp;
     }
 
-    /** Takes the other side's offer and returns the answer to send back. */
-    public async acceptOffer(sdp: string): Promise<string> {
+    /**
+     * Takes the other side's offer and returns the answer to send back.
+     * @param thorough - See {@link createOffer}.
+     */
+    public async acceptOffer(sdp: string, thorough = false): Promise<string> {
         await this.pc.setRemoteDescription({ type: "offer", sdp });
         await this.pc.setLocalDescription(await this.pc.createAnswer());
-        await this.gathered();
+        await this.gathered(thorough);
         this.startConnectTimer();
         return this.pc.localDescription!.sdp;
     }

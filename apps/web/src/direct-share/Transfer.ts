@@ -8,6 +8,7 @@ import { decodeManifest, type Manifest, manifestDigest, pieceCount, pieceLength,
 import { type PeerLink, type PeerLinkCloseReason } from "./PeerLink";
 import { PeerSession, type SessionHost } from "./PeerSession";
 import { PieceSet } from "./PieceSet";
+import { isPlayable } from "./playable";
 import { type DirectShareSignal, type SignalSender } from "./Signaling";
 import { clearSteadyTimer, setSteadyInterval, setSteadyTimeout, type SteadyTimer } from "../utils/steadyTimers";
 
@@ -27,6 +28,10 @@ const SAVE_DELAY_MS = 1_000;
 const ETA_SETTLE_MS = 2_000;
 /** Pieces from one person that fail their check before they are no longer asked for any. */
 const MAX_STRIKES = 3;
+/** How much of a video is asked for in order, from where someone watches it on. */
+const WATCH_AHEAD = 16 * 1024 * 1024;
+/** How long the piece a video is held up at may go without any of it arriving before a second person is asked too. */
+const WATCH_STALL_MS = 1_500;
 /** Recently read pieces kept in memory, so several people downloading at once each cost one read. */
 const READ_CACHE_PIECES = 8;
 
@@ -142,6 +147,8 @@ export abstract class Transfer implements SessionHost {
     public bundle: DirectShareBundle | undefined;
     private readonly readCache = new Map<number, Promise<Uint8Array>>();
     protected disposed = false;
+    /** The devices whose last connection could not be opened: the next one takes its time to find every address. */
+    protected readonly unreached = new Set<string>();
 
     protected constructor(
         protected readonly context: TransferContext,
@@ -209,9 +216,20 @@ export abstract class Transfer implements SessionHost {
 
     public onGone(_session: PeerSession, _reason: "stopped" | "changed"): void {}
 
-    public onClose(session: PeerSession, _reason: PeerLinkCloseReason): void {
+    public onClose(session: PeerSession, reason: PeerLinkCloseReason): void {
         this.sessions.delete(session);
+        if (reason === "unreachable") this.unreached.add(holderKey(session.peer));
+        else if (session.opened) this.unreached.delete(holderKey(session.peer));
         this.context.changed(this);
+    }
+
+    /** Whether the last connection with a device could not be opened, or one has not opened so far. */
+    protected isHardToReach(peer: SignalSender): boolean {
+        const key = holderKey(peer);
+        return (
+            this.unreached.has(key) ||
+            [...this.sessions].some((session) => !session.opened && holderKey(session.peer) === key)
+        );
     }
 
     /** The others' calls changed: tell each connection. */
@@ -267,7 +285,7 @@ export abstract class Transfer implements SessionHost {
         let link: PeerLink | undefined;
         try {
             link = await this.context.newLink();
-            const sdp = await link.acceptOffer(signal.sdp!);
+            const sdp = await link.acceptOffer(signal.sdp!, this.isHardToReach(from));
             const session = new PeerSession(link, from, this);
             this.sessions.add(session);
             await this.context.sendSignal(from, { ...this.signalBase(signal.session), kind: "answer", sdp });
@@ -428,6 +446,10 @@ export class DownloadTask extends Transfer {
     private finishing = false;
     /** How many bytes came from each person. */
     private readonly receivedFrom = new Map<string, number>();
+    /** Where someone watching the video needs bytes, the most wanted first; none for other files. */
+    private wanted: number[] = [];
+    /** Pieces that arrived and are being checked and written, so nobody is asked for them again. */
+    private readonly arriving = new Set<number>();
 
     /**
      * @param sender - Who shared it.
@@ -442,6 +464,8 @@ export class DownloadTask extends Transfer {
         public help: boolean,
     ) {
         super(context, info, roomId, eventId);
+        // A player starts with the beginning of a video, and many keep what it needs to know at the end.
+        if (isPlayable(info) && info.size > 0) this.wanted = [0, info.size - 1];
         this.addHolder({ userId: sender, deviceId: info.device_id });
     }
 
@@ -460,6 +484,12 @@ export class DownloadTask extends Transfer {
         task.have = stored.status === "complete" ? PieceSet.full(count) : PieceSet.fromBase64(count, stored.pieces);
         for (const [userId, received] of Object.entries(stored.from ?? {})) task.receivedFrom.set(userId, received);
         task.state = stored.status === "complete" ? "complete" : stored.status === "paused" ? "paused" : "idle";
+        // The desktop host only knows about the pieces written since it started.
+        if (!bundle.complete && isPlayable(stored.info)) {
+            void context.api
+                .setPieces?.(bundle.id, manifest.pieceSize, task.have.toBytes())
+                .catch((error) => logger.warn("Could not say which pieces are here", error));
+        }
         return task;
     }
 
@@ -616,7 +646,7 @@ export class DownloadTask extends Transfer {
         }, ANSWER_TIMEOUT_MS);
         holder.pending = { session, link, timer };
         try {
-            const sdp = await link.createOffer();
+            const sdp = await link.createOffer(this.isHardToReach(holder));
             if (holder.pending?.session !== session) return;
             const sent = await this.context.sendSignal(holder, {
                 ...this.signalBase(session),
@@ -761,6 +791,7 @@ export class DownloadTask extends Transfer {
     }
 
     public onClose(session: PeerSession, reason: PeerLinkCloseReason): void {
+        const wasUnreached = this.unreached.has(holderKey(session.peer));
         super.onClose(session, reason);
         const holder = this.holders.get(holderKey(session.peer));
         if (holder && !holder.gone) {
@@ -768,6 +799,8 @@ export class DownloadTask extends Transfer {
             if (reason !== "closed") this.retryLater(holder);
             // A connection that worked and dropped (a network change) is tried again straight away.
             if (reason === "lost") holder.retryAt = Date.now() + 2_000;
+            // The first one may have missed an address that took a while to find: the next one waits for all of them.
+            if (reason === "unreachable" && !wasUnreached) holder.retryAt = 0;
         }
         this.checkAllGone();
         this.schedule();
@@ -818,7 +851,35 @@ export class DownloadTask extends Transfer {
         this.context.changed(this);
     }
 
-    /** Asks each connection for pieces it has that are missing here, the rarest first. */
+    /** The video is held up at these bytes, the most wanted first: gets them before anything else. */
+    public want(offsets: number[]): void {
+        if (offsets.length === 0) return;
+        this.wanted = offsets;
+        if (!this.downloading || !this.known) return;
+        const { pieceSize } = this.known.manifest;
+        const at = Math.floor(offsets[0] / pieceSize);
+        const asked = [...this.sessions].some((session) => session.inFlight.has(at));
+        if (!asked && !this.have?.has(at) && !this.arriving.has(at)) {
+            // The player jumped: what was asked for before would come first, so take it back. The first request of each
+            // person stays, as it may be on its way already.
+            const near = new Set(this.watchOrder(pieceSize));
+            for (const session of this.sessions) {
+                for (const piece of [...session.inFlight.keys()].slice(1)) if (!near.has(piece)) session.cancel(piece);
+            }
+        }
+        this.schedule();
+    }
+
+    /** The pieces someone watching needs, in the order they need them: where the video is held up, then what follows. */
+    private watchOrder(pieceSize: number): number[] {
+        const starts = this.wanted.map((offset) => Math.floor(offset / pieceSize));
+        const ahead = Math.max(4, Math.ceil(WATCH_AHEAD / pieceSize));
+        const order = new Set(starts);
+        for (const start of starts) for (let step = 1; step < ahead; step++) order.add(start + step);
+        return [...order];
+    }
+
+    /** Asks each connection for pieces it has that are missing here: first those to watch, then the rarest. */
     private schedule(): void {
         if (!this.downloading || !this.known || !this.have) return;
         const { manifest } = this.known;
@@ -826,24 +887,35 @@ export class DownloadTask extends Transfer {
         const open = [...this.sessions].filter((session) => session.opened && !session.closed && session.remotePieces);
         if (open.length === 0) return;
         const count = have.length;
+        const now = Date.now();
         const inFlight = new Map<number, number>();
         for (const session of open) {
             for (const piece of session.inFlight.keys()) inFlight.set(piece, (inFlight.get(piece) ?? 0) + 1);
         }
         let missing = 0;
-        for (let piece = 0; piece < count; piece++) if (!have.has(piece) && !inFlight.has(piece)) missing++;
+        const here = (piece: number): boolean => have.has(piece) || this.arriving.has(piece);
+        for (let piece = 0; piece < count; piece++) if (!here(piece) && !inFlight.has(piece)) missing++;
         // Near the end, ask a second person for pieces already asked for, so one slow person does not hold it up.
         const endgame = missing === 0;
+        const toWatch = this.watchOrder(manifest.pieceSize).filter((piece) => piece < count && !here(piece));
+        const heldUp = new Set(this.wanted.map((offset) => Math.floor(offset / manifest.pieceSize)));
+        const stalled = (piece: number): boolean =>
+            open.every((session) => now - (session.inFlight.get(piece) ?? 0) > WATCH_STALL_MS);
         for (const session of open) {
             // Enough requests to keep about two seconds of this person's speed coming, at least four pieces.
             const window = Math.max(4, Math.min(32, Math.ceil((session.downloadRate() * 2) / manifest.pieceSize) + 2));
             const start = Math.floor(Math.random() * count);
             while (session.inFlight.size < window) {
-                let best = -1;
+                const next = toWatch.find((piece) => {
+                    if (session.inFlight.has(piece) || !session.remotePieces!.has(piece)) return false;
+                    const asked = inFlight.get(piece) ?? 0;
+                    return asked === 0 || (asked === 1 && heldUp.has(piece) && stalled(piece));
+                });
+                let best = next ?? -1;
                 let bestRarity = Infinity;
-                for (let step = 0; step < count; step++) {
+                for (let step = 0; step < (next === undefined ? count : 0); step++) {
                     const piece = (start + step) % count;
-                    if (have.has(piece) || session.inFlight.has(piece) || !session.remotePieces!.has(piece)) continue;
+                    if (here(piece) || session.inFlight.has(piece) || !session.remotePieces!.has(piece)) continue;
                     const asked = inFlight.get(piece) ?? 0;
                     if (asked > (endgame ? 1 : 0)) continue;
                     let rarity = 0;
@@ -862,8 +934,10 @@ export class DownloadTask extends Transfer {
     }
 
     public async onPiece(session: PeerSession, index: number, bytes: Uint8Array): Promise<void> {
-        if (!this.known || !this.have || this.have.has(index) || !this.bundle) return;
+        if (!this.known || !this.have || this.have.has(index) || this.arriving.has(index) || !this.bundle) return;
+        this.arriving.add(index);
         if (!(await pieceMatches(this.known.manifest, index, bytes))) {
+            this.arriving.delete(index);
             session.strikes++;
             logger.warn(`A piece from ${session.peer.userId} did not match (${session.strikes})`);
             if (session.strikes >= MAX_STRIKES) {
@@ -883,6 +957,7 @@ export class DownloadTask extends Transfer {
             try {
                 await this.context.api.write(bundle.id, offset, bytes);
             } catch (error) {
+                this.arriving.delete(index);
                 if (errorCode(error) === "no_space") {
                     this.fail({
                         state: "failed",
@@ -897,6 +972,7 @@ export class DownloadTask extends Transfer {
                 return;
             }
             this.have.add(index);
+            this.arriving.delete(index);
             const { userId } = session.peer;
             this.receivedFrom.set(userId, (this.receivedFrom.get(userId) ?? 0) + bytes.length);
             for (const other of this.sessions) other.announce(index);

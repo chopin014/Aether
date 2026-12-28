@@ -228,6 +228,13 @@ contextBridge.exposeInMainWorld("electron", {
         freeSpace: () => ipcRenderer.invoke("aether:direct-share-free-space"),
         keepAwake: () => ipcRenderer.invoke("aether:direct-share-keep-awake"),
         mediaUrl: (id: string) => `aether-media://direct-share/${id}`,
+        setPieces: (id: string, pieceSize: number, pieces: Uint8Array) =>
+            ipcRenderer.invoke("aether:direct-share-set-pieces", id, pieceSize, pieces),
+        onWanted: (listener: (id: string, offsets: number[]) => void) => {
+            const handler = (_event: IpcRendererEvent, id: string, offsets: number[]): void => listener(id, offsets);
+            ipcRenderer.on("aether:direct-share-wanted", handler);
+            return () => ipcRenderer.removeListener("aether:direct-share-wanted", handler);
+        },
     } satisfies DirectShareApi,
 
     // Homeserver requests without a CORS preflight before each one; see homeserver-fetch.ts.

@@ -15,6 +15,7 @@ type Props = DirectShareBodyViewSnapshot & DirectShareBodyViewActions;
 
 const WrapperImpl = ({
     download,
+    play,
     pause,
     resume,
     cancel,
@@ -28,6 +29,7 @@ const WrapperImpl = ({
 }: Props): ReactNode => {
     const vm = useMockedViewModel(snapshot, {
         download,
+        play,
         pause,
         resume,
         cancel,
@@ -79,6 +81,7 @@ const meta = {
         people: [CAIO],
         state: { kind: "ready" },
         download: fn(),
+        play: fn(),
         pause: fn(),
         resume: fn(),
         cancel: fn(),

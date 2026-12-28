@@ -2389,6 +2389,7 @@
             "no_space_unknown": "Not enough space: it needs %(needed)s",
             "open": "Open",
             "pause": "Pause",
+            "pause_download": "Pause download",
             "paused_at": "Paused at %(percent)s",
             "people_have_it": {
                 "one": "%(count)s person has it",

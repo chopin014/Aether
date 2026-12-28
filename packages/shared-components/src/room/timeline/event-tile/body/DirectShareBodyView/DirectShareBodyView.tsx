@@ -96,11 +96,15 @@ export interface DirectShareBodyViewSnapshot {
     people: DirectSharePerson[];
     /** For a video that comes with a hint of what it shows; it is then shown as a video rather than as a card. */
     video?: DirectShareVideoInfo;
+    /** Whether it is a video that can be played while it downloads. */
+    playable?: boolean;
     state: DirectShareBodyState;
 }
 
 export interface DirectShareBodyViewActions {
     download: () => void;
+    /** Plays the video as soon as there is enough of it, downloading it if needed. */
+    play: () => void;
     pause: () => void;
     resume: () => void;
     /** Stops the download and deletes what was downloaded. */
@@ -201,9 +205,9 @@ function usePresentation(vm: DirectShareBodyViewModel, s: DirectShareBodyViewSna
                     </>
                 ),
                 orbit: {
-                    icon: <DownloadIcon />,
-                    label: _t("action|download"),
-                    onClick: vm.download,
+                    icon: s.playable ? <PlaySolidIcon /> : <DownloadIcon />,
+                    label: s.playable ? _t("action|play") : _t("action|download"),
+                    onClick: s.playable ? vm.play : vm.download,
                     broken: offline,
                     people: byPresence,
                 },
@@ -317,7 +321,11 @@ function usePresentation(vm: DirectShareBodyViewModel, s: DirectShareBodyViewSna
                         >
                             <FolderIcon />
                         </FileCardIconButton>
-                        <FileCardButton onClick={vm.open}>{_t("timeline|direct_share|open")}</FileCardButton>
+                        {s.playable ? (
+                            <FileCardButton onClick={vm.play}>{_t("action|play")}</FileCardButton>
+                        ) : (
+                            <FileCardButton onClick={vm.open}>{_t("timeline|direct_share|open")}</FileCardButton>
+                        )}
                     </>
                 ),
             };
@@ -427,10 +435,13 @@ export function DirectShareBodyView({
         orbit?.people && s.state.kind === "sharing"
             ? _t("timeline|direct_share|getting_it", { names })
             : _t("timeline|direct_share|who_has_it", { names });
-    const ring = orbit && (
-        <Orbit people={s.people} peopleLabel={names && peopleLabel} size={s.video ? "large" : "small"} {...orbit} />
-    );
+    const ring = (size: OrbitProps["size"], label = orbit?.label): ReactNode =>
+        orbit && <Orbit people={s.people} peopleLabel={names && peopleLabel} size={size} {...orbit} label={label} />;
     if (s.video) {
+        // Once it plays, what is over it moves out of the way; there is nothing to do about a video shared from here.
+        const coming = s.state.kind !== "complete" && s.state.kind !== "sharing";
+        // The video has a pause button too.
+        const label = s.state.kind === "downloading" ? _t("timeline|direct_share|pause_download") : undefined;
         return (
             <DirectShareVideo
                 name={s.name}
@@ -440,8 +451,11 @@ export function DirectShareBodyView({
                 onShowInFolder={s.state.kind === "complete" ? vm.showInFolder : undefined}
                 onError={vm.videoFailed}
                 className={className}
+                corner={coming ? (ring("small", label) ?? actions) : undefined}
+                cornerStays={s.state.kind !== "downloading"}
             >
-                {ring ?? actions}
+                {/* One that is all here only has to be opened, which takes a moment. */}
+                {(coming || !s.video.src) && (ring("large") ?? actions)}
             </DirectShareVideo>
         );
     }
@@ -452,7 +466,7 @@ export function DirectShareBodyView({
             folder={s.kind === "folder"}
             className={className}
             quiet={quiet}
-            actions={ring ?? actions}
+            actions={ring("small") ?? actions}
             {...line}
         />
     );

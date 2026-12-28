@@ -1,4 +1,3 @@
-import fs from "node:fs/promises";
 import path from "node:path";
 
 import type { DirectShareStore } from "./direct-share-store.js";
@@ -23,28 +22,36 @@ const VIDEO_TYPES: Record<string, string> = {
 
 /** How much is read at a time: enough to keep up with any video, little enough to stop soon after a jump. */
 const CHUNK_LENGTH = 512 * 1024;
+/** How long a finished download may take to get its final name. */
+const RENAME_MS = 100;
 
-/** Reads the part of a file from `start` to `end`, both included, only as fast as it is wanted. */
-function streamOf(handle: fs.FileHandle, start: number, end: number): ReadableStream<Uint8Array> {
+/**
+ * Reads the part of a video from `start` to `end`, both included, only as fast as it is wanted. Where it is not here
+ * yet, the reading goes on once it is.
+ */
+function streamOf(store: DirectShareStore, id: string, start: number, end: number): ReadableStream<Uint8Array> {
     let at = start;
-    const close = (): Promise<void> => handle.close().catch(() => {});
+    const gone = new AbortController();
     return new ReadableStream<Uint8Array>({
         async pull(controller): Promise<void> {
             try {
-                const buffer = new Uint8Array(Math.min(CHUNK_LENGTH, end - at + 1));
-                const { bytesRead } = await handle.read(buffer, 0, buffer.length, at);
-                at += bytesRead;
-                if (bytesRead > 0) controller.enqueue(buffer.subarray(0, bytesRead));
-                if (bytesRead > 0 && at <= end) return;
-                await close();
-                controller.close();
+                const here = await store.waitForBytes(id, at, gone.signal);
+                const length = Math.min(CHUNK_LENGTH, here, end - at + 1);
+                const bytes = await store.read(id, at, length).catch(async () => {
+                    // A download gets its final name as soon as it is all here, which can be right now.
+                    await new Promise((resolve) => setTimeout(resolve, RENAME_MS));
+                    return store.read(id, at, length);
+                });
+                // The player went away during the read.
+                if (gone.signal.aborted) return;
+                at += bytes.length;
+                controller.enqueue(bytes);
+                if (at > end) controller.close();
             } catch (error) {
-                // Also reached when the player went away during the read, where this does nothing more.
-                await close();
-                controller.error(error);
+                if (!gone.signal.aborted) controller.error(error);
             }
         },
-        cancel: close,
+        cancel: () => gone.abort(),
     });
 }
 
@@ -60,40 +67,34 @@ function rangeOf(header: string | null, size: number): { start: number; end: num
 }
 
 /**
- * Answers the page's requests for videos that are shared from this computer, or were downloaded to it. Bundle IDs are
- * random and stay on this computer, so nothing else loaded in the app can ask for one.
+ * Answers the page's requests for videos that are shared from this computer, or downloaded to it, also while they still
+ * are: every piece was checked before it was written. Bundle IDs are random and stay on this computer, so nothing else
+ * loaded in the app can ask for one.
  */
 export async function serveMedia(store: DirectShareStore, request: Request): Promise<Response> {
     const url = new URL(request.url);
     const missing = new Response(null, { status: 404 });
     if (request.method !== "GET" || url.host !== MEDIA_HOST) return missing;
 
-    const file = await store.playablePathOf(url.pathname.slice(1)).catch(() => null);
-    const type = file && VIDEO_TYPES[path.extname(file).toLowerCase()];
+    const id = url.pathname.slice(1);
+    const file = await store.playable(id).catch(() => null);
+    const type = file && VIDEO_TYPES[path.extname(file.name).toLowerCase()];
     if (!file || !type) return missing;
 
-    const handle = await fs.open(file, "r").catch(() => null);
-    if (!handle) return missing;
-    try {
-        const { size } = await handle.stat();
-        const range = rangeOf(request.headers.get("range"), size);
-        const headers: Record<string, string> = {
-            "Content-Type": type,
-            "X-Content-Type-Options": "nosniff",
-            "Content-Security-Policy": "default-src 'none'; media-src 'self'; sandbox",
-            "Accept-Ranges": "bytes",
-            "Cache-Control": "no-store",
-        };
-        if (range === "bad" || size === 0) {
-            await handle.close();
-            return new Response(null, { status: 416, headers: { ...headers, "Content-Range": `bytes */${size}` } });
-        }
-        const { start, end } = range ?? { start: 0, end: size - 1 };
-        headers["Content-Length"] = String(end - start + 1);
-        if (range) headers["Content-Range"] = `bytes ${start}-${end}/${size}`;
-        return new Response(streamOf(handle, start, end), { status: range ? 206 : 200, headers });
-    } catch {
-        await handle.close().catch(() => {});
-        return missing;
+    const { size } = file;
+    const range = rangeOf(request.headers.get("range"), size);
+    const headers: Record<string, string> = {
+        "Content-Type": type,
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; media-src 'self'; sandbox",
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "no-store",
+    };
+    if (range === "bad" || size === 0) {
+        return new Response(null, { status: 416, headers: { ...headers, "Content-Range": `bytes */${size}` } });
     }
+    const { start, end } = range ?? { start: 0, end: size - 1 };
+    headers["Content-Length"] = String(end - start + 1);
+    if (range) headers["Content-Range"] = `bytes ${start}-${end}/${size}`;
+    return new Response(streamOf(store, id, start, end), { status: range ? 206 : 200, headers });
 }

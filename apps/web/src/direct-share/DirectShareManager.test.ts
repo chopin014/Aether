@@ -4,14 +4,21 @@
 // oxlint-disable-next-line no-restricted-imports
 import { EventEmitter } from "events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ClientEvent, EventStatus, type MatrixClient, MatrixEvent, RoomEvent } from "matrix-js-sdk/src/matrix";
+import {
+    ClientEvent,
+    encodeBase64,
+    EventStatus,
+    type MatrixClient,
+    MatrixEvent,
+    RoomEvent,
+} from "matrix-js-sdk/src/matrix";
 import { sleep } from "matrix-js-sdk/src/utils";
 import { type DirectShareApi, type DirectShareBundle } from "shared-types";
 
 import { DirectShareEvent, DirectShareManager } from "./DirectShareManager";
 import { DIRECT_SHARE_HAVE_EVENT_TYPE, DIRECT_SHARE_SIGNAL_TYPE, parseDirectShare } from "./content";
-import { pieceCount, pieceSizeFor } from "./manifest";
-import { type Transfer } from "./Transfer";
+import { encodeManifest, manifestDigest, pieceCount, pieceSizeFor } from "./manifest";
+import { DownloadTask, type Transfer } from "./Transfer";
 
 const calls = vi.hoisted(() => ({ active: false, emitter: undefined as EventEmitter | undefined }));
 vi.mock("../stores/CallStore", async () => {
@@ -169,7 +176,7 @@ describe("DirectShareManager", () => {
         await manager.ready;
         const send = (kind: "file" | "folder", hint: Promise<typeof preview>): Promise<string | null> =>
             manager.share(
-                { ...bundle, kind },
+                { ...bundle, kind, name: "clip.mp4" },
                 ROOM,
                 null,
                 () => {},
@@ -192,6 +199,57 @@ describe("DirectShareManager", () => {
         await send("folder", Promise.resolve(preview));
         expect(sharedInfo().preview).toBeUndefined();
         expect(manager.viewOf(sharedInfo(), "$share", ME).mediaUrl).toBeUndefined();
+    });
+
+    it("plays a video while it downloads, and gets what the player waits for first", async () => {
+        const download = {
+            ...bundle,
+            role: "download" as const,
+            kind: "file" as const,
+            name: "clip.mp4",
+            complete: false,
+        };
+        const hashes = new Uint8Array(32 * 3);
+        const bytes = encodeManifest({ ...download, pieceSize: 256 * 1024, hashes });
+        const info = {
+            v: 1 as const,
+            id: "clip",
+            name: "clip.mp4",
+            kind: "file" as const,
+            size: 600_000,
+            files: 1,
+            manifest: await manifestDigest(bytes),
+            device_id: "BOBDEVICE",
+        };
+        const state = { v: 1, role: "download", roomId: ROOM, eventId: "$clip", sender: BOB, info, help: false };
+        const stored = { ...state, manifest: encodeBase64(bytes), pieces: "AA==", status: "paused" };
+        vi.mocked(api.list).mockResolvedValue([{ ...download, state: JSON.stringify(stored) }]);
+        api.mediaUrl = (id: string) => `aether-media://direct-share/${id}`;
+
+        // An older desktop app only plays it once it is all here.
+        manager.start(client);
+        await manager.ready;
+        expect(manager.canPlay(info)).toBe(false);
+        expect(manager.viewOf(info, "$clip", BOB).mediaUrl).toBeUndefined();
+        manager.stop();
+
+        const stop = vi.fn();
+        const onWanted = vi.fn((_listener: (id: string, offsets: number[]) => void) => stop);
+        api.onWanted = onWanted as never;
+        manager.start(client);
+        await manager.ready;
+        expect(manager.canPlay(info)).toBe(true);
+        expect(manager.canPlay({ ...info, name: "clip.zip" })).toBe(false);
+        expect(manager.viewOf(info, "$clip", BOB).mediaUrl).toBe("aether-media://direct-share/bundle");
+
+        const want = vi.spyOn(DownloadTask.prototype, "want");
+        const [[listener]] = onWanted.mock.calls;
+        listener("other", [1]);
+        expect(want).not.toHaveBeenCalled();
+        listener("bundle", [300_000, 0]);
+        expect(want).toHaveBeenCalledExactlyOnceWith([300_000, 0]);
+        manager.stop();
+        expect(stop).toHaveBeenCalled();
     });
 
     it("sends nothing when the person cancels while the hint of a video is made", async () => {

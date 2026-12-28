@@ -264,11 +264,11 @@
                 "other": "%(count)s arquivos · %(size)s"
             },
             "from_person": "De %(name)s",
+            "getting_it": "Recebendo: %(names)s",
             "helping_now": {
                 "one": "enviando a %(count)s pessoa",
                 "other": "enviando a %(count)s pessoas"
             },
-            "getting_it": "Recebendo: %(names)s",
             "hours_short": "%(count)s h",
             "is_offline": "%(name)s está offline",
             "is_online": "%(name)s está online",
@@ -277,6 +277,7 @@
             "no_space_unknown": "Sem espaço: precisa de %(needed)s",
             "open": "Abrir",
             "pause": "Pausar",
+            "pause_download": "Pausar download",
             "paused_at": "Pausado em %(percent)s",
             "people_have_it": {
                 "one": "%(count)s pessoa já tem",

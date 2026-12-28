@@ -26,11 +26,16 @@ class FakeLink {
         FakeLink.byId.set(this.id, this);
     }
 
-    public async createOffer(): Promise<string> {
+    /** Whether each offer and answer took its time to find every address. */
+    public static thorough: boolean[] = [];
+
+    public async createOffer(thorough = false): Promise<string> {
+        FakeLink.thorough.push(thorough);
         return this.id;
     }
 
-    public async acceptOffer(sdp: string): Promise<string> {
+    public async acceptOffer(sdp: string, thorough = false): Promise<string> {
+        FakeLink.thorough.push(thorough);
         this.peer = FakeLink.byId.get(sdp);
         return this.id;
     }
@@ -259,6 +264,7 @@ function downloaded(device: Device): Uint8Array | undefined {
 
 afterEach(() => {
     FakeLink.unreachable = false;
+    FakeLink.thorough = [];
     vi.useRealTimers();
 });
 
@@ -460,6 +466,11 @@ describe("direct transfers", { timeout: 30_000 }, () => {
         const task = download(ana, info, "@caio:hs");
         task.start();
         await vi.waitFor(() => expect(task.status.state).toBe("unreachable"), { timeout: 5_000 });
+
+        // Finding the addresses may have been cut short, so it tries again soon, and both take their time for it.
+        await vi.waitFor(() => expect(FakeLink.thorough).toEqual([false, false, true, true]), { timeout: 5_000 });
+        await new Promise((resolve) => setTimeout(resolve, 1_500));
+        expect(FakeLink.thorough).toHaveLength(4);
     });
 
     it("starts one connection at a time to each device, and tries later when one cannot be set up", async () => {
@@ -528,6 +539,80 @@ describe("direct transfers", { timeout: 30_000 }, () => {
         task.start();
         await vi.waitFor(() => expect(task.status.state).toBe("failed"));
         expect(downloaded(ana)).toBeUndefined();
+    });
+
+    describe("of a video", () => {
+        const PIECE = 256 * 1024;
+        /** The pieces a device was asked for, in order. */
+        const asked = async (
+            name: string,
+            onPiece?: (task: DownloadTask, count: number) => void,
+        ): Promise<number[]> => {
+            const network = new Network();
+            const caio = network.add("@caio:hs");
+            const ana = network.add("@ana:hs");
+            const bytes = randomBytes(80 * PIECE);
+            const info = await shareFrom(caio, name, bytes);
+            const pieces: number[] = [];
+            const read = caio.disk.read;
+            caio.disk.read = (id, offset, length) => {
+                pieces.push(offset / PIECE);
+                return read(id, offset, length);
+            };
+            const task = download(ana, info, "@caio:hs");
+            const write = ana.disk.write;
+            let count = 0;
+            ana.disk.write = async (...args) => {
+                await write(...args);
+                onPiece?.(task, ++count);
+            };
+            task.start();
+            await vi.waitFor(() => expect(task.status.state).toBe("complete"), { timeout: 20_000 });
+            expect(sameBytes(downloaded(ana), bytes)).toBe(true);
+            return pieces;
+        };
+
+        it("gets its start and its end first, then goes on in order", async () => {
+            const pieces = await asked("clip.mp4");
+            // The sender reads the next piece while one goes out, so two neighbours may be the other way around.
+            expect(pieces.slice(0, 3).sort((a, b) => a - b)).toEqual([0, 1, 79]);
+            expect(pieces.slice(3, 12)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10]);
+        });
+
+        it("asks for no piece twice, though pieces take a while to be written", async () => {
+            const pieces = await asked("clip.mp4");
+            expect(pieces).toHaveLength(80);
+            expect(new Set(pieces).size).toBe(80);
+        });
+
+        it("gets what the player jumps to before what was asked for already", async () => {
+            const pieces = await asked("clip.mp4", (task, count) => {
+                if (count === 3) task.want([60 * PIECE + 5]);
+            });
+            const at = pieces.indexOf(60);
+            // A few were on their way already.
+            expect(at).toBeLessThan(12);
+            expect(pieces.slice(at - 1, at + 5)).toEqual(expect.arrayContaining([60, 61, 62, 63, 64]));
+        });
+    });
+
+    it("tells the desktop host which pieces of a video are here after a restart", async () => {
+        const network = new Network();
+        const ana = network.add("@ana:hs");
+        const info = await shareFrom(network.add("@caio:hs"), "clip.mp4", randomBytes(1_300_000));
+        const task = download(ana, info, "@caio:hs");
+        task.start();
+        await vi.waitFor(() => expect(ana.disk.bundles.size).toBe(1));
+        task.pause();
+        const [{ bundle }] = ana.disk.bundles.values();
+        await vi.waitFor(() => expect(JSON.parse(bundle.state!).status).toBe("paused"));
+        const stored = { ...JSON.parse(bundle.state!), pieces: "oA==" };
+        task.dispose();
+
+        const setPieces = vi.fn(async () => {});
+        const context = { ...ana.context, api: { ...ana.context.api, setPieces } };
+        DownloadTask.restore(context, { ...bundle, complete: false }, stored).dispose();
+        expect(setPieces).toHaveBeenCalledExactlyOnceWith(bundle.id, 256 * 1024, new Uint8Array([0xa0]));
     });
 
     it("can be paused and resumed", async () => {

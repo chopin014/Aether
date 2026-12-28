@@ -13,6 +13,7 @@ import {
 
 class TestViewModel extends MockViewModel<DirectShareBodyViewSnapshot> implements DirectShareBodyViewActions {
     public download = vi.fn();
+    public play = vi.fn();
     public pause = vi.fn();
     public resume = vi.fn();
     public cancel = vi.fn();
@@ -30,6 +31,9 @@ const MB = 1024 * 1024;
 const ALICE: DirectSharePerson = { id: "@alice:x", name: "Alice", colour: "rebeccapurple", presence: "online" };
 const BOB: DirectSharePerson = { id: "@bob:x", name: "Bob", colour: "crimson", presence: "online" };
 
+/** What {@link renderCard} rendered last. */
+let rendered: ReturnType<typeof render>;
+
 function renderCard(state: DirectShareBodyState, overrides: Partial<DirectShareBodyViewSnapshot> = {}): TestViewModel {
     const vm = new TestViewModel({
         name: "Create: Above and Beyond",
@@ -42,7 +46,7 @@ function renderCard(state: DirectShareBodyState, overrides: Partial<DirectShareB
         state,
         ...overrides,
     });
-    render(<DirectShareBodyView vm={vm} />);
+    rendered = render(<DirectShareBodyView vm={vm} />);
     return vm;
 }
 
@@ -273,6 +277,48 @@ describe("DirectShareBodyView", () => {
 
             fireEvent.error(player);
             expect(vm.videoFailed).toHaveBeenCalled();
+        });
+
+        it("plays while it downloads: the orbit is over it until its first frame is here, then in its corner", () => {
+            const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+            const src = "data:video/mp4;base64,AAAA";
+            const state: DirectShareBodyState = { kind: "downloading", done: GB, rate: MB, eta: null, from: [] };
+            const vm = renderCard(state, { ...clip, playable: true, video: { ...video, src, autoplay: true } });
+            const { rerender } = rendered;
+            const player = document.querySelector("video")!;
+            expect(player.controls).toBe(false);
+            fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+            expect(vm.pause).toHaveBeenCalledOnce();
+
+            screen.getByRole("button", { name: "Pause" }).focus();
+            fireEvent.loadedData(player);
+            // Its button went away: the keyboard goes on with the video.
+            expect(player).toHaveFocus();
+            expect(play).toHaveBeenCalledOnce();
+            expect(document.querySelector("video")).toBe(player);
+            expect(player.controls).toBe(true);
+            fireEvent.click(screen.getByRole("button", { name: "Pause download" }));
+            expect(vm.pause).toHaveBeenCalledTimes(2);
+
+            const complete = new TestViewModel({ ...vm.getSnapshot(), state: { kind: "complete", uploading: 0 } });
+            rerender(<DirectShareBodyView vm={complete} />);
+            // The same player goes on.
+            expect(document.querySelector("video")).toBe(player);
+            expect(screen.getByRole("button", { name: "Show in folder" })).toBeInTheDocument();
+            play.mockRestore();
+        });
+
+        it("is played from the button that would download another file", () => {
+            const vm = renderCard({ kind: "ready" }, { ...clip, playable: true });
+            fireEvent.click(screen.getByRole("button", { name: "Play" }));
+            expect(vm.play).toHaveBeenCalledOnce();
+            expect(vm.download).not.toHaveBeenCalled();
+        });
+
+        it("is played from its card when its message has no hint of it", () => {
+            const vm = renderCard({ kind: "complete", uploading: 0 }, { ...clip, video: undefined, playable: true });
+            fireEvent.click(screen.getByRole("button", { name: "Play" }));
+            expect(vm.play).toHaveBeenCalledOnce();
         });
 
         it("lets the person sharing it watch it and stop", () => {

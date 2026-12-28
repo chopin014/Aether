@@ -3,6 +3,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { DirectShareBundle, DirectShareErrorCode, DirectShareFile } from "shared-types";
 
+import { ByteRanges } from "./byte-ranges.js";
+
 /** Bytes a single read or write may move; a piece is at most this big. */
 export const MAX_IO_LENGTH = 16 * 1024 * 1024;
 /** Files a shared folder may hold, so a mistaken pick of a home folder fails quickly instead of walking it all. */
@@ -50,6 +52,13 @@ interface StoredBundle {
     target?: string;
     complete: boolean;
     state: string | null;
+}
+
+/** Someone reading an unfinished download, held up at a byte that is not here yet. */
+interface Reader {
+    offset: number;
+    /** Looks again whether it can go on. */
+    look: () => void;
 }
 
 interface Registry {
@@ -119,14 +128,20 @@ export class DirectShareStore {
     private readonly handles = new Map<string, Promise<fs.FileHandle>>();
     /** When each shared file was last found unchanged. */
     private readonly checkedAt = new Map<string, number>();
+    /** Which bytes of each unfinished download are here, as far as known since the app started. */
+    private readonly arrived = new Map<string, ByteRanges>();
+    /** Who waits for bytes of each unfinished download, the last to start waiting first. */
+    private readonly readers = new Map<string, Reader[]>();
 
     /**
      * @param registryPath - The file the registry is kept in.
      * @param downloadsDir - The folder downloads are saved in.
+     * @param onWanted - Called with the bytes of an unfinished download that are waited for, the most wanted first.
      */
     public constructor(
         private readonly registryPath: string,
         private readonly downloadsDir: () => string,
+        private readonly onWanted?: (id: string, offsets: number[]) => void,
     ) {}
 
     private load(): Promise<void> {
@@ -549,6 +564,76 @@ export class DirectShareStore {
                 );
             }
         }
+        this.arrivedOf(bundle).add(offset, offset + data.length);
+        this.wakeReaders(bundle.id);
+    }
+
+    private arrivedOf(bundle: StoredBundle): ByteRanges {
+        let arrived = this.arrived.get(bundle.id);
+        if (!arrived) this.arrived.set(bundle.id, (arrived = new ByteRanges()));
+        return arrived;
+    }
+
+    private wakeReaders(id: string): void {
+        for (const reader of Array.from(this.readers.get(id) ?? [])) reader.look();
+    }
+
+    /**
+     * Says which pieces of an unfinished download are here, for one that goes on after a restart.
+     * @param pieces - One bit per piece, the first one highest.
+     */
+    public async setPieces(id: unknown, pieceSize: number, pieces: Uint8Array): Promise<void> {
+        const bundle = await this.get(id);
+        if (bundle.role !== "download" || bundle.complete) throw new DirectShareError("unknown");
+        if (!Number.isSafeInteger(pieceSize) || pieceSize <= 0 || !(pieces instanceof Uint8Array)) {
+            throw new DirectShareError("io", "bad pieces");
+        }
+        const arrived = this.arrivedOf(bundle);
+        const count = Math.min(Math.ceil(bundle.size / pieceSize), pieces.length * 8);
+        const has = (index: number): boolean => index < count && (pieces[index >> 3] & (0x80 >> (index & 7))) !== 0;
+        for (let index = 0; index < count; index++) {
+            if (!has(index)) continue;
+            const first = index;
+            while (has(index + 1)) index++;
+            arrived.add(first * pieceSize, Math.min(bundle.size, (index + 1) * pieceSize));
+        }
+        this.wakeReaders(bundle.id);
+    }
+
+    /**
+     * Waits until a byte of a bundle is here.
+     * @returns How many bytes can be read from there on without waiting.
+     * @throws When the wait is given up, or the bundle is forgotten meanwhile.
+     */
+    public async waitForBytes(id: string, offset: number, signal: AbortSignal): Promise<number> {
+        const bundle = await this.get(id);
+        const here = (): number =>
+            bundle.complete ? bundle.size - offset : (this.arrived.get(id)?.lengthFrom(offset) ?? 0);
+        if (here() > 0) return here();
+        return new Promise((resolve, reject) => {
+            const leave = (): void => {
+                const others = (this.readers.get(id) ?? []).filter((other) => other !== reader);
+                if (others.length > 0) this.readers.set(id, others);
+                else this.readers.delete(id);
+                signal.removeEventListener("abort", reader.look);
+            };
+            const reader: Reader = {
+                offset,
+                look: () => {
+                    const length = here();
+                    const over = signal.aborted || !this.bundles.has(id);
+                    if (length === 0 && !over) return;
+                    leave();
+                    if (over) reject(new DirectShareError("unknown"));
+                    else resolve(length);
+                },
+            };
+            const readers = [reader, ...(this.readers.get(id) ?? [])];
+            this.readers.set(id, readers);
+            signal.addEventListener("abort", reader.look);
+            if (signal.aborted) reader.look();
+            else this.onWanted?.(id, [...new Set(readers.map((each) => each.offset))]);
+        });
     }
 
     /** The pieces of a download whose bytes on disk do not match their SHA-256. */
@@ -562,6 +647,7 @@ export class DirectShareStore {
         await this.pieceHashes(bundle, pieceSize, (index, digest) => {
             if (!digest.equals(hashes.subarray(index * 32, index * 32 + 32))) bad.push(index);
         });
+        for (const index of bad) this.arrived.get(bundle.id)?.remove(index * pieceSize, (index + 1) * pieceSize);
         return bad;
     }
 
@@ -581,6 +667,8 @@ export class DirectShareStore {
         }
         bundle.target = target;
         bundle.complete = true;
+        this.arrived.delete(bundle.id);
+        this.wakeReaders(bundle.id);
         await this.save();
         return DirectShareStore.toPublic(bundle);
     }
@@ -600,20 +688,22 @@ export class DirectShareStore {
     public async remove(id: unknown): Promise<void> {
         const bundle = await this.get(id);
         this.bundles.delete(bundle.id);
+        this.arrived.delete(bundle.id);
+        this.wakeReaders(bundle.id);
         await this.closeFiles(bundle);
         await this.deletePartial(bundle).catch(() => {});
         await this.save();
     }
 
     /**
-     * The path of a single file that is all here, to play it in the app.
-     * Fails for folders, for downloads still going on, and for a shared file that changed since.
+     * A single file, to play it in the app; one still being downloaded can be read as it comes, see
+     * {@link waitForBytes}. Fails for folders, and for a shared file that changed since.
      */
-    public async playablePathOf(id: unknown): Promise<string> {
+    public async playable(id: unknown): Promise<{ name: string; size: number }> {
         const bundle = await this.get(id);
-        if (bundle.kind !== "file" || !bundle.complete) throw new DirectShareError("unknown");
+        if (bundle.kind !== "file") throw new DirectShareError("unknown");
         await this.checkUnchanged(bundle, bundle.files[0]);
-        return DirectShareStore.filePath(bundle, bundle.files[0]);
+        return { name: bundle.files[0].path, size: bundle.size };
     }
 
     /** The path to reveal in the file manager, or to open, for a bundle. */

@@ -116,6 +116,7 @@ describe("DirectShareBodyViewModel", () => {
             showInFolder: vi.fn(async () => {}),
             stopSharing: vi.fn(),
             lookUpPeople: vi.fn(async () => {}),
+            canPlay: vi.fn(() => true),
         };
         manager = Object.assign(new EventEmitter(), { ready: Promise.resolve() }, actions);
     });
@@ -148,6 +149,8 @@ describe("DirectShareBodyViewModel", () => {
                 expect.objectContaining({ id: "@alice:x", name: "Alice", presence: "online" }),
                 expect.objectContaining({ id: "@bob:x", name: "Bob", presence: "online" }),
             ],
+            playable: false,
+            video: undefined,
             state: { kind: "ready" },
         });
     });
@@ -261,14 +264,14 @@ describe("DirectShareBodyViewModel", () => {
             poster: "data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvDwACAAdQlCIXpf+BiOh/AAA=",
         };
         create(false, event);
-        expect(vm!.getSnapshot().video).toEqual(video);
+        expect(vm!.getSnapshot().video).toEqual({ ...video, autoplay: false });
         vm!.dispose();
 
         create(true, event);
-        expect(vm!.getSnapshot().video).toEqual(video);
+        expect(vm!.getSnapshot().video).toEqual({ ...video, autoplay: false });
         view = { ...view, status: { state: "complete", peers: 0, rate: 0 }, mediaUrl: "aether-media://x/1" };
         manager.emit(DirectShareEvent.Update, "share");
-        expect(vm!.getSnapshot().video).toEqual({ ...video, src: "aether-media://x/1" });
+        expect(vm!.getSnapshot().video).toEqual({ ...video, src: "aether-media://x/1", autoplay: false });
 
         vm!.videoFailed();
         expect(vm!.getSnapshot().video).toBeUndefined();
@@ -279,6 +282,119 @@ describe("DirectShareBodyViewModel", () => {
         // An older desktop app has no way to play it.
         view = { ...view, mediaUrl: undefined };
         expect(create(true, event).getSnapshot().video).toBeUndefined();
+    });
+
+    describe("when a video is played", () => {
+        const clip = (preview?: object): MatrixEvent =>
+            makeEvent({
+                "msgtype": "io.aether.direct_share",
+                "body": "",
+                "io.aether.direct_share": { ...info, name: "clip.mp4", kind: "file", files: 1, preview },
+            });
+        const downloading: DirectShareView = {
+            status: { state: "downloading", done: 1, rate: 1, eta: null, from: [] },
+            mine: false,
+            people: ["@alice:x"],
+            mediaUrl: "aether-media://x/1",
+        };
+        const update = (next: DirectShareView): void => {
+            view = next;
+            manager.emit(DirectShareEvent.Update, "share");
+        };
+        const preview = { image: "UklGRh4AAABXRUJQVlA4TBEAAAAvDwACAAdQlCIXpf+BiOh/AAA=", width: 16, height: 9 };
+
+        afterEach(() => vi.useRealTimers());
+
+        it("downloads it and starts it as it comes, unless that takes too long", async () => {
+            vi.useFakeTimers();
+            create(true, clip(preview));
+            expect(vm!.getSnapshot()).toMatchObject({ playable: true, state: { kind: "ready" } });
+            vi.mocked(askDirectShareConsent).mockResolvedValueOnce(false);
+            vm!.play();
+            await vi.advanceTimersByTimeAsync(0);
+            expect(actions.download).not.toHaveBeenCalled();
+            update(downloading);
+            expect(vm!.getSnapshot().video?.autoplay).toBe(false);
+
+            update({ ...downloading, status: { state: "idle" }, mediaUrl: undefined });
+            vi.mocked(askDirectShareConsent).mockResolvedValueOnce(true);
+            vm!.play();
+            await vi.advanceTimersByTimeAsync(0);
+            expect(actions.download).toHaveBeenCalledOnce();
+            update(downloading);
+            expect(vm!.getSnapshot().video).toMatchObject({ src: "aether-media://x/1", autoplay: true });
+            await vi.advanceTimersByTimeAsync(31_000);
+            expect(vm!.getSnapshot().video?.autoplay).toBe(false);
+        });
+
+        it("goes back to its hint, not to a card, when the download is cancelled while it plays", () => {
+            view = downloading;
+            create(true, clip(preview));
+            // The transfer is gone before its card hears of it.
+            view = { ...downloading, status: { state: "idle" }, mediaUrl: undefined };
+            vm!.videoFailed();
+            manager.emit(DirectShareEvent.Update, "share");
+            expect(vm!.getSnapshot().video).toMatchObject({ width: 16, src: undefined });
+        });
+
+        it("finds out the size of one from an older app, and shows it once it is played", async () => {
+            view = { ...downloading, status: { state: "complete", peers: 0, rate: 0 } };
+            create(true, clip());
+            expect(vm!.getSnapshot()).toMatchObject({ playable: true, video: undefined });
+
+            const players: HTMLVideoElement[] = [];
+            const createElement = document.createElement.bind(document);
+            vi.spyOn(document, "createElement").mockImplementation((tag: string) => {
+                const element = createElement(tag);
+                if (tag === "video") players.push(element as HTMLVideoElement);
+                return element;
+            });
+            vm!.play();
+            await vi.waitFor(() => expect(players).toHaveLength(1));
+            Object.defineProperties(players[0], { videoWidth: { value: 640 }, videoHeight: { value: 360 } });
+            players[0].dispatchEvent(new Event("loadedmetadata"));
+            await vi.waitFor(() =>
+                expect(vm!.getSnapshot().video).toEqual({
+                    width: 640,
+                    height: 360,
+                    src: "aether-media://x/1",
+                    autoplay: true,
+                }),
+            );
+            expect(actions.download).not.toHaveBeenCalled();
+            vm!.dispose();
+
+            // One that has no picture, or that cannot be read, stays a card, which then opens it elsewhere.
+            create(true, clip());
+            vm!.play();
+            await vi.waitFor(() => expect(players).toHaveLength(2));
+            players[1].dispatchEvent(new Event("error"));
+            await vi.waitFor(() => expect(vm!.getSnapshot().playable).toBe(false));
+            expect(vm!.getSnapshot().video).toBeUndefined();
+            vm!.dispose();
+
+            // One whose download is cancelled meanwhile can still be played later, whichever is heard of first.
+            for (const failsFirst of [true, false]) {
+                players.length = 0;
+                view = downloading;
+                create(true, clip());
+                vm!.play();
+                await vi.waitFor(() => expect(players).toHaveLength(1));
+                view = { ...downloading, status: { state: "idle" }, mediaUrl: undefined };
+                if (failsFirst) players[0].dispatchEvent(new Event("error"));
+                manager.emit(DirectShareEvent.Update, "share");
+                await new Promise((resolve) => setTimeout(resolve));
+                expect(players[0].hasAttribute("src")).toBe(false);
+                expect(vm!.getSnapshot().playable).toBe(true);
+                update({ ...downloading, mediaUrl: "aether-media://x/2" });
+                await vi.waitFor(() => expect(players).toHaveLength(2));
+                expect(players[1].getAttribute("src")).toBe("aether-media://x/2");
+
+                // Nothing goes on reading it once its card is gone.
+                vm!.dispose();
+                expect(players[1].hasAttribute("src")).toBe(false);
+            }
+        });
     });
 
     it("passes the card's buttons on to the manager", () => {
