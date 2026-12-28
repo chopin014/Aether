@@ -310,6 +310,26 @@ describe("applyServerRoles", () => {
             expect(keeps("newer")).toBe(false);
         });
 
+        it("checks again before each move, as others may change the roles meanwhile", async () => {
+            role("source", 9, ["ban_members"]);
+            set(SPACE, ROLE_MEMBER_EVENT_TYPE, { v: 1 }, `source:${BOB}`, OWNER);
+            role("a", 2, []);
+            role("b", 1, ["ban_members"]);
+            const moves = new Map([
+                ["a", 7],
+                ["b", 5],
+            ]);
+            me = BOB;
+            expect(movesKeepPermissions(space(), moves, BOB)).toBe(true);
+            // While the first move waits, an owner takes Ban Members from Bob.
+            beforeWrite = () => role("source", 9, []);
+
+            const result = await moveRoles(client, space(), moves);
+            expect([...result.moved.keys()]).toEqual(["a"]);
+            expect(result.error).toBeDefined();
+            expect([...readServerRoles(space()).role("b")!.permissions]).toEqual(["ban_members"]);
+        });
+
         it("tells which moves went through when the homeserver refuses one", async () => {
             role("a", 2, []);
             role("b", 1, []);

@@ -273,6 +273,26 @@ describe("ServerRolesViewModel", () => {
             expect(written(ROLE_EVENT_TYPE)[0].content.position).toBe(250);
         });
 
+        it("brings the channels in line when making room for a new role changes whose grants count", async () => {
+            // Alice, an admin, placed Ban above Mod after the moderator gave it to Bob, so the grant still counts. It
+            // stops counting once an owner's move confirms the place.
+            const alice = "@alice:test";
+            roleEvent("admin", { name: "Admin", position: 4, permissions: ["administrator"] });
+            give("admin", alice);
+            roleEvent("ban", { name: "Ban", position: 3, permissions: ["ban_members"] }, alice);
+            give("ban", BOB, MOD);
+            load();
+            vm.applyNow();
+            await vi.waitFor(() => expect(levels(TEXT).users).toHaveProperty(BOB));
+            await vi.waitFor(() => expect(vm.getSnapshot().status.progress).toBeUndefined());
+
+            vm.createRole();
+            await vi.waitFor(() => expect(vm.getSnapshot().editor?.name).toBe("new role"));
+            await vi.waitFor(() => expect(vm.getSnapshot().busy).toBe(false));
+            expect(RoleStore.instance.rolesOf(rooms.get(SPACE)!).rolesOf(BOB)).toEqual([]);
+            expect(levels(TEXT).users).not.toHaveProperty(BOB);
+        });
+
         it("moves only the dragged role when there is room above its new neighbour", async () => {
             load();
             vm.reorderRoles(["helper", "mod"]);

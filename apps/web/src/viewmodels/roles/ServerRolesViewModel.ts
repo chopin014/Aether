@@ -492,9 +492,9 @@ export class ServerRolesViewModel
         const moves = this.placeNew(roles, role, undefined);
         if (!moves) return;
         void this.write(async () => {
-            await this.writeNew(role, moves);
-            // A new role grants nothing and nobody holds it, and the others keep their order, so no room's levels change.
-            this.open(this.roles.role(role.id) ?? role);
+            await this.writeNew(role, moves, () => {
+                if (!this.isDisposed) this.open(this.roles.role(role.id) ?? role);
+            });
         });
     };
 
@@ -556,14 +556,24 @@ export class ServerRolesViewModel
         return undefined;
     }
 
-    /** Make room for a new role, then write it at its place. */
-    private async writeNew(role: Role, moves: ReadonlyMap<string, number>): Promise<void> {
+    /**
+     * Make room for a new role, then write it at its place. `onWritten` is called once it is, before the rooms are
+     * brought in line. Nobody holds the new role, so they only need it when other roles moved: that can change whose
+     * grants count, even with the roles in the same order.
+     */
+    private async writeNew(role: Role, moves: ReadonlyMap<string, number>, onWritten?: () => void): Promise<void> {
+        const { client, space } = this.props;
+        const before = this.roles;
         const others = new Map([...moves].filter(([id]) => id !== role.id));
-        const { error } = await moveRoles(this.props.client, this.props.space, others);
-        // The roles that did move kept their order, so no room's levels change.
-        if (error) throw error;
-        role.position = moves.get(role.id)!;
-        await saveRole(this.props.client, this.props.space, role);
+        const { moved, eventId, error } = await moveRoles(client, space, others);
+        try {
+            if (error) throw error;
+            role.position = moves.get(role.id)!;
+            await saveRole(client, space, role);
+            onWritten?.();
+        } finally {
+            if (eventId) await this.afterWrite(eventId, () => withMoves(before, moved));
+        }
     }
 
     public deleteRole = (roleId: string): void => {

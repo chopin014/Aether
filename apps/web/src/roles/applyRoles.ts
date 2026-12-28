@@ -581,16 +581,27 @@ export interface MoveResult {
 /**
  * Move roles to new positions, as {@link placeRole} plans, keeping everything else they are. Stops at the first move
  * refused, telling which went through, so the server's rooms can still follow those.
+ *
+ * Others may change the roles while the moves wait their turn, so each is worked out again, and checked with
+ * {@link movesKeepPermissions}, right before every attempt to write it.
  */
 export async function moveRoles(
     client: MatrixClient,
     space: Room,
     moves: ReadonlyMap<string, number>,
 ): Promise<MoveResult> {
+    const me = client.getSafeUserId();
     const result: MoveResult = { moved: new Map() };
     try {
-        for (const { id, content } of moveWrites(space, moves, client.getSafeUserId())) {
-            result.eventId = await sendRoleState(client, space.roomId, ROLE_EVENT_TYPE, content, id);
+        for (const { id } of moveWrites(space, moves, me)) {
+            const { event_id: eventId } = await withRetries(roleWriteLimit, async () => {
+                const content = moveWrites(space, moves, me).find((write) => write.id === id)?.content;
+                if (!content || !movesKeepPermissions(space, moves, me)) {
+                    throw new Error("The roles changed while they were being moved");
+                }
+                return client.sendStateEvent(space.roomId, ROLE_EVENT_TYPE as keyof StateEvents, content as never, id);
+            });
+            result.eventId = eventId;
             result.moved.set(id, moves.get(id)!);
         }
     } catch (error) {
