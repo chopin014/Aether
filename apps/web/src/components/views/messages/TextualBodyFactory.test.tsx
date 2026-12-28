@@ -8,7 +8,7 @@ Please see LICENSE files in the repository root for full details.
 
 // @vitest-environment happy-dom
 
-import React, { type ComponentProps } from "react";
+import React, { type ComponentProps, type JSX, useEffect, useState } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach, type MockedObject } from "vitest";
 import { type MatrixClient, type MatrixEvent, PushRuleKind, type Room } from "matrix-js-sdk/src/matrix";
 import { act, fireEvent, render, screen, waitFor } from "test-utils-rtl";
@@ -20,6 +20,7 @@ import { getRoomContext } from "test-utils/room";
 import DMRoomMap from "../../../utils/DMRoomMap";
 import { TextualBodyFactory as TextualBody } from "./TextualBodyFactory";
 import MatrixClientContext from "../../../contexts/MatrixClientContext";
+import { MissingLinkPreviews } from "../../../link-previews/MissingLinkPreviews";
 import RoomContext from "../../../contexts/RoomContext";
 import { RoomPermalinkCreator } from "../../../utils/permalinks/Permalinks";
 import { type MediaEventHelper } from "../../../utils/MediaEventHelper";
@@ -629,9 +630,37 @@ describe("<TextualBody />", () => {
         });
 
         it("never tells the homeserver about a link in an encrypted conversation by itself", () => {
-            show(message(), true);
-            expect(screen.getByRole("button", { name: "Show" })).toBeInTheDocument();
+            const mxEvent = message();
+            show(mxEvent, true);
+            // Only the link, while the message's buttons offer the rest.
+            expect(screen.queryByRole("button")).toBeNull();
+            expect(MissingLinkPreviews.instance.has(mxEvent)).toBe(true);
             expect(matrixClient.getUrlPreview).not.toHaveBeenCalled();
+        });
+
+        it("tells the message's buttons about its links only once it is drawn", () => {
+            // The links of this one are known before its text is drawn.
+            const mxEvent = message({ "m.url_previews": [{ "matrix:matched_url": link }] });
+            const Buttons = (): JSX.Element => {
+                const [changes, setChanges] = useState(0);
+                useEffect(() => MissingLinkPreviews.instance.subscribe(() => setChanges((count) => count + 1)), []);
+                return <span>Changed {changes}</span>;
+            };
+            const error = vi.spyOn(console, "error").mockImplementation(() => {});
+            // React only complains about components of the same tree.
+            const { rerender } = render(<Buttons />);
+            const alongside = (tree: JSX.Element): void =>
+                rerender(
+                    <>
+                        <Buttons />
+                        {tree}
+                    </>,
+                );
+            getComponent({ mxEvent, showUrlPreview: true }, matrixClient, alongside, { isRoomEncrypted: true });
+            expect(screen.getByText("Changed 1")).toBeInTheDocument();
+            // React complains when drawing one component changes another.
+            expect(error).not.toHaveBeenCalled();
+            error.mockRestore();
         });
 
         it("takes a conversation that may be encrypted for one that is", () => {

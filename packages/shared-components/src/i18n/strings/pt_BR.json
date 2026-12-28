@@ -315,10 +315,8 @@
                 "one": "Mais %(count)s link",
                 "other": "Mais %(count)s links"
             },
-            "none_sent": "Veio sem prévia",
             "not_now": "Agora não",
             "play": "Reproduzir %(title)s",
-            "show": "Mostrar",
             "stop": "Parar de carregar a prévia",
             "unavailable": "Este site não tem prévia",
             "watch_added": "Adicionado à chamada",
@@ -376,6 +374,7 @@
             "copy_link_thread": "Copiar ligação para o tópico",
             "expand_reply_chain": "Expandir citações",
             "label": "Ações da mensagem",
+            "show_preview": "Mostrar prévia",
             "view_in_room": "Ver na sala"
         },
         "message_shared_by": "%(displayName)s (%(userId)s) compartilhou esta mensagem porque você não estava na sala quando ela foi enviada.",

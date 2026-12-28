@@ -3265,8 +3265,8 @@
         },
         "link_previews": {
             "encrypted": "When a link comes without a preview in an encrypted conversation",
-            "encrypted_ask": "Only when I press Show",
-            "encrypted_ask_description": "Nothing is loaded until you ask for it.",
+            "encrypted_ask": "Only when I ask",
+            "encrypted_ask_description": "Just the link, until you press Show preview on the message.",
             "encrypted_device": "Always, from my computer",
             "encrypted_device_description": "The server does not see the link. The site sees your IP address, even if you never open the link.",
             "encrypted_never": "Never",

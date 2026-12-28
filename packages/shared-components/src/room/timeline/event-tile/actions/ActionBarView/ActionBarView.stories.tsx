@@ -122,6 +122,13 @@ export const AllLabelActions: Story = {
     },
 };
 
+/** Of a message with a link whose preview is only fetched when asked for. */
+export const LinkWithoutPreview: Story = {
+    args: {
+        actions: [ActionBarAction.ShowPreview, ActionBarAction.React, ActionBarAction.Reply, ActionBarAction.Options],
+    },
+};
+
 export const DownloadingAttachment: Story = {
     args: {
         actions: [ActionBarAction.Download, ActionBarAction.Options],

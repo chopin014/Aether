@@ -15,7 +15,8 @@ import {
 import { hasDrawnPlay, isPost, linkDomain, type LinkPreview } from "../../../../../link-previews/LinkPreview";
 import { type BundledLinkPreview, readLinkPreviewBundle } from "../../../../../link-previews/linkPreviewBundle";
 import { showPictures } from "../../../../../link-previews/LinkPictures";
-import { LinkPreviewCache } from "../../../../../link-previews/LinkPreviewCache";
+import { type CachedLinkPreview, LinkPreviewCache } from "../../../../../link-previews/LinkPreviewCache";
+import { MissingLinkPreviews } from "../../../../../link-previews/MissingLinkPreviews";
 import { videoPlayerAddress } from "../../../../../link-previews/videoPlayer";
 import { SettingLevel } from "../../../../../settings/SettingLevel";
 import SettingsStore from "../../../../../settings/SettingsStore";
@@ -39,7 +40,7 @@ const WATCH_RESULT_MS = 3000;
  * What to do about a link that came without its preview:
  * - `homeserver`: ask the homeserver, which gets to know the link
  * - `device`: fetch it from here, so that the site gets to know the address of this device
- * - `ask`: nothing until the person asks for it
+ * - `ask`: nothing until the person asks for it, with a button of the message
  * - `never`: nothing
  */
 export type MissingPreviewPolicy = "homeserver" | "device" | "ask" | "never";
@@ -85,6 +86,13 @@ export class LinkPreviewsViewModel
     /** What became of the links that were shown in the call. */
     private readonly watching = new Map<string, "adding" | "added" | "failed">();
     private stopWatchingCalls?: () => void;
+    /** The links whose previews were asked for. An edit can bring others, which were not. */
+    private readonly asked = new Set<string>();
+    /** The message that is known to have links without a preview, and which those are. */
+    private missingIn?: MatrixEvent;
+    private missingLinks: string[] = [];
+    /** Whether the message was drawn. Until then this is part of drawing it, which must not change anything else. */
+    private drawn = false;
     private expanded = false;
     private offerAlways = false;
 
@@ -93,6 +101,7 @@ export class LinkPreviewsViewModel
         this.update();
         this.disposables.track(() => {
             this.abortAll();
+            this.setMissing([]);
             this.stopWatchingCalls?.();
         });
     }
@@ -103,6 +112,7 @@ export class LinkPreviewsViewModel
     public setContent(element: Element | null, links: string[]): void {
         this.element = element;
         this.links = links;
+        this.drawn = true;
         this.update();
     }
 
@@ -125,9 +135,12 @@ export class LinkPreviewsViewModel
         this.update();
     }
 
-    public show = (url: string): void => {
-        const source = this.props.device ?? homeserverPreviews(this.props.client, this.props.mxEvent.getTs());
-        this.load(url, source, { asked: true });
+    /** Fetches the previews of the links that came without one. Links that are not shown yet wait until they are. */
+    private readonly showMissing = (): void => {
+        for (const url of this.missingLinks) {
+            this.asked.add(url);
+            this.slots.delete(url);
+        }
         // The question comes up once in each conversation, right when someone shows that they want previews there.
         this.offerAlways =
             !!this.props.device &&
@@ -139,6 +152,7 @@ export class LinkPreviewsViewModel
         const slot = this.slots.get(url);
         if (slot?.state !== "loading") return;
         slot.abort?.abort();
+        this.asked.delete(url);
         this.slots.set(url, { state: this.props.missing === "ask" ? "ask" : "unavailable" });
         this.update();
     };
@@ -186,15 +200,22 @@ export class LinkPreviewsViewModel
         const links: BundledLinkPreview[] = visible ? (bundle ?? this.links.map((url) => ({ url }))) : [];
 
         const items: LinkPreviewItem[] = [];
+        const missing: string[] = [];
         let hiddenCount = 0;
-        for (const { url, preview } of links.slice(0, MAX_LINKS)) {
+        for (const { url, preview: sent } of links.slice(0, MAX_LINKS)) {
+            const preview = this.withoutTelling(sent);
+            if (this.waitsToBeAsked(url, preview)) {
+                missing.push(url);
+                continue;
+            }
             if (!this.expanded && items.length === FIRST_LINKS) {
                 hiddenCount++;
                 continue;
             }
-            const slot = this.slot(url, this.withoutTelling(preview));
+            const slot = this.slot(url, preview);
             if (slot.state !== "none") items.push(this.item(url, slot));
         }
+        this.setMissing(missing);
         this.snapshot.merge({
             items,
             hiddenCount,
@@ -217,6 +238,41 @@ export class LinkPreviewsViewModel
         return rest.title || rest.description ? rest : undefined;
     }
 
+    /** Lets the message's buttons know whether there is something to ask for. */
+    private setMissing(links: string[]): void {
+        const { mxEvent } = this.props;
+        this.missingLinks = links;
+        if (this.missingIn && (this.missingIn !== mxEvent || !links.length)) {
+            MissingLinkPreviews.instance.remove(this.missingIn, this.showMissing);
+            this.missingIn = undefined;
+        }
+        if (links.length && !this.missingIn && this.drawn) {
+            this.missingIn = mxEvent;
+            MissingLinkPreviews.instance.add(mxEvent, this.showMissing);
+        }
+    }
+
+    /** Whether nothing is known about a link, and it is only looked up when asked for. */
+    private waitsToBeAsked(url: string, bundled?: LinkPreview): boolean {
+        if (bundled) return false;
+        const known = this.slots.get(url);
+        if (known) return known.state === "ask";
+        const { missing, device, mxEvent, modulePreviews } = this.props;
+        const asks = missing === "ask" || (missing === "device" && !device);
+        // One that is being sent has its preview made here.
+        if (!asks || mxEvent.status !== null || this.asked.has(url)) return false;
+        return !modulePreviews.handles(url) && !this.cached(url);
+    }
+
+    /** What is known about a link already, if showing it tells nobody about the link. */
+    private cached(url: string): CachedLinkPreview | undefined {
+        const { missing } = this.props;
+        const cached = LinkPreviewCache.instance.get(url);
+        // Showing a picture means asking the homeserver for it, which would tell it about the link.
+        const telling = !!cached?.preview?.image?.mxc || !!cached?.preview?.icon?.startsWith("mxc://");
+        return missing !== "never" && (missing === "homeserver" || !telling) ? cached : undefined;
+    }
+
     private slot(url: string, bundled?: LinkPreview): Slot {
         const known = this.slots.get(url);
         // An edit can bring a preview that was not there, or another one.
@@ -237,10 +293,8 @@ export class LinkPreviewsViewModel
 
     private findMissing(url: string): void {
         const { client, mxEvent, missing, device } = this.props;
-        const cached = LinkPreviewCache.instance.get(url);
-        // Showing a picture means asking the homeserver for it, which would tell it about the link.
-        const telling = !!cached?.preview?.image?.mxc || !!cached?.preview?.icon?.startsWith("mxc://");
-        if (cached && missing !== "never" && (missing === "homeserver" || !telling)) {
+        const cached = this.cached(url);
+        if (cached) {
             this.slots.set(url, cached.preview ? { state: "ready", preview: cached.preview } : { state: "none" });
             if (cached.stale && missing === "homeserver") void this.refresh(url);
             return;
@@ -255,11 +309,9 @@ export class LinkPreviewsViewModel
                 this.load(url, homeserverPreviews(client, mxEvent.getTs()));
                 break;
             case "device":
-                if (device) this.load(url, device);
-                else this.slots.set(url, { state: "ask" });
-                break;
             case "ask":
-                this.slots.set(url, { state: "ask" });
+                // It was asked for, or it would not get here without a way to look it up.
+                this.load(url, device ?? homeserverPreviews(client, mxEvent.getTs()), { asked: this.asked.has(url) });
                 break;
             case "never":
                 this.slots.set(url, { state: "none" });

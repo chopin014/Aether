@@ -2713,8 +2713,8 @@
         },
         "link_previews": {
             "encrypted": "Quando chega um link sem prévia em conversa criptografada",
-            "encrypted_ask": "Só quando eu tocar em Mostrar",
-            "encrypted_ask_description": "Nada é carregado até você pedir.",
+            "encrypted_ask": "Só quando eu pedir",
+            "encrypted_ask_description": "Só o link, até você tocar em Mostrar prévia na mensagem.",
             "encrypted_device": "Sempre, pelo meu computador",
             "encrypted_device_description": "O servidor não vê o link. O site vê o seu IP mesmo que você nunca clique.",
             "encrypted_never": "Nunca",
@@ -3404,7 +3404,7 @@
             "open_in_osm": "Abrir no OpenStreetMap",
             "report": "Denunciar",
             "resent_unsent_reactions": "Reenviar %(unsentCount)s reações",
-            "show_url_preview": "Mostrar pré-visualização",
+            "show_url_preview": "Mostrar prévia",
             "view_related_event": "Exibir evento relacionado",
             "view_source": "Ver fonte"
         },

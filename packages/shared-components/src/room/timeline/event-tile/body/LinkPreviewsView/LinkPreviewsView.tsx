@@ -8,7 +8,7 @@ import GroupIcon from "@vector-im/compound-design-tokens/assets/web/icons/group"
 
 import { type ViewModel, useViewModel } from "../../../../../core/viewmodel";
 import { useI18n } from "../../../../../core/i18n/i18nContext";
-import { FileCardButton, FileCardIconButton, FileCardProgress } from "../FileCard";
+import { FileCardIconButton, FileCardProgress } from "../FileCard";
 import { LinkPicture, type LinkPreviewPicture } from "./LinkPicture";
 import { isWide, LinkRowLayout, LinkThumbnail, LinkTitle } from "./LinkRow";
 import styles from "./LinkPreviewsView.module.css";
@@ -17,10 +17,9 @@ import styles from "./LinkPreviewsView.module.css";
  * What there is to show of a link:
  * - `ready`: its preview
  * - `loading`: nothing yet, it is being fetched
- * - `ask`: it came without a preview, which is only fetched when asked for
  * - `unavailable`: it has no preview
  */
-export type LinkPreviewState = "ready" | "loading" | "ask" | "unavailable";
+export type LinkPreviewState = "ready" | "loading" | "unavailable";
 
 /** One link of a message. */
 export interface LinkPreviewItem {
@@ -77,8 +76,6 @@ export interface LinkPreviewsViewSnapshot {
 }
 
 export interface LinkPreviewsViewActions {
-    /** Fetches the preview of a link that came without one. */
-    show: (url: string) => void;
     /** Stops fetching it. */
     cancel: (url: string) => void;
     /** Shows every link, or only the first ones again. */
@@ -128,7 +125,6 @@ export function LinkPreviewsView({ vm, className }: Readonly<LinkPreviewsViewPro
                     <LinkRow
                         key={item.url}
                         item={item}
-                        onShow={() => vm.show(item.url)}
                         onCancel={() => vm.cancel(item.url)}
                         onWatch={() => vm.watchTogether(item.url)}
                     />
@@ -335,13 +331,12 @@ function LinkVideo({ item, vm }: LinkCardProps): JSX.Element {
 
 interface LinkRowProps {
     item: LinkPreviewItem;
-    onShow: () => void;
     onCancel: () => void;
     onWatch: () => void;
 }
 
 /** A link in one row, as tall in every state, so that nothing around it moves as its preview comes in. */
-function LinkRow({ item, onShow, onCancel, onWatch }: LinkRowProps): JSX.Element {
+function LinkRow({ item, onCancel, onWatch }: LinkRowProps): JSX.Element {
     const { translate: _t } = useI18n();
     const { state, domain, icon, picture } = item;
 
@@ -355,10 +350,6 @@ function LinkRow({ item, onShow, onCancel, onWatch }: LinkRowProps): JSX.Element
                     <CloseIcon />
                 </FileCardProgress>
             );
-            break;
-        case "ask":
-            status = _t("timeline|link_preview|none_sent");
-            end = <FileCardButton onClick={onShow}>{_t("timeline|link_preview|show")}</FileCardButton>;
             break;
         case "unavailable":
             status = _t("timeline|link_preview|unavailable");
