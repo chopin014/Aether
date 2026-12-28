@@ -3,6 +3,11 @@ import { clearSteadyTimer, setSteadyTimeout, type SteadyTimer } from "../utils/s
 
 /** How long ICE candidates are gathered before an offer or answer is sent with what was found. */
 const GATHER_TIMEOUT_MS = 2_500;
+/**
+ * How long to go on gathering after the last candidate, once this computer's public address is among them. A server
+ * that cannot be reached over one of its networks would otherwise hold up every connection until the timeout.
+ */
+const GATHER_QUIET_MS = 250;
 /** How long a connection may take to open once both sides have each other's description. */
 const CONNECT_TIMEOUT_MS = 25_000;
 /** How long a dropped connection may take to come back on its own, such as after a short Wi-Fi blip. */
@@ -80,21 +85,35 @@ export class PeerLink {
         for (const wake of waiters) wake();
     }
 
-    /** Waits until ICE gathering finishes, or {@link GATHER_TIMEOUT_MS}, so one message carries every candidate. */
+    /**
+     * Waits until ICE gathering finishes, or seems to (see {@link GATHER_QUIET_MS}), or {@link GATHER_TIMEOUT_MS}, so
+     * one message carries every candidate.
+     */
     private gathered(): Promise<void> {
         if (this.pc.iceGatheringState === "complete") return Promise.resolve();
         return new Promise((resolve) => {
             const timer = setSteadyTimeout(done, GATHER_TIMEOUT_MS);
             const pc = this.pc;
+            let quiet: SteadyTimer | undefined;
+            let isPublic = false;
             function done(): void {
                 clearSteadyTimer(timer);
+                clearSteadyTimer(quiet);
                 pc.removeEventListener("icegatheringstatechange", check);
+                pc.removeEventListener("icecandidate", onCandidate);
                 resolve();
+            }
+            function onCandidate({ candidate }: RTCPeerConnectionIceEvent): void {
+                isPublic ||= candidate?.type === "srflx";
+                if (!isPublic) return;
+                clearSteadyTimer(quiet);
+                quiet = setSteadyTimeout(done, GATHER_QUIET_MS);
             }
             function check(): void {
                 if (pc.iceGatheringState === "complete") done();
             }
             pc.addEventListener("icegatheringstatechange", check);
+            pc.addEventListener("icecandidate", onCandidate);
         });
     }
 
