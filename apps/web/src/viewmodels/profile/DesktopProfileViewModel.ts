@@ -46,6 +46,8 @@ import { RightPanelPhases } from "../../stores/right-panel/RightPanelStorePhases
 import type RightPanelStore from "../../stores/right-panel/RightPanelStore";
 import { type ViewRoomPayload } from "../../dispatcher/payloads/ViewRoomPayload";
 import { type ComposerInsertPayload } from "../../dispatcher/payloads/ComposerInsertPayload";
+import { type OpenSpaceSettingsPayload } from "../../dispatcher/payloads/OpenSpaceSettingsPayload";
+import { SpaceSettingsTab } from "../../components/views/dialogs/SpaceSettingsDialog";
 import {
     confirmAndIgnoreUser,
     unignoreUser,
@@ -165,14 +167,26 @@ export class DesktopProfileViewModel
         };
     }
 
-    /** The server whose roles the profile shows and edits, when it has any. */
-    private static serverRoles(props: DesktopProfileViewModelProps): { space: Room; roles: ServerRoles } | undefined {
+    /** The server of the room the person was clicked in, and its roles, outside direct conversations. */
+    private static server(props: DesktopProfileViewModelProps): { space: Room; roles: ServerRoles } | undefined {
         const { client, room, roleSpace } = props;
         if (!room || new DMRoomMap(client).getUserIdForRoomId(room.roomId)) return undefined;
         const space = roleSpace ?? serverOfRoom(client, room);
-        if (!space) return undefined;
-        const roles = RoleStore.instance.rolesOf(space);
-        return roles.hasRoles ? { space, roles } : undefined;
+        return space ? { space, roles: RoleStore.instance.rolesOf(space) } : undefined;
+    }
+
+    /** The server whose roles the profile shows and edits, when it has any. */
+    private static serverRoles(props: DesktopProfileViewModelProps): { space: Room; roles: ServerRoles } | undefined {
+        const server = DesktopProfileViewModel.server(props);
+        return server?.roles.hasRoles ? server : undefined;
+    }
+
+    /** Whether the viewer may give roles in the server: its owners, and anyone whose roles grant Manage Roles. */
+    private static canManageRoles(props: DesktopProfileViewModelProps): boolean {
+        const server = DesktopProfileViewModel.server(props);
+        if (!server) return false;
+        const me = props.client.getSafeUserId();
+        return server.roles.isOwner(me) || server.roles.serverPermissions(me).has("manage_roles");
     }
 
     private static roleChip(client: MatrixClient, role: Role, removable: boolean): DesktopProfileRole {
@@ -271,6 +285,7 @@ export class DesktopProfileViewModel
             presence: shownPresence,
             roles: DesktopProfileViewModel.roles(props, userId, member),
             assignableRoles: DesktopProfileViewModel.assignableRoles(props, userId),
+            canManageRoles: DesktopProfileViewModel.canManageRoles(props),
             status: extra.status ?? rich?.status,
             appearance: rich && appearanceFromRichProfile(rich, mxc),
             pronouns: rich?.pronouns,
@@ -572,6 +587,18 @@ export class DesktopProfileViewModel
     };
 
     public addRole = (roleId: string): void => this.setRole(roleId, true);
+
+    /** Open the server's Roles settings, where roles are created and edited. */
+    public manageRoles = (): void => {
+        const server = DesktopProfileViewModel.server(this.props);
+        if (!server) return;
+        this.props.onClose();
+        defaultDispatcher.dispatch<OpenSpaceSettingsPayload>({
+            action: Action.OpenSpaceSettings,
+            space: server.space,
+            initialTabId: SpaceSettingsTab.ServerRoles,
+        });
+    };
     public removeRole = (roleId: string): void => this.setRole(roleId, false);
 
     public openFullProfile = (): void => this.props.onOpenFull();
